@@ -27,7 +27,7 @@ fn build_libraw() {
 
     let mut sources = Vec::new();
     collect_cpp(&libraw_root.join("src"), &mut sources);
-    sources.sort(); // deterministisk rekkefølge
+    sources.sort();
     if sources.is_empty() {
         panic!("Fant ingen .cpp-filer i {}", libraw_root.join("src").display());
     }
@@ -41,9 +41,7 @@ fn build_libraw() {
         .include(&libraw_root)
         .files(&sources)
         .file(&shim)
-        // Statisk lenking, ingen OpenMP, ingen ekstra systembiblioteker (zlib/jpeg/lcms) i MVP.
         .define("LIBRAW_NODLL", None)
-        // LibRaw er treg uten optimalisering – optimaliser alltid, også i debug.
         .opt_level(2)
         .debug(false)
         .warnings(false);
@@ -66,17 +64,27 @@ fn build_libraw() {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", shim.display());
-    println!("cargo:rerun-if-changed={}", libraw_root.join("libraw").join("libraw_version.h").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        libraw_root.join("libraw").join("libraw_version.h").display()
+    );
 }
 
+/// Samler LibRaws .cpp-filer, men hopper over `*_ph.cpp` («amalgamerings»-filer som
+/// #include-r andre kildefiler og gir duplikate symboler). LibRaws Makefile utelater dem også.
 fn collect_cpp(dir: &Path, out: &mut Vec<PathBuf>) {
-    let entries = fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("Kunne ikke lese {}: {e}", dir.display()));
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|e| panic!("Kunne ikke lese {}: {e}", dir.display()));
     for entry in entries {
         let path = entry.expect("Feil ved lesing av mappeoppføring").path();
         if path.is_dir() {
             collect_cpp(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("cpp") && path.to_string_lossy().ends_with("_ph.cpp") == false {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".cpp") && !name.ends_with("_ph.cpp") {
             out.push(path);
         }
     }

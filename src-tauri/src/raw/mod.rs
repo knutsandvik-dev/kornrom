@@ -1,11 +1,14 @@
 //! Trygg RAW-dekoding med LibRaw.
 //!
-//! Utdata er **lineær** 16-bit RGB med sRGB/Rec.709-primærer, kamera-hvitbalanse,
-//! ingen auto-lysstyrke og riktig orientering. Dette er råmaterialet for fargepipelinen.
+//! Utdata fra `decode_*` er **lineær** 16-bit RGB med sRGB/Rec.709-primærer, kamera-hvitbalanse,
+//! ingen auto-lysstyrke og riktig orientering. `extract_preview` henter innebygd forhåndsvisning
+//! og metadata uten å dekode RAW-dataene (rask – brukes til miniatyrer).
 
 mod ffi;
 
 use std::path::{Path, PathBuf};
+
+use crate::timeutil;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RawError {
@@ -17,6 +20,8 @@ pub enum RawError {
     },
     #[error("Filen er tom")]
     EmptyFile,
+    #[error("Stien inneholder tegn som ikke støttes: {0}")]
+    InvalidPath(PathBuf),
     #[error("Ikke nok minne til å starte LibRaw")]
     OutOfMemory,
     #[error("LibRaw-feil ({code}): {message}")]
@@ -61,7 +66,8 @@ pub struct RawMetadata {
     pub shutter_s: Option<f32>,
     pub aperture: Option<f32>,
     pub focal_mm: Option<f32>,
-    /// Unix-tid (sekunder) for opptak.
+    /// Opptakstid som «veggklokke» (kameraets lokale tid) kodet som Unix-sekunder i UTC.
+    /// Vises med tidssone UTC for å få riktig klokkeslett.
     pub timestamp: Option<i64>,
     /// Sensorstørrelse etter beskjæring, før rotasjon.
     pub width: u32,
@@ -82,13 +88,40 @@ pub struct RawImage {
     pub metadata: RawMetadata,
 }
 
+/// Innebygd forhåndsvisning fra RAW-filen. NB: ikke rotert – bruk `RawMetadata::flip`.
+#[derive(Debug, Clone)]
+pub enum EmbeddedPreview {
+    Jpeg(Vec<u8>),
+    Rgb8 { width: u32, height: u32, data: Vec<u8> },
+}
+
+#[derive(Debug, Clone)]
+pub struct RawPreview {
+    pub preview: Option<EmbeddedPreview>,
+    pub metadata: RawMetadata,
+}
+
 pub fn libraw_version() -> String {
     ffi::version()
 }
 
 pub fn read_metadata(path: &Path) -> Result<RawMetadata, RawError> {
-    let processor = ffi::Processor::open(read_file(path)?)?;
+    let processor = ffi::Processor::open_file(path)?;
     Ok(convert_meta(&processor.metadata()?))
+}
+
+/// Metadata + innebygd forhåndsvisning. Mangler forhåndsvisning, blir `preview` `None`.
+pub fn extract_preview(path: &Path) -> Result<RawPreview, RawError> {
+    let mut processor = ffi::Processor::open_file(path)?;
+    let metadata = convert_meta(&processor.metadata()?);
+    let preview = match processor.thumbnail() {
+        Ok(ffi::ThumbData::Jpeg(data)) => Some(EmbeddedPreview::Jpeg(data)),
+        Ok(ffi::ThumbData::Bitmap { width, height, colors, bits, data }) => {
+            bitmap_to_rgb8(width, height, colors, bits, data)
+        }
+        Err(_) => None,
+    };
+    Ok(RawPreview { preview, metadata })
 }
 
 pub fn decode_file(path: &Path, options: &DecodeOptions) -> Result<RawImage, RawError> {
@@ -103,6 +136,25 @@ pub fn decode_buffer(buf: Vec<u8>, options: &DecodeOptions) -> Result<RawImage, 
     Ok(RawImage { width: info.width, height: info.height, data, metadata })
 }
 
+fn bitmap_to_rgb8(width: u32, height: u32, colors: i32, bits: i32, data: Vec<u8>) -> Option<EmbeddedPreview> {
+    if bits != 8 {
+        return None;
+    }
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    match colors {
+        3 if data.len() >= pixels * 3 => {
+            let mut data = data;
+            data.truncate(pixels * 3);
+            Some(EmbeddedPreview::Rgb8 { width, height, data })
+        }
+        1 if data.len() >= pixels => {
+            let rgb = data[..pixels].iter().flat_map(|&v| [v, v, v]).collect();
+            Some(EmbeddedPreview::Rgb8 { width, height, data: rgb })
+        }
+        _ => None,
+    }
+}
+
 fn read_file(path: &Path) -> Result<Vec<u8>, RawError> {
     std::fs::read(path).map_err(|source| RawError::Io { path: path.to_path_buf(), source })
 }
@@ -113,6 +165,19 @@ fn positive(v: f32) -> Option<f32> {
 
 fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
     let lens = ffi::array_to_string(&m.lens);
+    let [y, mo, d, h, mi, s] = m.local_time;
+    let timestamp = if y > 1900 {
+        timeutil::civil_to_unix(
+            i64::from(y),
+            i64::from(mo),
+            i64::from(d),
+            i64::from(h),
+            i64::from(mi),
+            i64::from(s),
+        )
+    } else {
+        None
+    };
     RawMetadata {
         make: ffi::array_to_string(&m.make),
         model: ffi::array_to_string(&m.model),
@@ -121,7 +186,7 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
         shutter_s: positive(m.shutter),
         aperture: positive(m.aperture),
         focal_mm: positive(m.focal_len),
-        timestamp: (m.timestamp > 0).then_some(m.timestamp),
+        timestamp,
         width: u32::try_from(m.width).unwrap_or(0),
         height: u32::try_from(m.height).unwrap_or(0),
         raw_width: u32::try_from(m.raw_width).unwrap_or(0),

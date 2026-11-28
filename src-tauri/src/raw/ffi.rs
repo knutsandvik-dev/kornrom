@@ -1,6 +1,7 @@
 //! ALL unsafe kode for LibRaw ligger her. Resten av appen bruker kun `Processor`.
 
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::path::Path;
 use std::ptr::NonNull;
 
 use super::RawError;
@@ -24,6 +25,7 @@ pub(super) struct KrMeta {
     pub make: [c_char; 64],
     pub model: [c_char; 64],
     pub lens: [c_char; 128],
+    pub local_time: [i32; 6],
 }
 
 #[repr(C)]
@@ -41,16 +43,33 @@ struct KrImageInfo {
     bits: i32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct KrThumbInfo {
+    format: i32,
+    width: i32,
+    height: i32,
+    colors: i32,
+    bits: i32,
+    data_size: u64,
+}
+
 extern "C" {
     fn kr_new() -> *mut c_void;
     fn kr_free(ctx: *mut c_void);
     fn kr_open_buffer(ctx: *mut c_void, data: *const c_void, len: usize) -> c_int;
+    fn kr_open_file(ctx: *mut c_void, utf8_path: *const c_char) -> c_int;
     fn kr_get_meta(ctx: *mut c_void, out: *mut KrMeta) -> c_int;
     fn kr_process(ctx: *mut c_void, params: *const KrDecodeParams, out: *mut KrImageInfo) -> c_int;
     fn kr_copy_image_u16(ctx: *mut c_void, dst: *mut u16, len: usize) -> c_int;
+    fn kr_unpack_thumb(ctx: *mut c_void, out: *mut KrThumbInfo) -> c_int;
+    fn kr_copy_thumb(ctx: *mut c_void, dst: *mut u8, len: usize) -> c_int;
     fn kr_strerror(code: c_int) -> *const c_char;
     fn kr_version() -> *const c_char;
 }
+
+/// Øvre grense for innebygd forhåndsvisning (beskytter mot korrupte filer).
+const MAX_THUMB_BYTES: usize = 256 * 1024 * 1024;
 
 // ---- Trygge hjelpere ----
 
@@ -88,10 +107,15 @@ pub(super) struct ProcessedInfo {
     pub height: u32,
 }
 
-/// Eier en LibRaw-instans og bufferen den leser fra. Frigjøres i Drop.
+pub(super) enum ThumbData {
+    Jpeg(Vec<u8>),
+    Bitmap { width: u32, height: u32, colors: i32, bits: i32, data: Vec<u8> },
+}
+
+/// Eier en LibRaw-instans og eventuelt bufferen den leser fra. Frigjøres i Drop.
 pub(super) struct Processor {
     ctx: NonNull<c_void>,
-    // LibRaw leser direkte fra denne bufferen; den må leve like lenge som ctx.
+    // Ved open_buffer leser LibRaw direkte fra denne; den må leve like lenge som ctx.
     buf: Vec<u8>,
 }
 
@@ -100,24 +124,38 @@ pub(super) struct Processor {
 unsafe impl Send for Processor {}
 
 impl Processor {
+    fn new_ctx(buf: Vec<u8>) -> Result<Self, RawError> {
+        // SAFETY: kr_new returnerer enten gyldig peker eller null.
+        let raw = unsafe { kr_new() };
+        let ctx = NonNull::new(raw).ok_or(RawError::OutOfMemory)?;
+        Ok(Processor { ctx, buf })
+    }
+
     pub fn open(buf: Vec<u8>) -> Result<Self, RawError> {
         if buf.is_empty() {
             return Err(RawError::EmptyFile);
         }
-        // SAFETY: kr_new returnerer enten gyldig peker eller null.
-        let raw = unsafe { kr_new() };
-        let ctx = NonNull::new(raw).ok_or(RawError::OutOfMemory)?;
-        let processor = Processor { ctx, buf };
-        // SAFETY: ctx er gyldig, buf lever i self og flyttes ikke på heapen.
+        let processor = Self::new_ctx(buf)?;
+        // SAFETY: ctx gyldig, buf lever i self og flyttes ikke på heapen.
         let rc = unsafe {
             kr_open_buffer(processor.ctx.as_ptr(), processor.buf.as_ptr().cast(), processor.buf.len())
         };
-        check(rc)?; // ved feil droppes processor og ctx frigjøres
+        check(rc)?;
+        Ok(processor)
+    }
+
+    pub fn open_file(path: &Path) -> Result<Self, RawError> {
+        let utf8 = path.to_str().ok_or_else(|| RawError::InvalidPath(path.to_path_buf()))?;
+        let c_path = CString::new(utf8).map_err(|_| RawError::InvalidPath(path.to_path_buf()))?;
+        let processor = Self::new_ctx(Vec::new())?;
+        // SAFETY: ctx gyldig, c_path er nullterminert og lever under kallet.
+        let rc = unsafe { kr_open_file(processor.ctx.as_ptr(), c_path.as_ptr()) };
+        check(rc)?;
         Ok(processor)
     }
 
     pub fn metadata(&self) -> Result<KrMeta, RawError> {
-        // SAFETY: KrMeta består kun av heltall, flyttall og char-arrays; alt-null er gyldig.
+        // SAFETY: KrMeta består kun av heltall, flyttall og arrays; alt-null er gyldig.
         let mut meta: KrMeta = unsafe { std::mem::zeroed() };
         // SAFETY: ctx gyldig, meta er skrivbar og har samme layout som i C.
         check(unsafe { kr_get_meta(self.ctx.as_ptr(), &mut meta) })?;
@@ -150,6 +188,31 @@ impl Processor {
         // SAFETY: data har plass til nøyaktig `len` elementer; shim validerer lengden.
         check(unsafe { kr_copy_image_u16(self.ctx.as_ptr(), data.as_mut_ptr(), len) })?;
         Ok(data)
+    }
+
+    /// Henter innebygd forhåndsvisning.
+    pub fn thumbnail(&mut self) -> Result<ThumbData, RawError> {
+        let mut info = KrThumbInfo::default();
+        // SAFETY: ctx gyldig, info er skrivbar.
+        check(unsafe { kr_unpack_thumb(self.ctx.as_ptr(), &mut info) })?;
+        let len = usize::try_from(info.data_size).map_err(|_| RawError::InvalidSize)?;
+        if len == 0 || len > MAX_THUMB_BYTES {
+            return Err(RawError::InvalidSize);
+        }
+        let mut data = vec![0u8; len];
+        // SAFETY: data har plass til nøyaktig `len` byte; shim validerer lengden.
+        check(unsafe { kr_copy_thumb(self.ctx.as_ptr(), data.as_mut_ptr(), len) })?;
+        match info.format {
+            1 => Ok(ThumbData::Jpeg(data)),
+            2 => Ok(ThumbData::Bitmap {
+                width: u32::try_from(info.width).map_err(|_| RawError::InvalidSize)?,
+                height: u32::try_from(info.height).map_err(|_| RawError::InvalidSize)?,
+                colors: info.colors,
+                bits: info.bits,
+                data,
+            }),
+            _ => Err(RawError::UnexpectedFormat { colors: info.colors, bits: info.bits }),
+        }
     }
 }
 

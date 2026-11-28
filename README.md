@@ -3,7 +3,8 @@
 En enkel, Lightroom-inspirert fotoeditor med analog filmlook.
 Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
 
-> Status: **Trinn 2** – LibRaw-wrapper med CLI-test (`raw2tiff`) og tester.
+> Status: **Trinn 3** – bibliotek med rotmapper, bakgrunnsskanning, mappetre,
+> virtualisert rutenett og miniatyrcache.
 
 ---
 
@@ -13,13 +14,8 @@ Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
 |---|---|---|
 | Rust (via rustup) | stable, ≥ 1.77.2 | Tauri-backend |
 | Node.js | 20 LTS eller nyere | Vite/TypeScript-frontend |
-| C/C++-kompilator | – | LibRaw bygges fra kildekode |
+| C/C++-kompilator | – | LibRaw og SQLite bygges fra kildekode |
 | Git | – | Henter LibRaw-kildekoden |
-
-LibRaw kobles til via en liten C-shim (`src-tauri/src/raw/kornrom_libraw_shim.cpp`), så
-`bindgen`/libclang er **ikke** nødvendig.
-
----
 
 ## Linux (Pop!_OS 22.04 / 24.04, Ubuntu-baserte)
 
@@ -28,69 +24,69 @@ sudo apt update
 sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config g++ git
 
-# Rust (IKKE apt-versjonen – den er for gammel)
-curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
+curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh   # IKKE apt-versjonen av Rust
 source "$HOME/.cargo/env"
-
-# Node.js (via nvm)
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-source ~/.bashrc
-nvm install --lts
 ```
 
+Node.js: `nvm install --lts` (se nvm-sh/nvm).
+
 **Feilsøking Linux**
-- Hvitt/blankt vindu (WebKitGTK + enkelte GPU-drivere): `WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev`
-- `IBUS-WARNING … Unable to connect to ibus` er ufarlig og kan ignoreres.
+- Hvitt/blankt vindu: `WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev`
+- `IBUS-WARNING … Unable to connect to ibus` er ufarlig.
 
 ## Windows 10/11
 
-1. **Visual Studio Build Tools** med *«Desktop development with C++»*.
-2. **WebView2** er forhåndsinstallert på Windows 10 (nyere) og 11.
-3. Rust via `rustup-init.exe` (MSVC-toolchain).
-4. `winget install OpenJS.NodeJS.LTS` og `winget install Git.Git`
+Visual Studio Build Tools («Desktop development with C++»), Rust (MSVC), `winget install OpenJS.NodeJS.LTS Git.Git`.
 
 ## macOS
 
-```bash
-xcode-select --install
-curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
-brew install node
-```
+`xcode-select --install`, Rust via rustup, `brew install node`.
 
 ---
 
-## Hent LibRaw (én gang)
+## Kom i gang
 
 ```bash
-./scripts/fetch-libraw.sh          # Linux/macOS
-.\scripts\fetch-libraw.ps1         # Windows (PowerShell)
-```
-
-Legger LibRaw 0.21.4 i `src-tauri/vendor/LibRaw` (ignorert av Git). Annen versjon:
-`LIBRAW_VERSION=0.21.3 ./scripts/fetch-libraw.sh`.
-
-## Kjøre og bygge
-
-```bash
+./scripts/fetch-libraw.sh          # én gang (Windows: .\scripts\fetch-libraw.ps1)
 npm install
-npm run tauri dev       # utvikling
-npm run tauri build     # installasjonspakke
+npm run tauri dev
 ```
 
-## RAW-test fra kommandolinjen
+## Tester
 
 ```bash
 cd src-tauri
-cargo run --example raw2tiff -- ../testbilder/IMG_0001.CR3 ../testbilder/ut_lineaer.tiff
-cargo run --example raw2tiff -- ../testbilder/IMG_0001.CR3 ../testbilder/ut_srgb.tiff --srgb
 cargo test -- --nocapture
+cargo run --example raw2tiff -- ../testbilder/FIL.CR3 ../testbilder/ut.tiff --srgb
 ```
 
-Valg: `--half` (halv oppløsning, rask), `--dcb` (DCB i stedet for AHD), `--srgb` (gammakurve for visuell kontroll).
-Lineær TIFF ser **mørk** ut i vanlige bildevisere – det er forventet.
+Legg egne RAW-filer i `testbilder/` (ignorert av Git) for å teste ekte dekoding.
 
-Begrensninger i MVP: LibRaw bygges uten zlib/libjpeg, så *deflate-komprimerte* DNG
-(f.eks. HDR-flettinger) og *lossy* DNG støttes ikke ennå. Vanlige kamera-RAW og DNG fra kamera/telefon virker.
+---
+
+## Bibliotek (trinn 3)
+
+- **Legg til bildemappe…** åpner den native mappevelgeren. Flere mapper kan velges.
+  Mapper som overlapper med eksisterende rotmapper avvises med forklaring.
+- Skanning skjer i bakgrunnen (én skannetråd). Først registreres filene (raskt, bare filnavn,
+  størrelse og endringstid), deretter lages miniatyrer på CPU-kjerner − 1 tråder.
+- Miniatyrer som vises på skjermen lages **med en gang** i en egen liten trådpool, så du kan bla
+  mens bakgrunnsjobben pågår.
+- RAW: bruker kameraets innebygde JPEG-forhåndsvisning (rask). Mangler den, dekodes RAW i halv oppløsning.
+- Opptaksdato, kamera og dimensjoner leses mens miniatyren lages (LibRaw / EXIF).
+
+### Hvor ligger dataene?
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Katalog (`katalog.sqlite`) | `~/.local/share/no.kornrom.app/` | `%APPDATA%\no.kornrom.app\` | `~/Library/Application Support/no.kornrom.app/` |
+| Miniatyrer (`thumbs/`) | `~/.cache/no.kornrom.app/` | `%LOCALAPPDATA%\no.kornrom.app\` | `~/Library/Caches/no.kornrom.app/` |
+
+Stiene skrives også til terminalen ved oppstart. Slett begge for å starte med tomt bibliotek.
+
+### Kommer i trinn 3b
+
+Skann på nytt / filovervåking, fjerne rotmapper, full håndtering av frakoblede disker og at valgt mappe huskes.
 
 ---
 
@@ -99,28 +95,36 @@ Begrensninger i MVP: LibRaw bygges uten zlib/libjpeg, så *deflate-komprimerte* 
 ```
 kornrom/
 ├── index.html
-├── src/                         # frontend (TypeScript)
+├── src/
+│   ├── main.ts                  # oppstart og sammenkobling
+│   ├── api.ts                   # typer + kall mot backend
+│   ├── styles.css
+│   └── library/
+│       ├── tree.ts              # mappetre
+│       ├── grid.ts              # virtualisert rutenett
+│       └── scanStatus.ts        # fremdrift
 ├── scripts/fetch-libraw.{sh,ps1}
 ├── src-tauri/
-│   ├── build.rs                 # bygger LibRaw + shim, kjører tauri-build
-│   ├── src/lib.rs
-│   ├── src/raw/
-│   │   ├── mod.rs               # trygt API: decode_file, read_metadata
-│   │   ├── ffi.rs               # ALL unsafe kode
-│   │   └── kornrom_libraw_shim.cpp
+│   ├── build.rs                 # bygger LibRaw + shim
+│   ├── src/lib.rs               # Tauri-oppsett, kommandoer, thumb://-protokoll
+│   ├── src/formats.rs           # sentral liste over filformater
+│   ├── src/timeutil.rs
+│   ├── src/raw/                 # LibRaw: mod.rs (trygt API), ffi.rs (all unsafe), shim.cpp
+│   ├── src/library/             # mod.rs, db.rs (SQLite), scan.rs, commands.rs
+│   ├── src/thumbs/              # mod.rs (generering + cache), protocol.rs
 │   ├── examples/raw2tiff.rs
-│   ├── tests/raw_decode.rs
-│   └── vendor/LibRaw/           # hentet, ikke i Git
-└── testbilder/                  # egne RAW-filer (ikke i Git)
+│   └── tests/raw_decode.rs
+└── testbilder/
 ```
 
 ## Sikkerhetsprinsipper
 
-- All fil-I/O skjer i Rust-backenden. `tauri-plugin-fs` brukes ikke.
+- All fil-I/O skjer i Rust. `tauri-plugin-fs` brukes ikke.
+- Frontend sender bare fil-ID-er; backend slår opp stien i katalogen, så kun filer under
+  registrerte rotmapper kan leses (miniatyrprotokollen `thumb://`).
 - Frontend har kun `core:default` og `dialog:allow-open`.
 - Originalfiler skrives aldri til.
 
 ## Lisens for LibRaw
 
-LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Vi lenker statisk; ved distribusjon bør vi velge
-CDDL-vilkårene eller sørge for å oppfylle LGPL (f.eks. ved å publisere kildekode). Avklares før trinn 8.
+LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Vi lenker statisk; avklares før distribusjon (trinn 8).

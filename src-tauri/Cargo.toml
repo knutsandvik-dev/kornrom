@@ -12,7 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-# Kompilerer LibRaw (C++) fra vendor/LibRaw. "parallel" kompilerer ~60 filer samtidig.
+# Kompilerer LibRaw (C++) fra vendor/LibRaw.
 cc = { version = "1", features = ["parallel"] }
 
 [dependencies]
@@ -20,11 +20,19 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Strukturerte feiltyper for RAW-modulen (ingen unwrap i produksjonskode).
 thiserror = "2"
+# Trinn 3: katalog (SQLite, innebygd – ingen systemavhengighet)
+rusqlite = { version = "0.32", features = ["bundled"] }
+# Trinn 3: rekursiv mappeskanning uten å følge symlinker
+walkdir = "2"
+# Trinn 3: trådpooler for miniatyrgenerering
+rayon = "1"
+# Trinn 3: dekoding/skalering/JPEG-koding av miniatyrer (kun formatene vi trenger)
+image = { version = "0.25.6", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
+# Trinn 3: opptaksdato, kamera og objektiv fra EXIF i JPEG/TIFF/PNG/WebP
+kamadak-exif = "0.6"
 
 [dev-dependencies]
-# Kun for CLI-eksempelet raw2tiff. Flyttes til [dependencies] når eksport kommer i trinn 7.
 tiff = "0.9"
 anyhow = "1"
 

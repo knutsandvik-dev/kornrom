@@ -6,18 +6,38 @@
 
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <new>
+#include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
 struct KrCtx {
     LibRaw lr;
     libraw_processed_image_t *img = nullptr;
+    libraw_processed_image_t *thumb = nullptr;
 };
 
 void copy_str(char *dst, size_t cap, const char *src) {
     std::memset(dst, 0, cap);
     if (src) std::strncpy(dst, src, cap - 1);
+}
+
+// LibRaw lager timestamp med mktime() (lokal tid). Vi gjør om tilbake til
+// «veggklokke»-felter, slik at Rust kan lagre opptakstid uavhengig av tidssone.
+bool to_local_tm(time_t ts, std::tm &out) {
+#if defined(_WIN32)
+    return localtime_s(&out, &ts) == 0;
+#else
+    return localtime_r(&ts, &out) != nullptr;
+#endif
 }
 
 } // namespace
@@ -40,6 +60,7 @@ struct KrMeta {
     char make[64];
     char model[64];
     char lens[128];
+    int32_t local_time[6]; // år, måned (1–12), dag, time, minutt, sekund. år = 0 hvis ukjent.
 };
 
 struct KrDecodeParams {
@@ -52,6 +73,15 @@ struct KrImageInfo {
     int32_t height;
     int32_t colors;
     int32_t bits;
+};
+
+struct KrThumbInfo {
+    int32_t format; // 1 = JPEG, 2 = bitmap, 0 = ukjent
+    int32_t width;
+    int32_t height;
+    int32_t colors;
+    int32_t bits;
+    uint64_t data_size;
 };
 
 void *kr_new() {
@@ -67,6 +97,7 @@ void kr_free(void *p) {
     KrCtx *ctx = static_cast<KrCtx *>(p);
     try {
         if (ctx->img) LibRaw::dcraw_clear_mem(ctx->img);
+        if (ctx->thumb) LibRaw::dcraw_clear_mem(ctx->thumb);
         delete ctx;
     } catch (...) {
     }
@@ -76,6 +107,28 @@ int kr_open_buffer(void *p, const void *data, size_t len) {
     if (!p || !data || len == 0) return LIBRAW_IO_ERROR;
     try {
         return static_cast<KrCtx *>(p)->lr.open_buffer(const_cast<void *>(data), len);
+    } catch (const std::bad_alloc &) {
+        return LIBRAW_UNSUFFICIENT_MEMORY;
+    } catch (...) {
+        return LIBRAW_UNSPECIFIED_ERROR;
+    }
+}
+
+// Åpner fil direkte (LibRaw leser bare de delene den trenger – mye raskere enn å lese hele filen
+// når vi kun skal ha metadata og innebygd forhåndsvisning). Stien er UTF-8.
+int kr_open_file(void *p, const char *utf8_path) {
+    if (!p || !utf8_path) return LIBRAW_IO_ERROR;
+    try {
+        KrCtx *ctx = static_cast<KrCtx *>(p);
+#if defined(_WIN32) && defined(LIBRAW_WIN32_UNICODEPATHS)
+        int n = MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, nullptr, 0);
+        if (n <= 0) return LIBRAW_IO_ERROR;
+        std::wstring wide(static_cast<size_t>(n), L'\0');
+        if (MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, &wide[0], n) <= 0) return LIBRAW_IO_ERROR;
+        return ctx->lr.open_file(wide.c_str());
+#else
+        return ctx->lr.open_file(utf8_path);
+#endif
     } catch (const std::bad_alloc &) {
         return LIBRAW_UNSUFFICIENT_MEMORY;
     } catch (...) {
@@ -102,6 +155,16 @@ int kr_get_meta(void *p, KrMeta *out) {
         copy_str(out->make, sizeof(out->make), d.idata.make);
         copy_str(out->model, sizeof(out->model), d.idata.model);
         copy_str(out->lens, sizeof(out->lens), d.lens.Lens);
+
+        std::tm t{};
+        if (d.other.timestamp > 0 && to_local_tm(d.other.timestamp, t)) {
+            out->local_time[0] = t.tm_year + 1900;
+            out->local_time[1] = t.tm_mon + 1;
+            out->local_time[2] = t.tm_mday;
+            out->local_time[3] = t.tm_hour;
+            out->local_time[4] = t.tm_min;
+            out->local_time[5] = t.tm_sec;
+        }
         return LIBRAW_SUCCESS;
     } catch (...) {
         return LIBRAW_UNSPECIFIED_ERROR;
@@ -114,14 +177,14 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
     KrCtx *ctx = static_cast<KrCtx *>(p);
     try {
         libraw_output_params_t &o = ctx->lr.imgdata.params;
-        o.use_camera_wb = 1;   // kamera-WB som utgangspunkt
+        o.use_camera_wb = 1;
         o.use_auto_wb = 0;
-        o.output_color = 1;    // sRGB-primærer
-        o.gamm[0] = 1.0;       // lineær kurve
+        o.output_color = 1;
+        o.gamm[0] = 1.0;
         o.gamm[1] = 1.0;
-        o.no_auto_bright = 1;  // ingen auto-lysstyrke
+        o.no_auto_bright = 1;
         o.output_bps = 16;
-        o.highlight = 0;       // klipp høylys (rekonstruksjon kan komme senere)
+        o.highlight = 0;
         o.user_qual = params->demosaic;
         o.half_size = params->half_size ? 1 : 0;
 
@@ -151,7 +214,6 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
     }
 }
 
-// Kopierer prosessert 16-bit bilde til dst (len = antall u16-elementer).
 int kr_copy_image_u16(void *p, uint16_t *dst, size_t len) {
     if (!p || !dst) return LIBRAW_UNSPECIFIED_ERROR;
     KrCtx *ctx = static_cast<KrCtx *>(p);
@@ -160,6 +222,46 @@ int kr_copy_image_u16(void *p, uint16_t *dst, size_t len) {
     size_t expected = static_cast<size_t>(img->width) * img->height * img->colors;
     if (len != expected || img->data_size < expected * sizeof(uint16_t)) return LIBRAW_UNSPECIFIED_ERROR;
     std::memcpy(dst, img->data, expected * sizeof(uint16_t));
+    return LIBRAW_SUCCESS;
+}
+
+// Pakker ut innebygd forhåndsvisning (vanligvis en stor JPEG) uten å dekode RAW-dataene.
+int kr_unpack_thumb(void *p, KrThumbInfo *out) {
+    if (!p || !out) return LIBRAW_UNSPECIFIED_ERROR;
+    KrCtx *ctx = static_cast<KrCtx *>(p);
+    try {
+        std::memset(out, 0, sizeof(KrThumbInfo));
+        int rc = ctx->lr.unpack_thumb();
+        if (rc != LIBRAW_SUCCESS) return rc;
+
+        if (ctx->thumb) {
+            LibRaw::dcraw_clear_mem(ctx->thumb);
+            ctx->thumb = nullptr;
+        }
+        int err = LIBRAW_SUCCESS;
+        ctx->thumb = ctx->lr.dcraw_make_mem_thumb(&err);
+        if (!ctx->thumb) return err != LIBRAW_SUCCESS ? err : LIBRAW_UNSPECIFIED_ERROR;
+
+        const libraw_processed_image_t *t = ctx->thumb;
+        out->format = t->type == LIBRAW_IMAGE_JPEG ? 1 : (t->type == LIBRAW_IMAGE_BITMAP ? 2 : 0);
+        out->width = t->width;
+        out->height = t->height;
+        out->colors = t->colors;
+        out->bits = t->bits;
+        out->data_size = t->data_size;
+        return LIBRAW_SUCCESS;
+    } catch (const std::bad_alloc &) {
+        return LIBRAW_UNSUFFICIENT_MEMORY;
+    } catch (...) {
+        return LIBRAW_UNSPECIFIED_ERROR;
+    }
+}
+
+int kr_copy_thumb(void *p, uint8_t *dst, size_t len) {
+    if (!p || !dst) return LIBRAW_UNSPECIFIED_ERROR;
+    const libraw_processed_image_t *t = static_cast<KrCtx *>(p)->thumb;
+    if (!t || len != static_cast<size_t>(t->data_size)) return LIBRAW_UNSPECIFIED_ERROR;
+    std::memcpy(dst, t->data, len);
     return LIBRAW_SUCCESS;
 }
 

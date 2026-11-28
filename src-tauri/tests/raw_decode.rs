@@ -1,13 +1,12 @@
 //! Tester for LibRaw-wrapperen.
 //!
-//! Testen med ekte fil bruker `KORNROM_TEST_RAW=<sti>` eller første RAW-fil i `../testbilder/`.
-//! Finnes ingen, hoppes den over (med melding) slik at CI uten testbilder ikke feiler.
+//! Testene med ekte fil bruker `KORNROM_TEST_RAW=<sti>` eller første RAW-fil i `../testbilder/`.
+//! Finnes ingen, hoppes de over (med melding) slik at CI uten testbilder ikke feiler.
 
 use std::path::{Path, PathBuf};
 
-use kornrom_lib::raw::{self, DecodeOptions, RawError};
-
-const RAW_EXT: &[&str] = &["cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "dng", "pef", "srw", "nrw"];
+use kornrom_lib::formats::{kind_for_path, FileKind};
+use kornrom_lib::raw::{self, DecodeOptions, EmbeddedPreview, RawError};
 
 fn find_test_raw() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("KORNROM_TEST_RAW") {
@@ -17,11 +16,7 @@ fn find_test_raw() -> Option<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| RAW_EXT.contains(&e.to_ascii_lowercase().as_str()))
-        })
+        .filter(|p| kind_for_path(p) == Some(FileKind::Raw))
         .collect();
     files.sort();
     files.into_iter().next()
@@ -52,6 +47,11 @@ fn missing_file_gives_io_error() {
 }
 
 #[test]
+fn missing_file_preview_is_error() {
+    assert!(raw::extract_preview(Path::new("finnes/ikke.cr3")).is_err());
+}
+
+#[test]
 fn decodes_real_raw_file() {
     let Some(path) = find_test_raw() else {
         eprintln!("HOPPET OVER: legg en RAW-fil i testbilder/ eller sett KORNROM_TEST_RAW");
@@ -65,11 +65,29 @@ fn decodes_real_raw_file() {
     assert_eq!(img.data.len(), img.width as usize * img.height as usize * 3);
     assert!(!img.metadata.make.is_empty(), "kameramerke mangler");
 
-    // Lineært bilde: ikke helt svart, og ikke helt utbrent.
     let mean = img.data.iter().map(|&v| f64::from(v)).sum::<f64>() / img.data.len() as f64;
     assert!(mean > 50.0 && mean < 60_000.0, "urimelig snittverdi {mean}");
 
-    // Metadata alene skal gi samme kamera.
     let meta = raw::read_metadata(&path).expect("metadata");
     assert_eq!(meta.model, img.metadata.model);
+}
+
+#[test]
+fn extracts_embedded_preview() {
+    let Some(path) = find_test_raw() else {
+        eprintln!("HOPPET OVER: ingen RAW-fil i testbilder/");
+        return;
+    };
+    let p = raw::extract_preview(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    match &p.preview {
+        Some(EmbeddedPreview::Jpeg(bytes)) => {
+            eprintln!("Innebygd JPEG: {} kB, flip {}", bytes.len() / 1024, p.metadata.flip);
+            assert!(bytes.starts_with(&[0xFF, 0xD8]), "ikke en JPEG");
+        }
+        Some(EmbeddedPreview::Rgb8 { width, height, .. }) => {
+            eprintln!("Innebygd bitmap: {width}×{height}");
+        }
+        None => eprintln!("Ingen innebygd forhåndsvisning – miniatyrer lages ved dekoding"),
+    }
+    eprintln!("Opptakstid (veggklokke): {:?}", p.metadata.timestamp);
 }

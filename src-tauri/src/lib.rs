@@ -1,6 +1,11 @@
 use serde::Serialize;
+use tauri::Manager;
 
+pub mod formats;
+pub mod library;
 pub mod raw;
+pub mod thumbs;
+pub mod timeutil;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -27,7 +32,22 @@ fn app_info() -> AppInfo {
 pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![app_info])
+        .setup(|app| {
+            let state = library::LibraryState::init(app.handle())?;
+            app.manage(state);
+            Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
+            thumbs::protocol::handle(ctx.app_handle(), request, responder);
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            library::commands::library_overview,
+            library::commands::list_folders,
+            library::commands::list_files,
+            library::commands::add_library_roots,
+            library::commands::cancel_scan,
+        ])
         .run(tauri::generate_context!());
 
     if let Err(err) = result {
