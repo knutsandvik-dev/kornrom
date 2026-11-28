@@ -62,6 +62,18 @@ export class VirtualGrid {
     this.layout();
   }
 
+  /** Velger et bilde ut fra ID (f.eks. gjenoppretting ved oppstart). Returnerer om det fantes. */
+  selectById(id: number): boolean {
+    const index = this.files.findIndex((f) => f.id === id);
+    if (index < 0) return false;
+    this.select(index);
+    return true;
+  }
+
+  get selectedFileId(): number | null {
+    return this.selectedId;
+  }
+
   private layout(): void {
     const width = this.viewport.clientWidth;
     if (width === 0) return; // skjult

@@ -1,6 +1,8 @@
 use serde::Serialize;
 use tauri::Manager;
 
+pub mod decode;
+pub mod develop;
 pub mod formats;
 pub mod library;
 pub mod raw;
@@ -35,6 +37,8 @@ pub fn run() {
         .setup(|app| {
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
+            app.manage(develop::preview::PreviewCache::default());
+            library::watch::spawn_monitor(app.handle().clone());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
@@ -47,6 +51,13 @@ pub fn run() {
             library::commands::list_files,
             library::commands::add_library_roots,
             library::commands::cancel_scan,
+            library::commands::rescan_root,
+            library::commands::remove_library_root,
+            library::commands::set_root_subfolders,
+            library::commands::reveal_root,
+            library::commands::get_ui_state,
+            library::commands::set_ui_state,
+            develop::commands::load_preview,
         ])
         .run(tauri::generate_context!());
 

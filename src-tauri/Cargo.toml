@@ -21,16 +21,20 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-# Trinn 3: katalog (SQLite, innebygd – ingen systemavhengighet)
+# Katalog (SQLite, innebygd – ingen systemavhengighet)
 rusqlite = { version = "0.32", features = ["bundled"] }
-# Trinn 3: rekursiv mappeskanning uten å følge symlinker
+# Rekursiv mappeskanning uten å følge symlinker
 walkdir = "2"
-# Trinn 3: trådpooler for miniatyrgenerering
+# Trådpooler for miniatyrer og bildebehandling
 rayon = "1"
-# Trinn 3: dekoding/skalering/JPEG-koding av miniatyrer (kun formatene vi trenger)
+# Dekoding/skalering/JPEG-koding (kun formatene vi trenger)
 image = { version = "0.25.6", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
-# Trinn 3: opptaksdato, kamera og objektiv fra EXIF i JPEG/TIFF/PNG/WebP
+# Opptaksdato, kamera og objektiv fra EXIF i JPEG/TIFF/PNG/WebP
 kamadak-exif = "0.6"
+# Filovervåking med innebygd debounce (re-eksporterer notify)
+notify-debouncer-mini = "0.6"
+# Trinn 4a: half-float (f16) for RGBA16F-forhåndsvisning til WebGL2
+half = "2"
 
 [dev-dependencies]
 tiff = "0.9"

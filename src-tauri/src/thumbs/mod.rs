@@ -38,6 +38,13 @@ pub enum ThumbError {
     Missing(PathBuf),
 }
 
+impl ThumbError {
+    /// Filen (eller disken) er borte – skal ikke markeres som «feilet» i katalogen.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, ThumbError::Missing(_))
+    }
+}
+
 /// Metadata som samles inn mens miniatyren lages.
 #[derive(Debug, Clone, Default)]
 pub struct ImageMeta {
@@ -59,6 +66,13 @@ pub fn cache_path(cache_dir: &Path, abs: &Path, size: i64, mtime: i64) -> PathBu
     let key = format!("{}|{size}|{mtime}|v{CACHE_VERSION}", abs.to_string_lossy());
     let hex = format!("{:016x}", fnv1a64(key.as_bytes()));
     cache_dir.join("thumbs").join(&hex[..2]).join(format!("{hex}.jpg"))
+}
+
+/// Sletter bufrede miniatyrer for filer som er fjernet fra katalogen. Feil ignoreres.
+pub fn remove_cached(cache_dir: &Path, files: &[crate::library::db::FileLocation]) {
+    for f in files {
+        let _ = fs::remove_file(cache_path(cache_dir, &f.abs_path, f.size, f.mtime));
+    }
 }
 
 /// Returnerer miniatyr fra cache, eller lager den og lagrer i cache.

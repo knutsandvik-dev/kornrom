@@ -348,6 +348,113 @@ pub fn set_thumb_failed(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+// ---------- Trinn 3b: vedlikehold ----------
+
+/// Henter fil-lokasjoner med et vilkårlig WHERE-filter (brukes før sletting, for å rydde miniatyrer).
+fn locations<P: rusqlite::Params>(conn: &Connection, where_sql: &str, params: P) -> rusqlite::Result<Vec<FileLocation>> {
+    let sql = format!(
+        "SELECT f.id, r.path, f.rel_path, f.size, f.mtime, f.ext
+         FROM files f JOIN library_roots r ON r.id = f.root_id WHERE {where_sql}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params, |r| -> rusqlite::Result<Option<FileLocation>> {
+        Ok(make_location(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        if let Some(loc) = row? {
+            out.push(loc);
+        }
+    }
+    Ok(out)
+}
+
+pub fn all_roots(conn: &Connection) -> rusqlite::Result<Vec<RootRow>> {
+    let mut stmt = conn.prepare("SELECT id, path, include_subfolders FROM library_roots ORDER BY id")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(RootRow {
+            id: row.get(0)?,
+            path: PathBuf::from(row.get::<_, String>(1)?),
+            include_subfolders: row.get::<_, i64>(2)? != 0,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Fjerner rotmappen og alle katalogoppføringer (ON DELETE CASCADE). Filer på disk røres ikke.
+/// Returnerer filene som var registrert, slik at miniatyrene kan slettes.
+pub fn delete_root(conn: &Connection, root_id: i64) -> rusqlite::Result<Vec<FileLocation>> {
+    let files = locations(conn, "f.root_id = ?1", [root_id])?;
+    conn.execute("DELETE FROM library_roots WHERE id = ?1", [root_id])?;
+    Ok(files)
+}
+
+/// Slår undermapper av/på. Når de slås av, fjernes oppføringer i undermapper (returneres for opprydding).
+pub fn set_include_subfolders(conn: &Connection, root_id: i64, include: bool) -> rusqlite::Result<Vec<FileLocation>> {
+    conn.execute(
+        "UPDATE library_roots SET include_subfolders = ?2 WHERE id = ?1",
+        params![root_id, include],
+    )?;
+    if include {
+        return Ok(Vec::new());
+    }
+    let removed = locations(conn, "f.root_id = ?1 AND f.folder != ''", [root_id])?;
+    conn.execute("DELETE FROM files WHERE root_id = ?1 AND folder != ''", [root_id])?;
+    Ok(removed)
+}
+
+/// Filer i en mappe inkludert undermapper (`folder` = "" betyr hele rotmappen).
+pub fn locations_under(conn: &Connection, root_id: i64, folder: &str) -> rusqlite::Result<Vec<FileLocation>> {
+    if folder.is_empty() {
+        return locations(conn, "f.root_id = ?1", [root_id]);
+    }
+    locations(
+        conn,
+        "f.root_id = ?1 AND (f.folder = ?2 OR substr(f.folder, 1, length(?2) + 1) = ?2 || '/')",
+        params![root_id, folder],
+    )
+}
+
+pub fn location_by_rel(conn: &Connection, root_id: i64, rel: &str) -> rusqlite::Result<Option<FileLocation>> {
+    Ok(locations(conn, "f.root_id = ?1 AND f.rel_path = ?2", params![root_id, rel])?.into_iter().next())
+}
+
+/// Sletter katalogoppføringer med gitte ID-er.
+pub fn delete_files(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached("DELETE FROM files WHERE id = ?1")?;
+        for id in ids {
+            stmt.execute([id])?;
+        }
+    }
+    tx.commit()
+}
+
+pub fn set_has_edit(conn: &Connection, root_id: i64, rel: &str, has_edit: bool) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "UPDATE files SET has_edit = ?3 WHERE root_id = ?1 AND rel_path = ?2",
+        params![root_id, rel, has_edit],
+    )?;
+    Ok(n > 0)
+}
+
+pub fn get_setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+}
+
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,5 +520,34 @@ mod tests {
         let folders = list_folders(&conn, root).expect("folders");
         let names: Vec<_> = folders.iter().map(|f| f.folder.as_str()).collect();
         assert_eq!(names, ["", "2024", "2024-annet", "2024/ferie"]);
+    }
+    #[test]
+    fn subfolders_and_delete() {
+        let (mut conn, root) = setup();
+        let removed = set_include_subfolders(&conn, root, false).expect("av");
+        assert_eq!(removed.len(), 3);
+        assert_eq!(list_roots(&conn).expect("r")[0].file_count, 1);
+        assert!(!all_roots(&conn).expect("r")[0].include_subfolders);
+
+        upsert_files(&mut conn, root, &[file("x/y.jpg", 1)]).expect("upsert");
+        assert_eq!(locations_under(&conn, root, "x").expect("under").len(), 1);
+        let gone = location_by_rel(&conn, root, "x/y.jpg").expect("rel").expect("finnes");
+        delete_files(&mut conn, &[gone.id]).expect("slett");
+        assert!(location_by_rel(&conn, root, "x/y.jpg").expect("rel").is_none());
+
+        assert!(set_has_edit(&conn, root, "a.jpg", true).expect("edit"));
+        let files = delete_root(&conn, root).expect("fjern rot");
+        assert_eq!(files.len(), 1);
+        assert!(list_roots(&conn).expect("r").is_empty());
+        assert!(locations_under(&conn, root, "").expect("k").is_empty(), "cascade skal slette filer");
+    }
+
+    #[test]
+    fn settings_roundtrip() {
+        let (conn, _) = setup();
+        assert_eq!(get_setting(&conn, "ui").expect("get"), None);
+        set_setting(&conn, "ui", "{\"a\":1}").expect("set");
+        set_setting(&conn, "ui", "{\"a\":2}").expect("set");
+        assert_eq!(get_setting(&conn, "ui").expect("get").as_deref(), Some("{\"a\":2}"));
     }
 }

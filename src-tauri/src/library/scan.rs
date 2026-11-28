@@ -1,8 +1,9 @@
-//! Bakgrunnsskanning av rotmapper og forhåndsgenerering av miniatyrer.
-//!
-//! Én skannetråd tar jobber (rotmappe-ID-er) fra en kø. Miniatyrer lages i en egen rayon-pool
-//! (CPU-kjerner − 1) i små biter, slik at avbryt reagerer raskt.
+//! Bakgrunnsjobber for biblioteket: full (inkrementell) skanning og målrettet synkronisering
+//! etter filendringer. Alt kjøres på ÉN arbeidertråd, så databaseskriving aldri kolliderer.
+//! Miniatyrer lages i en egen rayon-pool (CPU-kjerner − 1) i små biter, slik at avbryt reagerer raskt.
 
+use std::collections::{HashSet, VecDeque};
+use std::fs::Metadata;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -34,15 +35,35 @@ const IGNORED_DIRS: &[&str] = &[
 pub const EVENT_PROGRESS: &str = "scan-progress";
 pub const EVENT_CHANGED: &str = "library-changed";
 
+/// Jobber for arbeidertråden.
+#[derive(Debug, Clone)]
+pub enum Job {
+    /// Full, inkrementell skanning av en rotmappe (nye, endrede og slettede filer).
+    Scan(i64),
+    /// Målrettet oppdatering av enkeltstier etter filovervåking.
+    Sync { root_id: i64, paths: Vec<PathBuf> },
+}
+
+impl Job {
+    fn root_id(&self) -> i64 {
+        match self {
+            Job::Scan(id) => *id,
+            Job::Sync { root_id, .. } => *root_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
     pub root_id: i64,
     pub root_name: String,
-    /// queued | scanning | thumbnails | done | cancelled | error
+    /// queued | scanning | thumbnails | done | synced | cancelled | error
     pub phase: &'static str,
     pub current_folder: String,
     pub found: u64,
+    /// Antall oppføringer fjernet fordi filene ikke finnes lenger.
+    pub removed: u64,
     pub thumbs_done: u64,
     pub thumbs_total: u64,
     pub message: Option<String>,
@@ -56,6 +77,7 @@ impl ScanProgress {
             phase: "queued",
             current_folder: String::new(),
             found: 0,
+            removed: 0,
             thumbs_done: 0,
             thumbs_total: 0,
             message: None,
@@ -99,7 +121,7 @@ pub fn spawn_worker<R: Runtime>(
     cache_dir: PathBuf,
     control: Arc<ScanControl>,
     threads: usize,
-) -> std::io::Result<Sender<i64>> {
+) -> std::io::Result<Sender<Job>> {
     let (tx, rx) = mpsc::channel();
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -114,25 +136,69 @@ pub fn spawn_worker<R: Runtime>(
 }
 
 impl<R: Runtime> Worker<R> {
-    fn run(self, rx: Receiver<i64>) {
-        while let Ok(root_id) = rx.recv() {
+    fn run(self, rx: Receiver<Job>) {
+        let mut pending: VecDeque<Job> = VecDeque::new();
+        loop {
+            let job = match pending.pop_front() {
+                Some(job) => job,
+                None => match rx.recv() {
+                    Ok(job) => job,
+                    Err(_) => break, // appen avsluttes
+                },
+            };
+            pending.extend(rx.try_iter());
+
+            let root_id = job.root_id();
             self.control.running.store(true, Ordering::SeqCst);
+            self.control.current_root.store(root_id, Ordering::SeqCst);
             let mut progress = ScanProgress::new(root_id);
-            match self.scan_root(root_id, &mut progress) {
-                Ok(Outcome::Completed) => progress.phase = "done",
-                Ok(Outcome::Cancelled) => progress.phase = "cancelled",
-                Err(e) => {
-                    progress.phase = "error";
-                    progress.message = Some(e.to_string());
+
+            match job {
+                Job::Scan(_) => {
+                    // Flere skanninger av samme mappe i kø → én holder (Sync blir overflødig også).
+                    pending.retain(|j| j.root_id() != root_id);
+                    match self.scan_root(root_id, &mut progress) {
+                        Ok(Outcome::Completed) => progress.phase = "done",
+                        Ok(Outcome::Cancelled) => progress.phase = "cancelled",
+                        Err(e) => {
+                            progress.phase = "error";
+                            progress.message = Some(e.to_string());
+                        }
+                    }
+                    self.emit_progress(&progress);
+                    self.emit_changed(root_id);
+                }
+                Job::Sync { paths, .. } => {
+                    // Slå sammen påfølgende synk-jobber for samme mappe.
+                    let mut all_paths = paths;
+                    pending.retain(|j| match j {
+                        Job::Sync { root_id: id, paths } if *id == root_id => {
+                            all_paths.extend(paths.iter().cloned());
+                            false
+                        }
+                        _ => true,
+                    });
+                    match self.sync_paths(root_id, all_paths, &mut progress) {
+                        Ok(changed) => {
+                            if progress.thumbs_total > 0 {
+                                progress.phase = "synced";
+                                self.emit_progress(&progress);
+                            }
+                            if changed {
+                                self.emit_changed(root_id);
+                            }
+                        }
+                        Err(e) => eprintln!("Synkronisering feilet for rotmappe {root_id}: {e}"),
+                    }
                 }
             }
-            self.emit_progress(&progress);
-            self.emit_changed(root_id);
 
-            // Avbryt gjelder også jobber som står i kø.
+            // Avbryt gjelder også skanninger som står i kø (filendringer beholdes).
             if self.control.cancel.swap(false, Ordering::SeqCst) {
-                while rx.try_recv().is_ok() {}
+                pending.extend(rx.try_iter());
+                pending.retain(|j| matches!(j, Job::Sync { .. }));
             }
+            self.control.current_root.store(0, Ordering::SeqCst);
             self.control.running.store(false, Ordering::SeqCst);
         }
     }
@@ -153,6 +219,8 @@ impl<R: Runtime> Worker<R> {
         }
     }
 
+    // ---------- Full skanning ----------
+
     fn scan_root(&self, root_id: i64, progress: &mut ScanProgress) -> Result<Outcome, ScanError> {
         let mut conn = db::open(&self.db_path)?;
         let root = db::get_root(&conn, root_id)?.ok_or(ScanError::UnknownRoot)?;
@@ -163,18 +231,32 @@ impl<R: Runtime> Worker<R> {
 
         progress.phase = "scanning";
         self.emit_progress(progress);
-        if self.walk(&mut conn, &root, progress)? == Outcome::Cancelled {
+        let mut seen = HashSet::new();
+        let mut walk_errors = 0usize;
+        if self.walk(&mut conn, &root, progress, &mut seen, &mut walk_errors)? == Outcome::Cancelled {
             return Ok(Outcome::Cancelled);
         }
+
+        // Fjern oppføringer for filer som ikke finnes lenger – men bare hvis skanningen var
+        // feilfri og disken fortsatt er der (ellers kunne en frakoblet NAS tømt katalogen).
+        if walk_errors == 0 && root.path.is_dir() {
+            let gone: Vec<db::FileLocation> = db::locations_under(&conn, root_id, "")?
+                .into_iter()
+                .filter(|loc| !seen.contains(&loc.abs_path))
+                .collect();
+            if !gone.is_empty() {
+                let ids: Vec<i64> = gone.iter().map(|l| l.id).collect();
+                db::delete_files(&mut conn, &ids)?;
+                thumbs::remove_cached(&self.cache_dir, &gone);
+                progress.removed = gone.len() as u64;
+            }
+        } else if walk_errors > 0 {
+            eprintln!("{walk_errors} mapper/filer kunne ikke leses i {} – sletter ingen oppføringer", root.path.display());
+        }
+
         db::touch_root_scanned(&conn, root_id)?;
         self.emit_changed(root_id);
-
-        let pending = db::pending_thumbs(&conn, root_id)?;
-        progress.phase = "thumbnails";
-        progress.thumbs_total = pending.len() as u64;
-        progress.thumbs_done = 0;
-        self.emit_progress(progress);
-        self.generate_thumbs(conn, &pending, progress)
+        self.generate_pending(conn, root_id, progress)
     }
 
     fn walk(
@@ -182,6 +264,8 @@ impl<R: Runtime> Worker<R> {
         conn: &mut rusqlite::Connection,
         root: &db::RootRow,
         progress: &mut ScanProgress,
+        seen: &mut HashSet<PathBuf>,
+        walk_errors: &mut usize,
     ) -> Result<Outcome, ScanError> {
         let mut walker = WalkDir::new(&root.path).follow_links(false);
         if !root.include_subfolders {
@@ -198,12 +282,22 @@ impl<R: Runtime> Worker<R> {
                 }
                 return Ok(Outcome::Cancelled);
             }
-            // Mapper uten lesetilgang o.l. hoppes over i stillhet.
-            let Ok(entry) = entry else { continue };
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    *walk_errors += 1;
+                    continue;
+                }
+            };
             if !entry.file_type().is_file() {
                 continue;
             }
-            let Some(file) = scanned_file(&root.path, &entry) else { continue };
+            let Ok(md) = entry.metadata() else {
+                *walk_errors += 1;
+                continue;
+            };
+            let Some(file) = scanned_file(&root.path, entry.path(), &md) else { continue };
+            seen.insert(entry.path().to_path_buf());
 
             progress.found += 1;
             if last_emit.elapsed() >= EMIT_INTERVAL {
@@ -230,12 +324,126 @@ impl<R: Runtime> Worker<R> {
         Ok(Outcome::Completed)
     }
 
-    fn generate_thumbs(
+    // ---------- Målrettet synk (filovervåking) ----------
+
+    /// Oppdaterer katalogen for stier som er endret. Returnerer `true` hvis katalogen endret seg.
+    fn sync_paths(&self, root_id: i64, mut paths: Vec<PathBuf>, progress: &mut ScanProgress) -> Result<bool, ScanError> {
+        let mut conn = db::open(&self.db_path)?;
+        let Some(root) = db::get_root(&conn, root_id)? else {
+            return Ok(false); // fjernet i mellomtiden
+        };
+        progress.root_name = db::root_name(&root.path);
+        if !root.path.is_dir() {
+            return Ok(false); // frakoblet – ikke tolk «borte» som slettet
+        }
+
+        paths.sort();
+        paths.dedup();
+        let mut upserts: Vec<db::ScannedFile> = Vec::new();
+        let mut removed: Vec<db::FileLocation> = Vec::new();
+        let mut changed = false;
+
+        for path in &paths {
+            let Ok(rel) = path.strip_prefix(&root.path) else { continue };
+            let Some(rel_s) = to_slash(rel) else { continue };
+            if rel_s.is_empty() || has_ignored_component(&rel_s) {
+                continue;
+            }
+            let nested = rel_s.contains('/');
+
+            // Sidecar opprettet/slettet → oppdater «har redigering».
+            if let Some(image_rel) = rel_s.strip_suffix(formats::SIDECAR_SUFFIX) {
+                changed |= db::set_has_edit(&conn, root.id, image_rel, path.is_file())?;
+                continue;
+            }
+
+            match std::fs::symlink_metadata(path) {
+                Ok(md) if md.is_file() => {
+                    if nested && !root.include_subfolders {
+                        continue;
+                    }
+                    if let Some(file) = scanned_file(&root.path, path, &md) {
+                        upserts.push(file);
+                    }
+                }
+                Ok(md) if md.is_dir() => {
+                    if !root.include_subfolders {
+                        continue;
+                    }
+                    let mut seen = HashSet::new();
+                    let mut errors = 0usize;
+                    for entry in WalkDir::new(path).follow_links(false).into_iter().filter_entry(|e| !is_ignored(e)) {
+                        let Ok(entry) = entry else {
+                            errors += 1;
+                            continue;
+                        };
+                        if !entry.file_type().is_file() {
+                            continue;
+                        }
+                        let Ok(md) = entry.metadata() else { continue };
+                        if let Some(file) = scanned_file(&root.path, entry.path(), &md) {
+                            seen.insert(entry.path().to_path_buf());
+                            upserts.push(file);
+                        }
+                    }
+                    if errors == 0 {
+                        removed.extend(
+                            db::locations_under(&conn, root.id, &rel_s)?
+                                .into_iter()
+                                .filter(|l| !seen.contains(&l.abs_path)),
+                        );
+                    }
+                }
+                Ok(_) => {} // symlink eller annet – følges ikke
+                Err(_) => {
+                    // Borte: enten en fil, eller en hel mappe som er slettet/flyttet.
+                    if let Some(loc) = db::location_by_rel(&conn, root.id, &rel_s)? {
+                        removed.push(loc);
+                    }
+                    removed.extend(db::locations_under(&conn, root.id, &rel_s)?);
+                }
+            }
+        }
+
+        if !upserts.is_empty() {
+            db::upsert_files(&mut conn, root.id, &upserts)?;
+            changed = true;
+        }
+        if !removed.is_empty() {
+            let mut ids: Vec<i64> = removed.iter().map(|l| l.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            db::delete_files(&mut conn, &ids)?;
+            thumbs::remove_cached(&self.cache_dir, &removed);
+            progress.removed = ids.len() as u64;
+            changed = true;
+        }
+        progress.found = upserts.len() as u64;
+
+        if changed {
+            self.emit_changed(root.id);
+            self.generate_pending(conn, root.id, progress)?;
+        }
+        Ok(changed)
+    }
+
+    // ---------- Miniatyrer ----------
+
+    fn generate_pending(
         &self,
         conn: rusqlite::Connection,
-        pending: &[db::FileLocation],
+        root_id: i64,
         progress: &mut ScanProgress,
     ) -> Result<Outcome, ScanError> {
+        let pending = db::pending_thumbs(&conn, root_id)?;
+        progress.thumbs_total = pending.len() as u64;
+        progress.thumbs_done = 0;
+        if pending.is_empty() {
+            return Ok(Outcome::Completed);
+        }
+        progress.phase = "thumbnails";
+        self.emit_progress(progress);
+
         let conn = Mutex::new(conn);
         let done = AtomicUsize::new(0);
         let cache_dir = &self.cache_dir;
@@ -255,6 +463,8 @@ impl<R: Runtime> Worker<R> {
                     let c = lock(&conn);
                     let update = match result {
                         Ok(ensured) => db::set_thumb_ok(&c, loc.id, ensured.meta.as_ref()),
+                        // Filen forsvant underveis – filovervåkingen rydder opp.
+                        Err(e) if e.is_missing() => Ok(()),
                         Err(e) => {
                             eprintln!("Miniatyr feilet for {}: {e}", loc.abs_path.display());
                             db::set_thumb_failed(&c, loc.id)
@@ -277,16 +487,25 @@ impl<R: Runtime> Worker<R> {
     }
 }
 
-fn is_ignored(entry: &DirEntry) -> bool {
-    let name = entry.file_name().to_string_lossy();
-    if name.starts_with('.') {
-        return true; // skjulte filer/mapper, inkl. macOS «._IMG_0001.JPG»
-    }
-    entry.file_type().is_dir() && IGNORED_DIRS.iter().any(|d| name.eq_ignore_ascii_case(d))
+// ---------- Hjelpere ----------
+
+fn is_ignored_name(name: &str, is_dir: bool) -> bool {
+    // Skjulte filer/mapper, inkl. macOS «._IMG_0001.JPG»
+    name.starts_with('.') || (is_dir && IGNORED_DIRS.iter().any(|d| name.eq_ignore_ascii_case(d)))
 }
 
-fn scanned_file(root: &Path, entry: &DirEntry) -> Option<db::ScannedFile> {
-    let path = entry.path();
+fn is_ignored(entry: &DirEntry) -> bool {
+    is_ignored_name(&entry.file_name().to_string_lossy(), entry.file_type().is_dir())
+}
+
+/// Ligger stien (relativ, med «/») i en skjult mappe eller systemmappe?
+pub(crate) fn has_ignored_component(rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let last = parts.len().saturating_sub(1);
+    parts.iter().enumerate().any(|(i, p)| is_ignored_name(p, i < last))
+}
+
+fn scanned_file(root: &Path, path: &Path, md: &Metadata) -> Option<db::ScannedFile> {
     let ext = formats::ext_lower(path)?;
     formats::kind_for_ext(&ext)?;
     let rel = path.strip_prefix(root).ok()?;
@@ -295,7 +514,6 @@ fn scanned_file(root: &Path, entry: &DirEntry) -> Option<db::ScannedFile> {
         Some((folder, name)) => (folder.to_string(), name.to_string()),
         None => (String::new(), rel_path.clone()),
     };
-    let md = entry.metadata().ok()?;
     let mtime = md
         .modified()
         .ok()
@@ -313,11 +531,12 @@ fn scanned_file(root: &Path, entry: &DirEntry) -> Option<db::ScannedFile> {
 }
 
 /// Relativ sti → «a/b/c.jpg». `None` for stier med tegn som ikke er gyldig UTF-8.
-fn to_slash(rel: &Path) -> Option<String> {
+pub(crate) fn to_slash(rel: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for component in rel.components() {
         match component {
             Component::Normal(s) => parts.push(s.to_str()?),
+            Component::CurDir => {}
             _ => return None,
         }
     }
@@ -326,7 +545,7 @@ fn to_slash(rel: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::to_slash;
+    use super::{has_ignored_component, to_slash};
     use std::path::Path;
 
     #[test]
@@ -334,5 +553,16 @@ mod tests {
         let p = Path::new("2024").join("ferie").join("a.jpg");
         assert_eq!(to_slash(&p).as_deref(), Some("2024/ferie/a.jpg"));
         assert_eq!(to_slash(Path::new("a.jpg")).as_deref(), Some("a.jpg"));
+        assert_eq!(to_slash(Path::new("")).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn ignored_components() {
+        assert!(has_ignored_component(".trash/a.jpg"));
+        assert!(has_ignored_component("2024/@eaDir/a.jpg"));
+        assert!(has_ignored_component("2024/._a.jpg"));
+        assert!(!has_ignored_component("2024/ferie/a.jpg"));
+        // En FIL som heter «node_modules» er ikke en mappe – ikke ignorert.
+        assert!(!has_ignored_component("2024/node_modules"));
     }
 }

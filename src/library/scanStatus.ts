@@ -33,6 +33,12 @@ export class ScanStatus {
         break;
       case "done":
         message = `Ferdig: ${p.rootName} – ${fmt(p.found)} bilder`;
+        if (p.removed > 0) message += `, ${fmt(p.removed)} fjernet`;
+        fraction = 1;
+        busy = false;
+        break;
+      case "synced":
+        message = `Oppdatert: ${p.rootName}`;
         fraction = 1;
         busy = false;
         break;

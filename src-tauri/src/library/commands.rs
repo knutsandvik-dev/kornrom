@@ -3,11 +3,18 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::State;
 
+use super::scan::Job;
 use super::{db, LibraryState};
+use crate::thumbs;
+
+/// Nøkkel i settings-tabellen for visningsvalg (valgt mappe, sortering …).
+const UI_STATE_KEY: &str = "ui_state";
+const UI_STATE_MAX_BYTES: usize = 16 * 1024;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -84,11 +91,135 @@ pub async fn add_library_roots(state: State<'_, LibraryState>, paths: Vec<String
     };
 
     for id in &new_ids {
-        if !state.queue_scan(*id) {
+        let root = {
+            let conn = state.lock_db();
+            db::get_root(&conn, *id).map_err(db_err)?
+        };
+        if let Some(root) = root {
+            state.watch_root(&root);
+        }
+        if !state.queue_job(Job::Scan(*id)) {
             return Err("Skannetråden kjører ikke – start appen på nytt".into());
         }
     }
     Ok(AddRootsResult { added, skipped })
+}
+
+#[tauri::command]
+pub async fn rescan_root(state: State<'_, LibraryState>, root_id: i64) -> CmdResult<()> {
+    let root = load_root(&state, root_id)?;
+    if !root.path.is_dir() {
+        return Err(format!("«{}» er frakoblet", db::root_name(&root.path)));
+    }
+    state.watch_root(&root);
+    if state.queue_job(Job::Scan(root_id)) {
+        Ok(())
+    } else {
+        Err("Skannetråden kjører ikke – start appen på nytt".into())
+    }
+}
+
+/// Fjerner en rotmappe fra biblioteket. Sletter KUN katalogoppføringer og miniatyrer – aldri bildefiler.
+#[tauri::command]
+pub async fn remove_library_root(state: State<'_, LibraryState>, root_id: i64) -> CmdResult<()> {
+    load_root(&state, root_id)?;
+    stop_scan_of(&state, root_id).await;
+    state.unwatch_root(root_id);
+
+    let files = {
+        let conn = state.lock_db();
+        db::delete_root(&conn, root_id).map_err(db_err)?
+    };
+    let cache_dir = state.cache_dir.clone();
+    std::thread::spawn(move || thumbs::remove_cached(&cache_dir, &files));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_root_subfolders(state: State<'_, LibraryState>, root_id: i64, include: bool) -> CmdResult<()> {
+    load_root(&state, root_id)?;
+    stop_scan_of(&state, root_id).await;
+    let removed = {
+        let conn = state.lock_db();
+        db::set_include_subfolders(&conn, root_id, include).map_err(db_err)?
+    };
+    let cache_dir = state.cache_dir.clone();
+    std::thread::spawn(move || thumbs::remove_cached(&cache_dir, &removed));
+
+    let root = load_root(&state, root_id)?;
+    if root.path.is_dir() {
+        state.watch_root(&root); // ny modus (rekursiv / ikke rekursiv)
+        state.queue_job(Job::Scan(root_id));
+    }
+    Ok(())
+}
+
+/// Åpner rotmappen i systemets filbehandler.
+#[tauri::command]
+pub async fn reveal_root(state: State<'_, LibraryState>, root_id: i64) -> CmdResult<()> {
+    let root = load_root(&state, root_id)?;
+    if !root.path.is_dir() {
+        return Err(format!("«{}» er frakoblet", db::root_name(&root.path)));
+    }
+    open_in_file_manager(&root.path).map_err(|e| format!("Kunne ikke åpne filbehandler: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_ui_state(state: State<'_, LibraryState>) -> CmdResult<Option<String>> {
+    let conn = state.lock_db();
+    db::get_setting(&conn, UI_STATE_KEY).map_err(db_err)
+}
+
+#[tauri::command]
+pub async fn set_ui_state(state: State<'_, LibraryState>, json: String) -> CmdResult<()> {
+    if json.len() > UI_STATE_MAX_BYTES {
+        return Err("Visningsvalg er for store".into());
+    }
+    serde_json::from_str::<serde_json::Value>(&json).map_err(|e| format!("Ugyldig JSON: {e}"))?;
+    let conn = state.lock_db();
+    db::set_setting(&conn, UI_STATE_KEY, &json).map_err(db_err)
+}
+
+// ---------- Hjelpere ----------
+
+fn load_root(state: &LibraryState, root_id: i64) -> CmdResult<db::RootRow> {
+    let conn = state.lock_db();
+    db::get_root(&conn, root_id)
+        .map_err(db_err)?
+        .ok_or_else(|| "Mappen finnes ikke i biblioteket".to_string())
+}
+
+/// Avbryter skanning av en bestemt rotmappe og venter (maks 3 s) til arbeidertråden har sluppet den.
+async fn stop_scan_of(state: &LibraryState, root_id: i64) {
+    let control = &state.scan_control;
+    if control.current_root.load(Ordering::SeqCst) != root_id {
+        return;
+    }
+    control.cancel.store(true, Ordering::SeqCst);
+    for _ in 0..60 {
+        if control.current_root.load(Ordering::SeqCst) != root_id {
+            return;
+        }
+        tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(50)))
+            .await
+            .ok();
+    }
+}
+
+fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
+    let program = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(path).spawn()?;
+    // Unngå «zombie»-prosesser: vent på at hjelpeprogrammet avslutter, i bakgrunnen.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[tauri::command]

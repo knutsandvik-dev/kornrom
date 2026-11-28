@@ -52,8 +52,41 @@ export class LibraryTree {
   constructor(
     private readonly container: HTMLElement,
     private readonly onSelect: (selection: Selection) => void,
+    private readonly onRootMenu: (root: RootInfo, x: number, y: number) => void,
   ) {
     container.addEventListener("click", (ev) => this.handleClick(ev));
+    container.addEventListener("contextmenu", (ev) => this.handleContextMenu(ev));
+    container.addEventListener("keydown", (ev) => {
+      // Tastaturtilgang: Shift+F10 (Menu-tasten gir et vanlig contextmenu-event).
+      if (ev.key === "F10" && ev.shiftKey) this.handleContextMenu(ev);
+    });
+  }
+
+  /** Mapper som finnes for en rotmappe (brukes for å validere lagret valg). */
+  hasFolder(rootId: number, folder: string): boolean {
+    if (folder === "") return this.trees.has(rootId);
+    const tree = this.trees.get(rootId);
+    if (!tree) return false;
+    let node: TreeNode | undefined = tree;
+    for (const part of folder.split("/")) {
+      node = node?.children.find((c) => c.name === part);
+      if (!node) return false;
+    }
+    return true;
+  }
+
+  private handleContextMenu(ev: MouseEvent | KeyboardEvent): void {
+    const row = (ev.target as HTMLElement).closest<HTMLElement>(".tree-row.tree-root");
+    if (!row) return;
+    ev.preventDefault();
+    const root = this.roots.find((r) => r.id === Number(row.dataset.root));
+    if (!root) return;
+    if (ev instanceof MouseEvent && ev.type === "contextmenu" && ev.clientX + ev.clientY > 0) {
+      this.onRootMenu(root, ev.clientX, ev.clientY);
+    } else {
+      const rect = row.getBoundingClientRect();
+      this.onRootMenu(root, rect.left + 24, rect.bottom);
+    }
   }
 
   setData(roots: RootInfo[], folders: Map<number, FolderInfo[]>): void {
@@ -96,10 +129,13 @@ export class LibraryTree {
     row.dataset.folder = node.path;
     row.style.paddingLeft = `${8 + depth * 14}px`;
     row.classList.toggle("tree-root", isRoot);
+    if (isRoot) row.tabIndex = 0;
     row.classList.toggle("selected", isSelected);
     if (isRoot) {
       row.classList.toggle("offline", !root.online);
-      row.title = root.online ? root.path : `${root.path} – frakoblet`;
+      row.title = root.online
+        ? `${root.path}\nHøyreklikk for flere valg`
+        : `${root.path} – frakoblet (viser bufrede miniatyrer)`;
     }
 
     const toggle = document.createElement("button");

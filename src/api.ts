@@ -45,7 +45,7 @@ export interface AddRootsResult {
   skipped: { path: string; reason: string }[];
 }
 
-export type ScanPhase = "queued" | "scanning" | "thumbnails" | "done" | "cancelled" | "error";
+export type ScanPhase = "queued" | "scanning" | "thumbnails" | "done" | "synced" | "cancelled" | "error";
 
 export interface ScanProgress {
   rootId: number;
@@ -53,6 +53,8 @@ export interface ScanProgress {
   phase: ScanPhase;
   currentFolder: string;
   found: number;
+  /** Oppføringer fjernet fordi filene ikke finnes lenger. */
+  removed: number;
   thumbsDone: number;
   thumbsTotal: number;
   message: string | null;
@@ -60,6 +62,26 @@ export interface ScanProgress {
 
 export interface LibraryChanged {
   rootId: number;
+}
+
+/** Visningsvalg som huskes mellom oppstarter. */
+export interface UiState {
+  rootId: number | null;
+  folder: string;
+  recursive: boolean;
+  sort: SortMode;
+  fileId: number | null;
+}
+
+/** Binære svar kan komme som ArrayBuffer, typet array eller (eldre fallback) tall-liste. */
+function toArrayBuffer(value: unknown): ArrayBuffer {
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    return bytes.slice().buffer; // kopi → justert til byte 0
+  }
+  if (Array.isArray(value)) return Uint8Array.from(value as number[]).buffer;
+  throw new Error("Uventet svarformat fra backend");
 }
 
 export const api = {
@@ -70,6 +92,16 @@ export const api = {
     invoke<FileEntry[]>("list_files", { rootId, folder, recursive, sort }),
   addLibraryRoots: (paths: string[]) => invoke<AddRootsResult>("add_library_roots", { paths }),
   cancelScan: () => invoke<boolean>("cancel_scan"),
+  rescanRoot: (rootId: number) => invoke<void>("rescan_root", { rootId }),
+  removeLibraryRoot: (rootId: number) => invoke<void>("remove_library_root", { rootId }),
+  setRootSubfolders: (rootId: number, include: boolean) =>
+    invoke<void>("set_root_subfolders", { rootId, include }),
+  revealRoot: (rootId: number) => invoke<void>("reveal_root", { rootId }),
+  getUiState: () => invoke<string | null>("get_ui_state"),
+  setUiState: (json: string) => invoke<void>("set_ui_state", { json }),
+  /** Binær RGBA16F-forhåndsvisning (se develop/previewData.ts). */
+  loadPreview: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_preview", { fileId, maxSize })),
 };
 
 /** URL til miniatyr via egen protokoll. `v` endres når filen endres, så nettleser-cachen blir riktig. */

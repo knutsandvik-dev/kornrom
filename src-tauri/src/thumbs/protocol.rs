@@ -50,6 +50,7 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, request: Request<Vec<u8>>, respond
                 }
                 jpeg(result.jpeg)
             }
+            Err(e) if e.is_missing() => empty(StatusCode::NOT_FOUND),
             Err(e) => {
                 eprintln!("Miniatyr feilet for {}: {e}", location.abs_path.display());
                 let conn = lock(&db_conn);

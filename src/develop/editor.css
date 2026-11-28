@@ -1,0 +1,86 @@
+/* ---------- Modusfaner ---------- */
+button.mode {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 4px 2px;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+button.mode:hover:not(:disabled) { color: var(--text); }
+button.mode.active { color: var(--text); border-bottom-color: var(--accent); }
+button.mode:disabled { opacity: 0.4; cursor: default; }
+
+/* ---------- Redigeringsvisning ---------- */
+.editor-view { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+.editor-toolbar { flex-wrap: nowrap; gap: 12px; }
+.editor-toolbar .title { overflow: hidden; }
+#editor-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zoom-controls { display: flex; gap: 6px; align-items: center; flex: none; }
+.zoom-label { min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+#editor-before.active { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }
+
+.editor-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
+.editor-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: zoom-in;
+  touch-action: none;
+}
+.editor-stage canvas.can-pan { cursor: grab; }
+.editor-stage canvas.panning { cursor: grabbing; }
+
+.editor-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(22, 22, 22, 0.55);
+  color: var(--text);
+  font-size: 13px;
+  pointer-events: none;
+}
+.editor-overlay.error {
+  background: rgba(22, 22, 22, 0.92);
+  color: var(--error);
+  padding: 24px;
+  text-align: center;
+  white-space: pre-line;
+  pointer-events: auto;
+  user-select: text;
+}
+.spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid #3a3a3a;
+  border-top-color: var(--accent);
+  animation: kr-spin 0.9s linear infinite;
+}
+@keyframes kr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* ---------- Glidere ---------- */
+.develop-panel { display: flex; flex-direction: column; gap: 16px; }
+.develop-group h3 { font-size: 12px; font-weight: 600; margin: 0 0 10px; color: var(--text); }
+.slider-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.slider-row label { font-size: 12px; color: var(--muted); cursor: default; user-select: none; }
+.slider-row.changed label { color: var(--text); }
+.slider-row output { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); }
+.slider-row input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+.develop-actions { display: flex; gap: 8px; }
+.shortcut-help { font-size: 11px; color: var(--muted); line-height: 1.7; }
+.shortcut-help b { color: var(--text); font-weight: 600; }

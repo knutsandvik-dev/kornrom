@@ -1,17 +1,38 @@
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 
-import { api, type FileEntry, type FolderInfo, type RootInfo, type ScanProgress, type SortMode } from "./api";
+import {
+  api,
+  type FileEntry,
+  type FolderInfo,
+  type RootInfo,
+  type ScanProgress,
+  type SortMode,
+  type UiState,
+} from "./api";
+import { Editor } from "./develop/editor";
+import { showContextMenu } from "./library/contextMenu";
 import { VirtualGrid } from "./library/grid";
 import { ScanStatus } from "./library/scanStatus";
 import { LibraryTree, type Selection } from "./library/tree";
+
+type Mode = "library" | "develop";
 
 const state = {
   roots: [] as RootInfo[],
   selection: null as Selection | null,
   recursive: true,
   sort: "date" as SortMode,
+  mode: "library" as Mode,
+  /** Sist valgte bilde i rutenettet. */
+  selectedFile: null as FileEntry | null,
+  /** Bilde som skal velges når fillisten er lastet (gjenoppretting ved oppstart). */
+  pendingFileId: null as number | null,
+  restored: false,
 };
+
+/** Skanning pågår – da kan valgt undermappe midlertidig mangle i treet. */
+let isScanning = false;
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -49,17 +70,95 @@ function throttle(fn: () => void, ms: number): () => void {
   };
 }
 
+function debounce(fn: () => void, ms: number): () => void {
+  let timer = 0;
+  return () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(fn, ms);
+  };
+}
+
+const selectedRoot = (): RootInfo | undefined =>
+  state.roots.find((r) => r.id === state.selection?.rootId);
+
+// ---------- Lagring av visningsvalg ----------
+
+const saveUiState = debounce(() => {
+  if (!state.restored) return; // ikke overskriv lagret valg før det er lest inn
+  const ui: UiState = {
+    rootId: state.selection?.rootId ?? null,
+    folder: state.selection?.folder ?? "",
+    recursive: state.recursive,
+    sort: state.sort,
+    fileId: grid.selectedFileId,
+  };
+  api.setUiState(JSON.stringify(ui)).catch((err) => console.warn("Kunne ikke lagre visningsvalg", err));
+}, 500);
+
+async function restoreUiState(): Promise<void> {
+  try {
+    const json = await api.getUiState();
+    if (!json) return;
+    const ui = JSON.parse(json) as Partial<UiState>;
+    if (typeof ui.recursive === "boolean") state.recursive = ui.recursive;
+    if (ui.sort === "date" || ui.sort === "name") state.sort = ui.sort;
+    if (typeof ui.rootId === "number") {
+      state.selection = { rootId: ui.rootId, folder: typeof ui.folder === "string" ? ui.folder : "" };
+    }
+    if (typeof ui.fileId === "number") state.pendingFileId = ui.fileId;
+  } catch (err) {
+    console.warn("Kunne ikke lese visningsvalg", err);
+  } finally {
+    el<HTMLInputElement>("opt-recursive").checked = state.recursive;
+    el<HTMLSelectElement>("opt-sort").value = state.sort;
+    state.restored = true;
+  }
+}
+
 // ---------- Visningskomponenter ----------
 
-const tree = new LibraryTree(el("tree"), (selection) => {
-  state.selection = selection;
-  void refreshFiles(true);
-});
+const tree = new LibraryTree(
+  el("tree"),
+  (selection) => {
+    state.selection = selection;
+    saveUiState();
+    if (editor.active) editor.close();
+    void refreshFiles(true);
+  },
+  (root, x, y) => openRootMenu(root, x, y),
+);
 
 const grid = new VirtualGrid(el("grid"), {
-  onSelect: (file) => showInfo(file),
-  onOpen: (file) => setStatus(`Redigering kommer i trinn 4 (${file.fileName})`),
+  onSelect: (file) => {
+    state.selectedFile = file;
+    el<HTMLButtonElement>("mode-develop").disabled = file === null;
+    showInfo(file);
+    saveUiState();
+  },
+  onOpen: (file) => openEditor(file),
 });
+
+const editor = new Editor(
+  {
+    view: el("editor-view"),
+    stage: el("editor-stage"),
+    canvas: el<HTMLCanvasElement>("editor-canvas"),
+    loading: el("editor-loading"),
+    error: el("editor-error"),
+    title: el("editor-title"),
+    size: el("editor-size"),
+    zoom: el("editor-zoom"),
+    back: el<HTMLButtonElement>("editor-back"),
+    fit: el<HTMLButtonElement>("editor-fit"),
+    zoom100: el<HTMLButtonElement>("editor-100"),
+    before: el<HTMLButtonElement>("editor-before"),
+    panel: el("develop-panel"),
+  },
+  {
+    onClose: () => setMode("library"),
+    onStatus: (text, isError) => setStatus(text, isError),
+  },
+);
 
 const scanStatus = new ScanStatus(
   el("scan-status"),
@@ -67,6 +166,22 @@ const scanStatus = new ScanStatus(
   el("scan-bar"),
   el<HTMLButtonElement>("scan-cancel"),
 );
+
+const offlineBanner = document.createElement("div");
+offlineBanner.className = "offline-banner";
+offlineBanner.hidden = true;
+offlineBanner.setAttribute("role", "status");
+el("grid").before(offlineBanner);
+
+function updateOfflineBanner(): void {
+  const root = selectedRoot();
+  const offline = root !== undefined && !root.online;
+  offlineBanner.hidden = !offline;
+  if (offline) {
+    offlineBanner.textContent =
+      `«${root.name}» er frakoblet. Du ser bufrede miniatyrer – redigering er slått av til disken er tilbake.`;
+  }
+}
 
 function showInfo(file: FileEntry | null): void {
   const info = el("info");
@@ -101,28 +216,143 @@ function showInfo(file: FileEntry | null): void {
   info.replaceChildren(dl);
 }
 
+// ---------- Modus: bibliotek ↔ redigering ----------
+
+function setMode(mode: Mode): void {
+  state.mode = mode;
+  const develop = mode === "develop";
+  const empty = state.roots.length === 0;
+  el("library-view").hidden = develop || empty;
+  el("welcome").hidden = develop || !empty;
+  el("develop-panel").hidden = !develop;
+  el("develop-hint").hidden = develop;
+
+  const lib = el<HTMLButtonElement>("mode-library");
+  const dev = el<HTMLButtonElement>("mode-develop");
+  lib.classList.toggle("active", !develop);
+  dev.classList.toggle("active", develop);
+  lib.setAttribute("aria-pressed", String(!develop));
+  dev.setAttribute("aria-pressed", String(develop));
+
+  if (!develop) {
+    showInfo(state.selectedFile);
+    el("grid").focus({ preventScroll: true });
+  }
+}
+
+function openEditor(file: FileEntry): void {
+  if (!selectedRoot()?.online) {
+    setStatus("Mappen er frakoblet – koble til disken for å redigere", true);
+    return;
+  }
+  setMode("develop");
+  showInfo(file);
+  editor.open(file);
+}
+
+// ---------- Hurtigmeny for rotmapper ----------
+
+function openRootMenu(root: RootInfo, x: number, y: number): void {
+  showContextMenu(x, y, [
+    {
+      label: "Skann på nytt",
+      disabled: !root.online,
+      action: () => {
+        api
+          .rescanRoot(root.id)
+          .then(() => setStatus(`Skanner «${root.name}» på nytt`))
+          .catch((err) => setStatus(errorText(err), true));
+      },
+    },
+    {
+      label: "Inkluder undermapper",
+      checked: root.includeSubfolders,
+      action: () => void toggleSubfolders(root),
+    },
+    {
+      label: "Vis i filbehandler",
+      disabled: !root.online,
+      action: () => {
+        api.revealRoot(root.id).catch((err) => setStatus(errorText(err), true));
+      },
+    },
+    "separator",
+    { label: "Fjern fra biblioteket…", danger: true, action: () => void removeRoot(root) },
+  ]);
+}
+
+async function toggleSubfolders(root: RootInfo): Promise<void> {
+  const include = !root.includeSubfolders;
+  if (!include) {
+    const ok = await ask(
+      `Bilder i undermappene til «${root.name}» fjernes fra biblioteket.\n\n` +
+        "Filene på disken blir ikke rørt, og du kan slå valget på igjen når som helst.",
+      { title: "Ta bort undermapper?", kind: "warning", okLabel: "Fortsett", cancelLabel: "Avbryt" },
+    );
+    if (!ok) return;
+  }
+  try {
+    await api.setRootSubfolders(root.id, include);
+    if (!include && state.selection?.rootId === root.id) state.selection = { rootId: root.id, folder: "" };
+    setStatus(include ? `Tar med undermapper i «${root.name}» – skanner` : `Viser bare toppmappen i «${root.name}»`);
+    await refreshAll(true);
+  } catch (err) {
+    setStatus(errorText(err), true);
+  }
+}
+
+async function removeRoot(root: RootInfo): Promise<void> {
+  const ok = await ask(
+    `«${root.name}» fjernes fra Kornrom-biblioteket.\n\n` +
+      "Bildene dine på disken blir IKKE slettet. Bare katalogoppføringer og miniatyrer fjernes.\n" +
+      "Redigeringer (sidecar-filer ved siden av bildene) blir liggende.\n\n" +
+      root.path,
+    { title: "Fjerne mappe fra biblioteket?", kind: "warning", okLabel: "Fjern fra biblioteket", cancelLabel: "Avbryt" },
+  );
+  if (!ok) return;
+  try {
+    await api.removeLibraryRoot(root.id);
+    if (state.selection?.rootId === root.id) {
+      state.selection = null;
+      if (editor.active) editor.close();
+    }
+    setStatus(`«${root.name}» er fjernet fra biblioteket (ingen filer slettet)`);
+    await refreshAll(true);
+    saveUiState();
+  } catch (err) {
+    setStatus(`Kunne ikke fjerne mappen: ${errorText(err)}`, true);
+  }
+}
+
 // ---------- Data ----------
 
 async function refreshLibrary(): Promise<void> {
   const roots = await api.libraryOverview();
   state.roots = roots;
-  el("welcome").hidden = roots.length > 0;
-  el("library-view").hidden = roots.length === 0;
+  const develop = state.mode === "develop";
+  el("welcome").hidden = develop || roots.length > 0;
+  el("library-view").hidden = develop || roots.length === 0;
 
   const entries = await Promise.all(
     roots.map(async (r): Promise<[number, FolderInfo[]]> => [r.id, await api.listFolders(r.id)]),
   );
   tree.setData(roots, new Map(entries));
 
+  // Valgt mappe kan være fjernet (eller ikke skannet ennå) – fall tilbake til rotmappen/første rot.
   const sel = state.selection;
   if (sel && !roots.some((r) => r.id === sel.rootId)) state.selection = null;
+  else if (sel && sel.folder && !tree.hasFolder(sel.rootId, sel.folder) && !isScanning) {
+    state.selection = { rootId: sel.rootId, folder: "" };
+  }
   const first = roots[0];
   if (!state.selection && first) state.selection = { rootId: first.id, folder: "" };
   tree.setSelected(state.selection);
+  updateOfflineBanner();
 }
 
 async function refreshFiles(resetScroll: boolean): Promise<void> {
   const sel = state.selection;
+  updateOfflineBanner();
   if (!sel) {
     grid.setFiles([], true);
     return;
@@ -130,9 +360,13 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
   try {
     const files = await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
     grid.setFiles(files, resetScroll);
-    const root = state.roots.find((r) => r.id === sel.rootId);
+    const root = selectedRoot();
     el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
     el("view-count").textContent = `${files.length.toLocaleString("nb-NO")} bilder`;
+
+    if (state.pendingFileId !== null && grid.selectById(state.pendingFileId)) {
+      state.pendingFileId = null;
+    }
   } catch (err) {
     setStatus(`Kunne ikke hente bilder: ${errorText(err)}`, true);
   }
@@ -161,6 +395,8 @@ async function addFolders(): Promise<void> {
     }
     const firstAdded = res.added[0];
     if (firstAdded) state.selection = { rootId: firstAdded.id, folder: "" };
+    if (editor.active) editor.close();
+    saveUiState();
     await refreshAll(true);
   } catch (err) {
     setStatus(`Kunne ikke legge til mappe: ${errorText(err)}`, true);
@@ -177,14 +413,28 @@ async function init(): Promise<void> {
   });
   el<HTMLInputElement>("opt-recursive").addEventListener("change", (ev) => {
     state.recursive = (ev.target as HTMLInputElement).checked;
+    saveUiState();
     void refreshFiles(true);
   });
   el<HTMLSelectElement>("opt-sort").addEventListener("change", (ev) => {
     state.sort = (ev.target as HTMLSelectElement).value === "name" ? "name" : "date";
+    saveUiState();
     void refreshFiles(true);
   });
+  el("mode-library").addEventListener("click", () => editor.close());
+  el("mode-develop").addEventListener("click", () => {
+    if (state.mode === "develop") return;
+    if (state.selectedFile) openEditor(state.selectedFile);
+    else setStatus("Velg et bilde i biblioteket først");
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (state.mode === "develop") editor.handleKey(ev);
+  });
 
-  await listen<ScanProgress>("scan-progress", (ev) => scanStatus.update(ev.payload));
+  await listen<ScanProgress>("scan-progress", (ev) => {
+    isScanning = ev.payload.phase === "scanning" || ev.payload.phase === "queued";
+    scanStatus.update(ev.payload);
+  });
   const refreshLater = throttle(() => void refreshAll(false), 1000);
   await listen("library-changed", () => refreshLater());
 
@@ -194,6 +444,7 @@ async function init(): Promise<void> {
   } catch (err) {
     setStatus(`Klarte ikke å kontakte backend: ${errorText(err)}`, true);
   }
+  await restoreUiState();
   await refreshAll(true);
 }
 

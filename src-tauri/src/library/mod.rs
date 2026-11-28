@@ -1,16 +1,20 @@
-//! Bildebibliotek: rotmapper, skanning og SQLite-katalog.
+//! Bildebibliotek: rotmapper, skanning, filovervåking og SQLite-katalog.
 
 pub mod commands;
 pub mod db;
 pub mod scan;
+pub mod watch;
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicI64};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager, Runtime};
+
+use scan::Job;
+use watch::RootWatcher;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -24,11 +28,13 @@ pub enum LibraryError {
     Pool(#[from] rayon::ThreadPoolBuildError),
 }
 
-/// Delt status mellom kommandoer og skannetråden.
+/// Delt status mellom kommandoer og arbeidertråden.
 #[derive(Debug, Default)]
 pub struct ScanControl {
     pub cancel: AtomicBool,
     pub running: AtomicBool,
+    /// Rotmappen som behandles nå (0 = ingen).
+    pub current_root: AtomicI64,
 }
 
 pub struct LibraryState {
@@ -38,7 +44,8 @@ pub struct LibraryState {
     /// Liten pool for miniatyrer som vises på skjermen nå (prioriteres foran bakgrunnsjobben).
     pub interactive_pool: rayon::ThreadPool,
     pub scan_control: Arc<ScanControl>,
-    scan_tx: Sender<i64>,
+    jobs: Sender<Job>,
+    watcher: Mutex<RootWatcher>,
 }
 
 impl LibraryState {
@@ -59,25 +66,57 @@ impl LibraryState {
         let background_threads = cores.saturating_sub(1).max(1);
 
         let scan_control = Arc::new(ScanControl::default());
-        let scan_tx = scan::spawn_worker(
+        let jobs = scan::spawn_worker(
             app.clone(),
             db_path,
             cache_dir.clone(),
             Arc::clone(&scan_control),
             background_threads,
         )?;
+        let watcher = RootWatcher::new(jobs.clone());
 
         println!("Kornrom: katalog i {}, cache i {}", data_dir.display(), cache_dir.display());
-        Ok(Self { db: Arc::new(Mutex::new(conn)), cache_dir, interactive_pool, scan_control, scan_tx })
+        let roots = db::all_roots(&conn)?;
+        let state = Self {
+            db: Arc::new(Mutex::new(conn)),
+            cache_dir,
+            interactive_pool,
+            scan_control,
+            jobs,
+            watcher: Mutex::new(watcher),
+        };
+
+        // Fang opp endringer gjort mens appen var lukket, og start overvåking.
+        for root in roots.iter().filter(|r| r.path.is_dir()) {
+            state.watch_root(root);
+            state.queue_job(Job::Scan(root.id));
+        }
+        Ok(state)
     }
 
     pub fn lock_db(&self) -> MutexGuard<'_, Connection> {
         lock(&self.db)
     }
 
-    /// Legger en rotmappe i skannekøen. `false` hvis skannetråden har stoppet.
-    pub fn queue_scan(&self, root_id: i64) -> bool {
-        self.scan_tx.send(root_id).is_ok()
+    /// Legger en jobb i køen. `false` hvis arbeidertråden har stoppet.
+    pub fn queue_job(&self, job: Job) -> bool {
+        self.jobs.send(job).is_ok()
+    }
+
+    pub fn watch_root(&self, root: &db::RootRow) {
+        self.lock_watcher().watch(root);
+    }
+
+    pub fn unwatch_root(&self, root_id: i64) {
+        self.lock_watcher().unwatch(root_id);
+    }
+
+    pub fn watcher_is_watching(&self, root_id: i64) -> bool {
+        self.lock_watcher().is_watching(root_id)
+    }
+
+    fn lock_watcher(&self) -> MutexGuard<'_, RootWatcher> {
+        self.watcher.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

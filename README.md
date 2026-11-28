@@ -3,8 +3,8 @@
 En enkel, Lightroom-inspirert fotoeditor med analog filmlook.
 Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
 
-> Status: **Trinn 3** – bibliotek med rotmapper, bakgrunnsskanning, mappetre,
-> virtualisert rutenett og miniatyrcache.
+> Status: **Trinn 3b** – bibliotek med rotmapper, skanning, filovervåking, frakoblede disker,
+> mappetre, virtualisert rutenett og miniatyrcache.
 
 ---
 
@@ -84,9 +84,26 @@ Legg egne RAW-filer i `testbilder/` (ignorert av Git) for å teste ekte dekoding
 
 Stiene skrives også til terminalen ved oppstart. Slett begge for å starte med tomt bibliotek.
 
-### Kommer i trinn 3b
+### Vedlikehold av biblioteket (trinn 3b)
 
-Skann på nytt / filovervåking, fjerne rotmapper, full håndtering av frakoblede disker og at valgt mappe huskes.
+- **Høyreklikk på en rotmappe** (eller Shift+F10): *Skann på nytt*, *Inkluder undermapper*,
+  *Vis i filbehandler* og *Fjern fra biblioteket…*.
+- **Fjern fra biblioteket** sletter bare katalogoppføringer og miniatyrer – aldri bildefiler eller sidecars.
+- **Inkrementell skanning:** ved oppstart og «Skann på nytt» registreres nye og endrede filer, og
+  oppføringer for slettede filer fjernes. Kunne noe ikke leses (f.eks. ustabil NAS), slettes ingenting.
+- **Filovervåking:** nye, endrede, flyttede og slettede filer oppdateres automatisk etter ca. 1,5 s.
+  Sidecar-filer (`*.kornrom.json`) oppdaterer «har redigering».
+- **Frakoblede disker:** sjekkes hvert 5. sekund. Frakoblede mapper vises grått med bufrede miniatyrer,
+  og redigering er slått av. Når disken kommer tilbake, skannes den automatisk.
+- **Visningsvalg huskes:** valgt mappe, «ta med undermapper», sortering og valgt bilde.
+
+**Linux med svært mange mapper:** filovervåking bruker inotify. Får du en melding om
+`max_user_watches` i terminalen, øk grensen:
+
+```bash
+echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/90-inotify.conf
+sudo sysctl --system
+```
 
 ---
 
@@ -110,7 +127,7 @@ kornrom/
 │   ├── src/formats.rs           # sentral liste over filformater
 │   ├── src/timeutil.rs
 │   ├── src/raw/                 # LibRaw: mod.rs (trygt API), ffi.rs (all unsafe), shim.cpp
-│   ├── src/library/             # mod.rs, db.rs (SQLite), scan.rs, commands.rs
+│   ├── src/library/             # mod.rs, db.rs (SQLite), scan.rs, watch.rs, commands.rs
 │   ├── src/thumbs/              # mod.rs (generering + cache), protocol.rs
 │   ├── examples/raw2tiff.rs
 │   └── tests/raw_decode.rs

@@ -10,9 +10,9 @@
     <div id="app">
       <header class="topbar">
         <span class="logo">Kornrom</span>
-        <nav class="modes">
-          <span class="mode active">Bibliotek</span>
-          <span class="mode">Rediger</span>
+        <nav class="modes" aria-label="Modus">
+          <button id="mode-library" type="button" class="mode active" aria-pressed="true">Bibliotek</button>
+          <button id="mode-develop" type="button" class="mode" aria-pressed="false" disabled>Rediger</button>
         </nav>
       </header>
 
@@ -53,13 +53,38 @@
           </div>
           <div id="grid" class="grid" tabindex="0" aria-label="Bilder"></div>
         </section>
+
+        <section id="editor-view" class="editor-view" hidden>
+          <div class="toolbar editor-toolbar">
+            <button id="editor-back" type="button" class="small" title="Tilbake til biblioteket (Esc)">← Bibliotek</button>
+            <div class="title">
+              <span id="editor-title"></span>
+              <span id="editor-size" class="muted"></span>
+            </div>
+            <button id="editor-before" type="button" class="small" aria-pressed="false">Før/etter (\)</button>
+            <div class="zoom-controls">
+              <button id="editor-fit" type="button" class="small" title="Tilpass (0)">Tilpass</button>
+              <button id="editor-100" type="button" class="small" title="100 % (Z)">100 %</button>
+              <span id="editor-zoom" class="muted zoom-label" aria-live="polite"></span>
+            </div>
+          </div>
+          <div id="editor-stage" class="editor-stage">
+            <canvas id="editor-canvas" aria-label="Bilde under redigering"></canvas>
+            <div id="editor-loading" class="editor-overlay" hidden>
+              <div class="spinner"></div>
+              <span>Laster bilde …</span>
+            </div>
+            <div id="editor-error" class="editor-overlay error" role="alert" hidden></div>
+          </div>
+        </section>
       </main>
 
       <aside class="panel right">
         <h2>Info</h2>
         <div id="info" class="info"><p class="muted">Velg et bilde.</p></div>
         <h2>Juster</h2>
-        <p class="muted">Kommer i trinn 4.</p>
+        <p id="develop-hint" class="muted">Dobbeltklikk et bilde (eller trykk Enter) for å redigere.</p>
+        <div id="develop-panel" class="develop-panel" hidden></div>
       </aside>
 
       <footer class="statusbar">

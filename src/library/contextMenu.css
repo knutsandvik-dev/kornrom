@@ -1,0 +1,43 @@
+.ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 220px;
+  padding: 4px;
+  background: #242424;
+  border: 1px solid #383838;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px 6px 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text, #d8d8d8);
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-item:hover:not(:disabled),
+.ctx-item:focus-visible {
+  background: #3a3126;
+  outline: none;
+}
+.ctx-item:disabled { color: var(--muted, #8a8a8a); cursor: default; opacity: 0.6; }
+.ctx-item.danger { color: var(--error, #e07a6a); }
+.ctx-check { width: 16px; text-align: center; color: var(--accent, #c9a26b); flex: none; }
+.ctx-sep { height: 1px; margin: 4px 6px; background: #383838; }
+
+/* Banner når valgt rotmappe er frakoblet */
+.offline-banner {
+  padding: 8px 14px;
+  font-size: 12px;
+  color: #e8d3b0;
+  background: #3a3126;
+  border-bottom: 1px solid var(--panel-border, #2a2a2a);
+}
+.tree-row.tree-root:focus-visible { outline: 2px solid var(--accent, #c9a26b); outline-offset: -2px; }
