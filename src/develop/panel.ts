@@ -1,5 +1,5 @@
 // Høyre panel i redigeringsvisningen: glidere bygget fra SLIDER_GROUPS.
-import { DEFAULT_SETTINGS, SLIDER_GROUPS, type DevelopSettings, type SliderDef } from "./settings";
+import { DEFAULT_SETTINGS, SLIDER_GROUPS, clampSetting, type DevelopSettings, type SliderDef } from "./settings";
 
 interface SliderParts {
   def: SliderDef;
@@ -10,6 +10,7 @@ interface SliderParts {
 
 export class DevelopPanel {
   private readonly sliders = new Map<keyof DevelopSettings, SliderParts>();
+  private readonly saveState: HTMLSpanElement;
 
   constructor(
     container: HTMLElement,
@@ -34,7 +35,10 @@ export class DevelopPanel {
     reset.className = "small";
     reset.textContent = "Tilbakestill alt";
     reset.addEventListener("click", onReset);
-    actions.append(reset);
+    this.saveState = document.createElement("span");
+    this.saveState.className = "save-state";
+    this.saveState.setAttribute("aria-live", "polite");
+    actions.append(reset, this.saveState);
 
     const help = document.createElement("div");
     help.className = "shortcut-help";
@@ -42,6 +46,8 @@ export class DevelopPanel {
       "<b>Snarveier</b><br>" +
       "Esc – tilbake til biblioteket<br>" +
       "\\ – før/etter<br>" +
+      "G – korntest på grå gradient<br>" +
+      "← / → – forrige / neste bilde<br>" +
       "Z eller klikk – tilpass / 100 %<br>" +
       "+ / − – zoom, 0 – tilpass<br>" +
       "Dobbeltklikk på glider – nullstill";
@@ -52,6 +58,17 @@ export class DevelopPanel {
 
   setValues(settings: DevelopSettings): void {
     for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
+  }
+
+  /** Viser lagringsstatus ved siden av «Tilbakestill alt». */
+  setSaveState(text: string, isError = false): void {
+    this.saveState.textContent = text;
+    this.saveState.classList.toggle("error", isError);
+  }
+
+  /** Slår av gliderne (f.eks. mens bildet lastes eller hvis redigeringene ikke kunne leses). */
+  setEnabled(enabled: boolean): void {
+    for (const parts of this.sliders.values()) parts.input.disabled = !enabled;
   }
 
   private createSlider(def: SliderDef): HTMLDivElement {
@@ -73,6 +90,10 @@ export class DevelopPanel {
     input.max = String(def.max);
     input.step = String(def.step);
     input.title = "Dobbeltklikk for å nullstille";
+    if (def.track) {
+      input.classList.add("tinted");
+      input.style.setProperty("--track", def.track);
+    }
 
     const parts: SliderParts = { def, row, input, output };
     input.addEventListener("input", () => {
@@ -95,9 +116,7 @@ export class DevelopPanel {
   }
 
   private parse(def: SliderDef, raw: string): number {
-    const value = Number(raw);
-    if (!Number.isFinite(value)) return DEFAULT_SETTINGS[def.key];
-    return Math.min(def.max, Math.max(def.min, value));
+    return clampSetting(def.key, Number(raw));
   }
 
   private show(parts: SliderParts, value: number): void {

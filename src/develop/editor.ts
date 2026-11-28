@@ -2,18 +2,30 @@
 import "./editor.css";
 
 import { api, type FileEntry } from "../api";
+import type { PassContext, PassStages } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
 import { exposurePass } from "../gl/passes/exposure";
-import { outputSrgbPass } from "../gl/passes/outputSrgb";
+import { grainPass, grainSeedFor } from "../gl/passes/grain";
+import { highlightsShadowsPass } from "../gl/passes/highlightsShadows";
+import { saturationPass } from "../gl/passes/saturation";
+import { toneCurvePass } from "../gl/passes/toneCurve";
+import { whiteBalancePass } from "../gl/passes/whiteBalance";
 import { DevelopPanel } from "./panel";
-import { parsePreview } from "./previewData";
-import { cloneDefaults, type DevelopSettings } from "./settings";
+import { GRAIN_TEST_SEED, makeGrainTestImage } from "./grainTest";
+import { parsePreview, type PreviewImage } from "./previewData";
+import { cloneDefaults, fromSidecar, isDefault, toSidecar, type DevelopSettings } from "./settings";
 import { Viewport } from "./viewport";
 
 /** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse). */
 const PREVIEW_SIZE = 2560;
-/** Rekkefølgen her ER fargepipelinen (a–i). Trinn 4b legger til WB, høylys/skygger, kurve … */
-const PASSES = [exposurePass];
+/** Rekkefølgen her ER fargepipelinen. LUT, halation og vignett (f–h) kommer i trinn 6, foran grain (i). */
+const STAGES: PassStages = {
+  linear: [whiteBalancePass, exposurePass, highlightsShadowsPass],
+  tone: toneCurvePass,
+  display: [saturationPass, grainPass],
+};
+/** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
+const SAVE_DELAY_MS = 300;
 
 export interface EditorElements {
   view: HTMLElement;
@@ -28,12 +40,17 @@ export interface EditorElements {
   fit: HTMLButtonElement;
   zoom100: HTMLButtonElement;
   before: HTMLButtonElement;
+  grainTest: HTMLButtonElement;
   panel: HTMLElement;
 }
 
 export interface EditorCallbacks {
   onClose(): void;
   onStatus(text: string, isError?: boolean): void;
+  /** Piltast i redigeringsvisningen: forrige (−1) / neste (+1) bilde. */
+  onNavigate(direction: 1 | -1): void;
+  /** Redigeringer lagret (`true`) eller fjernet (`false`) for en fil. */
+  onEditsChanged(fileId: number, hasEdit: boolean): void;
 }
 
 interface Drag {
@@ -49,7 +66,18 @@ export class Editor {
   private readonly viewport = new Viewport();
   private readonly panel: DevelopPanel;
   private settings: DevelopSettings = cloneDefaults();
+  private sourceIsRaw = false;
+  private grainSeed = 0;
+  /** Gjeldende forhåndsvisning (beholdes så korntesten kan bytte tilbake uten ny lasting). */
+  private preview: PreviewImage | null = null;
+  private grainTest = false;
   private bypass = false;
+  /** Redigeringene kunne ikke leses – ikke lagre (ville overskrevet filen). */
+  private editsLocked = true;
+  private dirty = false;
+  private saveTimer = 0;
+  /** Lagringer kjøres i rekkefølge, aldri samtidig. */
+  private saveChain: Promise<void> = Promise.resolve();
   private file: FileEntry | null = null;
   private loadToken = 0;
   private frame = 0;
@@ -65,11 +93,13 @@ export class Editor {
       (key, value) => {
         this.settings[key] = value;
         this.requestRender();
+        this.scheduleSave();
       },
       () => {
         this.settings = cloneDefaults();
         this.panel.setValues(this.settings);
         this.requestRender();
+        this.scheduleSave();
       },
     );
 
@@ -83,6 +113,7 @@ export class Editor {
       this.afterViewChange();
     });
     el.before.addEventListener("click", () => this.toggleBypass());
+    el.grainTest.addEventListener("click", () => this.toggleGrainTest());
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
 
@@ -116,12 +147,20 @@ export class Editor {
   }
 
   open(file: FileEntry): void {
+    if (this.file && this.file.id !== file.id) void this.flushSave();
     this._active = true;
     this.el.view.hidden = false;
     this.file = file;
-    this.settings = cloneDefaults(); // lagring i sidecar kommer i trinn 4b
+    this.settings = cloneDefaults();
+    this.editsLocked = true;
+    this.dirty = false;
     this.panel.setValues(this.settings);
+    this.panel.setEnabled(false);
+    this.panel.setSaveState("");
     this.setBypass(false);
+    this.preview = null;
+    this.setGrainTest(false);
+    this.grainSeed = grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName);
     this.el.title.textContent = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     this.el.size.textContent = "";
     this.showError(null);
@@ -138,6 +177,7 @@ export class Editor {
 
   close(): void {
     if (!this._active) return;
+    void this.flushSave();
     this._active = false;
     this.loadToken++; // ignorer pågående lasting
     this.endDrag();
@@ -163,8 +203,20 @@ export class Editor {
         ev.preventDefault();
         this.toggleBypass();
         return;
+      case "g":
+      case "G":
+        ev.preventDefault();
+        this.toggleGrainTest();
+        return;
     }
-    if (onSlider || !this.viewport.hasImage) return;
+    if (onSlider) return;
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      ev.preventDefault();
+      // Holdt-inne tast blar bare videre når forrige bilde er ferdig lastet.
+      if (!ev.repeat || this.el.loading.hidden) this.cb.onNavigate(ev.key === "ArrowRight" ? 1 : -1);
+      return;
+    }
+    if (!this.viewport.hasImage) return;
     switch (ev.key) {
       case "z":
       case "Z": {
@@ -198,7 +250,7 @@ export class Editor {
       return null;
     }
     try {
-      this.pipeline = new Pipeline(this.el.canvas, PASSES, outputSrgbPass);
+      this.pipeline = new Pipeline(this.el.canvas, STAGES);
       return this.pipeline;
     } catch (err) {
       this.pipelineError =
@@ -214,17 +266,25 @@ export class Editor {
     const token = ++this.loadToken;
     this.el.loading.hidden = false;
     const t0 = performance.now();
+    const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
+    // Forhåndsvisning og redigeringer hentes samtidig.
+    const editsPromise = api.loadEdits(file.id).then(
+      (json) => ({ ok: true as const, json }),
+      (err: unknown) => ({ ok: false as const, err }),
+    );
     try {
-      const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
       const buf = await api.loadPreview(file.id, maxSize);
+      const edits = await editsPromise;
       if (token !== this.loadToken) return;
+
       const img = parsePreview(buf);
-      pipeline.setImage(img.width, img.height, img.data);
-      this.viewport.setImage(img.width, img.height);
-      this.resize();
-      this.el.size.textContent = `${img.width} × ${img.height}`;
+      this.applyEdits(file, edits.ok ? edits.json : null, edits.ok ? null : edits.err);
+      this.preview = img;
+      this.showImage(img, pipeline);
       const ms = Math.round(performance.now() - t0);
-      this.cb.onStatus(`${file.fileName} · forhåndsvisning ${img.width}×${img.height} · lastet på ${ms} ms`);
+      if (edits.ok) {
+        this.cb.onStatus(`${file.fileName} · forhåndsvisning ${img.width}×${img.height} · lastet på ${ms} ms`);
+      }
     } catch (err) {
       if (token !== this.loadToken) return;
       this.showError(`Kunne ikke åpne bildet:\n${errorText(err)}`);
@@ -232,6 +292,92 @@ export class Editor {
     } finally {
       if (token === this.loadToken) this.el.loading.hidden = true;
     }
+  }
+
+  private showImage(img: PreviewImage, pipeline: Pipeline): void {
+    this.sourceIsRaw = img.sourceIsRaw;
+    pipeline.setImage(img.width, img.height, img.data);
+    this.viewport.setImage(img.width, img.height);
+    this.resize();
+    this.el.size.textContent = this.grainTest
+      ? "Korntest – grå gradient"
+      : `${img.width} × ${img.height}${img.sourceIsRaw ? " · RAW" : ""}`;
+  }
+
+  /** Bytter mellom bildet og en grå testgradient. Innstillingene (inkl. korn) gjelder fortsatt bildet. */
+  private toggleGrainTest(): void {
+    const pipeline = this.pipeline;
+    if (!pipeline || !this.preview) return;
+    this.setGrainTest(!this.grainTest);
+    this.showImage(this.grainTest ? makeGrainTestImage() : this.preview, pipeline);
+    this.cb.onStatus(
+      this.grainTest
+        ? "Korntest: juster Korn-gliderne og se på gradienten – trykk G for å gå tilbake til bildet"
+        : "Tilbake til bildet",
+    );
+  }
+
+  private setGrainTest(on: boolean): void {
+    this.grainTest = on;
+    this.el.grainTest.setAttribute("aria-pressed", String(on));
+    this.el.grainTest.classList.toggle("active", on);
+  }
+
+  /** Setter innstillinger fra sidecar. Ved lesefeil låses redigering så filen ikke overskrives. */
+  private applyEdits(file: FileEntry, json: string | null, loadError: unknown): void {
+    try {
+      if (loadError !== null) throw loadError;
+      this.settings = json ? fromSidecar(json) : cloneDefaults();
+      this.editsLocked = false;
+      this.panel.setEnabled(true);
+      this.panel.setSaveState(json ? "Redigeringer lastet" : "");
+    } catch (err) {
+      this.settings = cloneDefaults();
+      this.editsLocked = true;
+      this.panel.setEnabled(false);
+      this.panel.setSaveState("Låst", true);
+      this.cb.onStatus(
+        `Kunne ikke lese redigeringene for ${file.fileName}: ${errorText(err)} – filen er ikke endret, redigering er låst`,
+        true,
+      );
+    }
+    this.panel.setValues(this.settings);
+  }
+
+  // ---------- Lagring ----------
+
+  private scheduleSave(): void {
+    if (this.editsLocked || !this.file) return;
+    this.dirty = true;
+    this.panel.setSaveState("Endret …");
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => void this.flushSave(), SAVE_DELAY_MS);
+  }
+
+  /** Lagrer ventende endringer for gjeldende bilde (kalles også ved bytte av bilde og lukking). */
+  flushSave(): Promise<void> {
+    window.clearTimeout(this.saveTimer);
+    const file = this.file;
+    if (!this.dirty || this.editsLocked || !file) return this.saveChain;
+    this.dirty = false;
+    const snapshot: DevelopSettings = { ...this.settings };
+    const hasEdit = !isDefault(snapshot);
+
+    this.saveChain = this.saveChain.then(async () => {
+      try {
+        if (hasEdit) await api.saveEdits(file.id, toSidecar(snapshot));
+        else await api.deleteEdits(file.id);
+        if (this.file?.id === file.id) this.panel.setSaveState(hasEdit ? "Lagret" : "Ingen redigeringer");
+        this.cb.onEditsChanged(file.id, hasEdit);
+      } catch (err) {
+        if (this.file?.id === file.id) {
+          this.dirty = true; // prøv igjen ved neste endring
+          this.panel.setSaveState("Ikke lagret", true);
+        }
+        this.cb.onStatus(`Kunne ikke lagre redigeringer for ${file.fileName}: ${errorText(err)}`, true);
+      }
+    });
+    return this.saveChain;
   }
 
   // ---------- Visning ----------
@@ -270,7 +416,13 @@ export class Editor {
     if (this.frame || !this._active) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      this.pipeline?.render(this.viewport, this.settings, this.bypass);
+      const ctx: PassContext = {
+        settings: this.settings,
+        sourceIsRaw: this.sourceIsRaw,
+        grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
+        grainCoordScale: 1,
+      };
+      this.pipeline?.render(this.viewport, ctx, this.bypass);
     });
   }
 

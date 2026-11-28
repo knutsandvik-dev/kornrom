@@ -5,7 +5,7 @@
 //!   0..4   «KRP1»
 //!   4..8   bredde (u32)
 //!   8..12  høyde (u32)
-//!   12..16 flagg (u32, reservert = 0)
+//!   12..16 flagg (u32): bit 0 = kilden er RAW (scene-lineær – får filmisk grunnkurve)
 //!   16..   bredde × høyde × RGBA f16 (8 byte per piksel), rad for rad ovenfra
 
 use std::collections::VecDeque;
@@ -23,6 +23,8 @@ pub const MIN_PREVIEW_SIZE: u32 = 256;
 pub const MAX_PREVIEW_SIZE: u32 = 4096;
 pub const HEADER_LEN: usize = 16;
 pub const MAGIC: &[u8; 4] = b"KRP1";
+/// Flagg: kilden er en RAW-fil.
+pub const FLAG_RAW: u32 = 1;
 /// Antall ferdige forhåndsvisninger som holdes i minnet (rask veksling mellom bilder).
 const CACHE_ENTRIES: usize = 4;
 
@@ -34,7 +36,8 @@ pub fn clamp_size(requested: Option<u32>) -> u32 {
 pub fn build_preview(path: &Path, kind: FileKind, max: u32) -> Result<Vec<u8>, DecodeError> {
     let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max) })?;
     let small = downscale(img, max)?;
-    Ok(encode_rgba16f(&small))
+    let flags = if kind == FileKind::Raw { FLAG_RAW } else { 0 };
+    Ok(encode_rgba16f(&small, flags))
 }
 
 /// Arealmiddel-nedskalering i lineært lys (riktig fargeblanding, ingen aliasing).
@@ -86,13 +89,13 @@ fn span(i: usize, step: f64, limit: usize) -> (usize, usize) {
     (a, b)
 }
 
-pub fn encode_rgba16f(img: &LinearImage) -> Vec<u8> {
+pub fn encode_rgba16f(img: &LinearImage, flags: u32) -> Vec<u8> {
     let pixels = img.width as usize * img.height as usize;
     let mut out = vec![0u8; HEADER_LEN + pixels * 8];
     out[0..4].copy_from_slice(MAGIC);
     out[4..8].copy_from_slice(&img.width.to_le_bytes());
     out[8..12].copy_from_slice(&img.height.to_le_bytes());
-    out[12..16].copy_from_slice(&0u32.to_le_bytes());
+    out[12..16].copy_from_slice(&flags.to_le_bytes());
 
     let alpha = f16::ONE.to_le_bytes();
     out[HEADER_LEN..]
@@ -185,10 +188,11 @@ mod tests {
     #[test]
     fn rgba16f_encoding() {
         let img = LinearImage { width: 1, height: 1, data: vec![0.5, 1.0, -3.0] };
-        let bytes = encode_rgba16f(&img);
+        let bytes = encode_rgba16f(&img, FLAG_RAW);
         assert_eq!(&bytes[0..4], b"KRP1");
         assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 1);
         assert_eq!(bytes.len(), HEADER_LEN + 8);
+        assert_eq!(u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]), FLAG_RAW);
         assert_eq!(&bytes[16..18], &[0x00, 0x38]); // 0,5
         assert_eq!(&bytes[18..20], &[0x00, 0x3C]); // 1,0
         assert_eq!(&bytes[20..22], &[0x00, 0x00]); // negativ → 0

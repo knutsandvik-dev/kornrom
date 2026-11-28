@@ -1,7 +1,7 @@
 // WebGL2-pipeline: laster lineær RGBA16F-tekstur og tegner den gjennom piksel-passene
 // direkte til lerretet, med zoom/panorering. Gjengis kun ved behov (ingen animasjonsløkke).
-import type { DevelopSettings } from "../develop/settings";
-import type { PixelPass } from "./pass";
+import type { PassContext, PassStages, PixelPass } from "./pass";
+import { SRGB_GLSL } from "./passes/outputSrgb";
 
 export interface ViewTransform {
   /** Enhetspiksler per bildepiksel. */
@@ -21,9 +21,12 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-function fragmentSource(passes: readonly PixelPass[], output: PixelPass): string {
+function fragmentSource(stages: PassStages): string {
+  const all: PixelPass[] = [...stages.linear, stages.tone, ...stages.display];
+  const call = (p: PixelPass): string => `c = pass_${p.id}(c);`;
   return /* glsl */ `#version 300 es
 precision highp float;
+precision highp int; // kornets hash trenger full 32-bits uint
 precision highp sampler2D;
 
 uniform sampler2D uImage;
@@ -35,8 +38,12 @@ uniform bool uBypass;
 uniform vec3 uBackground;
 out vec4 outColor;
 
-${passes.map((p) => p.glsl).join("\n")}
-${output.glsl}
+// Felles for pass som trenger posisjon (grain, senere vignett): settes i main().
+vec2 gImgPx;      // posisjon i forhåndsvisningens bildepiksler
+float gImgScale;  // skjermpiksler per bildepiksel
+
+${SRGB_GLSL}
+${all.map((p) => p.glsl).join("\n")}
 
 vec3 fetchLinear(vec2 imgPx) {
   return texture(uImage, imgPx / uTexSize).rgb;
@@ -64,18 +71,29 @@ void main() {
     outColor = vec4(uBackground, 1.0);
     return;
   }
+  gImgPx = imgPx;
+  gImgScale = uScale;
   vec3 c = sampleImage(imgPx);
-  if (!uBypass) {
-    ${passes.map((p) => `c = pass_${p.id}(c);`).join("\n    ")}
+  if (uBypass) {
+    // «Før»: lineært lys rett til sRGB, uten noen justeringer.
+    c = srgbEncode(c);
+  } else {
+    // a–c: lineært lys
+    ${stages.linear.map(call).join("\n    ")}
+    // d: tonekurve → perseptuelt rom
+    ${call(stages.tone)}
+    // e–i: perseptuelt rom
+    ${stages.display.map(call).join("\n    ")}
   }
-  outColor = vec4(pass_${output.id}(c), 1.0);
+  outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 }
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type);
   if (!shader) throw new Error("Kunne ikke opprette shader");
-  gl.shaderSource(shader, source);
+  // GLSL ES tillater bare ASCII. Norske tegn finnes kun i kommentarer – fjern dem for sikkerhets skyld.
+  gl.shaderSource(shader, source.replace(/[^\x00-\x7F]/g, ""));
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(shader) ?? "ukjent feil";
@@ -97,8 +115,7 @@ export class Pipeline {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly passes: readonly PixelPass[],
-    private readonly output: PixelPass,
+    private readonly stages: PassStages,
   ) {
     const gl = canvas.getContext("webgl2", {
       alpha: false,
@@ -123,7 +140,7 @@ export class Pipeline {
   private init(): void {
     const gl = this.gl;
     const vs = compile(gl, gl.VERTEX_SHADER, VERTEX);
-    const fs = compile(gl, gl.FRAGMENT_SHADER, fragmentSource(this.passes, this.output));
+    const fs = compile(gl, gl.FRAGMENT_SHADER, fragmentSource(this.stages));
     const program = gl.createProgram();
     if (!program) throw new Error("Kunne ikke opprette shaderprogram");
     gl.attachShader(program, vs);
@@ -179,7 +196,7 @@ export class Pipeline {
     return this.uniforms.get(name) ?? null;
   };
 
-  render(view: ViewTransform, settings: DevelopSettings, bypass: boolean): void {
+  render(view: ViewTransform, ctx: PassContext, bypass: boolean): void {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -201,8 +218,9 @@ export class Pipeline {
     gl.uniform2f(this.loc("uOffset"), view.offsetX, view.offsetY);
     gl.uniform1i(this.loc("uBypass"), bypass ? 1 : 0);
     gl.uniform3f(this.loc("uBackground"), BACKGROUND[0], BACKGROUND[1], BACKGROUND[2]);
-    for (const pass of this.passes) pass.setUniforms(gl, this.loc, settings);
-    this.output.setUniforms(gl, this.loc, settings);
+    for (const pass of [...this.stages.linear, this.stages.tone, ...this.stages.display]) {
+      pass.setUniforms(gl, this.loc, ctx);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

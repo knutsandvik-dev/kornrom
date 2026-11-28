@@ -1,0 +1,59 @@
+// d. Kontrast + filmisk tonekurve → overgang til perseptuelt (sRGB-kodet) rom.
+//
+// 1. RAW: myk høylysskulder i lineært lys (verdier over KNEE rulles mykt mot 1 i stedet
+//    for å klippe hardt – tåler +EV uten «digitalt» utbrent hvitt). JPEG/PNG: ingen skulder.
+// 2. sRGB-koding.
+// 3. S-kurve rundt PIVOT (≈ mellomgrå i sRGB). Kontrast ≥ 1: potens-S med myk tå og skulder.
+//    Kontrast < 1: lineær utflating rundt pivot (løfter svart, demper hvitt).
+// RAW får litt grunnkontrast (BASE_RAW) slik at bildet ikke ser flatt ut ved 0.
+import type { PixelPass } from "../pass";
+
+const KNEE = 0.8;
+const PIVOT = 0.46;
+const BASE_RAW = 1.15;
+/** Kontrast ±100 → faktor 2^(±0.75). */
+const CONTRAST_RANGE = 0.75;
+
+export function curveExponent(contrast: number, sourceIsRaw: boolean): number {
+  const base = sourceIsRaw ? BASE_RAW : 1;
+  return base * Math.pow(2, (contrast / 100) * CONTRAST_RANGE);
+}
+
+/** Samme kurve i TypeScript (brukes i tester og senere i eksport-sjekker). */
+export function toneCurve(v: number, exponent: number): number {
+  const t = Math.min(1, Math.max(0, v));
+  if (exponent < 1) return Math.min(1, Math.max(0, PIVOT + (t - PIVOT) * exponent));
+  if (t <= PIVOT) return PIVOT * Math.pow(t / PIVOT, exponent);
+  return 1 - (1 - PIVOT) * Math.pow((1 - t) / (1 - PIVOT), exponent);
+}
+
+export const toneCurvePass: PixelPass = {
+  id: "tone_curve",
+  glsl: /* glsl */ `
+uniform float uShoulder;   // 1 = RAW (myk skulder), 0 = av
+uniform float uCurveExp;
+const float TC_KNEE = ${KNEE.toFixed(4)};
+const float TC_PIVOT = ${PIVOT.toFixed(4)};
+
+vec3 softShoulder(vec3 c) {
+  vec3 over = max(c - TC_KNEE, 0.0);
+  vec3 rolled = TC_KNEE + (1.0 - TC_KNEE) * (1.0 - exp(-over / (1.0 - TC_KNEE)));
+  return mix(c, rolled, vec3(greaterThan(c, vec3(TC_KNEE))));
+}
+
+vec3 pass_tone_curve(vec3 c) {
+  c = max(c, 0.0);
+  if (uShoulder > 0.5) c = softShoulder(c);
+  vec3 t = srgbEncode(c);
+  if (uCurveExp < 1.0) {
+    return clamp(TC_PIVOT + (t - TC_PIVOT) * uCurveExp, 0.0, 1.0);
+  }
+  vec3 lo = TC_PIVOT * pow(t / TC_PIVOT, vec3(uCurveExp));
+  vec3 hi = 1.0 - (1.0 - TC_PIVOT) * pow(max((1.0 - t) / (1.0 - TC_PIVOT), 0.0), vec3(uCurveExp));
+  return mix(hi, lo, vec3(lessThanEqual(t, vec3(TC_PIVOT))));
+}`,
+  setUniforms(gl, loc, { settings, sourceIsRaw }) {
+    gl.uniform1f(loc("uShoulder"), sourceIsRaw ? 1 : 0);
+    gl.uniform1f(loc("uCurveExp"), curveExponent(settings.contrast, sourceIsRaw));
+  },
+};

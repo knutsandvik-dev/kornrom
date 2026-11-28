@@ -58,6 +58,9 @@ pub fn run() {
             library::commands::get_ui_state,
             library::commands::set_ui_state,
             develop::commands::load_preview,
+            develop::commands::load_edits,
+            develop::commands::save_edits,
+            develop::commands::delete_edits,
         ])
         .run(tauri::generate_context!());
 

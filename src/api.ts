@@ -102,6 +102,10 @@ export const api = {
   /** Binær RGBA16F-forhåndsvisning (se develop/previewData.ts). */
   loadPreview: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
     toArrayBuffer(await invoke<unknown>("load_preview", { fileId, maxSize })),
+  /** Sidecar-JSON for et bilde, eller `null` hvis det ikke har redigeringer. */
+  loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
+  saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
+  deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
 };
 
 /** URL til miniatyr via egen protokoll. `v` endres når filen endres, så nettleser-cachen blir riktig. */

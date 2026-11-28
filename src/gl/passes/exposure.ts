@@ -8,7 +8,7 @@ uniform float uExposureGain;
 vec3 pass_exposure(vec3 c) {
   return c * uExposureGain;
 }`,
-  setUniforms(gl, loc, s) {
-    gl.uniform1f(loc("uExposureGain"), Math.pow(2, s.exposure));
+  setUniforms(gl, loc, { settings }) {
+    gl.uniform1f(loc("uExposureGain"), Math.pow(2, settings.exposure));
   },
 };

@@ -24,6 +24,8 @@ const state = {
   recursive: true,
   sort: "date" as SortMode,
   mode: "library" as Mode,
+  /** Bildene i rutenettet nå (samme rekkefølge) – brukes til piltast-navigasjon i redigering. */
+  files: [] as FileEntry[],
   /** Sist valgte bilde i rutenettet. */
   selectedFile: null as FileEntry | null,
   /** Bilde som skal velges når fillisten er lastet (gjenoppretting ved oppstart). */
@@ -152,11 +154,20 @@ const editor = new Editor(
     fit: el<HTMLButtonElement>("editor-fit"),
     zoom100: el<HTMLButtonElement>("editor-100"),
     before: el<HTMLButtonElement>("editor-before"),
+    grainTest: el<HTMLButtonElement>("editor-grain-test"),
     panel: el("develop-panel"),
   },
   {
     onClose: () => setMode("library"),
     onStatus: (text, isError) => setStatus(text, isError),
+    onNavigate: (direction) => navigate(direction),
+    onEditsChanged: (fileId, hasEdit) => {
+      const file = state.files.find((f) => f.id === fileId);
+      if (file && file.hasEdit !== hasEdit) {
+        file.hasEdit = hasEdit;
+        refreshFilesSoon();
+      }
+    },
   },
 );
 
@@ -249,6 +260,22 @@ function openEditor(file: FileEntry): void {
   showInfo(file);
   editor.open(file);
 }
+
+function navigate(direction: 1 | -1): void {
+  const current = editor.currentFile;
+  if (!current) return;
+  const index = state.files.findIndex((f) => f.id === current.id);
+  const next = index < 0 ? undefined : state.files[index + direction];
+  if (!next) {
+    setStatus(direction > 0 ? "Siste bilde i mappen" : "Første bilde i mappen");
+    return;
+  }
+  grid.selectById(next.id); // holder rutenett, infopanel og lagret valg i synk
+  showInfo(next);
+  editor.open(next);
+}
+
+const refreshFilesSoon = throttle(() => void refreshFiles(false), 800);
 
 // ---------- Hurtigmeny for rotmapper ----------
 
@@ -354,11 +381,13 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
   const sel = state.selection;
   updateOfflineBanner();
   if (!sel) {
+    state.files = [];
     grid.setFiles([], true);
     return;
   }
   try {
     const files = await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
+    state.files = files;
     grid.setFiles(files, resetScroll);
     const root = selectedRoot();
     el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
@@ -430,6 +459,11 @@ async function init(): Promise<void> {
   document.addEventListener("keydown", (ev) => {
     if (state.mode === "develop") editor.handleKey(ev);
   });
+  // Lagre ventende redigeringer hvis vinduet skjules/lukkes.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void editor.flushSave();
+  });
+  window.addEventListener("blur", () => void editor.flushSave());
 
   await listen<ScanProgress>("scan-progress", (ev) => {
     isScanning = ev.payload.phase === "scanning" || ev.payload.phase === "queued";
