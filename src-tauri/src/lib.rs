@@ -1,12 +1,15 @@
 use serde::Serialize;
 
-/// Enkel info om appen – brukes som røyktest for IPC i trinn 1.
+pub mod raw;
+
+/// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
 struct AppInfo {
     name: &'static str,
     version: &'static str,
     os: &'static str,
     arch: &'static str,
+    libraw: String,
 }
 
 #[tauri::command]
@@ -16,6 +19,7 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
+        libraw: raw::libraw_version(),
     }
 }
 

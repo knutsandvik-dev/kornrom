@@ -6,6 +6,7 @@ interface AppInfo {
   version: string;
   os: string;
   arch: string;
+  libraw: string;
 }
 
 function el<T extends HTMLElement>(id: string): T {
@@ -27,7 +28,7 @@ function errorText(err: unknown): string {
 async function showAppInfo(): Promise<void> {
   try {
     const info = await invoke<AppInfo>("app_info");
-    setStatus(`${info.name} ${info.version} · ${info.os}/${info.arch} · IPC OK`);
+    setStatus(`${info.name} ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`);
   } catch (err) {
     setStatus(`Klarte ikke å kontakte backend: ${errorText(err)}`, true);
   }
