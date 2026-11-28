@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kornrom</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <span class="logo">Kornrom</span>
+        <nav class="modes">
+          <span class="mode active">Bibliotek</span>
+          <span class="mode">Rediger</span>
+        </nav>
+      </header>
+
+      <aside class="panel left">
+        <h2>Bibliotek</h2>
+        <p class="muted">Ingen mapper ennå.</p>
+      </aside>
+
+      <main class="center">
+        <section class="welcome">
+          <h1>Velkommen til Kornrom</h1>
+          <p class="muted">Trinn 1: røyktest av Tauri, IPC og native mappevelger.</p>
+          <button id="pick-folder" type="button" class="primary">Legg til bildemappe…</button>
+          <ul id="picked" class="picked" aria-live="polite"></ul>
+        </section>
+      </main>
+
+      <aside class="panel right">
+        <h2>Juster</h2>
+        <p class="muted">Kommer i trinn 4.</p>
+      </aside>
+
+      <footer class="statusbar">
+        <span id="status">Starter…</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
