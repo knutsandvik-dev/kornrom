@@ -1,8 +1,9 @@
 // Redigeringsinnstillinger, glider-definisjoner, «look»-felt for presets og sidecar-format.
 import { IDENTITY_CURVE, curvesEqual, normalizeCurve, type CurvePoint } from "./curve";
 import { sanitizeGeometry } from "./geometry";
+import { HSL_DEFAULTS, HSL_SLIDERS, type HslSettings } from "./hsl";
 
-export interface DevelopSettings {
+export interface DevelopSettings extends HslSettings {
   /** Hvitbalanse relativt til utgangspunktet (kamera-WB). −100 = kjølig, +100 = varm. */
   temperature: number;
   /** −100 = grønn, +100 = magenta. */
@@ -88,6 +89,7 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   angle: 0,
   rotation: 0,
   flipH: 0,
+  ...HSL_DEFAULTS,
 });
 
 /**
@@ -128,7 +130,7 @@ export interface SliderDef {
   track?: string;
 }
 
-export type GroupExtra = "curve" | "lut" | "crop";
+export type GroupExtra = "curve" | "lut" | "crop" | "hsl";
 
 export interface SliderGroup {
   title: string;
@@ -173,6 +175,7 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: "saturation", label: "Metning", min: -100, max: 100, step: 1, format: pct },
     ],
   },
+  { title: "HSL-farger", extra: "hsl", sliders: HSL_SLIDERS },
   {
     title: "Splitt-toning",
     sliders: [

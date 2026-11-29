@@ -13,6 +13,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, bumpThumb, type FileEntry } from "../api";
 import { editedThumbs } from "./editedThumbs";
 import { cropRect, fitInside, frameSize, isInside, rectToCrop } from "./geometry";
+import { HSL_KEYS } from "./hsl";
 import { cloneDefaults, cloneSettings, fromSidecar, isDefault, toSidecar, type DevelopSettings, type SettingKey } from "./settings";
 
 export interface CopyGroup {
@@ -29,6 +30,7 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
   { id: "tone", label: "Kontrast, høylys og skygger", keys: ["contrast", "highlights", "shadows"], defaultOn: true },
   { id: "curve", label: "Kurve", keys: ["curve"], defaultOn: true },
   { id: "color", label: "Metning og vibrance", keys: ["saturation", "vibrance"], defaultOn: true },
+  { id: "hsl", label: "HSL-farger", keys: HSL_KEYS, defaultOn: true },
   {
     id: "split",
     label: "Splitt-toning",

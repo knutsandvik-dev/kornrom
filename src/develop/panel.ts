@@ -56,6 +56,8 @@ export class DevelopPanel {
   curveEnable: ((on: boolean) => void) | null = null;
   /** Plass for beskjæringskontrollene (fylles av CropTool). */
   readonly cropSlot: HTMLDivElement = document.createElement("div");
+  /** Trinn 18: faneknapper for HSL-gliderne. */
+  readonly hslSlot: HTMLDivElement = document.createElement("div");
 
   constructor(
     container: HTMLElement,
@@ -159,6 +161,8 @@ export class DevelopPanel {
         s.append(row);
       } else if (group.extra === "crop") {
         s.append(this.cropSlot);
+      } else if (group.extra === "hsl") {
+        s.append(this.hslSlot);
       }
       for (const def of group.sliders) s.append(this.createSlider(def));
       frag.append(s);

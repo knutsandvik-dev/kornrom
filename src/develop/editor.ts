@@ -9,6 +9,7 @@ import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
+import { hslPass } from "../gl/passes/hsl";
 import { grainPass, grainSeedFor } from "../gl/passes/grain";
 import { halationPass } from "../gl/passes/halation";
 import { lutPass } from "../gl/passes/lut";
@@ -34,6 +35,8 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { mountHslTabs } from "./hsl";
+import "./hsl.css";
 import { CurveEditor } from "./curveEditor";
 import { CompareSplit } from "./compare";
 import { EditHistory } from "./history";
@@ -53,7 +56,7 @@ const PREVIEW_SIZE = 2560;
 export const STAGES: PassStages = {
   linear: [whiteBalancePass, exposurePass, highlightsShadowsPass],
   tone: toneCurvePass,
-  display: [curvePass, saturationPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass],
+  display: [curvePass, saturationPass, hslPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass],
 };
 /** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
 const SAVE_DELAY_MS = 300;
@@ -183,6 +186,7 @@ export class Editor {
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
+    mountHslTabs(this.panel.hslSlot);
     this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
     this.curveEditor = new CurveEditor(this.panel.curveHost, (curve) => {
       if (this.editsLocked) return;
