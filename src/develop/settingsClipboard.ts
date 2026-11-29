@@ -40,6 +40,12 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
   { id: "lut", label: "Fargeprofil (LUT)", keys: ["lut", "lutStrength"], defaultOn: true },
   { id: "halation", label: "Halation", keys: ["halationAmount", "halationRadius", "halationThreshold"], defaultOn: true },
   { id: "vignette", label: "Vignett", keys: ["vignetteAmount", "vignetteMidpoint"], defaultOn: true },
+  {
+    id: "detail",
+    label: "Skarphet og støyreduksjon",
+    keys: ["sharpAmount", "sharpRadius", "sharpMasking", "noiseLuma", "noiseColor"],
+    defaultOn: true,
+  },
   { id: "grain", label: "Korn", keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
   { id: "local", label: "Lokale justeringer", keys: ["masks"], defaultOn: false },
   {

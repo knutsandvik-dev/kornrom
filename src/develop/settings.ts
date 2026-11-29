@@ -54,6 +54,13 @@ export interface DevelopSettings extends HslSettings {
   flipH: number;
   /** Trinn 19: lokale justeringer (gradert/radielt filter). */
   masks: LocalMask[];
+  /** Trinn 21: skarphet (0–150), radius i px (0,5–3), maske (0–100). */
+  sharpAmount: number;
+  sharpRadius: number;
+  sharpMasking: number;
+  /** Støyreduksjon: lysstyrke og farge (0–100). */
+  noiseLuma: number;
+  noiseColor: number;
 }
 
 export type SettingKey = keyof DevelopSettings;
@@ -94,6 +101,11 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   flipH: 0,
   ...HSL_DEFAULTS,
   masks: [],
+  sharpAmount: 0,
+  sharpRadius: 1,
+  sharpMasking: 0,
+  noiseLuma: 0,
+  noiseColor: 0,
 });
 
 /**
@@ -181,6 +193,16 @@ export const SLIDER_GROUPS: SliderGroup[] = [
   },
   { title: "HSL-farger", extra: "hsl", sliders: HSL_SLIDERS },
   { title: "Lokale justeringer", extra: "local", sliders: [] },
+  {
+    title: "Detalj",
+    sliders: [
+      { key: "sharpAmount", label: "Skarphet", min: 0, max: 150, step: 1, format: (v) => plain(v, 0) },
+      { key: "sharpRadius", label: "Radius", min: 0.5, max: 3, step: 0.1, format: (v) => `${plain(v, 1)} px` },
+      { key: "sharpMasking", label: "Maske (bare kanter)", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "noiseLuma", label: "Støy – lysstyrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "noiseColor", label: "Støy – farge", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    ],
+  },
   {
     title: "Splitt-toning",
     sliders: [
