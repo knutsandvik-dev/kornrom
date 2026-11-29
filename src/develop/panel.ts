@@ -192,6 +192,7 @@ export class DevelopPanel {
       "G – korntest på grå gradient<br>" +
       "M – vis/skjul masker, Delete – slett valgt maske<br>" +
       "O – vis maskeområde i rødt<br>" +
+      "J – klippevarsel (rødt høylys / blå skygger)<br>" +
       "Kurve: klikk = punkt, dra = flytt, dobbeltklikk = fjern<br>" +
       "Y – før | etter delt (dra i skillet)<br>" +
       "Ctrl+Z / Ctrl+Shift+Z – angre / gjør om<br>" +

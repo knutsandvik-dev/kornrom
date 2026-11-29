@@ -13,6 +13,7 @@ import { detailPass } from "../gl/passes/detail";
 import { hslPass } from "../gl/passes/hsl";
 import { localDisplayPass, localLinearPass } from "../gl/passes/local";
 import { maskViewPass } from "../gl/passes/maskView";
+import { clipWarnPass } from "../gl/passes/clipWarn";
 import { grainPass, grainSeedFor } from "../gl/passes/grain";
 import { halationPass } from "../gl/passes/halation";
 import { lutPass } from "../gl/passes/lut";
@@ -38,6 +39,7 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { Histogram } from "./histogram";
 import { LocalTool } from "./localTool";
 import { mountHslTabs } from "./hsl";
 import "./hsl.css";
@@ -60,7 +62,7 @@ const PREVIEW_SIZE = 2560;
 export const STAGES: PassStages = {
   linear: [detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
-  display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass],
+  display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };
 /** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
 const SAVE_DELAY_MS = 300;
@@ -127,6 +129,9 @@ export class Editor {
   private frame = 0;
   private drag: Drag | null = null;
   private _active = false;
+  /** Trinn 22: histogram og klippevarsel. */
+  private histo!: Histogram;
+  private clipWarn = false;
   /** Trinn 19: lokale justeringer. */
   private local!: LocalTool;
   /** Trinn 17: redigerbar tonekurve. */
@@ -193,6 +198,9 @@ export class Editor {
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
     mountHslTabs(this.panel.hslSlot);
+    const histoHost = document.createElement("div");
+    el.panel.prepend(histoHost);
+    this.histo = new Histogram(histoHost, () => this.pipeline, () => this.toggleClipWarn());
     this.local = new LocalTool(el.stage, this.panel.localSlot, {
       settings: () => this.settings,
       source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
@@ -338,6 +346,11 @@ export class Editor {
       case "\\":
         ev.preventDefault();
         this.toggleBypass();
+        return;
+      case "j":
+      case "J":
+        ev.preventDefault();
+        this.toggleClipWarn();
         return;
       case "o":
       case "O":
@@ -803,6 +816,17 @@ export class Editor {
     );
   }
 
+  // ---------- Klippevarsel (trinn 22) ----------
+
+  private toggleClipWarn(): void {
+    this.clipWarn = !this.clipWarn;
+    this.histo?.setClipWarn(this.clipWarn);
+    this.requestRender();
+    this.cb.onStatus(
+      this.clipWarn ? "Klippevarsel på: rødt = utbrente høylys, blått = tette skygger (J slår av)" : "Klippevarsel av",
+    );
+  }
+
   // ---------- Lagring ----------
 
   private scheduleSave(): void {
@@ -889,8 +913,10 @@ export class Editor {
         geometry: this.currentGeometry(),
         splitX: this.compare?.active ? this.compare.fraction * this.el.canvas.width : -1,
         maskView: this.local?.maskViewIndex() ?? -1,
+        clipWarn: this.clipWarn,
       };
       this.pipeline?.render(this.viewport, input, this.bypass);
+      this.histo?.schedule(input, this.bypass);
     });
   }
 

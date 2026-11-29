@@ -23,6 +23,8 @@ export interface RenderInput {
   splitX?: number;
   /** Trinn 20: indeks for lokal maske som vises i rødt (bare i visningen). Mangler/−1 = av. */
   maskView?: number;
+  /** Trinn 22: klippevarsel i visningen (J). */
+  clipWarn?: boolean;
 }
 
 /** RenderInput + tilstand for GPU-ressurser som pipelinen har forberedt. */
