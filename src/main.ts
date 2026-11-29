@@ -11,6 +11,7 @@ import {
   type UiState,
 } from "./api";
 import { Editor } from "./develop/editor";
+import { editedThumbs } from "./develop/editedThumbs";
 import { ExportDialog } from "./develop/exportDialog";
 import { showContextMenu } from "./library/contextMenu";
 import { FilterBar } from "./library/filterBar";
@@ -291,6 +292,13 @@ function navigate(direction: 1 | -1): void {
 
 const refreshFilesSoon = throttle(() => void refreshFiles(false), 800);
 
+// Trinn 13: redigerte miniatyrer – tegn rutenettet på nytt når nye er klare.
+const redrawGridSoon = throttle(() => grid.setFiles(state.files, false), 300);
+editedThumbs.configure({
+  paused: () => state.mode === "develop",
+  onUpdated: () => redrawGridSoon(),
+});
+
 // ---------- Trinn 12: flervalg og eksport av mange bilder ----------
 
 /** Valgte bilder i rutenettet (i visningsrekkefølge). */
@@ -479,6 +487,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
   try {
     const files = await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
     state.allFiles = files;
+    void editedThumbs.ensure(files);
     filterBar.setSource(files);
     state.files = filterBar.apply(files);
     grid.setFiles(state.files, resetScroll);

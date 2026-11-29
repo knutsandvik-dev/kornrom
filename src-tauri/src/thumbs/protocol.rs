@@ -40,6 +40,15 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, request: Request<Vec<u8>>, respond
     let db_conn = Arc::clone(&state.db);
     let cache_dir = state.cache_dir.clone();
     state.interactive_pool.spawn(move || {
+        // Trinn 13: redigert miniatyr hvis den finnes og er oppdatert.
+        let edited_pending = match crate::edited_thumbs::lookup(&cache_dir, &location) {
+            crate::edited_thumbs::Lookup::Found(bytes) => {
+                responder.respond(no_store(bytes));
+                return;
+            }
+            crate::edited_thumbs::Lookup::Stale => true,
+            crate::edited_thumbs::Lookup::NotEdited => false,
+        };
         let response = match ensure(&cache_dir, &location.abs_path, location.size, location.mtime, location.kind) {
             Ok(result) => {
                 if let Some(meta) = result.meta.as_ref() {
@@ -48,7 +57,7 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, request: Request<Vec<u8>>, respond
                         eprintln!("Miniatyr: kunne ikke lagre metadata: {e}");
                     }
                 }
-                jpeg(result.jpeg)
+                if edited_pending { no_store(result.jpeg) } else { jpeg(result.jpeg) }
             }
             Err(e) if e.is_missing() => empty(StatusCode::NOT_FOUND),
             Err(e) => {
@@ -94,4 +103,15 @@ mod tests {
         assert_eq!(parse_id("/abc"), None);
         assert_eq!(parse_id("/"), None);
     }
+}
+
+/// Redigerte bilder: miniatyren kan endres uten at URL-en endres – ikke la WebView bufre den.
+fn no_store(body: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/jpeg")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(body)
+        .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }

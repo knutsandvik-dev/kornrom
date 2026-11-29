@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod decode;
 pub mod develop;
+pub mod edited_thumbs;
 pub mod export;
 pub mod formats;
 pub mod library;
@@ -63,6 +64,8 @@ pub fn run() {
             library::commands::reveal_root,
             library::commands::get_ui_state,
             library::commands::set_ui_state,
+            edited_thumbs::save_edited_thumb,
+            edited_thumbs::missing_edited_thumbs,
             marks::set_file_marks,
             develop::commands::load_preview,
             develop::commands::prefetch_preview,

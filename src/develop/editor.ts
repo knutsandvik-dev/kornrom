@@ -34,6 +34,7 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { editedThumbs } from "./editedThumbs";
 import { CropTool } from "./cropTool";
 import { geometryFor, type Geometry } from "./geometry";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
@@ -684,11 +685,13 @@ export class Editor {
     this.dirty = false;
     const snapshot: DevelopSettings = cloneSettings(this.settings);
     const hasEdit = !isDefault(snapshot);
+    const thumbPreview = this.preview;
 
     this.saveChain = this.saveChain.then(async () => {
       try {
         if (hasEdit) await api.saveEdits(file.id, toSidecar(snapshot));
         else await api.deleteEdits(file.id);
+        editedThumbs.afterSave(file, hasEdit ? snapshot : null, thumbPreview);
         if (this.file?.id === file.id) this.panel.setSaveState(hasEdit ? "Lagret" : "Ingen redigeringer");
         this.cb.onEditsChanged(file.id, hasEdit);
       } catch (err) {
