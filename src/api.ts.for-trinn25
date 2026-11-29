@@ -1,0 +1,199 @@
+// Typer og kall mot Rust-backenden. Frontend sender aldri filstier for lesing – bare ID-er.
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  os: string;
+  arch: string;
+  libraw: string;
+}
+
+export interface RootInfo {
+  id: number;
+  path: string;
+  name: string;
+  includeSubfolders: boolean;
+  online: boolean;
+  fileCount: number;
+}
+
+export interface FolderInfo {
+  /** Relativ sti med «/», tom streng = rotmappen. */
+  folder: string;
+  count: number;
+}
+
+export interface FileEntry {
+  id: number;
+  fileName: string;
+  folder: string;
+  /** Unix-sekunder (ekte tidspunkt). */
+  mtime: number;
+  /** Kameraets «veggklokke» kodet som UTC-sekunder – vis med timeZone "UTC". */
+  capturedAt: number | null;
+  width: number | null;
+  height: number | null;
+  camera: string | null;
+  hasEdit: boolean;
+  /** Stjerner 0–5. */
+  rating: number;
+  /** 1 = valgt, −1 = forkastet, 0 = ingen. */
+  flag: number;
+  /** Fargeetikett: "", red, yellow, green, blue, purple. */
+  label: string;
+  /** Trinn 24: nøkkelord. */
+  keywords: string[];
+}
+
+export type SortMode = "date" | "name";
+
+export interface AddRootsResult {
+  added: RootInfo[];
+  skipped: { path: string; reason: string }[];
+}
+
+export type ScanPhase = "queued" | "scanning" | "thumbnails" | "done" | "synced" | "cancelled" | "error";
+
+export interface ScanProgress {
+  rootId: number;
+  rootName: string;
+  phase: ScanPhase;
+  currentFolder: string;
+  found: number;
+  /** Oppføringer fjernet fordi filene ikke finnes lenger. */
+  removed: number;
+  thumbsDone: number;
+  thumbsTotal: number;
+  message: string | null;
+}
+
+export interface LibraryChanged {
+  rootId: number;
+}
+
+/** Visningsvalg som huskes mellom oppstarter. */
+export interface UiState {
+  rootId: number | null;
+  folder: string;
+  recursive: boolean;
+  sort: SortMode;
+  fileId: number | null;
+}
+
+/** Binære svar kan komme som ArrayBuffer, typet array eller (eldre fallback) tall-liste. */
+function toArrayBuffer(value: unknown): ArrayBuffer {
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    return bytes.slice().buffer; // kopi → justert til byte 0
+  }
+  if (Array.isArray(value)) return Uint8Array.from(value as number[]).buffer;
+  throw new Error("Uventet svarformat fra backend");
+}
+
+export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  libraryOverview: () => invoke<RootInfo[]>("library_overview"),
+  listFolders: (rootId: number) => invoke<FolderInfo[]>("list_folders", { rootId }),
+  listFiles: (rootId: number, folder: string, recursive: boolean, sort: SortMode) =>
+    invoke<FileEntry[]>("list_files", { rootId, folder, recursive, sort }),
+  addLibraryRoots: (paths: string[]) => invoke<AddRootsResult>("add_library_roots", { paths }),
+  cancelScan: () => invoke<boolean>("cancel_scan"),
+  rescanRoot: (rootId: number) => invoke<void>("rescan_root", { rootId }),
+  removeLibraryRoot: (rootId: number) => invoke<void>("remove_library_root", { rootId }),
+  setRootSubfolders: (rootId: number, include: boolean) =>
+    invoke<void>("set_root_subfolders", { rootId, include }),
+  revealRoot: (rootId: number) => invoke<void>("reveal_root", { rootId }),
+  getUiState: () => invoke<string | null>("get_ui_state"),
+  setUiState: (json: string) => invoke<void>("set_ui_state", { json }),
+  /** Binær RGBA16F-forhåndsvisning (se develop/previewData.ts). */
+  loadPreview: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_preview", { fileId, maxSize })),
+  /** Sidecar-JSON for et bilde, eller `null` hvis det ikke har redigeringer. */
+  loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
+  saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
+  deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
+  // Trinn 24: nøkkelord og samlinger
+  getAllKeywords: () => invoke<{ keyword: string; count: number }[]>("get_all_keywords"),
+  setFileKeywords: (fileIds: number[], add: string[], remove: string[]) =>
+    invoke<{ id: number; keywords: string[] }[]>("set_file_keywords", { fileIds, add, remove }),
+  listCollections: () => invoke<CollectionInfo[]>("list_collections_cmd"),
+  createCollection: (name: string) => invoke<CollectionInfo>("create_collection", { name }),
+  renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),
+  deleteCollection: (id: number) => invoke<void>("delete_collection", { id }),
+  collectionAdd: (id: number, fileIds: number[]) => invoke<number>("collection_add", { id, fileIds }),
+  collectionRemove: (id: number, fileIds: number[]) => invoke<number>("collection_remove", { id, fileIds }),
+  listCollectionFiles: (id: number, sort: SortMode) =>
+    invoke<FileEntry[]>("list_collection_files", { id, sort }),
+  /** Trinn 13: lagrer en redigert miniatyr (binært). `false` = redigeringene er endret i mellomtiden. */
+  saveEditedThumb: (body: Uint8Array) => invoke<boolean>("save_edited_thumb", body),
+  /** Redigerte bilder som mangler oppdatert redigert miniatyr. */
+  missingEditedThumbs: (fileIds: number[]) => invoke<number[]>("missing_edited_thumbs", { fileIds }),
+  /** Stjerner/flagg/etikett for ett eller flere bilder. Felt som mangler, endres ikke. */
+  setFileMarks: (fileIds: number[], patch: { rating?: number; flag?: number; label?: string }) =>
+    invoke<SetMarksResult>("set_file_marks", {
+      fileIds,
+      rating: patch.rating ?? null,
+      flag: patch.flag ?? null,
+      label: patch.label ?? null,
+    }),
+  /** Kameraets innebygde JPEG for RAW («KRQ1»), tomt svar = ingen. Bare plassholder. */
+  loadQuickPreview: async (fileId: number): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_quick_preview", { fileId })),
+  /** Lager forhåndsvisningen i bakgrunnen (neste/forrige bilde). */
+  prefetchPreview: (fileId: number, maxSize: number) => invoke<void>("prefetch_preview", { fileId, maxSize }),
+  /** Importerte LUT-er (kopiert til appens datamappe). */
+  listLuts: () => invoke<LutFileInfo[]>("list_luts"),
+  /** Kopierer en .cube-fil brukeren har valgt inn i appens LUT-mappe (validerer innholdet). */
+  importLut: (path: string) => invoke<LutFileInfo>("import_lut", { path }),
+  /** Teksten i en importert .cube-fil. */
+  loadLut: (id: string) => invoke<string>("load_lut", { id }),
+  loadUserPresets: () => invoke<string | null>("load_user_presets"),
+  saveUserPresets: (json: string) => invoke<void>("save_user_presets", { json }),
+  /** Bildet i full oppløsning (lengste side ≤ maxSize) – samme binærformat som forhåndsvisningen. */
+  loadExportSource: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_export_source", { fileId, maxSize })),
+  /** Sender ferdig rendrede piksler (binært) – backend koder og skriver filen. */
+  exportWrite: (body: Uint8Array) => invoke<ExportWriteResult>("export_write", body),
+  getExportOptions: () => invoke<string | null>("get_export_options"),
+  setExportOptions: (json: string) => invoke<void>("set_export_options", { json }),
+};
+
+export interface ExportWriteResult {
+  path: string;
+  fileName: string;
+  bytes: number;
+  exif: boolean;
+}
+
+export interface LutFileInfo {
+  /** Filnavn i appens LUT-mappe, f.eks. «Min film.cube». */
+  id: string;
+  name: string;
+}
+
+/** URL til miniatyr via egen protokoll. `v` endres når filen endres, så nettleser-cachen blir riktig. */
+export function thumbUrl(file: FileEntry): string {
+  return `${convertFileSrc(String(file.id), "thumb")}?v=${file.mtime}&e=${thumbVersions.get(file.id) ?? 0}`;
+}
+
+export interface SetMarksResult {
+  files: { id: number; rating: number; flag: number; label: string }[];
+  /** F.eks. frakoblet disk eller ulesbar sidecar – merkingen er da bare i katalogen. */
+  warnings: string[];
+}
+
+/** Trinn 13: versjon per bilde, så rutenettet henter miniatyren på nytt når den er endret. */
+const thumbVersions = new Map<number, number>();
+
+export function bumpThumb(fileId: number): void {
+  thumbVersions.set(fileId, (thumbVersions.get(fileId) ?? 0) + 1);
+}
+
+/** Trinn 24 */
+export interface CollectionInfo {
+  id: number;
+  name: string;
+  count: number;
+}

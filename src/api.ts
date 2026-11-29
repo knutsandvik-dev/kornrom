@@ -114,6 +114,8 @@ export const api = {
   loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
   saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
   deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
+  /** Trinn 25: alle bildene i biblioteket (søk på tvers av mapper). */
+  listAllFiles: () => invoke<FileEntry[]>("list_all_files"),
   // Trinn 24: nøkkelord og samlinger
   getAllKeywords: () => invoke<{ keyword: string; count: number }[]>("get_all_keywords"),
   setFileKeywords: (fileIds: number[], add: string[], remove: string[]) =>

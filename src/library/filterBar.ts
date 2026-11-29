@@ -1,9 +1,13 @@
-// Filterlinje over rutenettet (trinn 11): stjerner, flagg, farge, redigert, kamera og filnavn.
-// Filtrerer listen som allerede er hentet (raskt også for titusenvis av bilder). Valgene huskes.
+// Filterlinje over rutenettet (trinn 11, utvidet i trinn 25):
+//   stjerner, flagg, farge, redigert, kamera + søkefelt med søkespråk (se query.ts),
+//   «Hele biblioteket» (søk på tvers av alle mapper) og sortering (se sorting.ts).
+// Filtrerer og sorterer listen som allerede er hentet. Valgene huskes (ikke «Hele biblioteket»).
 import "./filterBar.css";
 
 import type { FileEntry } from "../api";
 import { LABELS } from "./marks";
+import { QUERY_HELP, compileQuery, type CompiledQuery } from "./query";
+import { SORT_OPTIONS, isSortKey, sortFiles, type SortKey } from "./sorting";
 
 export interface FilterState {
   /** all | none | 1–5 (minst n stjerner) */
@@ -16,6 +20,7 @@ export interface FilterState {
   edited: string;
   /** "" = alle, "__none" = uten kamera, ellers kameranavn */
   camera: string;
+  /** Søk (søkespråk, se query.ts). */
   text: string;
 }
 
@@ -29,6 +34,7 @@ export const DEFAULT_FILTER: Readonly<FilterState> = Object.freeze({
 });
 
 const STORAGE_KEY = "kornrom.filter.v1";
+const SORT_KEY = "kornrom.sort.v1";
 const NO_CAMERA = "__none";
 
 export function isActive(s: FilterState): boolean {
@@ -42,7 +48,7 @@ export function isActive(s: FilterState): boolean {
   );
 }
 
-export function matches(f: FileEntry, s: FilterState): boolean {
+function matchesSelects(f: FileEntry, s: FilterState): boolean {
   const rating = f.rating ?? 0;
   const flag = f.flag ?? 0;
   const label = f.label ?? "";
@@ -68,16 +74,12 @@ export function matches(f: FileEntry, s: FilterState): boolean {
   if (s.camera === NO_CAMERA ? f.camera !== null && f.camera !== "" : s.camera !== "" && f.camera !== s.camera) {
     return false;
   }
-  const text = s.text.trim().toLowerCase();
-  if (
-    text &&
-    !f.fileName.toLowerCase().includes(text) &&
-    !f.folder.toLowerCase().includes(text) &&
-    !(f.keywords ?? []).some((k) => k.toLowerCase().includes(text))
-  ) {
-    return false;
-  }
   return true;
+}
+
+/** Full test (nedtrekkslister + søk). Kompilerer søket – bruk FilterBar.apply for mange filer. */
+export function matches(f: FileEntry, s: FilterState): boolean {
+  return matchesSelects(f, s) && compileQuery(s.text).test(f);
 }
 
 function load(): FilterState {
@@ -92,10 +94,19 @@ function load(): FilterState {
       label: pick("label"),
       edited: pick("edited"),
       camera: pick("camera"),
-      text: pick("text").slice(0, 200),
+      text: pick("text").slice(0, 300),
     };
   } catch {
     return { ...DEFAULT_FILTER };
+  }
+}
+
+function loadSort(): SortKey {
+  try {
+    const v = localStorage.getItem(SORT_KEY);
+    return isSortKey(v) ? v : "date-desc";
+  } catch {
+    return "date-desc";
   }
 }
 
@@ -114,6 +125,9 @@ function select(label: string, options: [string, string][]): HTMLSelectElement {
 
 export class FilterBar {
   private state: FilterState = load();
+  private sortKey: SortKey = loadSort();
+  private compiled: CompiledQuery = compileQuery(this.state.text);
+  private _scopeAll = false;
   private readonly root: HTMLDivElement;
   private readonly rating: HTMLSelectElement;
   private readonly flag: HTMLSelectElement;
@@ -121,6 +135,9 @@ export class FilterBar {
   private readonly edited: HTMLSelectElement;
   private readonly camera: HTMLSelectElement;
   private readonly text: HTMLInputElement;
+  private readonly help: HTMLDivElement;
+  private readonly scope: HTMLInputElement;
+  private readonly sort: HTMLSelectElement;
   private readonly reset: HTMLButtonElement;
   private cameraKey = "";
   private textTimer = 0;
@@ -128,16 +145,69 @@ export class FilterBar {
   constructor(
     after: HTMLElement,
     private readonly onChange: () => void,
+    /** «Hele biblioteket» slått av/på av brukeren – listen må hentes på nytt. */
+    private readonly onScopeChange?: () => void,
   ) {
+    // Den gamle sorteringslisten (dato/navn) erstattes av den nye.
+    document.getElementById("opt-sort")?.closest("label")?.setAttribute("hidden", "");
+
     this.root = document.createElement("div");
     this.root.className = "filter-bar";
     this.root.setAttribute("role", "search");
-    this.root.setAttribute("aria-label", "Filtrer bilder");
+    this.root.setAttribute("aria-label", "Søk, filtrer og sorter bilder");
 
-    const title = document.createElement("span");
-    title.className = "filter-title";
-    title.textContent = "Filter";
+    // ---------- Søk ----------
+    const searchBox = document.createElement("div");
+    searchBox.className = "filter-search";
+    this.text = document.createElement("input");
+    this.text.type = "search";
+    this.text.placeholder = "Søk … (Ctrl+F)  f.eks. ord:familie år:2024 -er:forkastet";
+    this.text.setAttribute("aria-label", "Søk i navn, mapper, kamera og nøkkelord");
+    this.text.maxLength = 300;
+    const helpBtn = document.createElement("button");
+    helpBtn.type = "button";
+    helpBtn.className = "filter-help-btn";
+    helpBtn.textContent = "?";
+    helpBtn.title = "Hjelp til søk";
+    helpBtn.setAttribute("aria-label", "Hjelp til søk");
+    helpBtn.setAttribute("aria-expanded", "false");
+    this.help = document.createElement("div");
+    this.help.className = "filter-help";
+    this.help.hidden = true;
+    const table = document.createElement("table");
+    for (const [ex, what] of QUERY_HELP) {
+      const tr = document.createElement("tr");
+      const a = document.createElement("td");
+      const code = document.createElement("code");
+      code.textContent = ex;
+      a.append(code);
+      const b = document.createElement("td");
+      b.textContent = what;
+      tr.append(a, b);
+      tr.addEventListener("click", () => {
+        this.text.value = `${this.text.value.trim()} ${ex.split("  ")[0]}`.trim();
+        this.text.dispatchEvent(new Event("input"));
+        this.text.focus();
+      });
+      table.append(tr);
+    }
+    const note = document.createElement("p");
+    note.textContent = "Klikk på et eksempel for å bruke det. Minus foran snur et ledd: -er:forkastet";
+    this.help.append(table, note);
+    helpBtn.addEventListener("click", () => {
+      this.help.hidden = !this.help.hidden;
+      helpBtn.setAttribute("aria-expanded", String(!this.help.hidden));
+    });
+    searchBox.append(this.text, helpBtn, this.help);
 
+    const scopeLabel = document.createElement("label");
+    scopeLabel.className = "filter-scope";
+    this.scope = document.createElement("input");
+    this.scope.type = "checkbox";
+    scopeLabel.title = "Søk og filtrer på tvers av alle bildemappene";
+    scopeLabel.append(this.scope, document.createTextNode(" Hele biblioteket"));
+
+    // ---------- Filtre ----------
     this.rating = select("Stjerner", [
       ["all", "Alle stjerner"],
       ["none", "Uten stjerner"],
@@ -167,11 +237,12 @@ export class FilterBar {
     ]);
     this.camera = select("Kamera", [["", "Alle kameraer"]]);
 
-    this.text = document.createElement("input");
-    this.text.type = "search";
-    this.text.placeholder = "Søk i navn og nøkkelord";
-    this.text.setAttribute("aria-label", "Søk i filnavn og mapper");
-    this.text.maxLength = 200;
+    // ---------- Sortering ----------
+    this.sort = select(
+      "Sorter",
+      SORT_OPTIONS.map((o): [string, string] => [o.key, o.label]),
+    );
+    this.sort.classList.add("filter-sort");
 
     this.reset = document.createElement("button");
     this.reset.type = "button";
@@ -179,6 +250,7 @@ export class FilterBar {
     this.reset.textContent = "Nullstill";
     this.reset.addEventListener("click", () => {
       this.state = { ...DEFAULT_FILTER };
+      this.compiled = compileQuery("");
       this.syncControls();
       this.changed();
     });
@@ -194,23 +266,61 @@ export class FilterBar {
     bind(this.label, "label");
     bind(this.edited, "edited");
     bind(this.camera, "camera");
+    this.sort.addEventListener("change", () => {
+      if (!isSortKey(this.sort.value)) return;
+      this.sortKey = this.sort.value;
+      try {
+        localStorage.setItem(SORT_KEY, this.sortKey);
+      } catch {
+        /* bare en bekvemmelighet */
+      }
+      this.onChange();
+    });
+    this.scope.addEventListener("change", () => this.setScopeAll(this.scope.checked, true));
     this.text.addEventListener("input", () => {
       window.clearTimeout(this.textTimer);
       this.textTimer = window.setTimeout(() => {
         this.state.text = this.text.value;
+        this.compiled = compileQuery(this.state.text);
         this.changed();
-      }, 150);
+      }, 180);
     });
     this.text.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && this.text.value) {
+      if (ev.key === "Escape") {
         ev.stopPropagation();
-        this.text.value = "";
-        this.state.text = "";
+        if (!this.help.hidden) {
+          this.help.hidden = true;
+          return;
+        }
+        if (this.text.value) {
+          this.text.value = "";
+          this.state.text = "";
+          this.compiled = compileQuery("");
+          this.changed();
+        } else {
+          this.text.blur();
+        }
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        window.clearTimeout(this.textTimer);
+        this.state.text = this.text.value;
+        this.compiled = compileQuery(this.state.text);
         this.changed();
+        this.help.hidden = true;
+        document.getElementById("grid")?.focus();
       }
     });
 
-    this.root.append(title, this.rating, this.flag, this.label, this.edited, this.camera, this.text, this.reset);
+    const row1 = document.createElement("div");
+    row1.className = "filter-row";
+    row1.append(searchBox, scopeLabel, this.sort);
+    const row2 = document.createElement("div");
+    row2.className = "filter-row";
+    const title = document.createElement("span");
+    title.className = "filter-title";
+    title.textContent = "Filter";
+    row2.append(title, this.rating, this.flag, this.label, this.edited, this.camera, this.reset);
+    this.root.append(row1, row2);
     after.after(this.root);
     this.syncControls();
   }
@@ -219,12 +329,37 @@ export class FilterBar {
     return isActive(this.state);
   }
 
-  apply(files: FileEntry[]): FileEntry[] {
-    if (!this.isActive()) return files;
-    return files.filter((f) => matches(f, this.state));
+  /** Søk i hele biblioteket (på tvers av mapper og samlinger). */
+  get scopeAll(): boolean {
+    return this._scopeAll;
   }
 
-  /** Oppdaterer kameralisten fra bildene i gjeldende mappe. */
+  /** `notify` = brukeren endret det selv (listen hentes på nytt). */
+  setScopeAll(on: boolean, notify = false): void {
+    if (this._scopeAll === on) {
+      this.scope.checked = on;
+      return;
+    }
+    this._scopeAll = on;
+    this.scope.checked = on;
+    this.root.classList.toggle("scope-all", on);
+    if (notify) this.onScopeChange?.();
+  }
+
+  focusSearch(): void {
+    this.text.focus();
+    this.text.select();
+  }
+
+  /** Filtrerer (hvis filter/søk er aktivt) og sorterer. Returnerer alltid en ny liste. */
+  apply(files: FileEntry[]): FileEntry[] {
+    const s = this.state;
+    const q = this.compiled;
+    const filtered = this.isActive() ? files.filter((f) => matchesSelects(f, s) && q.test(f)) : files;
+    return sortFiles(filtered, this.sortKey);
+  }
+
+  /** Oppdaterer kameralisten fra bildene som vises. */
   setSource(files: FileEntry[]): void {
     const cameras = [...new Set(files.map((f) => f.camera).filter((c): c is string => !!c))].sort((a, b) =>
       a.localeCompare(b, "nb"),
@@ -266,6 +401,7 @@ export class FilterBar {
     this.edited.value = this.state.edited;
     this.camera.value = this.state.camera;
     this.text.value = this.state.text;
+    this.sort.value = this.sortKey;
     // Ugyldig lagret verdi → standard
     if (this.rating.value !== this.state.rating) this.state.rating = this.rating.value = "all";
     if (this.flag.value !== this.state.flag) this.state.flag = this.flag.value = "all";
@@ -284,6 +420,9 @@ export class FilterBar {
       [this.text, this.state.text.trim() !== ""],
     ];
     for (const [el, on] of pairs) el.classList.toggle("active", on);
+    const warn = this.compiled.warnings;
+    this.text.classList.toggle("warn", warn.length > 0);
+    this.text.title = warn.length > 0 ? `Forstod ikke: ${warn.join(", ")} (ignoreres) – se «?»` : "";
     this.reset.hidden = !this.isActive();
     this.root.classList.toggle("active", this.isActive());
   }

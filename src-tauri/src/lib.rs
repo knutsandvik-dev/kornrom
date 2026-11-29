@@ -9,6 +9,7 @@ pub mod formats;
 pub mod heif;
 pub mod library;
 pub mod organize;
+pub mod search;
 pub mod marks;
 pub mod presets;
 pub mod raw;
@@ -78,6 +79,7 @@ pub fn run() {
             organize::collection_add,
             organize::collection_remove,
             organize::list_collection_files,
+            search::list_all_files,
             develop::commands::load_preview,
             develop::commands::prefetch_preview,
             develop::commands::load_quick_preview,

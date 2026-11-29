@@ -132,6 +132,7 @@ const tree = new LibraryTree(
   (selection) => {
     state.selection = selection;
     collections.deactivate();
+    filterBar.setScopeAll(false);
     saveUiState();
     if (editor.active) editor.close();
     void refreshFiles(true);
@@ -415,6 +416,7 @@ const keywordEditor = new KeywordEditor(el("info"), {
 const collections = new CollectionsPanel(el("tree"), {
   selected: () => selectedFiles(),
   onActivate: () => {
+    filterBar.setScopeAll(false);
     if (editor.active) editor.close();
     void refreshFiles(true);
   },
@@ -430,6 +432,11 @@ let filterDirty = false;
 const filterBar = new FilterBar(
   el("library-view").querySelector<HTMLElement>(".toolbar") ?? el("grid"),
   () => applyFilter(true),
+  () => {
+    // Trinn 25: «Hele biblioteket» slått av/på – hent listen på nytt.
+    if (editor.active) editor.close();
+    void refreshFiles(true);
+  },
 );
 
 function updateCount(): void {
@@ -584,8 +591,9 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
     return;
   }
   try {
-    const files =
-      collections.activeId !== null
+    const files = filterBar.scopeAll
+      ? await api.listAllFiles()
+      : collections.activeId !== null
         ? await api.listCollectionFiles(collections.activeId, state.sort)
         : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
     state.allFiles = files;
@@ -596,6 +604,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
     const root = selectedRoot();
     el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
     if (collections.activeId !== null) el("view-title").textContent = `Samling: ${collections.activeName}`;
+    if (filterBar.scopeAll) el("view-title").textContent = "Hele biblioteket";
     updateCount();
 
     if (state.pendingFileId !== null && grid.selectById(state.pendingFileId)) {
@@ -686,6 +695,12 @@ async function init(): Promise<void> {
   window.addEventListener("blur", () => void editor.flushSave());
   document.addEventListener("keydown", (ev) => marking.handleKey(ev));
   document.addEventListener("keydown", (ev) => settingsClipboard.handleKey(ev));
+  document.addEventListener("keydown", (ev) => {
+    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "f") {
+      ev.preventDefault();
+      filterBar.focusSearch();
+    }
+  });
   document.addEventListener("keydown", (ev) => handleUndoKey(ev));
 
   await listen<ScanProgress>("scan-progress", (ev) => {
