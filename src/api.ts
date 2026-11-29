@@ -106,7 +106,21 @@ export const api = {
   loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
   saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
   deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
+  /** Importerte LUT-er (kopiert til appens datamappe). */
+  listLuts: () => invoke<LutFileInfo[]>("list_luts"),
+  /** Kopierer en .cube-fil brukeren har valgt inn i appens LUT-mappe (validerer innholdet). */
+  importLut: (path: string) => invoke<LutFileInfo>("import_lut", { path }),
+  /** Teksten i en importert .cube-fil. */
+  loadLut: (id: string) => invoke<string>("load_lut", { id }),
+  loadUserPresets: () => invoke<string | null>("load_user_presets"),
+  saveUserPresets: (json: string) => invoke<void>("save_user_presets", { json }),
 };
+
+export interface LutFileInfo {
+  /** Filnavn i appens LUT-mappe, f.eks. «Min film.cube». */
+  id: string;
+  name: string;
+}
 
 /** URL til miniatyr via egen protokoll. `v` endres når filen endres, så nettleser-cachen blir riktig. */
 export function thumbUrl(file: FileEntry): string {

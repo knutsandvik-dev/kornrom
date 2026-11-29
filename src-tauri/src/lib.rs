@@ -5,6 +5,7 @@ pub mod decode;
 pub mod develop;
 pub mod formats;
 pub mod library;
+pub mod presets;
 pub mod raw;
 pub mod thumbs;
 pub mod timeutil;
@@ -61,6 +62,11 @@ pub fn run() {
             develop::commands::load_edits,
             develop::commands::save_edits,
             develop::commands::delete_edits,
+            presets::list_luts,
+            presets::import_lut,
+            presets::load_lut,
+            presets::load_user_presets,
+            presets::save_user_presets,
         ])
         .run(tauri::generate_context!());
 

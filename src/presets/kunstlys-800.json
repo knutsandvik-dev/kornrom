@@ -1,0 +1,24 @@
+{
+  "id": "kunstlys-800",
+  "name": "Kunstlys 800",
+  "description": "Kjølig balanse og tydelig rød halation rundt lyskilder. Grovere korn.",
+  "look": {
+    "curve": [[0, 0.05], [0.3, 0.285], [0.6, 0.62], [1, 0.96]],
+    "saturation": -5,
+    "splitShadowHue": 190,
+    "splitShadowSat": 20,
+    "splitHighlightHue": 185,
+    "splitHighlightSat": 8,
+    "lut": "builtin:kunstlys",
+    "lutStrength": 100,
+    "halationAmount": 65,
+    "halationRadius": 45,
+    "halationThreshold": 50,
+    "vignetteAmount": -15,
+    "vignetteMidpoint": 50,
+    "grainAmount": 45,
+    "grainSize": 2.2,
+    "grainRoughness": 0.6,
+    "grainColor": 0.35
+  }
+}

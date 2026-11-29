@@ -36,6 +36,16 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Knut Sandvik",
+    "copyright": "© 2026 Knut Sandvik",
+    "longDescription": "Kornrom er en enkel, Lightroom-inspirert fotoeditor for RAW og vanlige bildeformater, med filmpresets, korn, halation og ikke-destruktiv redigering.",
+    "resources": [
+      "THIRD_PARTY_NOTICES.md"
+    ],
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0"
+    }
   }
 }

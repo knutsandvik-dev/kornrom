@@ -1,0 +1,24 @@
+{
+  "id": "portrett-400",
+  "name": "Portrett 400",
+  "description": "Varm, myk kontrast og behagelige hudtoner. Fint korn.",
+  "look": {
+    "curve": [[0, 0.035], [0.25, 0.245], [0.5, 0.51], [0.75, 0.765], [1, 0.965]],
+    "saturation": -8,
+    "splitShadowHue": 195,
+    "splitShadowSat": 8,
+    "splitHighlightHue": 40,
+    "splitHighlightSat": 14,
+    "lut": "builtin:portrett",
+    "lutStrength": 100,
+    "halationAmount": 10,
+    "halationRadius": 25,
+    "halationThreshold": 70,
+    "vignetteAmount": -8,
+    "vignetteMidpoint": 55,
+    "grainAmount": 18,
+    "grainSize": 1.2,
+    "grainRoughness": 0.4,
+    "grainColor": 0.15
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "dias-100",
+  "name": "Dias 100",
+  "description": "Høy metning og dype skygger. Svært fint korn.",
+  "look": {
+    "curve": [[0, 0], [0.25, 0.19], [0.5, 0.5], [0.75, 0.8], [1, 1]],
+    "saturation": 22,
+    "splitShadowHue": 230,
+    "splitShadowSat": 6,
+    "splitHighlightSat": 0,
+    "lut": "builtin:dias",
+    "lutStrength": 100,
+    "halationAmount": 0,
+    "vignetteAmount": -10,
+    "vignetteMidpoint": 50,
+    "grainAmount": 10,
+    "grainSize": 0.8,
+    "grainRoughness": 0.3,
+    "grainColor": 0.1
+  }
+}

@@ -1,7 +1,11 @@
 // WebGL2-pipeline: laster lineær RGBA16F-tekstur og tegner den gjennom piksel-passene
 // direkte til lerretet, med zoom/panorering. Gjengis kun ved behov (ingen animasjonsløkke).
-import type { PassContext, PassStages, PixelPass } from "./pass";
+import { CURVE_SAMPLES, isIdentityCurve, sampleCurve } from "../develop/curve";
+import type { LutData } from "../develop/lut";
+import { HalationRenderer } from "./halation";
+import type { PassContext, PassStages, PixelPass, RenderInput } from "./pass";
 import { SRGB_GLSL } from "./passes/outputSrgb";
+import { UNIT_CURVE, UNIT_HALATION, UNIT_IMAGE, UNIT_LUT } from "./units";
 
 export interface ViewTransform {
   /** Enhetspiksler per bildepiksel. */
@@ -28,6 +32,7 @@ function fragmentSource(stages: PassStages): string {
 precision highp float;
 precision highp int; // kornets hash trenger full 32-bits uint
 precision highp sampler2D;
+precision highp sampler3D;
 
 uniform sampler2D uImage;
 uniform vec2 uTexSize;
@@ -38,7 +43,7 @@ uniform bool uBypass;
 uniform vec3 uBackground;
 out vec4 outColor;
 
-// Felles for pass som trenger posisjon (grain, senere vignett): settes i main().
+// Felles for pass som trenger posisjon (halation, vignett, grain): settes i main().
 vec2 gImgPx;      // posisjon i forhåndsvisningens bildepiksler
 float gImgScale;  // skjermpiksler per bildepiksel
 
@@ -82,7 +87,7 @@ void main() {
     ${stages.linear.map(call).join("\n    ")}
     // d: tonekurve → perseptuelt rom
     ${call(stages.tone)}
-    // e–i: perseptuelt rom
+    // d2–i: perseptuelt rom
     ${stages.display.map(call).join("\n    ")}
   }
   outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
@@ -111,6 +116,15 @@ export class Pipeline {
   private texture: WebGLTexture | null = null;
   private uniforms = new Map<string, WebGLUniformLocation | null>();
   private image: { width: number; height: number; data: Uint16Array } | null = null;
+  /** Økes ved hvert nytt bilde – brukes som nøkkel for halation-cachen. */
+  private imageId = 0;
+  private halation!: HalationRenderer;
+  private curveTex!: WebGLTexture;
+  private curveKey = "";
+  private emptyLut!: WebGLTexture;
+  /** LUT-data beholdes på CPU, slik at teksturene kan gjenskapes etter tapt grafikkontekst. */
+  private readonly lutData = new Map<string, LutData>();
+  private lutTextures = new Map<string, WebGLTexture>();
   readonly maxTextureSize: number;
 
   constructor(
@@ -157,6 +171,11 @@ export class Pipeline {
     this.vao = vao;
     this.uniforms.clear();
     this.texture = null;
+    this.halation = new HalationRenderer(gl);
+    this.curveTex = this.createCurveTexture();
+    this.curveKey = "";
+    this.emptyLut = this.createLutTexture({ size: 2, data: identityLut(2) });
+    this.lutTextures = new Map();
     if (this.image) this.upload(this.image);
   }
 
@@ -176,11 +195,27 @@ export class Pipeline {
     this.image = null;
     if (this.texture) this.gl.deleteTexture(this.texture);
     this.texture = null;
+    this.halation.invalidate();
+  }
+
+  hasLut(id: string): boolean {
+    return this.lutData.has(id);
+  }
+
+  /** Registrerer LUT-data. Teksturen lages ved første bruk. */
+  setLut(id: string, lut: LutData): void {
+    const size = lut.size;
+    if (size > 256 || lut.data.length !== size * size * size * 3) throw new Error("Ugyldig LUT-data");
+    this.lutData.set(id, lut);
+    const old = this.lutTextures.get(id);
+    if (old) this.gl.deleteTexture(old);
+    this.lutTextures.delete(id);
   }
 
   private upload(img: { width: number; height: number; data: Uint16Array }): void {
     const gl = this.gl;
     if (!this.texture) this.texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + UNIT_IMAGE);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -189,6 +224,76 @@ export class Pipeline {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.imageId++;
+    this.halation.invalidate();
+  }
+
+  private createCurveTexture(): WebGLTexture {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    if (!tex) throw new Error("Kunne ikke opprette kurvetekstur");
+    gl.activeTexture(gl.TEXTURE0 + UNIT_CURVE);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const identity = new Float32Array(CURVE_SAMPLES).map((_, i) => i / (CURVE_SAMPLES - 1));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, CURVE_SAMPLES, 1, 0, gl.RED, gl.FLOAT, identity);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  private createLutTexture(lut: LutData): WebGLTexture {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    if (!tex) throw new Error("Kunne ikke opprette LUT-tekstur");
+    gl.activeTexture(gl.TEXTURE0 + UNIT_LUT);
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, lut.size, lut.size, lut.size, 0, gl.RGB, gl.FLOAT, lut.data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  /** Binder kurve-teksturen (oppdatert ved behov). Returnerer om kurven er aktiv. */
+  private bindCurve(input: RenderInput): boolean {
+    const gl = this.gl;
+    const curve = input.settings.curve;
+    const active = !isIdentityCurve(curve);
+    gl.activeTexture(gl.TEXTURE0 + UNIT_CURVE);
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
+    if (active) {
+      const key = JSON.stringify(curve);
+      if (key !== this.curveKey) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CURVE_SAMPLES, 1, gl.RED, gl.FLOAT, sampleCurve(curve));
+        this.curveKey = key;
+      }
+    }
+    return active;
+  }
+
+  /** Binder LUT-teksturen. Returnerer størrelsen, eller 0 hvis ingen LUT er aktiv/lastet. */
+  private bindLut(input: RenderInput): number {
+    const gl = this.gl;
+    const id = input.settings.lut;
+    const data = id ? this.lutData.get(id) : undefined;
+    let tex = this.emptyLut;
+    if (id && data) {
+      let t = this.lutTextures.get(id);
+      if (!t) {
+        t = this.createLutTexture(data);
+        this.lutTextures.set(id, t);
+      }
+      tex = t;
+    }
+    gl.activeTexture(gl.TEXTURE0 + UNIT_LUT);
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    return data ? data.size : 0;
   }
 
   private loc = (name: string): WebGLUniformLocation | null => {
@@ -196,22 +301,44 @@ export class Pipeline {
     return this.uniforms.get(name) ?? null;
   };
 
-  render(view: ViewTransform, ctx: PassContext, bypass: boolean): void {
+  render(view: ViewTransform, input: RenderInput, bypass: boolean): void {
     const gl = this.gl;
     if (gl.isContextLost()) return;
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
 
     if (!this.image || !this.texture) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return;
     }
 
+    // Forberedende pass (egne framebuffere) før hovedtegningen.
+    const halationActive =
+      !bypass && this.halation.update(this.texture, this.image.width, this.image.height, this.imageId, input.settings);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
-    gl.activeTexture(gl.TEXTURE0);
+
+    gl.activeTexture(gl.TEXTURE0 + UNIT_IMAGE);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.uniform1i(this.loc("uImage"), 0);
+    gl.activeTexture(gl.TEXTURE0 + UNIT_HALATION);
+    gl.bindTexture(gl.TEXTURE_2D, halationActive ? this.halation.texture : this.halation.empty);
+    const curveActive = this.bindCurve(input);
+    const lutSize = this.bindLut(input);
+
+    const ctx: PassContext = {
+      ...input,
+      lutActive: lutSize > 0,
+      lutSize,
+      curveActive,
+      halationActive,
+      halationScale: this.halation.scale,
+    };
+
+    gl.uniform1i(this.loc("uImage"), UNIT_IMAGE);
     gl.uniform2f(this.loc("uTexSize"), this.image.width, this.image.height);
     gl.uniform2f(this.loc("uCanvasSize"), this.canvas.width, this.canvas.height);
     gl.uniform1f(this.loc("uScale"), view.scale);
@@ -223,4 +350,19 @@ export class Pipeline {
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
+}
+
+function identityLut(size: number): Float32Array {
+  const data = new Float32Array(size * size * size * 3);
+  let i = 0;
+  for (let b = 0; b < size; b++) {
+    for (let g = 0; g < size; g++) {
+      for (let r = 0; r < size; r++) {
+        data[i++] = r / (size - 1);
+        data[i++] = g / (size - 1);
+        data[i++] = b / (size - 1);
+      }
+    }
+  }
+  return data;
 }

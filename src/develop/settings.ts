@@ -1,4 +1,5 @@
-// Redigeringsinnstillinger, glider-definisjoner og sidecar-format.
+// Redigeringsinnstillinger, glider-definisjoner, «look»-felt for presets og sidecar-format.
+import { IDENTITY_CURVE, curvesEqual, normalizeCurve, type CurvePoint } from "./curve";
 
 export interface DevelopSettings {
   /** Hvitbalanse relativt til utgangspunktet (kamera-WB). −100 = kjølig, +100 = varm. */
@@ -10,8 +11,25 @@ export interface DevelopSettings {
   contrast: number;
   highlights: number;
   shadows: number;
+  /** Tonekurve (fra presets), i perseptuelt rom. Identitet = ingen endring. */
+  curve: CurvePoint[];
   saturation: number;
   vibrance: number;
+  /** Splitt-toning: nyanse 0–360°, metning 0–100. */
+  splitShadowHue: number;
+  splitShadowSat: number;
+  splitHighlightHue: number;
+  splitHighlightSat: number;
+  /** 3D-LUT: "" = ingen, "builtin:<navn>" eller filnavn på importert .cube. */
+  lut: string;
+  lutStrength: number;
+  /** Halation: rødoransje glød rundt sterke lyskilder. */
+  halationAmount: number;
+  halationRadius: number;
+  halationThreshold: number;
+  /** Vignett: −100 = mørkere hjørner, +100 = lysere. */
+  vignetteAmount: number;
+  vignetteMidpoint: number;
   /** Korn: mengde 0–100. */
   grainAmount: number;
   /** Kornstørrelse i bildepiksler, 0,5–4. */
@@ -23,6 +41,8 @@ export interface DevelopSettings {
 }
 
 export type SettingKey = keyof DevelopSettings;
+/** Felt som styres av glidere (tall). */
+export type NumericKey = { [K in SettingKey]: DevelopSettings[K] extends number ? K : never }[SettingKey];
 
 export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   temperature: 0,
@@ -31,16 +51,55 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   contrast: 0,
   highlights: 0,
   shadows: 0,
+  curve: IDENTITY_CURVE.map((p): CurvePoint => [p[0], p[1]]),
   saturation: 0,
   vibrance: 0,
+  splitShadowHue: 220,
+  splitShadowSat: 0,
+  splitHighlightHue: 45,
+  splitHighlightSat: 0,
+  lut: "",
+  lutStrength: 100,
+  halationAmount: 0,
+  halationRadius: 30,
+  halationThreshold: 60,
+  vignetteAmount: 0,
+  vignetteMidpoint: 50,
   grainAmount: 0,
   grainSize: 1.5,
   grainRoughness: 0.5,
   grainColor: 0,
 });
 
+/**
+ * Felt en preset setter («looken»). Alt annet – eksponering, hvitbalanse, kontrast,
+ * høylys/skygger og vibrance – beholdes fra brukerens innstillinger.
+ */
+export const LOOK_KEYS = [
+  "curve",
+  "saturation",
+  "splitShadowHue",
+  "splitShadowSat",
+  "splitHighlightHue",
+  "splitHighlightSat",
+  "lut",
+  "lutStrength",
+  "halationAmount",
+  "halationRadius",
+  "halationThreshold",
+  "vignetteAmount",
+  "vignetteMidpoint",
+  "grainAmount",
+  "grainSize",
+  "grainRoughness",
+  "grainColor",
+] as const satisfies readonly SettingKey[];
+
+export type LookKey = (typeof LOOK_KEYS)[number];
+export type Look = Partial<Pick<DevelopSettings, LookKey>>;
+
 export interface SliderDef {
-  key: SettingKey;
+  key: NumericKey;
   label: string;
   min: number;
   max: number;
@@ -50,14 +109,26 @@ export interface SliderDef {
   track?: string;
 }
 
+export type GroupExtra = "curve" | "lut";
+
+export interface SliderGroup {
+  title: string;
+  /** Spesialkontroll som vises over gliderne. */
+  extra?: GroupExtra;
+  sliders: SliderDef[];
+}
+
 const signed = (v: number, decimals: number): string =>
   `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(decimals).replace(".", ",")}`;
 
 const pct = (v: number): string => signed(v, 0);
 const plain = (v: number, decimals: number): string => v.toFixed(decimals).replace(".", ",");
 const percent01 = (v: number): string => `${Math.round(v * 100)} %`;
+const degrees = (v: number): string => `${Math.round(v)}°`;
+const HUE_TRACK =
+  "linear-gradient(90deg, #e05555, #e0c055, #77d055, #55d0c0, #5577e0, #b055e0, #e05555)";
 
-export const SLIDER_GROUPS: { title: string; sliders: SliderDef[] }[] = [
+export const SLIDER_GROUPS: SliderGroup[] = [
   {
     title: "Hvitbalanse",
     sliders: [
@@ -74,11 +145,41 @@ export const SLIDER_GROUPS: { title: string; sliders: SliderDef[] }[] = [
       { key: "shadows", label: "Skygger", min: -100, max: 100, step: 1, format: pct },
     ],
   },
+  { title: "Kurve", extra: "curve", sliders: [] },
   {
     title: "Farge",
     sliders: [
       { key: "vibrance", label: "Vibrance", min: -100, max: 100, step: 1, format: pct },
       { key: "saturation", label: "Metning", min: -100, max: 100, step: 1, format: pct },
+    ],
+  },
+  {
+    title: "Splitt-toning",
+    sliders: [
+      { key: "splitShadowHue", label: "Skygger – nyanse", min: 0, max: 360, step: 1, format: degrees, track: HUE_TRACK },
+      { key: "splitShadowSat", label: "Skygger – styrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "splitHighlightHue", label: "Høylys – nyanse", min: 0, max: 360, step: 1, format: degrees, track: HUE_TRACK },
+      { key: "splitHighlightSat", label: "Høylys – styrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    ],
+  },
+  {
+    title: "Fargeprofil (LUT)",
+    extra: "lut",
+    sliders: [{ key: "lutStrength", label: "Styrke", min: 0, max: 100, step: 1, format: (v) => `${Math.round(v)} %` }],
+  },
+  {
+    title: "Halation",
+    sliders: [
+      { key: "halationAmount", label: "Mengde", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "halationRadius", label: "Radius", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "halationThreshold", label: "Terskel", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    ],
+  },
+  {
+    title: "Vignett",
+    sliders: [
+      { key: "vignetteAmount", label: "Mengde", min: -100, max: 100, step: 1, format: pct },
+      { key: "vignetteMidpoint", label: "Midtpunkt", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
     ],
   },
   {
@@ -92,22 +193,88 @@ export const SLIDER_GROUPS: { title: string; sliders: SliderDef[] }[] = [
   },
 ];
 
-const SLIDERS: ReadonlyMap<SettingKey, SliderDef> = new Map(
+const SLIDERS: ReadonlyMap<NumericKey, SliderDef> = new Map(
   SLIDER_GROUPS.flatMap((g) => g.sliders).map((s) => [s.key, s]),
 );
 
+export const NUMERIC_KEYS: readonly NumericKey[] = (Object.keys(DEFAULT_SETTINGS) as SettingKey[]).filter(
+  (k): k is NumericKey => typeof DEFAULT_SETTINGS[k] === "number",
+);
+
+export function cloneSettings(s: Readonly<DevelopSettings>): DevelopSettings {
+  return { ...s, curve: s.curve.map((p): CurvePoint => [p[0], p[1]]) };
+}
+
 export function cloneDefaults(): DevelopSettings {
-  return { ...DEFAULT_SETTINGS };
+  return cloneSettings(DEFAULT_SETTINGS);
 }
 
-export function isDefault(s: DevelopSettings): boolean {
-  return (Object.keys(DEFAULT_SETTINGS) as SettingKey[]).every((k) => s[k] === DEFAULT_SETTINGS[k]);
-}
-
-export function clampSetting(key: SettingKey, value: number): number {
+export function clampSetting(key: NumericKey, value: number): number {
   const def = SLIDERS.get(key);
   if (!Number.isFinite(value)) return DEFAULT_SETTINGS[key];
   return def ? Math.min(def.max, Math.max(def.min, value)) : value;
+}
+
+/** LUT-ID: tom, «builtin:navn» eller et filnavn som slutter på .cube (ingen stier). */
+export function sanitizeLutId(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const v = value.trim();
+  if (v === "" || v.length > 120) return "";
+  if (/^builtin:[a-z0-9-]+$/.test(v)) return v;
+  if (/[\\/]/.test(v) || v.startsWith(".") || !v.toLowerCase().endsWith(".cube")) return "";
+  return v;
+}
+
+function valueEqual(key: SettingKey, a: DevelopSettings, b: Readonly<DevelopSettings>): boolean {
+  if (key === "curve") return curvesEqual(a.curve, b.curve);
+  return a[key] === b[key];
+}
+
+export function isDefault(s: DevelopSettings): boolean {
+  return (Object.keys(DEFAULT_SETTINGS) as SettingKey[]).every((k) => valueEqual(k, s, DEFAULT_SETTINGS));
+}
+
+// ---------- Look (presets) ----------
+
+/** Normaliserer en look fra JSON: ukjente felt ignoreres, verdier klemmes. */
+export function sanitizeLook(input: unknown): Look {
+  const look: Look = {};
+  if (typeof input !== "object" || input === null) return look;
+  const src = input as Record<string, unknown>;
+  for (const key of LOOK_KEYS) {
+    const v = src[key];
+    if (v === undefined) continue;
+    if (key === "curve") look.curve = normalizeCurve(v);
+    else if (key === "lut") look.lut = sanitizeLutId(v);
+    else if (typeof v === "number") look[key] = clampSetting(key, v);
+  }
+  return look;
+}
+
+/** Komplett look: manglende felt får standardverdi (en preset definerer hele looken). */
+export function fullLook(look: Look): Required<Look> {
+  const out = {} as Record<LookKey, unknown>;
+  for (const key of LOOK_KEYS) {
+    const v = look[key];
+    out[key] = v === undefined ? DEFAULT_SETTINGS[key] : v;
+  }
+  const full = out as Required<Look>;
+  full.curve = full.curve.map((p): CurvePoint => [p[0], p[1]]);
+  return full;
+}
+
+/** Bruker en preset: setter alle look-felt, beholder resten (eksponering, WB …). */
+export function applyLook(current: DevelopSettings, look: Look): DevelopSettings {
+  return { ...cloneSettings(current), ...fullLook(look) };
+}
+
+export function extractLook(s: DevelopSettings): Required<Look> {
+  return fullLook(s);
+}
+
+export function lookMatches(s: DevelopSettings, look: Look): boolean {
+  const full = fullLook(look);
+  return LOOK_KEYS.every((k) => (k === "curve" ? curvesEqual(s.curve, full.curve) : s[k] === full[k]));
 }
 
 // ---------- Sidecar ----------
@@ -136,9 +303,12 @@ export function fromSidecar(json: string): DevelopSettings {
   }
   const settings = record.settings;
   if (typeof settings !== "object" || settings === null) return result;
-  for (const key of Object.keys(DEFAULT_SETTINGS) as SettingKey[]) {
-    const v = (settings as Record<string, unknown>)[key];
+  const src = settings as Record<string, unknown>;
+  for (const key of NUMERIC_KEYS) {
+    const v = src[key];
     if (typeof v === "number") result[key] = clampSetting(key, v);
   }
+  if (src.curve !== undefined) result.curve = normalizeCurve(src.curve);
+  if (src.lut !== undefined) result.lut = sanitizeLutId(src.lut);
   return result;
 }

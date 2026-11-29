@@ -1,0 +1,19 @@
+{
+  "id": "sh-400-push",
+  "name": "S/H 400 Push",
+  "description": "Svart-hvitt med høy kontrast, dype svarte og tydelig korn.",
+  "look": {
+    "curve": [[0, 0], [0.2, 0.11], [0.5, 0.52], [0.8, 0.9], [1, 1]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 0,
+    "vignetteAmount": -20,
+    "vignetteMidpoint": 45,
+    "grainAmount": 55,
+    "grainSize": 1.8,
+    "grainRoughness": 0.75,
+    "grainColor": 0
+  }
+}

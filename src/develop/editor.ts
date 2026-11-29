@@ -1,28 +1,50 @@
 // Redigeringsvisningen: laster forhåndsvisning, styrer zoom/panorering, glidere og før/etter.
 import "./editor.css";
 
+import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
+
 import { api, type FileEntry } from "../api";
-import type { PassContext, PassStages } from "../gl/pass";
+import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
 import { exposurePass } from "../gl/passes/exposure";
+import { curvePass } from "../gl/passes/curve";
 import { grainPass, grainSeedFor } from "../gl/passes/grain";
+import { halationPass } from "../gl/passes/halation";
+import { lutPass } from "../gl/passes/lut";
+import { splitTonePass } from "../gl/passes/splitTone";
+import { vignettePass } from "../gl/passes/vignette";
 import { highlightsShadowsPass } from "../gl/passes/highlightsShadows";
 import { saturationPass } from "../gl/passes/saturation";
 import { toneCurvePass } from "../gl/passes/toneCurve";
 import { whiteBalancePass } from "../gl/passes/whiteBalance";
+import { PresetStore, type Preset } from "../presets/store";
+import { IDENTITY_CURVE, type CurvePoint } from "./curve";
+import { LutStore } from "./lut";
 import { DevelopPanel } from "./panel";
 import { GRAIN_TEST_SEED, makeGrainTestImage } from "./grainTest";
 import { parsePreview, type PreviewImage } from "./previewData";
-import { cloneDefaults, fromSidecar, isDefault, toSidecar, type DevelopSettings } from "./settings";
+import {
+  applyLook,
+  cloneDefaults,
+  cloneSettings,
+  fromSidecar,
+  isDefault,
+  toSidecar,
+  type DevelopSettings,
+} from "./settings";
 import { Viewport } from "./viewport";
 
 /** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse). */
 const PREVIEW_SIZE = 2560;
-/** Rekkefølgen her ER fargepipelinen. LUT, halation og vignett (f–h) kommer i trinn 6, foran grain (i). */
+/**
+ * Rekkefølgen her ER fargepipelinen:
+ * a WB → b eksponering → c høylys/skygger → d tonekurve → d2 preset-kurve → e metning/vibrance
+ * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
+ */
 const STAGES: PassStages = {
   linear: [whiteBalancePass, exposurePass, highlightsShadowsPass],
   tone: toneCurvePass,
-  display: [saturationPass, grainPass],
+  display: [curvePass, saturationPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass],
 };
 /** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
 const SAVE_DELAY_MS = 300;
@@ -66,6 +88,12 @@ export class Editor {
   private readonly viewport = new Viewport();
   private readonly panel: DevelopPanel;
   private settings: DevelopSettings = cloneDefaults();
+  /** Midlertidig forhåndsvisning av en preset (hover). Lagres aldri. */
+  private hoverSettings: DevelopSettings | null = null;
+  private readonly presets = new PresetStore(api);
+  private readonly luts = new LutStore(api);
+  /** LUT-er som har feilet – meldes bare én gang. */
+  private readonly failedLuts = new Set<string>();
   private sourceIsRaw = false;
   private grainSeed = 0;
   /** Gjeldende forhåndsvisning (beholdes så korntesten kan bytte tilbake uten ny lasting). */
@@ -88,20 +116,38 @@ export class Editor {
     private readonly el: EditorElements,
     private readonly cb: EditorCallbacks,
   ) {
-    this.panel = new DevelopPanel(
-      el.panel,
-      (key, value) => {
+    this.panel = new DevelopPanel(el.panel, {
+      onChange: (key, value) => {
+        this.hoverSettings = null;
         this.settings[key] = value;
-        this.requestRender();
-        this.scheduleSave();
+        this.commit();
       },
-      () => {
+      onReset: () => {
         this.settings = cloneDefaults();
-        this.panel.setValues(this.settings);
-        this.requestRender();
-        this.scheduleSave();
+        this.commit(true);
       },
-    );
+      onCurveReset: () => {
+        this.settings.curve = IDENTITY_CURVE.map((p): CurvePoint => [p[0], p[1]]);
+        this.commit(true);
+      },
+      onLutSelect: (id) => {
+        this.settings.lut = id;
+        this.ensureLut(id);
+        this.commit(true);
+      },
+      onLutImport: () => void this.importLut(),
+      onPresetApply: (preset) => {
+        this.hoverSettings = null;
+        this.settings = applyLook(this.settings, preset.look);
+        this.ensureLut(this.settings.lut);
+        this.commit(true);
+        this.cb.onStatus(`Preset: ${preset.name}`);
+      },
+      onPresetHover: (preset) => this.hoverPreset(preset),
+      onPresetSave: (name) => this.savePreset(name),
+      onPresetDelete: (preset) => void this.deletePreset(preset),
+    });
+    void this.loadLibraries();
 
     el.back.addEventListener("click", () => this.close());
     el.fit.addEventListener("click", () => {
@@ -152,6 +198,7 @@ export class Editor {
     this.el.view.hidden = false;
     this.file = file;
     this.settings = cloneDefaults();
+    this.hoverSettings = null;
     this.editsLocked = true;
     this.dirty = false;
     this.panel.setValues(this.settings);
@@ -342,6 +389,104 @@ export class Editor {
       );
     }
     this.panel.setValues(this.settings);
+    this.ensureLut(this.settings.lut);
+  }
+
+  // ---------- Presets og LUT-er ----------
+
+  /** Etter en endring: oppdater bilde (og eventuelt panel), lagre etter kort pause. */
+  private commit(updatePanel = false): void {
+    if (updatePanel) this.panel.setValues(this.settings);
+    this.requestRender();
+    this.scheduleSave();
+  }
+
+  private async loadLibraries(): Promise<void> {
+    try {
+      this.panel.setPresets(await this.presets.load());
+    } catch (err) {
+      this.panel.setPresets(this.presets.all());
+      this.cb.onStatus(`Kunne ikke lese egne presets: ${errorText(err)}`, true);
+    }
+    try {
+      this.panel.setLuts(await this.luts.refresh());
+    } catch (err) {
+      this.panel.setLuts(this.luts.list());
+      this.cb.onStatus(`Kunne ikke lese importerte LUT-er: ${errorText(err)}`, true);
+    }
+  }
+
+  private hoverPreset(preset: Preset | null): void {
+    if (this.editsLocked || !this.pipeline?.hasImage) return;
+    this.hoverSettings = preset ? applyLook(this.settings, preset.look) : null;
+    if (this.hoverSettings) this.ensureLut(this.hoverSettings.lut);
+    this.requestRender();
+  }
+
+  /** Laster LUT-data til GPU-en (asynkront) og tegner på nytt når den er klar. */
+  private ensureLut(id: string): void {
+    const pipeline = this.pipeline;
+    if (!id || !pipeline || pipeline.hasLut(id)) return;
+    this.luts
+      .get(id)
+      .then((lut) => {
+        pipeline.setLut(id, lut);
+        this.requestRender();
+      })
+      .catch((err: unknown) => {
+        if (this.failedLuts.has(id)) return;
+        this.failedLuts.add(id);
+        this.cb.onStatus(`Fargeprofilen «${this.luts.name(id)}» kunne ikke lastes: ${errorText(err)}`, true);
+      });
+  }
+
+  private async importLut(): Promise<void> {
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Importer 3D-LUT (.cube)",
+        filters: [{ name: "3D-LUT", extensions: ["cube", "CUBE"] }],
+      });
+      if (typeof picked !== "string") return;
+      const info = await api.importLut(picked);
+      this.failedLuts.delete(info.id);
+      this.panel.setLuts(await this.luts.refresh());
+      this.settings.lut = info.id;
+      this.ensureLut(info.id);
+      this.commit(true);
+      this.cb.onStatus(`LUT importert: ${info.name}`);
+    } catch (err) {
+      this.cb.onStatus(`Kunne ikke importere LUT: ${errorText(err)}`, true);
+    }
+  }
+
+  private async savePreset(name: string): Promise<void> {
+    try {
+      const preset = await this.presets.saveCurrent(name, this.settings);
+      this.panel.setPresets(this.presets.all());
+      this.cb.onStatus(`Preset «${preset.name}» lagret`);
+    } catch (err) {
+      this.cb.onStatus(errorText(err), true);
+      throw err;
+    }
+  }
+
+  private async deletePreset(preset: Preset): Promise<void> {
+    const ok = await ask(`Slette presetet «${preset.name}»?\n\nBilder som allerede er redigert, endres ikke.`, {
+      title: "Slette preset?",
+      kind: "warning",
+      okLabel: "Slett",
+      cancelLabel: "Avbryt",
+    });
+    if (!ok) return;
+    try {
+      await this.presets.remove(preset.id);
+      this.panel.setPresets(this.presets.all());
+      this.cb.onStatus(`Preset «${preset.name}» slettet`);
+    } catch (err) {
+      this.cb.onStatus(`Kunne ikke slette preset: ${errorText(err)}`, true);
+    }
   }
 
   // ---------- Lagring ----------
@@ -360,7 +505,7 @@ export class Editor {
     const file = this.file;
     if (!this.dirty || this.editsLocked || !file) return this.saveChain;
     this.dirty = false;
-    const snapshot: DevelopSettings = { ...this.settings };
+    const snapshot: DevelopSettings = cloneSettings(this.settings);
     const hasEdit = !isDefault(snapshot);
 
     this.saveChain = this.saveChain.then(async () => {
@@ -416,13 +561,13 @@ export class Editor {
     if (this.frame || !this._active) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      const ctx: PassContext = {
-        settings: this.settings,
+      const input: RenderInput = {
+        settings: this.hoverSettings ?? this.settings,
         sourceIsRaw: this.sourceIsRaw,
         grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
         grainCoordScale: 1,
       };
-      this.pipeline?.render(this.viewport, ctx, this.bypass);
+      this.pipeline?.render(this.viewport, input, this.bypass);
     });
   }
 
