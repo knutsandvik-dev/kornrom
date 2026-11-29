@@ -1,0 +1,84 @@
+/* ---------- Merking i rutenettet ---------- */
+.cell-marks {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1;
+}
+.cell-stars {
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #f1c55a;
+  letter-spacing: 1px;
+}
+.cell-flag {
+  margin-left: auto;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.6);
+}
+.cell-flag.pick { color: #f2f2f2; }
+.cell-flag.reject { color: var(--error, #e07a6a); }
+.cell.rejected .thumb img { opacity: 0.32; }
+.cell.rejected .name { text-decoration: line-through; opacity: 0.6; }
+.cell.has-label .name {
+  box-shadow: inset 0 -3px 0 var(--label);
+}
+
+/* ---------- Kontroller i høyre panel ---------- */
+.mark-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.mark-stars { display: flex; gap: 2px; }
+.mark-star {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  font-size: 20px;
+  line-height: 1;
+  color: #4a4a4a;
+  cursor: pointer;
+}
+.mark-star.on { color: #f1c55a; }
+.mark-star:hover { color: #c9a24a; }
+.mark-flags { display: flex; gap: 6px; }
+.mark-flag {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid var(--panel-border, #2a2a2a);
+  border-radius: 4px;
+  background: #262626;
+  color: var(--muted, #8a8a8a);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mark-flag.pick.on { color: #1a1a1a; background: #e8e8e8; border-color: #e8e8e8; }
+.mark-flag.reject.on { color: #1a1a1a; background: var(--error, #e07a6a); border-color: var(--error, #e07a6a); }
+.mark-labels { display: flex; gap: 8px; }
+.mark-label {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--label);
+  opacity: 0.45;
+  cursor: pointer;
+}
+.mark-label.on { opacity: 1; border-color: #f2f2f2; }
+.mark-label:hover { opacity: 0.85; }
+.mark-star:focus-visible, .mark-flag:focus-visible, .mark-label:focus-visible {
+  outline: 2px solid var(--accent, #c9a26b);
+  outline-offset: 2px;
+}

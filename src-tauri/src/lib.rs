@@ -6,6 +6,7 @@ pub mod develop;
 pub mod export;
 pub mod formats;
 pub mod library;
+pub mod marks;
 pub mod presets;
 pub mod raw;
 pub mod thumbs;
@@ -62,6 +63,7 @@ pub fn run() {
             library::commands::reveal_root,
             library::commands::get_ui_state,
             library::commands::set_ui_state,
+            marks::set_file_marks,
             develop::commands::load_preview,
             develop::commands::prefetch_preview,
             develop::commands::load_quick_preview,

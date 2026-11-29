@@ -13,6 +13,8 @@ import {
 import { Editor } from "./develop/editor";
 import { ExportDialog } from "./develop/exportDialog";
 import { showContextMenu } from "./library/contextMenu";
+import { FilterBar } from "./library/filterBar";
+import { Marking } from "./library/marks";
 import { VirtualGrid } from "./library/grid";
 import { ScanStatus } from "./library/scanStatus";
 import { LibraryTree, type Selection } from "./library/tree";
@@ -27,6 +29,8 @@ const state = {
   mode: "library" as Mode,
   /** Bildene i rutenettet nå (samme rekkefølge) – brukes til piltast-navigasjon i redigering. */
   files: [] as FileEntry[],
+  /** Alle bildene i valgt mappe (før filter). */
+  allFiles: [] as FileEntry[],
   /** Sist valgte bilde i rutenettet. */
   selectedFile: null as FileEntry | null,
   /** Bilde som skal velges når fillisten er lastet (gjenoppretting ved oppstart). */
@@ -202,6 +206,7 @@ function updateOfflineBanner(): void {
 }
 
 function showInfo(file: FileEntry | null): void {
+  marking.show(file);
   const info = el("info");
   if (!file) {
     info.innerHTML = '<p class="muted">Velg et bilde.</p>';
@@ -253,6 +258,7 @@ function setMode(mode: Mode): void {
   dev.setAttribute("aria-pressed", String(develop));
 
   if (!develop) {
+    if (filterDirty) applyFilter(false);
     showInfo(state.selectedFile);
     el("grid").focus({ preventScroll: true });
   }
@@ -283,6 +289,57 @@ function navigate(direction: 1 | -1): void {
 }
 
 const refreshFilesSoon = throttle(() => void refreshFiles(false), 800);
+
+// ---------- Trinn 11: filter og merking ----------
+
+/** Merking endret i redigering mens et filter er aktivt – filtrer på nytt ved retur til biblioteket. */
+let filterDirty = false;
+
+const filterBar = new FilterBar(
+  el("library-view").querySelector<HTMLElement>(".toolbar") ?? el("grid"),
+  () => applyFilter(true),
+);
+
+function updateCount(): void {
+  const fmt = (n: number): string => n.toLocaleString("nb-NO");
+  const total = state.allFiles.length;
+  const shown = state.files.length;
+  el("view-count").textContent = shown === total ? `${fmt(total)} bilder` : `${fmt(shown)} av ${fmt(total)} bilder`;
+}
+
+function applyFilter(resetScroll: boolean): void {
+  filterDirty = false;
+  const selectedId = grid.selectedFileId;
+  state.files = filterBar.apply(state.allFiles);
+  grid.setFiles(state.files, resetScroll);
+  if (selectedId !== null) grid.selectById(selectedId);
+  updateCount();
+}
+
+const marking = new Marking(el("info"), {
+  target: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
+  mode: () => state.mode,
+  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+  changed: (file) => onMarked(file),
+  status: (text, isError) => setStatus(text, isError),
+});
+
+function onMarked(file: FileEntry): void {
+  if (state.mode === "develop" || !filterBar.isActive()) {
+    if (filterBar.isActive()) filterDirty = true;
+    grid.setFiles(state.files, false);
+    return;
+  }
+  // Biblioteket med filter: bildet kan falle ut av utvalget – velg da det neste.
+  const index = state.files.findIndex((f) => f.id === file.id);
+  state.files = filterBar.apply(state.allFiles);
+  grid.setFiles(state.files, false);
+  if (!state.files.some((f) => f.id === file.id)) {
+    const next = state.files[Math.min(Math.max(index, 0), state.files.length - 1)];
+    if (next) grid.selectById(next.id);
+  }
+  updateCount();
+}
 
 // ---------- Hurtigmeny for rotmapper ----------
 
@@ -389,16 +446,19 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
   updateOfflineBanner();
   if (!sel) {
     state.files = [];
+    state.allFiles = [];
     grid.setFiles([], true);
     return;
   }
   try {
     const files = await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
-    state.files = files;
-    grid.setFiles(files, resetScroll);
+    state.allFiles = files;
+    filterBar.setSource(files);
+    state.files = filterBar.apply(files);
+    grid.setFiles(state.files, resetScroll);
     const root = selectedRoot();
     el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
-    el("view-count").textContent = `${files.length.toLocaleString("nb-NO")} bilder`;
+    updateCount();
 
     if (state.pendingFileId !== null && grid.selectById(state.pendingFileId)) {
       state.pendingFileId = null;
@@ -479,6 +539,7 @@ async function init(): Promise<void> {
     if (document.visibilityState === "hidden") void editor.flushSave();
   });
   window.addEventListener("blur", () => void editor.flushSave());
+  document.addEventListener("keydown", (ev) => marking.handleKey(ev));
 
   await listen<ScanProgress>("scan-progress", (ev) => {
     isScanning = ev.payload.phase === "scanning" || ev.payload.phase === "queued";

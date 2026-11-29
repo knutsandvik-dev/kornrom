@@ -36,6 +36,12 @@ export interface FileEntry {
   height: number | null;
   camera: string | null;
   hasEdit: boolean;
+  /** Stjerner 0–5. */
+  rating: number;
+  /** 1 = valgt, −1 = forkastet, 0 = ingen. */
+  flag: number;
+  /** Fargeetikett: "", red, yellow, green, blue, purple. */
+  label: string;
 }
 
 export type SortMode = "date" | "name";
@@ -106,6 +112,14 @@ export const api = {
   loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
   saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
   deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
+  /** Stjerner/flagg/etikett for ett eller flere bilder. Felt som mangler, endres ikke. */
+  setFileMarks: (fileIds: number[], patch: { rating?: number; flag?: number; label?: string }) =>
+    invoke<SetMarksResult>("set_file_marks", {
+      fileIds,
+      rating: patch.rating ?? null,
+      flag: patch.flag ?? null,
+      label: patch.label ?? null,
+    }),
   /** Kameraets innebygde JPEG for RAW («KRQ1»), tomt svar = ingen. Bare plassholder. */
   loadQuickPreview: async (fileId: number): Promise<ArrayBuffer> =>
     toArrayBuffer(await invoke<unknown>("load_quick_preview", { fileId })),
@@ -144,4 +158,10 @@ export interface LutFileInfo {
 /** URL til miniatyr via egen protokoll. `v` endres når filen endres, så nettleser-cachen blir riktig. */
 export function thumbUrl(file: FileEntry): string {
   return `${convertFileSrc(String(file.id), "thumb")}?v=${file.mtime}`;
+}
+
+export interface SetMarksResult {
+  files: { id: number; rating: number; flag: number; label: string }[];
+  /** F.eks. frakoblet disk eller ulesbar sidecar – merkingen er da bare i katalogen. */
+  warnings: string[];
 }

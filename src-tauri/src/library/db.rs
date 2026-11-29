@@ -61,6 +61,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;
     }
+    if version < 2 {
+        conn.execute_batch(SCHEMA_V2)?;
+    }
     Ok(())
 }
 
@@ -116,6 +119,10 @@ pub struct FileEntry {
     pub height: Option<i64>,
     pub camera: Option<String>,
     pub has_edit: bool,
+    /// Trinn 11: 0–5 stjerner, flagg (1 valgt, −1 forkastet), fargeetikett.
+    pub rating: i64,
+    pub flag: i64,
+    pub label: String,
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +134,8 @@ pub struct ScannedFile {
     pub size: i64,
     pub mtime: i64,
     pub has_edit: bool,
+    /// Merking fra sidecar-filen. `None` = ingen i sidecar → katalogens verdi beholdes.
+    pub marks: Option<crate::marks::Marks>,
 }
 
 #[derive(Debug, Clone)]
@@ -233,7 +242,7 @@ pub fn list_files(
         (false, _) => ("AND folder = ?2", true),
     };
     let sql = format!(
-        "SELECT id, file_name, folder, mtime, captured_at, width, height, camera, has_edit
+        "SELECT id, file_name, folder, mtime, captured_at, width, height, camera, has_edit, rating, flag, label
          FROM files WHERE root_id = ?1 {filter} ORDER BY {order}"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -248,6 +257,9 @@ pub fn list_files(
             height: row.get(6)?,
             camera: row.get(7)?,
             has_edit: row.get::<_, i64>(8)? != 0,
+            rating: row.get(9)?,
+            flag: row.get(10)?,
+            label: row.get(11)?,
         })
     };
     let rows = if with_folder {
@@ -264,17 +276,24 @@ pub fn upsert_files(conn: &mut Connection, root_id: i64, files: &[ScannedFile]) 
     let tx = conn.transaction()?;
     {
         let mut stmt = tx.prepare_cached(
-            "INSERT INTO files (root_id, rel_path, file_name, folder, ext, size, mtime, has_edit, thumb_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+            "INSERT INTO files (root_id, rel_path, file_name, folder, ext, size, mtime, has_edit, thumb_state, rating, flag, label)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?10, ?11, ?12)
              ON CONFLICT(root_id, rel_path) DO UPDATE SET
                  has_edit    = excluded.has_edit,
+                 rating      = CASE WHEN ?9 THEN excluded.rating ELSE files.rating END,
+                 flag        = CASE WHEN ?9 THEN excluded.flag ELSE files.flag END,
+                 label       = CASE WHEN ?9 THEN excluded.label ELSE files.label END,
                  thumb_state = CASE WHEN files.size != excluded.size OR files.mtime != excluded.mtime
                                     THEN 0 ELSE files.thumb_state END,
                  size        = excluded.size,
                  mtime       = excluded.mtime",
         )?;
         for f in files {
-            stmt.execute(params![root_id, f.rel_path, f.file_name, f.folder, f.ext, f.size, f.mtime, f.has_edit])?;
+            let m = f.marks.clone().unwrap_or_default();
+            stmt.execute(params![
+                root_id, f.rel_path, f.file_name, f.folder, f.ext, f.size, f.mtime, f.has_edit,
+                f.marks.is_some(), m.rating, m.flag, m.label
+            ])?;
         }
     }
     tx.commit()
@@ -469,6 +488,7 @@ mod tests {
             size: 10,
             mtime,
             has_edit: false,
+            marks: None,
         }
     }
 
@@ -551,3 +571,13 @@ mod tests {
         assert_eq!(get_setting(&conn, "ui").expect("get").as_deref(), Some("{\"a\":2}"));
     }
 }
+
+/// Trinn 11: stjerner, flagg og fargeetikett.
+const SCHEMA_V2: &str = r#"
+BEGIN;
+ALTER TABLE files ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN flag   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN label  TEXT    NOT NULL DEFAULT '';
+PRAGMA user_version = 2;
+COMMIT;
+"#;

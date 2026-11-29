@@ -353,7 +353,11 @@ impl<R: Runtime> Worker<R> {
 
             // Sidecar opprettet/slettet → oppdater «har redigering».
             if let Some(image_rel) = rel_s.strip_suffix(formats::SIDECAR_SUFFIX) {
-                changed |= db::set_has_edit(&conn, root.id, image_rel, path.is_file())?;
+                let info = crate::marks::read_sidecar(path);
+                changed |= db::set_has_edit(&conn, root.id, image_rel, info.has_settings)?;
+                if let Some(m) = info.marks {
+                    changed |= crate::marks::set_marks_by_rel(&conn, root.id, image_rel, &m)?;
+                }
                 continue;
             }
 
@@ -519,6 +523,7 @@ fn scanned_file(root: &Path, path: &Path, md: &Metadata) -> Option<db::ScannedFi
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let sidecar_info = crate::marks::read_sidecar(&formats::sidecar_path(path));
     Some(db::ScannedFile {
         rel_path,
         file_name,
@@ -526,7 +531,8 @@ fn scanned_file(root: &Path, path: &Path, md: &Metadata) -> Option<db::ScannedFi
         ext,
         size: i64::try_from(md.len()).unwrap_or(i64::MAX),
         mtime,
-        has_edit: formats::sidecar_path(path).is_file(),
+        has_edit: sidecar_info.has_settings,
+        marks: sidecar_info.marks,
     })
 }
 

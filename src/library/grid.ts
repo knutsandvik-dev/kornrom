@@ -1,6 +1,7 @@
 // Virtualisert rutenett: bare synlige rader (+ litt buffer) finnes i DOM, og celler gjenbrukes.
 // Tåler titusenvis av bilder uten å henge.
 import { thumbUrl, type FileEntry } from "../api";
+import { renderCellMarks } from "./marks";
 
 const TARGET_CELL = 180; // ønsket cellebredde i px
 const LABEL_HEIGHT = 22;
@@ -176,6 +177,7 @@ export class VirtualGrid {
       cell.title = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     }
     parts.badge.hidden = !file.hasEdit;
+    renderCellMarks(cell, file);
   }
 
   private indexFromEvent(ev: MouseEvent): number | null {

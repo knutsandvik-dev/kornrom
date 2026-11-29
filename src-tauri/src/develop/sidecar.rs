@@ -58,7 +58,7 @@ pub fn load(image: &Path) -> Result<Option<String>, SidecarError> {
 }
 
 /// Skriver sidecar atomisk. Midlertidig fil starter med «.» så filovervåkingen ignorerer den.
-pub fn save(image: &Path, json: &str) -> Result<PathBuf, SidecarError> {
+pub fn save_raw(image: &Path, json: &str) -> Result<PathBuf, SidecarError> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     validate(json)?;
     let target = formats::sidecar_path(image);
@@ -86,7 +86,7 @@ pub fn save(image: &Path, json: &str) -> Result<PathBuf, SidecarError> {
 }
 
 /// Sletter sidecar (brukes når alle innstillinger er tilbakestilt). Mangler den, er det greit.
-pub fn delete(image: &Path) -> Result<(), SidecarError> {
+pub fn delete_raw(image: &Path) -> Result<(), SidecarError> {
     let path = formats::sidecar_path(image);
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -136,5 +136,22 @@ mod tests {
         assert!(validate("ikke json").is_err());
         assert!(validate(&format!("{{\"x\":\"{}\"}}", "a".repeat(MAX_SIDECAR_BYTES))).is_err());
         assert!(validate("{}").is_ok());
+    }
+}
+
+/// Lagrer redigeringer (trinn 11): eksisterende merking (stjerner/flagg/farge) beholdes.
+pub fn save(image: &Path, json: &str) -> Result<PathBuf, SidecarError> {
+    let _guard = crate::marks::sidecar_lock();
+    validate(json)?;
+    let merged = crate::marks::merge_marks_into(image, json);
+    save_raw(image, merged.as_deref().unwrap_or(json))
+}
+
+/// Sletter redigeringer (trinn 11): finnes det merking, blir en fil med bare den igjen.
+pub fn delete(image: &Path) -> Result<(), SidecarError> {
+    let _guard = crate::marks::sidecar_lock();
+    match crate::marks::marks_only_document(image) {
+        Some(doc) => save_raw(image, &doc).map(|_| ()),
+        None => delete_raw(image),
     }
 }
