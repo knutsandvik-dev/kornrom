@@ -42,6 +42,8 @@ export interface FileEntry {
   flag: number;
   /** Fargeetikett: "", red, yellow, green, blue, purple. */
   label: string;
+  /** Trinn 24: nøkkelord. */
+  keywords: string[];
 }
 
 export type SortMode = "date" | "name";
@@ -112,6 +114,18 @@ export const api = {
   loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
   saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
   deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
+  // Trinn 24: nøkkelord og samlinger
+  getAllKeywords: () => invoke<{ keyword: string; count: number }[]>("get_all_keywords"),
+  setFileKeywords: (fileIds: number[], add: string[], remove: string[]) =>
+    invoke<{ id: number; keywords: string[] }[]>("set_file_keywords", { fileIds, add, remove }),
+  listCollections: () => invoke<CollectionInfo[]>("list_collections_cmd"),
+  createCollection: (name: string) => invoke<CollectionInfo>("create_collection", { name }),
+  renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),
+  deleteCollection: (id: number) => invoke<void>("delete_collection", { id }),
+  collectionAdd: (id: number, fileIds: number[]) => invoke<number>("collection_add", { id, fileIds }),
+  collectionRemove: (id: number, fileIds: number[]) => invoke<number>("collection_remove", { id, fileIds }),
+  listCollectionFiles: (id: number, sort: SortMode) =>
+    invoke<FileEntry[]>("list_collection_files", { id, sort }),
   /** Trinn 13: lagrer en redigert miniatyr (binært). `false` = redigeringene er endret i mellomtiden. */
   saveEditedThumb: (body: Uint8Array) => invoke<boolean>("save_edited_thumb", body),
   /** Redigerte bilder som mangler oppdatert redigert miniatyr. */
@@ -175,4 +189,11 @@ const thumbVersions = new Map<number, number>();
 
 export function bumpThumb(fileId: number): void {
   thumbVersions.set(fileId, (thumbVersions.get(fileId) ?? 0) + 1);
+}
+
+/** Trinn 24 */
+export interface CollectionInfo {
+  id: number;
+  name: string;
+  count: number;
 }

@@ -69,7 +69,14 @@ export function matches(f: FileEntry, s: FilterState): boolean {
     return false;
   }
   const text = s.text.trim().toLowerCase();
-  if (text && !f.fileName.toLowerCase().includes(text) && !f.folder.toLowerCase().includes(text)) return false;
+  if (
+    text &&
+    !f.fileName.toLowerCase().includes(text) &&
+    !f.folder.toLowerCase().includes(text) &&
+    !(f.keywords ?? []).some((k) => k.toLowerCase().includes(text))
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -162,7 +169,7 @@ export class FilterBar {
 
     this.text = document.createElement("input");
     this.text.type = "search";
-    this.text.placeholder = "Søk i filnavn";
+    this.text.placeholder = "Søk i navn og nøkkelord";
     this.text.setAttribute("aria-label", "Søk i filnavn og mapper");
     this.text.maxLength = 200;
 

@@ -64,6 +64,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 2 {
         conn.execute_batch(SCHEMA_V2)?;
     }
+    if version < 3 {
+        conn.execute_batch(crate::organize::SCHEMA_V3)?;
+    }
     Ok(())
 }
 
@@ -123,6 +126,8 @@ pub struct FileEntry {
     pub rating: i64,
     pub flag: i64,
     pub label: String,
+    /// Trinn 24: nøkkelord (sortert).
+    pub keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -242,7 +247,8 @@ pub fn list_files(
         (false, _) => ("AND folder = ?2", true),
     };
     let sql = format!(
-        "SELECT id, file_name, folder, mtime, captured_at, width, height, camera, has_edit, rating, flag, label
+        "SELECT id, file_name, folder, mtime, captured_at, width, height, camera, has_edit, rating, flag, label,
+                (SELECT group_concat(keyword, char(31)) FROM file_keywords k WHERE k.file_id = files.id)
          FROM files WHERE root_id = ?1 {filter} ORDER BY {order}"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -260,6 +266,7 @@ pub fn list_files(
             rating: row.get(9)?,
             flag: row.get(10)?,
             label: row.get(11)?,
+            keywords: crate::organize::split_keywords(row.get(12)?),
         })
     };
     let rows = if with_folder {

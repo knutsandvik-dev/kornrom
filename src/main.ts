@@ -16,6 +16,7 @@ import { editedThumbs } from "./develop/editedThumbs";
 import { ExportDialog } from "./develop/exportDialog";
 import { showContextMenu } from "./library/contextMenu";
 import { FilterBar } from "./library/filterBar";
+import { CollectionsPanel, KeywordEditor } from "./library/organize";
 import { Marking } from "./library/marks";
 import { VirtualGrid } from "./library/grid";
 import { ScanStatus } from "./library/scanStatus";
@@ -130,6 +131,7 @@ const tree = new LibraryTree(
   el("tree"),
   (selection) => {
     state.selection = selection;
+    collections.deactivate();
     saveUiState();
     if (editor.active) editor.close();
     void refreshFiles(true);
@@ -210,6 +212,7 @@ function updateOfflineBanner(): void {
 
 function showInfo(file: FileEntry | null): void {
   marking.show(file);
+  keywordEditor.show();
   const info = el("info");
   if (!file) {
     info.innerHTML = '<p class="muted">Velg et bilde.</p>';
@@ -317,6 +320,7 @@ batchExportButton.disabled = true;
 el("library-view").querySelector(".toolbar")?.append(batchExportButton);
 
 function updateSelectionInfo(count: number): void {
+  keywordEditor.show();
   batchExportButton.disabled = count === 0;
   batchExportButton.textContent = count > 1 ? `Eksporter ${count.toLocaleString("nb-NO")} bilder…` : "Eksporter…";
   if (count > 1) {
@@ -391,6 +395,32 @@ pasteButton.title = "Lim inn innstillinger på valgte bilder (Ctrl+Shift+V)";
 copyButton.addEventListener("click", () => void settingsClipboard.copy());
 pasteButton.addEventListener("click", () => void settingsClipboard.paste());
 el("library-view").querySelector(".toolbar")?.append(copyButton, pasteButton);
+
+// ---------- Trinn 24: nøkkelord og samlinger ----------
+
+const keywordEditor = new KeywordEditor(el("info"), {
+  targets: () => {
+    if (state.mode === "develop") return editor.currentFile ? [editor.currentFile] : [];
+    const sel = selectedFiles();
+    return sel.length > 0 ? sel : state.selectedFile ? [state.selectedFile] : [];
+  },
+  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+  changed: () => {
+    if (filterBar.isActive()) applyFilter(false);
+    else grid.setFiles(state.files, false);
+  },
+  status: (text, isError) => setStatus(text, isError),
+});
+
+const collections = new CollectionsPanel(el("tree"), {
+  selected: () => selectedFiles(),
+  onActivate: () => {
+    if (editor.active) editor.close();
+    void refreshFiles(true);
+  },
+  onContentChanged: () => void refreshFiles(false),
+  status: (text, isError) => setStatus(text, isError),
+});
 
 // ---------- Trinn 11: filter og merking ----------
 
@@ -554,7 +584,10 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
     return;
   }
   try {
-    const files = await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
+    const files =
+      collections.activeId !== null
+        ? await api.listCollectionFiles(collections.activeId, state.sort)
+        : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
     state.allFiles = files;
     void editedThumbs.ensure(files);
     filterBar.setSource(files);
@@ -562,6 +595,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
     grid.setFiles(state.files, resetScroll);
     const root = selectedRoot();
     el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
+    if (collections.activeId !== null) el("view-title").textContent = `Samling: ${collections.activeName}`;
     updateCount();
 
     if (state.pendingFileId !== null && grid.selectById(state.pendingFileId)) {

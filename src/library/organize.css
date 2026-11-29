@@ -1,0 +1,85 @@
+/* ---------- Nøkkelord (høyre panel) ---------- */
+.keyword-box { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 6px; }
+.keyword-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted, #8a8a8a); }
+.keyword-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.keyword-empty { font-size: 12px; color: var(--muted, #8a8a8a); }
+.keyword-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 10px;
+  background: #2f2a22;
+  color: var(--text, #d8d8d8);
+  font-size: 12px;
+}
+.keyword-chip.partial { background: #262626; color: var(--muted, #8a8a8a); border: 1px dashed #4a4a4a; }
+.keyword-chip button {
+  border: none;
+  background: none;
+  color: var(--muted, #8a8a8a);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 3px;
+}
+.keyword-chip button:hover { color: var(--error, #e07a6a); }
+.keyword-input {
+  padding: 4px 6px;
+  background: #262626;
+  color: var(--text, #d8d8d8);
+  border: 1px solid var(--panel-border, #2a2a2a);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+}
+.keyword-input:focus-visible { outline: 2px solid var(--accent, #c9a26b); outline-offset: 0; }
+
+/* ---------- Samlinger (venstre panel) ---------- */
+.collections { border-top: 1px solid var(--panel-border, #2a2a2a); padding: 10px 0 6px; max-height: 40%; overflow: auto; flex: none; }
+.collections-head { display: flex; align-items: center; justify-content: space-between; padding: 0 14px 6px; }
+.collections-head h2 { margin: 0; }
+.collections-form { display: flex; gap: 6px; padding: 0 14px 6px; }
+.collections-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  background: #262626;
+  color: var(--text, #d8d8d8);
+  border: 1px solid var(--panel-border, #2a2a2a);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+}
+.collections-hint { font-size: 12px; padding: 0 14px; margin: 0; }
+.collection-row { display: flex; align-items: center; }
+.collection-row:hover { background: var(--hover, #262626); }
+.collection-row.active { background: #3a3126; }
+.collection-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 6px 4px 22px;
+  border: none;
+  background: none;
+  color: var(--text, #d8d8d8);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.collection-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collection-add {
+  width: 26px;
+  margin-right: 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted, #8a8a8a);
+  font-size: 15px;
+  cursor: pointer;
+  opacity: 0;
+}
+.collection-row:hover .collection-add, .collection-add:focus-visible { opacity: 1; }
+.collection-add:hover { color: var(--accent, #c9a26b); }

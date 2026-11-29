@@ -8,6 +8,7 @@ pub mod export;
 pub mod formats;
 pub mod heif;
 pub mod library;
+pub mod organize;
 pub mod marks;
 pub mod presets;
 pub mod raw;
@@ -68,6 +69,15 @@ pub fn run() {
             edited_thumbs::save_edited_thumb,
             edited_thumbs::missing_edited_thumbs,
             marks::set_file_marks,
+            organize::get_all_keywords,
+            organize::set_file_keywords,
+            organize::list_collections_cmd,
+            organize::create_collection,
+            organize::rename_collection,
+            organize::delete_collection,
+            organize::collection_add,
+            organize::collection_remove,
+            organize::list_collection_files,
             develop::commands::load_preview,
             develop::commands::prefetch_preview,
             develop::commands::load_quick_preview,
