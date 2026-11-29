@@ -21,6 +21,8 @@ export interface RenderInput {
   geometry?: Geometry;
   /** Trinn 16: delt før/etter – x-posisjon i enhetspiksler (venstre = før). Mangler/negativ = av. */
   splitX?: number;
+  /** Trinn 20: indeks for lokal maske som vises i rødt (bare i visningen). Mangler/−1 = av. */
+  maskView?: number;
 }
 
 /** RenderInput + tilstand for GPU-ressurser som pipelinen har forberedt. */

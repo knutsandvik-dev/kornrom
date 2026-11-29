@@ -1,6 +1,7 @@
 // Redigeringsinnstillinger, glider-definisjoner, «look»-felt for presets og sidecar-format.
 import { IDENTITY_CURVE, curvesEqual, normalizeCurve, type CurvePoint } from "./curve";
 import { sanitizeGeometry } from "./geometry";
+import { cloneMasks, masksEqual, sanitizeMasks, type LocalMask } from "./localMasks";
 import { HSL_DEFAULTS, HSL_SLIDERS, type HslSettings } from "./hsl";
 
 export interface DevelopSettings extends HslSettings {
@@ -51,6 +52,8 @@ export interface DevelopSettings extends HslSettings {
   rotation: number;
   /** 1 = speilvendt vannrett. */
   flipH: number;
+  /** Trinn 19: lokale justeringer (gradert/radielt filter). */
+  masks: LocalMask[];
 }
 
 export type SettingKey = keyof DevelopSettings;
@@ -90,6 +93,7 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   rotation: 0,
   flipH: 0,
   ...HSL_DEFAULTS,
+  masks: [],
 });
 
 /**
@@ -130,7 +134,7 @@ export interface SliderDef {
   track?: string;
 }
 
-export type GroupExtra = "curve" | "lut" | "crop" | "hsl";
+export type GroupExtra = "curve" | "lut" | "crop" | "hsl" | "local";
 
 export interface SliderGroup {
   title: string;
@@ -176,6 +180,7 @@ export const SLIDER_GROUPS: SliderGroup[] = [
     ],
   },
   { title: "HSL-farger", extra: "hsl", sliders: HSL_SLIDERS },
+  { title: "Lokale justeringer", extra: "local", sliders: [] },
   {
     title: "Splitt-toning",
     sliders: [
@@ -225,7 +230,7 @@ export const NUMERIC_KEYS: readonly NumericKey[] = (Object.keys(DEFAULT_SETTINGS
 );
 
 export function cloneSettings(s: Readonly<DevelopSettings>): DevelopSettings {
-  return { ...s, curve: s.curve.map((p): CurvePoint => [p[0], p[1]]) };
+  return { ...s, curve: s.curve.map((p): CurvePoint => [p[0], p[1]]), masks: cloneMasks(s.masks) };
 }
 
 export function cloneDefaults(): DevelopSettings {
@@ -250,6 +255,7 @@ export function sanitizeLutId(value: unknown): string {
 
 function valueEqual(key: SettingKey, a: DevelopSettings, b: Readonly<DevelopSettings>): boolean {
   if (key === "curve") return curvesEqual(a.curve, b.curve);
+  if (key === "masks") return masksEqual(a.masks, b.masks);
   return a[key] === b[key];
 }
 
@@ -333,6 +339,7 @@ export function fromSidecar(json: string): DevelopSettings {
   }
   if (src.curve !== undefined) result.curve = normalizeCurve(src.curve);
   if (src.lut !== undefined) result.lut = sanitizeLutId(src.lut);
+  result.masks = sanitizeMasks(src.masks);
   sanitizeGeometry(result);
   return result;
 }

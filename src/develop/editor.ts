@@ -10,6 +10,8 @@ import { Pipeline } from "../gl/pipeline";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
 import { hslPass } from "../gl/passes/hsl";
+import { localDisplayPass, localLinearPass } from "../gl/passes/local";
+import { maskViewPass } from "../gl/passes/maskView";
 import { grainPass, grainSeedFor } from "../gl/passes/grain";
 import { halationPass } from "../gl/passes/halation";
 import { lutPass } from "../gl/passes/lut";
@@ -35,6 +37,7 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { LocalTool } from "./localTool";
 import { mountHslTabs } from "./hsl";
 import "./hsl.css";
 import { CurveEditor } from "./curveEditor";
@@ -54,9 +57,9 @@ const PREVIEW_SIZE = 2560;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [whiteBalancePass, exposurePass, highlightsShadowsPass],
+  linear: [whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
-  display: [curvePass, saturationPass, hslPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass],
+  display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass],
 };
 /** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
 const SAVE_DELAY_MS = 300;
@@ -123,6 +126,8 @@ export class Editor {
   private frame = 0;
   private drag: Drag | null = null;
   private _active = false;
+  /** Trinn 19: lokale justeringer. */
+  private local!: LocalTool;
   /** Trinn 17: redigerbar tonekurve. */
   private curveEditor!: CurveEditor;
   /** Trinn 16: delt før/etter. */
@@ -187,6 +192,26 @@ export class Editor {
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
     mountHslTabs(this.panel.hslSlot);
+    this.local = new LocalTool(el.stage, this.panel.localSlot, {
+      settings: () => this.settings,
+      source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
+      geometry: () => this.currentGeometry(),
+      view: () => ({
+        scale: this.viewport.scale,
+        offsetX: this.viewport.offsetX,
+        offsetY: this.viewport.offsetY,
+        dpr: this.dpr(),
+      }),
+      locked: () => this.editsLocked || !this.pipeline?.hasImage,
+      cropActive: () => this.crop?.active ?? false,
+      redraw: () => this.requestRender(),
+      update: (patch) => {
+        this.hoverSettings = null;
+        Object.assign(this.settings, patch);
+        this.commit();
+      },
+      status: (text, isError) => this.cb.onStatus(text, isError),
+    });
     this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
     this.curveEditor = new CurveEditor(this.panel.curveHost, (curve) => {
       if (this.editsLocked) return;
@@ -265,6 +290,7 @@ export class Editor {
     this.preview = null;
     this.setGrainTest(false);
     this.crop?.reset();
+    this.local?.reset();
     this.grainSeed = grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName);
     this.el.title.textContent = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     this.el.size.textContent = "";
@@ -288,6 +314,7 @@ export class Editor {
     this.endDrag();
     this.el.view.hidden = true;
     this.crop?.reset();
+    this.local?.reset();
     this.el.loading.hidden = true;
     this.placeholder.clear();
     this.cb.onClose();
@@ -310,6 +337,19 @@ export class Editor {
       case "\\":
         ev.preventDefault();
         this.toggleBypass();
+        return;
+      case "o":
+      case "O":
+        ev.preventDefault();
+        this.local.toggleOverlay();
+        return;
+      case "m":
+      case "M":
+        ev.preventDefault();
+        this.local.toggleShow();
+        return;
+      case "Delete":
+        if (this.local.deleteSelected()) ev.preventDefault();
         return;
       case "y":
       case "Y":
@@ -513,6 +553,7 @@ export class Editor {
     this.ensureLut(this.settings.lut);
     this.history.reset(this.settings);
     this.crop?.sync();
+    this.local?.sync();
   }
 
   // ---------- Presets og LUT-er ----------
@@ -522,6 +563,7 @@ export class Editor {
     if (!this.restoring) this.history.touched();
     if (updatePanel) this.panel.setValues(this.settings);
     this.crop?.sync();
+    this.local?.sync();
     this.requestRender();
     this.scheduleSave();
   }
@@ -697,6 +739,7 @@ export class Editor {
       ? "Beskjæring – hele rammen"
       : `${g.outW} × ${g.outH}${this.sourceIsRaw ? " · RAW" : ""}`;
     this.crop?.layout();
+    this.local?.layout();
   }
 
   // ---------- Kopier / lim inn (trinn 14) ----------
@@ -822,6 +865,7 @@ export class Editor {
   private afterViewChange(): void {
     this.updateZoomLabel();
     this.crop?.layout();
+    this.local?.layout();
     this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
     this.requestRender();
   }
@@ -843,6 +887,7 @@ export class Editor {
         pixelScale: 1,
         geometry: this.currentGeometry(),
         splitX: this.compare?.active ? this.compare.fraction * this.el.canvas.width : -1,
+        maskView: this.local?.maskViewIndex() ?? -1,
       };
       this.pipeline?.render(this.viewport, input, this.bypass);
     });

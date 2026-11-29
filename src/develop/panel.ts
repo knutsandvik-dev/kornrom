@@ -58,6 +58,8 @@ export class DevelopPanel {
   readonly cropSlot: HTMLDivElement = document.createElement("div");
   /** Trinn 18: faneknapper for HSL-gliderne. */
   readonly hslSlot: HTMLDivElement = document.createElement("div");
+  /** Trinn 19: lokale justeringer. */
+  readonly localSlot: HTMLDivElement = document.createElement("div");
 
   constructor(
     container: HTMLElement,
@@ -163,6 +165,8 @@ export class DevelopPanel {
         s.append(this.cropSlot);
       } else if (group.extra === "hsl") {
         s.append(this.hslSlot);
+      } else if (group.extra === "local") {
+        s.append(this.localSlot);
       }
       for (const def of group.sliders) s.append(this.createSlider(def));
       frag.append(s);
@@ -186,6 +190,8 @@ export class DevelopPanel {
       "← / → – forrige / neste bilde<br>" +
       "\\ – før/etter<br>" +
       "G – korntest på grå gradient<br>" +
+      "M – vis/skjul masker, Delete – slett valgt maske<br>" +
+      "O – vis maskeområde i rødt<br>" +
       "Kurve: klikk = punkt, dra = flytt, dobbeltklikk = fjern<br>" +
       "Y – før | etter delt (dra i skillet)<br>" +
       "Ctrl+Z / Ctrl+Shift+Z – angre / gjør om<br>" +

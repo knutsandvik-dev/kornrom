@@ -1,0 +1,52 @@
+/* ---------- Overlegg ---------- */
+.local-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none; /* bare håndtak og omriss tar imot musen */
+}
+.local-shape {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1.2;
+  stroke-dasharray: 5 4;
+  pointer-events: visibleStroke;
+  cursor: pointer;
+}
+.local-shape.selected { stroke: rgba(255, 255, 255, 0.95); stroke-dasharray: none; filter: drop-shadow(0 0 1px #000); }
+.local-handle {
+  fill: #eee;
+  stroke: #1a1a1a;
+  stroke-width: 1.5;
+  pointer-events: all;
+  cursor: grab;
+}
+.local-handle.center { fill: var(--accent, #c9a26b); cursor: move; }
+.local-handle:active { cursor: grabbing; }
+
+/* ---------- Panel ---------- */
+.local-controls { display: flex; flex-direction: column; gap: 8px; }
+.local-add { display: flex; gap: 6px; }
+.local-add .small { flex: 1; }
+.local-list { display: flex; flex-direction: column; gap: 2px; }
+.local-item { display: flex; border-radius: 4px; }
+.local-item:hover { background: var(--hover, #262626); }
+.local-item.selected { background: #3a3126; }
+.local-pick {
+  flex: 1;
+  text-align: left;
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  color: var(--text, #d8d8d8);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.local-editor { display: flex; flex-direction: column; }
+.local-editor[hidden], .local-editor .slider-row[hidden], .local-check[hidden] { display: none !important; }
+.local-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #8a8a8a); }
+.local-check input { accent-color: var(--accent, #c9a26b); }
