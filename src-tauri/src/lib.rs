@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod decode;
 pub mod develop;
+pub mod export;
 pub mod formats;
 pub mod library;
 pub mod presets;
@@ -38,7 +39,7 @@ pub fn run() {
         .setup(|app| {
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
-            app.manage(develop::preview::PreviewCache::default());
+            app.manage(develop::loader::PreviewLoader::default());
             library::watch::spawn_monitor(app.handle().clone());
             Ok(())
         })
@@ -59,6 +60,8 @@ pub fn run() {
             library::commands::get_ui_state,
             library::commands::set_ui_state,
             develop::commands::load_preview,
+            develop::commands::prefetch_preview,
+            develop::commands::load_quick_preview,
             develop::commands::load_edits,
             develop::commands::save_edits,
             develop::commands::delete_edits,
@@ -67,6 +70,10 @@ pub fn run() {
             presets::load_lut,
             presets::load_user_presets,
             presets::save_user_presets,
+            develop::commands::load_export_source,
+            export::export_write,
+            export::get_export_options,
+            export::set_export_options,
         ])
         .run(tauri::generate_context!());
 

@@ -11,6 +11,7 @@ import {
   type UiState,
 } from "./api";
 import { Editor } from "./develop/editor";
+import { ExportDialog } from "./develop/exportDialog";
 import { showContextMenu } from "./library/contextMenu";
 import { VirtualGrid } from "./library/grid";
 import { ScanStatus } from "./library/scanStatus";
@@ -170,6 +171,12 @@ const editor = new Editor(
     },
   },
 );
+
+editor.setNeighborProvider((file) => {
+  const i = state.files.findIndex((f) => f.id === file.id);
+  if (i < 0) return [];
+  return [state.files[i + 1], state.files[i - 1]].filter((f): f is FileEntry => f !== undefined);
+});
 
 const scanStatus = new ScanStatus(
   el("scan-status"),
@@ -435,6 +442,8 @@ async function addFolders(): Promise<void> {
 // ---------- Oppstart ----------
 
 async function init(): Promise<void> {
+  const exportDialog = new ExportDialog(editor, setStatus);
+  el("editor-export").addEventListener("click", () => void exportDialog.open());
   el("add-root").addEventListener("click", () => void addFolders());
   el("welcome-add").addEventListener("click", () => void addFolders());
   el("scan-cancel").addEventListener("click", () => {
@@ -457,6 +466,12 @@ async function init(): Promise<void> {
     else setStatus("Velg et bilde i biblioteket først");
   });
   document.addEventListener("keydown", (ev) => {
+    if (exportDialog.isOpen) return;
+    if (state.mode === "develop" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
+      ev.preventDefault();
+      void exportDialog.open();
+      return;
+    }
     if (state.mode === "develop") editor.handleKey(ev);
   });
   // Lagre ventende redigeringer hvis vinduet skjules/lukkes.

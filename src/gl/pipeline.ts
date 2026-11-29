@@ -7,6 +7,13 @@ import type { PassContext, PassStages, PixelPass, RenderInput } from "./pass";
 import { SRGB_GLSL } from "./passes/outputSrgb";
 import { UNIT_CURVE, UNIT_HALATION, UNIT_IMAGE, UNIT_LUT } from "./units";
 
+/** Tegn til en egen framebuffer (eksport) i stedet for lerretet. */
+export interface RenderTarget {
+  framebuffer: WebGLFramebuffer;
+  width: number;
+  height: number;
+}
+
 export interface ViewTransform {
   /** Enhetspiksler per bildepiksel. */
   scale: number;
@@ -301,13 +308,16 @@ export class Pipeline {
     return this.uniforms.get(name) ?? null;
   };
 
-  render(view: ViewTransform, input: RenderInput, bypass: boolean): void {
+  render(view: ViewTransform, input: RenderInput, bypass: boolean, target?: RenderTarget): void {
     const gl = this.gl;
     if (gl.isContextLost()) return;
+    const outW = target ? target.width : this.canvas.width;
+    const outH = target ? target.height : this.canvas.height;
+    const outFbo = target ? target.framebuffer : null;
 
     if (!this.image || !this.texture) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, outFbo);
+      gl.viewport(0, 0, outW, outH);
       gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return;
@@ -315,10 +325,10 @@ export class Pipeline {
 
     // Forberedende pass (egne framebuffere) før hovedtegningen.
     const halationActive =
-      !bypass && this.halation.update(this.texture, this.image.width, this.image.height, this.imageId, input.settings);
+      !bypass && this.halation.update(this.texture, this.image.width, this.image.height, this.imageId, input.settings, input.pixelScale);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outFbo);
+    gl.viewport(0, 0, outW, outH);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
 
@@ -340,7 +350,7 @@ export class Pipeline {
 
     gl.uniform1i(this.loc("uImage"), UNIT_IMAGE);
     gl.uniform2f(this.loc("uTexSize"), this.image.width, this.image.height);
-    gl.uniform2f(this.loc("uCanvasSize"), this.canvas.width, this.canvas.height);
+    gl.uniform2f(this.loc("uCanvasSize"), outW, outH);
     gl.uniform1f(this.loc("uScale"), view.scale);
     gl.uniform2f(this.loc("uOffset"), view.offsetX, view.offsetY);
     gl.uniform1i(this.loc("uBypass"), bypass ? 1 : 0);

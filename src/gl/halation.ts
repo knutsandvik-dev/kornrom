@@ -139,11 +139,20 @@ export class HalationRenderer {
    * Oppdaterer halation for et nytt bilde/innstillinger. `imageId` endres når bildet byttes.
    * Returnerer om halation er aktiv. Ødelegger framebuffer- og viewport-tilstand.
    */
-  update(image: WebGLTexture, imageW: number, imageH: number, imageId: number, s: DevelopSettings): boolean {
+  update(
+    image: WebGLTexture,
+    imageW: number,
+    imageH: number,
+    imageId: number,
+    s: DevelopSettings,
+    pixelScale = 1,
+  ): boolean {
     if (s.halationAmount <= 0) return false;
     const gl = this.gl;
-    const w = Math.max(1, Math.ceil(imageW / DOWNSCALE));
-    const h = Math.max(1, Math.ceil(imageH / DOWNSCALE));
+    // Ved eksport i høyere oppløsning skaleres nedskaleringen med, så gløden blir lik som i visningen.
+    const downscale = Math.max(DOWNSCALE, Math.round(DOWNSCALE * pixelScale));
+    const w = Math.max(1, Math.ceil(imageW / downscale));
+    const h = Math.max(1, Math.ceil(imageH / downscale));
     const wb = whiteBalanceGains(s.temperature, s.tint);
     const exposure = Math.pow(2, s.exposure);
     const key = [imageId, w, h, s.temperature, s.tint, s.exposure, s.halationRadius, s.halationThreshold].join("|");
@@ -171,7 +180,7 @@ export class HalationRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // 2. Gauss-blur horisontalt (A → B) og vertikalt (B → A)
-    const sigma = halationSigma(s.halationRadius) / DOWNSCALE;
+    const sigma = (halationSigma(s.halationRadius) * pixelScale) / downscale;
     const taps = Math.min(MAX_TAPS, Math.ceil(sigma * 3));
     gl.useProgram(this.blur);
     gl.uniform1i(gl.getUniformLocation(this.blur, "uSrc"), 0);

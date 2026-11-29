@@ -195,3 +195,21 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
         camera_wb: m.cam_mul,
     }
 }
+
+/// Dekoder fra én buffer (filen leses bare én gang). Halv oppløsning velges automatisk når
+/// den fortsatt gir minst `target_long_side` piksler på lengste side.
+pub fn decode_buffer_for_target(
+    buf: Vec<u8>,
+    target_long_side: Option<u32>,
+    demosaic: Demosaic,
+) -> Result<RawImage, RawError> {
+    let mut processor = ffi::Processor::open(buf)?;
+    let metadata = convert_meta(&processor.metadata()?);
+    let half_size = target_long_side.is_some_and(|target| {
+        let long = metadata.width.max(metadata.height);
+        long > 0 && long / 2 >= target
+    });
+    let info = processor.process(half_size, demosaic.libraw_quality())?;
+    let data = processor.copy_rgb16(&info)?;
+    Ok(RawImage { width: info.width, height: info.height, data, metadata })
+}

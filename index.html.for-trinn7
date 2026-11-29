@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kornrom</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <span class="logo">Kornrom</span>
+        <nav class="modes" aria-label="Modus">
+          <button id="mode-library" type="button" class="mode active" aria-pressed="true">Bibliotek</button>
+          <button id="mode-develop" type="button" class="mode" aria-pressed="false" disabled>Rediger</button>
+        </nav>
+      </header>
+
+      <aside class="panel left">
+        <div class="panel-head">
+          <h2>Bibliotek</h2>
+          <button id="add-root" type="button" class="small">+ Legg til bildemappe…</button>
+        </div>
+        <div id="tree" class="tree" role="tree" aria-label="Bildemapper"></div>
+        <div id="scan-status" class="scan-status" hidden>
+          <div id="scan-text" class="scan-text" aria-live="polite"></div>
+          <div class="progress"><div id="scan-bar" class="bar"></div></div>
+          <button id="scan-cancel" type="button" class="link">Avbryt</button>
+        </div>
+      </aside>
+
+      <main class="center">
+        <section id="welcome" class="welcome" hidden>
+          <h1>Velkommen til Kornrom</h1>
+          <p class="muted">Legg til en eller flere mapper med bilder for å komme i gang.<br />
+            Originalfilene dine blir aldri endret.</p>
+          <button id="welcome-add" type="button" class="primary">Legg til bildemappe…</button>
+        </section>
+
+        <section id="library-view" class="library-view" hidden>
+          <div class="toolbar">
+            <div class="title">
+              <span id="view-title"></span>
+              <span id="view-count" class="muted"></span>
+            </div>
+            <label class="opt"><input type="checkbox" id="opt-recursive" checked /> Ta med undermapper</label>
+            <label class="opt">Sorter
+              <select id="opt-sort">
+                <option value="date">Opptaksdato (nyeste først)</option>
+                <option value="name">Filnavn</option>
+              </select>
+            </label>
+          </div>
+          <div id="grid" class="grid" tabindex="0" aria-label="Bilder"></div>
+        </section>
+
+        <section id="editor-view" class="editor-view" hidden>
+          <div class="toolbar editor-toolbar">
+            <button id="editor-back" type="button" class="small" title="Tilbake til biblioteket (Esc)">← Bibliotek</button>
+            <div class="title">
+              <span id="editor-title"></span>
+              <span id="editor-size" class="muted"></span>
+            </div>
+            <button id="editor-before" type="button" class="small" aria-pressed="false">Før/etter (\)</button>
+            <button id="editor-grain-test" type="button" class="small" aria-pressed="false" title="Vis kornet på en grå gradient (G)">Korntest</button>
+            <div class="zoom-controls">
+              <button id="editor-fit" type="button" class="small" title="Tilpass (0)">Tilpass</button>
+              <button id="editor-100" type="button" class="small" title="100 % (Z)">100 %</button>
+              <span id="editor-zoom" class="muted zoom-label" aria-live="polite"></span>
+            </div>
+          </div>
+          <div id="editor-stage" class="editor-stage">
+            <canvas id="editor-canvas" aria-label="Bilde under redigering"></canvas>
+            <div id="editor-loading" class="editor-overlay" hidden>
+              <div class="spinner"></div>
+              <span>Laster bilde …</span>
+            </div>
+            <div id="editor-error" class="editor-overlay error" role="alert" hidden></div>
+          </div>
+        </section>
+      </main>
+
+      <aside class="panel right">
+        <h2>Info</h2>
+        <div id="info" class="info"><p class="muted">Velg et bilde.</p></div>
+        <h2>Juster</h2>
+        <p id="develop-hint" class="muted">Dobbeltklikk et bilde (eller trykk Enter) for å redigere.</p>
+        <div id="develop-panel" class="develop-panel" hidden></div>
+      </aside>
+
+      <footer class="statusbar">
+        <span id="status">Starter…</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

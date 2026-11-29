@@ -35,9 +35,10 @@ kamadak-exif = "0.6"
 notify-debouncer-mini = "0.6"
 # Trinn 4a: half-float (f16) for RGBA16F-forhåndsvisning til WebGL2
 half = "2"
+# Trinn 7: 16-bit TIFF-eksport
+tiff = "0.9"
 
 [dev-dependencies]
-tiff = "0.9"
 anyhow = "1"
 
 [profile.release]
@@ -48,4 +49,8 @@ strip = true
 
 # Bildebehandling er tregt i debug; optimaliser avhengigheter også under utvikling.
 [profile.dev.package."*"]
+opt-level = 2
+
+# Optimaliser egen kode også under utvikling (bildebehandling er tregt i debug)
+[profile.dev]
 opt-level = 2

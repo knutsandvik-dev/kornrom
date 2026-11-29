@@ -63,6 +63,7 @@
             </div>
             <button id="editor-before" type="button" class="small" aria-pressed="false">Før/etter (\)</button>
             <button id="editor-grain-test" type="button" class="small" aria-pressed="false" title="Vis kornet på en grå gradient (G)">Korntest</button>
+            <button id="editor-export" type="button" class="small" title="Eksporter (Ctrl+E)">Eksporter…</button>
             <div class="zoom-controls">
               <button id="editor-fit" type="button" class="small" title="Tilpass (0)">Tilpass</button>
               <button id="editor-100" type="button" class="small" title="100 % (Z)">100 %</button>
@@ -92,6 +93,52 @@
         <span id="status">Starter…</span>
       </footer>
     </div>
+    <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title">
+      <form id="export-form" novalidate>
+        <h2 id="export-title">Eksporter bilde</h2>
+        <p id="export-file" class="muted"></p>
+        <fieldset id="export-fields">
+          <div class="export-field">
+            <label for="export-format">Format</label>
+            <select id="export-format">
+              <option value="jpeg">JPEG (8 bit)</option>
+              <option value="tiff">TIFF (16 bit)</option>
+            </select>
+          </div>
+          <div class="export-field" id="export-quality-row">
+            <label for="export-quality">JPEG-kvalitet</label>
+            <output id="export-quality-out" for="export-quality"></output>
+            <input type="range" id="export-quality" min="50" max="100" step="1" />
+          </div>
+          <div class="export-field">
+            <label for="export-size">Størrelse</label>
+            <select id="export-size">
+              <option value="0">Full oppløsning</option>
+              <option value="3840">Lengste side 3840 px</option>
+              <option value="2560">Lengste side 2560 px</option>
+              <option value="2048">Lengste side 2048 px</option>
+              <option value="1080">Lengste side 1080 px</option>
+            </select>
+          </div>
+          <div class="export-field">
+            <span class="label">Mappe</span>
+            <div class="folder-row">
+              <span id="export-dir" class="folder-path empty">Ingen mappe valgt</span>
+              <button type="button" id="export-pick" class="small">Velg…</button>
+            </div>
+          </div>
+        </fieldset>
+        <div id="export-progress" class="export-progress" hidden>
+          <div class="progress"><div id="export-bar" class="bar"></div></div>
+          <span id="export-progress-text" aria-live="polite"></span>
+        </div>
+        <p id="export-error" class="export-error" role="alert" hidden></p>
+        <div class="export-actions">
+          <button type="button" id="export-cancel" class="small">Lukk</button>
+          <button type="submit" id="export-go" class="go">Eksporter</button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

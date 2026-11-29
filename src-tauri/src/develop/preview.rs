@@ -212,3 +212,10 @@ mod tests {
         assert!(cache.get(&changed).is_none(), "endret fil skal ikke treffe cache");
     }
 }
+
+/// Største lengste side ved eksport (begrenses i tillegg av GPU-ens maks teksturstørrelse).
+pub const MAX_EXPORT_SIZE: u32 = 16_384;
+
+pub fn clamp_export_size(requested: Option<u32>) -> u32 {
+    requested.unwrap_or(MAX_EXPORT_SIZE).clamp(MIN_PREVIEW_SIZE, MAX_EXPORT_SIZE)
+}

@@ -106,6 +106,11 @@ export const api = {
   loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
   saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
   deleteEdits: (fileId: number) => invoke<void>("delete_edits", { fileId }),
+  /** Kameraets innebygde JPEG for RAW («KRQ1»), tomt svar = ingen. Bare plassholder. */
+  loadQuickPreview: async (fileId: number): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_quick_preview", { fileId })),
+  /** Lager forhåndsvisningen i bakgrunnen (neste/forrige bilde). */
+  prefetchPreview: (fileId: number, maxSize: number) => invoke<void>("prefetch_preview", { fileId, maxSize }),
   /** Importerte LUT-er (kopiert til appens datamappe). */
   listLuts: () => invoke<LutFileInfo[]>("list_luts"),
   /** Kopierer en .cube-fil brukeren har valgt inn i appens LUT-mappe (validerer innholdet). */
@@ -114,7 +119,21 @@ export const api = {
   loadLut: (id: string) => invoke<string>("load_lut", { id }),
   loadUserPresets: () => invoke<string | null>("load_user_presets"),
   saveUserPresets: (json: string) => invoke<void>("save_user_presets", { json }),
+  /** Bildet i full oppløsning (lengste side ≤ maxSize) – samme binærformat som forhåndsvisningen. */
+  loadExportSource: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_export_source", { fileId, maxSize })),
+  /** Sender ferdig rendrede piksler (binært) – backend koder og skriver filen. */
+  exportWrite: (body: Uint8Array) => invoke<ExportWriteResult>("export_write", body),
+  getExportOptions: () => invoke<string | null>("get_export_options"),
+  setExportOptions: (json: string) => invoke<void>("set_export_options", { json }),
 };
+
+export interface ExportWriteResult {
+  path: string;
+  fileName: string;
+  bytes: number;
+  exif: boolean;
+}
 
 export interface LutFileInfo {
   /** Filnavn i appens LUT-mappe, f.eks. «Min film.cube». */

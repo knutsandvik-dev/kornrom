@@ -1,12 +1,12 @@
 //! Tauri-kommandoer for redigering. Frontend sender kun fil-ID – stien slås opp i katalogen.
 
-use std::sync::Arc;
-
 use tauri::ipc::Response;
 use tauri::State;
 
-use super::preview::{self, PreviewCache, PreviewKey};
-use super::sidecar;
+use super::loader::PreviewLoader;
+use super::preview::{self, PreviewKey};
+use super::{quick, sidecar};
+use crate::formats::FileKind;
 use crate::library::{db, LibraryState};
 
 fn locate(library: &LibraryState, file_id: i64) -> Result<db::FileLocation, String> {
@@ -24,35 +24,87 @@ fn set_has_edit(library: &LibraryState, file_id: i64, has_edit: bool) {
     }
 }
 
-/// Returnerer binær RGBA16F-forhåndsvisning (se `preview`-modulen for formatet).
-#[tauri::command]
-pub async fn load_preview(
-    library: State<'_, LibraryState>,
-    cache: State<'_, PreviewCache>,
+async fn preview_bytes(
+    library: &LibraryState,
+    loader: &PreviewLoader,
     file_id: i64,
     max_size: Option<u32>,
-) -> Result<Response, String> {
+) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let max = preview::clamp_size(max_size);
-    let location = locate(&library, file_id)?;
-
+    let location = locate(library, file_id)?;
     let key = PreviewKey { file_id, size: location.size, mtime: location.mtime, max };
-    if let Some(bytes) = cache.get(&key) {
-        return Ok(Response::new(bytes.as_ref().clone()));
+    if let Some(bytes) = loader.cached(&key) {
+        return Ok(bytes);
     }
     if !location.abs_path.is_file() {
         return Err("Filen er ikke tilgjengelig – er disken frakoblet?".into());
     }
+    let loader = loader.clone();
+    let path = location.abs_path;
+    let kind = location.kind;
+    tauri::async_runtime::spawn_blocking(move || loader.get_or_build(key, &path, kind))
+        .await
+        .map_err(|e| format!("Dekodingen ble avbrutt: {e}"))?
+}
 
+/// Binær RGBA16F-forhåndsvisning (se `preview`-modulen for formatet).
+#[tauri::command]
+pub async fn load_preview(
+    library: State<'_, LibraryState>,
+    loader: State<'_, PreviewLoader>,
+    file_id: i64,
+    max_size: Option<u32>,
+) -> Result<Response, String> {
+    let bytes = preview_bytes(&library, &loader, file_id, max_size).await?;
+    Ok(Response::new(bytes.as_ref().clone()))
+}
+
+/// Lager forhåndsvisningen i bakgrunnen og legger den i minnet (neste/forrige bilde).
+/// Ingen data sendes tilbake; feil ignoreres stille.
+#[tauri::command]
+pub async fn prefetch_preview(
+    library: State<'_, LibraryState>,
+    loader: State<'_, PreviewLoader>,
+    file_id: i64,
+    max_size: Option<u32>,
+) -> Result<(), String> {
+    let _ = preview_bytes(&library, &loader, file_id, max_size).await;
+    Ok(())
+}
+
+/// Kameraets innebygde JPEG for RAW-filer («KRQ1»-format, se `quick`). Tomt svar = ingen.
+#[tauri::command]
+pub async fn load_quick_preview(library: State<'_, LibraryState>, file_id: i64) -> Result<Response, String> {
+    let location = locate(&library, file_id)?;
+    if location.kind != FileKind::Raw || !location.abs_path.is_file() {
+        return Ok(Response::new(Vec::new()));
+    }
+    let path = location.abs_path;
+    let bytes = tauri::async_runtime::spawn_blocking(move || quick::build(&path))
+        .await
+        .map_err(|e| format!("Avbrutt: {e}"))??;
+    Ok(Response::new(bytes.unwrap_or_default()))
+}
+
+/// Bildet i (nesten) full oppløsning for eksport – lengste side ≤ `max_size`. Ikke bufret.
+#[tauri::command]
+pub async fn load_export_source(
+    library: State<'_, LibraryState>,
+    file_id: i64,
+    max_size: Option<u32>,
+) -> Result<Response, String> {
+    let max = preview::clamp_export_size(max_size);
+    let location = locate(&library, file_id)?;
+    if !location.abs_path.is_file() {
+        return Err("Filen er ikke tilgjengelig – er disken frakoblet?".into());
+    }
     let path = location.abs_path.clone();
     let kind = location.kind;
     let bytes = tauri::async_runtime::spawn_blocking(move || preview::build_preview(&path, kind, max))
         .await
         .map_err(|e| format!("Dekodingen ble avbrutt: {e}"))?
-        .map_err(|e| format!("Kunne ikke åpne {}: {e}", location.abs_path.display()))?;
-
-    let bytes = Arc::new(bytes);
-    cache.put(key, Arc::clone(&bytes));
-    Ok(Response::new(bytes.as_ref().clone()))
+        .map_err(|e| format!("Kunne ikke dekode {}: {e}", location.abs_path.display()))?;
+    Ok(Response::new(bytes))
 }
 
 /// Leser redigeringer (JSON) for et bilde. `None` = ingen redigeringer.

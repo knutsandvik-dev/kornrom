@@ -3,7 +3,8 @@ import "./editor.css";
 
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 
-import { api, type FileEntry } from "../api";
+import { api, thumbUrl, type FileEntry } from "../api";
+import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
 import { exposurePass } from "../gl/passes/exposure";
@@ -33,6 +34,8 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
+import type { ExportWriteResult } from "../api";
 
 /** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse). */
 const PREVIEW_SIZE = 2560;
@@ -111,6 +114,8 @@ export class Editor {
   private frame = 0;
   private drag: Drag | null = null;
   private _active = false;
+  private readonly placeholder: Placeholder;
+  private neighborProvider: ((file: FileEntry) => FileEntry[]) | null = null;
 
   constructor(
     private readonly el: EditorElements,
@@ -162,6 +167,7 @@ export class Editor {
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
+    this.placeholder = new Placeholder(el.stage, el.canvas);
 
     const canvas = el.canvas;
     canvas.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
@@ -230,6 +236,7 @@ export class Editor {
     this.endDrag();
     this.el.view.hidden = true;
     this.el.loading.hidden = true;
+    this.placeholder.clear();
     this.cb.onClose();
   }
 
@@ -314,6 +321,24 @@ export class Editor {
     this.el.loading.hidden = false;
     const t0 = performance.now();
     const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
+
+    // Plassholder: miniatyr med en gang, deretter kameraets innebygde JPEG (RAW).
+    this.placeholder.clear();
+    this.placeholder.show(thumbUrl(file), 0, false);
+    let quickMs: number | null = null;
+    api
+      .loadQuickPreview(file.id)
+      .then((buf) => {
+        if (token !== this.loadToken || this.el.loading.hidden) return;
+        const quick = parseQuick(buf);
+        if (!quick) return;
+        quickMs = Math.round(performance.now() - t0);
+        this.placeholder.show(URL.createObjectURL(quick.blob), quick.flip, true);
+      })
+      .catch(() => {
+        /* bare en plassholder – den ekte forhåndsvisningen kommer uansett */
+      });
+
     // Forhåndsvisning og redigeringer hentes samtidig.
     const editsPromise = api.loadEdits(file.id).then(
       (json) => ({ ok: true as const, json }),
@@ -328,16 +353,40 @@ export class Editor {
       this.applyEdits(file, edits.ok ? edits.json : null, edits.ok ? null : edits.err);
       this.preview = img;
       this.showImage(img, pipeline);
+      this.placeholder.clear();
       const ms = Math.round(performance.now() - t0);
       if (edits.ok) {
-        this.cb.onStatus(`${file.fileName} · forhåndsvisning ${img.width}×${img.height} · lastet på ${ms} ms`);
+        const parts = [file.fileName, `${img.width}×${img.height}`];
+        if (quickMs !== null) parts.push(`kamerabilde etter ${quickMs} ms`);
+        parts.push(`klar for redigering etter ${ms} ms`);
+        this.cb.onStatus(parts.join(" · "));
       }
+      void this.prefetchNeighbors(file, maxSize, token);
     } catch (err) {
       if (token !== this.loadToken) return;
+      this.placeholder.clear();
       this.showError(`Kunne ikke åpne bildet:\n${errorText(err)}`);
       this.cb.onStatus(`Kunne ikke åpne ${file.fileName}`, true);
     } finally {
       if (token === this.loadToken) this.el.loading.hidden = true;
+    }
+  }
+
+  /** Gir editoren tilgang til neste/forrige bilde (for forhåndslasting). */
+  setNeighborProvider(provider: (file: FileEntry) => FileEntry[]): void {
+    this.neighborProvider = provider;
+  }
+
+  /** Lager forhåndsvisning av nabobildene i bakgrunnen, så ← / → går raskt. */
+  private async prefetchNeighbors(file: FileEntry, maxSize: number, token: number): Promise<void> {
+    const neighbors = this.neighborProvider?.(file) ?? [];
+    for (const next of neighbors) {
+      if (token !== this.loadToken) return;
+      try {
+        await api.prefetchPreview(next.id, maxSize);
+      } catch {
+        /* forhåndslasting er bare en bonus */
+      }
     }
   }
 
@@ -489,6 +538,65 @@ export class Editor {
     }
   }
 
+  // ---------- Eksport ----------
+
+  /** Kan gjeldende bilde eksporteres nå? */
+  get canExport(): boolean {
+    return this._active && this.file !== null && this.preview !== null && !this.grainTest && this.el.loading.hidden;
+  }
+
+  /**
+   * Eksporterer gjeldende bilde med nøyaktig samme shadere som visningen.
+   * `maxSize` = lengste side (0 = full oppløsning, begrenset av GPU-en).
+   */
+  async exportCurrent(
+    options: ExportOptions,
+    onProgress: (text: string, fraction: number) => void,
+    isCancelled: () => boolean,
+  ): Promise<ExportWriteResult & { width: number; height: number; bits: 8 | 16 }> {
+    const file = this.file;
+    const preview = this.preview;
+    const pipeline = this.pipeline;
+    if (!file || !preview || !pipeline) throw new Error("Ingen bilde å eksportere");
+    await this.flushSave();
+    const settings = cloneSettings(this.settings);
+    const grainSeed = this.grainSeed;
+
+    const limit = Math.min(MAX_EXPORT_SIZE, pipeline.maxTextureSize);
+    const maxSize = options.maxSize > 0 ? Math.min(options.maxSize, limit) : limit;
+    onProgress("Dekoder originalen …", 0.02);
+    const img = parsePreview(await api.loadExportSource(file.id, maxSize));
+    if (isCancelled()) throw new ExportCancelled();
+
+    let lut: { id: string; data: Awaited<ReturnType<LutStore["get"]>> } | null = null;
+    if (settings.lut) {
+      try {
+        lut = { id: settings.lut, data: await this.luts.get(settings.lut) };
+      } catch (err) {
+        throw new Error(`Fargeprofilen «${this.luts.name(settings.lut)}» kunne ikke lastes: ${errorText(err)}`);
+      }
+    }
+    // Korn og halation er definert i forhåndsvisningens piksler – skaler til eksportstørrelsen.
+    const pixelScale = Math.max(img.width, img.height) / Math.max(preview.width, preview.height);
+    const input: RenderInput = {
+      settings,
+      sourceIsRaw: img.sourceIsRaw,
+      grainSeed,
+      grainCoordScale: 1 / pixelScale,
+      pixelScale,
+    };
+    const rendered = await renderToBody(STAGES, img, input, {
+      header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
+      wantBits: options.format === "tiff" ? 16 : 8,
+      lut,
+      onProgress: (done, total) => onProgress(`Rendrer flis ${done} av ${total} …`, 0.1 + (0.7 * done) / total),
+      isCancelled,
+    });
+    onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : "Skriver TIFF …", 0.85);
+    const result = await api.exportWrite(rendered.body);
+    return { ...result, width: rendered.width, height: rendered.height, bits: rendered.bits };
+  }
+
   // ---------- Lagring ----------
 
   private scheduleSave(): void {
@@ -566,6 +674,7 @@ export class Editor {
         sourceIsRaw: this.sourceIsRaw,
         grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
         grainCoordScale: 1,
+        pixelScale: 1,
       };
       this.pipeline?.render(this.viewport, input, this.bypass);
     });

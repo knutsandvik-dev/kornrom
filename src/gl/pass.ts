@@ -14,6 +14,8 @@ export interface RenderInput {
   grainSeed: number;
   /** Skalering fra rendrede piksler til kornkoordinater. 1 i forhåndsvisning. */
   grainCoordScale: number;
+  /** Rendrede bildepiksler per forhåndsvisningspiksel (1 i visning, f.eks. 2,4 ved eksport). */
+  pixelScale: number;
 }
 
 /** RenderInput + tilstand for GPU-ressurser som pipelinen har forberedt. */
