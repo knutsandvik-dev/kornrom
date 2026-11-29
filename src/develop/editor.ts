@@ -340,6 +340,7 @@ export class Editor {
     switch (ev.key) {
       case "Escape":
         ev.preventDefault();
+        if (this.local.stopPainting()) return;
         if (this.crop.active) this.crop.exit();
         else this.close();
         return;
@@ -351,6 +352,19 @@ export class Editor {
       case "J":
         ev.preventDefault();
         this.toggleClipWarn();
+        return;
+      case "b":
+      case "B":
+        ev.preventDefault();
+        this.local.togglePaint();
+        return;
+      case "[":
+        ev.preventDefault();
+        this.local.adjustBrushSize(-1);
+        return;
+      case "]":
+        ev.preventDefault();
+        this.local.adjustBrushSize(1);
         return;
       case "o":
       case "O":

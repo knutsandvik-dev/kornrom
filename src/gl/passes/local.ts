@@ -1,13 +1,16 @@
-// Lokale justeringer (trinn 19): gradert og radielt filter.
+// Lokale justeringer (trinn 19, pensel i trinn 23): gradert, radielt og pensel.
 //   local_linear  (lineært lys, etter høylys/skygger): eksponering og temperatur
 //   local_display (perseptuelt rom, etter HSL): kontrast og metning
 // Maskevekten regnes ut én gang per piksel i local_linear og gjenbrukes (gLocW).
 // Posisjonen er gSrcPx (kildebildet), så maskene følger motivet ved beskjæring og eksport.
+// Penselmasker tegnes til en 2D-tekstur-array (én lag per maske) på teksturenhet 4.
+import { brushSize, rasterizeBrush } from "../../develop/brushRaster";
 import { MAX_MASKS } from "../../develop/localMasks";
 import type { PixelPass } from "../pass";
 import { whiteBalanceGains } from "./whiteBalance";
 
 const N = MAX_MASKS;
+const UNIT_BRUSH = 4;
 const types = new Int32Array(N);
 const geo = new Float32Array(N * 4);
 const feather = new Float32Array(N);
@@ -16,6 +19,32 @@ const exposure = new Float32Array(N);
 const wb = new Float32Array(N * 3);
 const contrast = new Float32Array(N);
 const saturation = new Float32Array(N);
+
+interface BrushState {
+  tex: WebGLTexture;
+  w: number;
+  h: number;
+  keys: string[];
+}
+const brushStates = new WeakMap<WebGL2RenderingContext, BrushState>();
+
+function brushState(gl: WebGL2RenderingContext, w: number, h: number): BrushState | null {
+  const old = brushStates.get(gl);
+  if (old && old.w === w && old.h === h && gl.isTexture(old.tex)) return old;
+  if (old && gl.isTexture(old.tex)) gl.deleteTexture(old.tex);
+  const tex = gl.createTexture();
+  if (!tex) return null;
+  gl.activeTexture(gl.TEXTURE0 + UNIT_BRUSH);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R8, w, h, N);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const state: BrushState = { tex, w, h, keys: [] };
+  brushStates.set(gl, state);
+  return state;
+}
 
 export const localLinearPass: PixelPass = {
   id: "local_linear",
@@ -29,6 +58,7 @@ uniform float uLocExp[${N}];
 uniform vec3 uLocWb[${N}];
 uniform float uLocContrast[${N}];
 uniform float uLocSat[${N}];
+uniform highp sampler2DArray uLocBrush;
 float gLocW[${N}];
 
 float kr_localWeight(int i) {
@@ -39,11 +69,13 @@ float kr_localWeight(int i) {
     vec2 ab = g.zw * uTexSize - a;
     float t = dot(gSrcPx - a, ab) / max(dot(ab, ab), 1.0);
     w = 1.0 - smoothstep(0.0, 1.0, t);
-  } else {
+  } else if (uLocType[i] == 1) {
     vec2 r = max(g.zw * uTexSize, vec2(1.0));
     float d = length((gSrcPx - g.xy * uTexSize) / r);
     float f = clamp(uLocFeather[i], 0.0, 1.0);
     w = 1.0 - smoothstep(1.0 - f, 1.0001, d);
+  } else {
+    w = texture(uLocBrush, vec3(gSrcPx / uTexSize, g.x)).r;
   }
   return uLocInvert[i] > 0.5 ? 1.0 - w : w;
 }
@@ -59,11 +91,38 @@ vec3 pass_local_linear(vec3 c) {
   }
   return c;
 }`,
-  setUniforms(gl, loc, { settings }) {
-    const masks = (settings.masks ?? []).slice(0, N);
+  setUniforms(gl, loc, ctx) {
+    const masks = (ctx.settings.masks ?? []).slice(0, N);
+
+    // Kildebildets proporsjoner (rammen er rotert ved 90°/270°).
+    const g = ctx.geometry;
+    const odd = Math.round(ctx.settings.rotation ?? 0) % 2 !== 0;
+    const aspect = g ? (odd ? g.frameH / g.frameW : g.frameW / g.frameH) : 1;
+    const { w, h } = brushSize(aspect);
+    const state = brushState(gl, w, h);
+
+    let layer = 0;
     masks.forEach((m, i) => {
-      types[i] = m.type === "radial" ? 1 : 0;
-      geo.set([m.x1, m.y1, m.x2, m.y2], i * 4);
+      if (m.type === "brush") {
+        types[i] = 2;
+        geo.set([layer, 0, 0, 0], i * 4);
+        if (state) {
+          const key = JSON.stringify(m.strokes ?? []);
+          if (state.keys[layer] !== key) {
+            const data = rasterizeBrush(m.strokes ?? [], w, h);
+            gl.activeTexture(gl.TEXTURE0 + UNIT_BRUSH);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, state.tex);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, w, h, 1, gl.RED, gl.UNSIGNED_BYTE, data);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+            state.keys[layer] = key;
+          }
+        }
+        layer++;
+      } else {
+        types[i] = m.type === "radial" ? 1 : 0;
+        geo.set([m.x1, m.y1, m.x2, m.y2], i * 4);
+      }
       feather[i] = m.feather / 100;
       invert[i] = m.invert ? 1 : 0;
       exposure[i] = m.exposure;
@@ -71,6 +130,13 @@ vec3 pass_local_linear(vec3 c) {
       contrast[i] = (m.contrast / 100) * 0.5;
       saturation[i] = m.saturation / 100;
     });
+
+    // Teksturen må alltid være bundet (samplere av ulik type kan ikke dele enhet).
+    if (state) {
+      gl.activeTexture(gl.TEXTURE0 + UNIT_BRUSH);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, state.tex);
+    }
+    gl.uniform1i(loc("uLocBrush"), UNIT_BRUSH);
     gl.uniform1i(loc("uLocCount"), masks.length);
     gl.uniform1iv(loc("uLocType"), types);
     gl.uniform4fv(loc("uLocGeo"), geo);

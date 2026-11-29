@@ -29,7 +29,7 @@ const DIR: &str = "thumbs-edited";
 /// Samme størrelse som vanlige miniatyrer.
 const SIZE: u32 = 512;
 const QUALITY: u8 = 82;
-const MAX_HEADER_BYTES: usize = 128 * 1024;
+const MAX_HEADER_BYTES: usize = 4 * 1024 * 1024; // trinn 23: redigeringer med penselstrøk
 const MAX_IDS: usize = 20_000;
 const MAX_SIDE: u32 = 4096;
 

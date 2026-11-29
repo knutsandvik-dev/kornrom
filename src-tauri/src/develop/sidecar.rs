@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::formats;
 
-pub const MAX_SIDECAR_BYTES: usize = 64 * 1024;
+pub const MAX_SIDECAR_BYTES: usize = 2 * 1024 * 1024; // trinn 23: penselstrøk
 
 #[derive(Debug, thiserror::Error)]
 pub enum SidecarError {

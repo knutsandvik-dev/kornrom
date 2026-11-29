@@ -1,11 +1,25 @@
-// Lokale justeringer (trinn 19): datamodell, standardverdier og validering.
+// Lokale justeringer (trinn 19, pensel i trinn 23): datamodell, standardverdier og validering.
 //
 // Koordinatene er normalisert i KILDEBILDET (0–1 av forhåndsvisningens bredde/høyde), så maskene
 // følger motivet – også når bildet beskjæres, roteres eller eksporteres i full oppløsning.
 //   gradert: (x1,y1) = full effekt, (x2,y2) = ingen effekt, myk overgang mellom
 //   radielt: (x1,y1) = senter, x2/y2 = radius (andel av bredde/høyde), feather = myk kant
+//   pensel:  strokes = penselstrøk (punkter i kildekoordinater, størrelse som andel av lengste side)
 
-export type MaskType = "linear" | "radial";
+export type MaskType = "linear" | "radial" | "brush";
+
+export interface BrushStroke {
+  /** Radius som andel av kildebildets lengste side. */
+  size: number;
+  /** Myk kant 0–1. */
+  feather: number;
+  /** Styrke 0,05–1 (hvor tett ett strøk dekker). */
+  flow: number;
+  /** 1 = viskelær. */
+  erase: number;
+  /** Punkter [x0, y0, x1, y1, …], normalisert. */
+  pts: number[];
+}
 
 export interface LocalMask {
   id: string;
@@ -16,18 +30,23 @@ export interface LocalMask {
   y2: number;
   /** Myk kant 0–100 (radielt). */
   feather: number;
-  /** 1 = virker utenfor (radielt). */
+  /** 1 = virker utenfor / omvendt. */
   invert: number;
   /** EV, −4…4 */
   exposure: number;
   contrast: number;
   temperature: number;
   saturation: number;
+  /** Bare for pensel. */
+  strokes?: BrushStroke[];
 }
 
 export type MaskAdjustKey = "exposure" | "contrast" | "temperature" | "saturation" | "feather";
 
 export const MAX_MASKS = 8;
+/** Maks antall tall (x og y) i alle strøk i én penselmaske – holder sidecar-filen liten. */
+export const MAX_BRUSH_NUMBERS = 60_000;
+const MAX_STROKES = 2000;
 
 export const MASK_SLIDERS: {
   key: MaskAdjustKey;
@@ -56,16 +75,57 @@ export function newMaskId(): string {
   return `m${Date.now().toString(36)}${counter}`;
 }
 
+export function roundCoord(v: number): number {
+  return Math.round(v * 1e4) / 1e4;
+}
+
+export function cloneStroke(s: BrushStroke): BrushStroke {
+  return { ...s, pts: s.pts.slice() };
+}
+
 export function cloneMasks(masks: readonly LocalMask[] | undefined): LocalMask[] {
-  return (masks ?? []).map((m) => ({ ...m }));
+  return (masks ?? []).map((m) => (m.strokes ? { ...m, strokes: m.strokes.map(cloneStroke) } : { ...m }));
 }
 
 export function masksEqual(a: readonly LocalMask[] | undefined, b: readonly LocalMask[] | undefined): boolean {
   return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 }
 
+export function brushNumberCount(m: LocalMask): number {
+  return (m.strokes ?? []).reduce((n, s) => n + s.pts.length, 0);
+}
+
 const clamp = (v: unknown, lo: number, hi: number, def: number): number =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def;
+
+function sanitizeStrokes(input: unknown): BrushStroke[] {
+  if (!Array.isArray(input)) return [];
+  const out: BrushStroke[] = [];
+  let budget = MAX_BRUSH_NUMBERS;
+  for (const raw of input.slice(0, MAX_STROKES)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    if (!Array.isArray(r.pts)) continue;
+    const pts: number[] = [];
+    for (let i = 0; i + 1 < r.pts.length && pts.length + 2 <= budget; i += 2) {
+      const x = r.pts[i];
+      const y = r.pts[i + 1];
+      if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+      pts.push(roundCoord(Math.min(2, Math.max(-1, x))), roundCoord(Math.min(2, Math.max(-1, y))));
+    }
+    if (pts.length < 2) continue;
+    budget -= pts.length;
+    out.push({
+      size: clamp(r.size, 0.001, 0.5, 0.05),
+      feather: clamp(r.feather, 0, 1, 0.5),
+      flow: clamp(r.flow, 0.05, 1, 0.6),
+      erase: r.erase ? 1 : 0,
+      pts,
+    });
+    if (budget < 2) break;
+  }
+  return out;
+}
 
 /** Leser masker fra sidecar/JSON. Ugyldige masker hoppes over, verdier klemmes. */
 export function sanitizeMasks(input: unknown): LocalMask[] {
@@ -75,9 +135,9 @@ export function sanitizeMasks(input: unknown): LocalMask[] {
     if (out.length >= MAX_MASKS) break;
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
-    if (r.type !== "linear" && r.type !== "radial") continue;
+    if (r.type !== "linear" && r.type !== "radial" && r.type !== "brush") continue;
     const radial = r.type === "radial";
-    out.push({
+    const mask: LocalMask = {
       id: typeof r.id === "string" && r.id.length > 0 && r.id.length <= 40 ? r.id : newMaskId(),
       type: r.type,
       x1: clamp(r.x1, -1, 2, 0.5),
@@ -90,7 +150,9 @@ export function sanitizeMasks(input: unknown): LocalMask[] {
       contrast: clamp(r.contrast, -100, 100, 0),
       temperature: clamp(r.temperature, -100, 100, 0),
       saturation: clamp(r.saturation, -100, 100, 0),
-    });
+    };
+    if (r.type === "brush") mask.strokes = sanitizeStrokes(r.strokes);
+    out.push(mask);
   }
   return out;
 }

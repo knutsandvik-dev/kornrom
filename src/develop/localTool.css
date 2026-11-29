@@ -8,6 +8,11 @@
   overflow: hidden;
   pointer-events: none; /* bare håndtak og omriss tar imot musen */
 }
+.local-overlay.painting {
+  pointer-events: all; /* trinn 23: mal på hele bildet */
+  cursor: none;
+  touch-action: none;
+}
 .local-shape {
   fill: none;
   stroke: rgba(255, 255, 255, 0.45);
@@ -17,6 +22,7 @@
   cursor: pointer;
 }
 .local-shape.selected { stroke: rgba(255, 255, 255, 0.95); stroke-dasharray: none; filter: drop-shadow(0 0 1px #000); }
+.local-overlay.painting .local-shape { pointer-events: none; }
 .local-handle {
   fill: #eee;
   stroke: #1a1a1a;
@@ -27,10 +33,19 @@
 .local-handle.center { fill: var(--accent, #c9a26b); cursor: move; }
 .local-handle:active { cursor: grabbing; }
 
+.brush-cursor {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.95);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 1px #000);
+  pointer-events: none;
+}
+.brush-cursor.erase { stroke: #ff8a7a; stroke-dasharray: 4 3; }
+
 /* ---------- Panel ---------- */
 .local-controls { display: flex; flex-direction: column; gap: 8px; }
 .local-add { display: flex; gap: 6px; }
-.local-add .small { flex: 1; }
+.local-add .small { flex: 1; padding-left: 4px; padding-right: 4px; }
 .local-list { display: flex; flex-direction: column; gap: 2px; }
 .local-item { display: flex; border-radius: 4px; }
 .local-item:hover { background: var(--hover, #262626); }
@@ -46,7 +61,18 @@
   font-size: 12px;
   cursor: pointer;
 }
+.brush-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--panel-border, #2a2a2a);
+  border-radius: 6px;
+  background: #1a1a1a;
+}
+.brush-box .slider-row { margin-bottom: 4px; }
+.brush-paint.active { background: var(--accent, #c9a26b); color: #1a1a1a; border-color: var(--accent, #c9a26b); }
 .local-editor { display: flex; flex-direction: column; }
-.local-editor[hidden], .local-editor .slider-row[hidden], .local-check[hidden] { display: none !important; }
+.local-editor[hidden], .brush-box[hidden], .local-editor .slider-row[hidden], .local-check[hidden] { display: none !important; }
 .local-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #8a8a8a); }
 .local-check input { accent-color: var(--accent, #c9a26b); }
