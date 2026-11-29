@@ -6,6 +6,7 @@ pub mod develop;
 pub mod edited_thumbs;
 pub mod export;
 pub mod formats;
+pub mod heif;
 pub mod library;
 pub mod marks;
 pub mod presets;

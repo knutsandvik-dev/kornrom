@@ -50,12 +50,15 @@
     "linux": {
       "deb": {
         "depends": [
-          "libgomp1"
+          "libgomp1",
+          "libheif1",
+          "libheif-plugin-libde265"
         ]
       },
       "rpm": {
         "depends": [
-          "libgomp"
+          "libgomp",
+          "libheif"
         ]
       }
     }

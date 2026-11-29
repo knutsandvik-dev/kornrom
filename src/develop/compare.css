@@ -1,0 +1,60 @@
+.compare-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.compare-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  margin-left: -9px;
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.compare-line::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 8px;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+}
+.compare-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  background: rgba(30, 30, 30, 0.85);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  color: #eee;
+  font-size: 14px;
+  line-height: 24px;
+  text-align: center;
+  user-select: none;
+}
+.compare-line.dragging .compare-knob { border-color: var(--accent, #c9a26b); }
+.compare-tag {
+  position: absolute;
+  bottom: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(22, 22, 22, 0.75);
+  color: var(--text, #d8d8d8);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+}
+.compare-tag.before { right: calc(100% - var(--split, 50%) + 14px); }
+.compare-tag.after { left: calc(var(--split, 50%) + 14px); }
+#editor-view .toolbar button.small.active[aria-pressed="true"] {
+  background: var(--accent, #c9a26b);
+  color: #1a1a1a;
+  border-color: var(--accent, #c9a26b);
+}

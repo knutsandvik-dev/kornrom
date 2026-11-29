@@ -54,3 +54,7 @@ opt-level = 2
 # Optimaliser egen kode også under utvikling (bildebehandling er tregt i debug)
 [profile.dev]
 opt-level = 2
+
+# Trinn 16: HEIC/HEIF (iPhone). Systembibliotek: libheif-dev + libheif-plugin-libde265.
+[target.'cfg(target_os = "linux")'.dependencies]
+libheif-rs = { version = "2.6", default-features = false, features = ["v1_17"] }

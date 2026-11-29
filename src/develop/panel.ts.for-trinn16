@@ -1,0 +1,377 @@
+// Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
+import type { Preset } from "../presets/store";
+import { isIdentityCurve, sampleCurve } from "./curve";
+import type { LutInfo } from "./lut";
+import {
+  DEFAULT_SETTINGS,
+  SLIDER_GROUPS,
+  clampSetting,
+  lookMatches,
+  type DevelopSettings,
+  type NumericKey,
+  type SliderDef,
+} from "./settings";
+
+export interface PanelHandlers {
+  onChange(key: NumericKey, value: number): void;
+  onReset(): void;
+  onCurveReset(): void;
+  onLutSelect(id: string): void;
+  onLutImport(): void;
+  onPresetApply(preset: Preset): void;
+  /** Midlertidig forhåndsvisning ved hover (`null` = avslutt). */
+  onPresetHover(preset: Preset | null): void;
+  onPresetSave(name: string): Promise<void>;
+  onPresetDelete(preset: Preset): void;
+}
+
+interface SliderParts {
+  def: SliderDef;
+  row: HTMLDivElement;
+  input: HTMLInputElement;
+  output: HTMLOutputElement;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+export class DevelopPanel {
+  private readonly sliders = new Map<NumericKey, SliderParts>();
+  private readonly saveState: HTMLSpanElement;
+  private readonly presetList: HTMLDivElement;
+  private readonly presetForm: HTMLFormElement;
+  private readonly presetName: HTMLInputElement;
+  private readonly presetSaveButton: HTMLButtonElement;
+  private readonly lutSelect: HTMLSelectElement;
+  private readonly lutImport: HTMLButtonElement;
+  private readonly curvePath: SVGPolylineElement;
+  private readonly curveInfo: HTMLSpanElement;
+  private readonly curveReset: HTMLButtonElement;
+  private readonly controls: (HTMLButtonElement | HTMLSelectElement | HTMLInputElement)[] = [];
+  private presets: Preset[] = [];
+  private luts: LutInfo[] = [];
+  private current: DevelopSettings = { ...DEFAULT_SETTINGS };
+  /** Plass for beskjæringskontrollene (fylles av CropTool). */
+  readonly cropSlot: HTMLDivElement = document.createElement("div");
+
+  constructor(
+    container: HTMLElement,
+    private readonly h: PanelHandlers,
+  ) {
+    const frag = document.createDocumentFragment();
+
+    // ---------- Presets ----------
+    const presetSection = section("Presets");
+    this.presetList = document.createElement("div");
+    this.presetList.className = "preset-list";
+    this.presetList.setAttribute("role", "list");
+    this.presetList.addEventListener("mouseleave", () => this.h.onPresetHover(null));
+
+    this.presetSaveButton = button("Lagre som preset…", "small");
+    this.presetName = document.createElement("input");
+    this.presetName.type = "text";
+    this.presetName.maxLength = 60;
+    this.presetName.placeholder = "Navn på preset";
+    this.presetName.setAttribute("aria-label", "Navn på preset");
+    const ok = button("Lagre", "small");
+    ok.type = "submit";
+    const cancel = button("Avbryt", "small");
+    this.presetForm = document.createElement("form");
+    this.presetForm.className = "preset-form";
+    this.presetForm.hidden = true;
+    this.presetForm.append(this.presetName, ok, cancel);
+
+    this.presetSaveButton.addEventListener("click", () => {
+      this.presetForm.hidden = false;
+      this.presetSaveButton.hidden = true;
+      this.presetName.value = "";
+      this.presetName.focus();
+    });
+    const closeForm = (): void => {
+      this.presetForm.hidden = true;
+      this.presetSaveButton.hidden = false;
+    };
+    cancel.addEventListener("click", closeForm);
+    this.presetName.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation(); // ikke lukk redigeringsvisningen
+        closeForm();
+      }
+    });
+    this.presetForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const name = this.presetName.value.trim();
+      if (!name) return;
+      ok.disabled = true;
+      this.h
+        .onPresetSave(name)
+        .then(closeForm)
+        .catch(() => this.presetName.focus())
+        .finally(() => (ok.disabled = false));
+    });
+    presetSection.append(this.presetList, this.presetSaveButton, this.presetForm);
+    frag.append(presetSection);
+
+    // ---------- Kurve og LUT (spesialkontroller) ----------
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("class", "curve-view");
+    svg.setAttribute("aria-hidden", "true");
+    const diag = document.createElementNS(SVG_NS, "line");
+    diag.setAttribute("x1", "0");
+    diag.setAttribute("y1", "100");
+    diag.setAttribute("x2", "100");
+    diag.setAttribute("y2", "0");
+    diag.setAttribute("class", "curve-diag");
+    this.curvePath = document.createElementNS(SVG_NS, "polyline");
+    this.curvePath.setAttribute("class", "curve-line");
+    svg.append(diag, this.curvePath);
+    this.curveInfo = document.createElement("span");
+    this.curveInfo.className = "muted small-text";
+    this.curveReset = button("Nullstill kurve", "small");
+    this.curveReset.addEventListener("click", () => this.h.onCurveReset());
+
+    this.lutSelect = document.createElement("select");
+    this.lutSelect.id = "lut-select";
+    this.lutSelect.setAttribute("aria-label", "Fargeprofil (LUT)");
+    this.lutSelect.addEventListener("change", () => this.h.onLutSelect(this.lutSelect.value));
+    this.lutImport = button("Importer .cube…", "small");
+    this.lutImport.addEventListener("click", () => this.h.onLutImport());
+
+    for (const group of SLIDER_GROUPS) {
+      const s = section(group.title);
+      if (group.extra === "curve") {
+        const row = document.createElement("div");
+        row.className = "curve-row";
+        const side = document.createElement("div");
+        side.className = "curve-side";
+        side.append(this.curveInfo, this.curveReset);
+        row.append(svg, side);
+        s.append(row);
+      } else if (group.extra === "lut") {
+        const row = document.createElement("div");
+        row.className = "lut-row";
+        row.append(this.lutSelect, this.lutImport);
+        s.append(row);
+      } else if (group.extra === "crop") {
+        s.append(this.cropSlot);
+      }
+      for (const def of group.sliders) s.append(this.createSlider(def));
+      frag.append(s);
+    }
+
+    // ---------- Handlinger ----------
+    const actions = document.createElement("div");
+    actions.className = "develop-actions";
+    const reset = button("Tilbakestill alt", "small");
+    reset.addEventListener("click", () => this.h.onReset());
+    this.saveState = document.createElement("span");
+    this.saveState.className = "save-state";
+    this.saveState.setAttribute("aria-live", "polite");
+    actions.append(reset, this.saveState);
+
+    const help = document.createElement("div");
+    help.className = "shortcut-help";
+    help.innerHTML =
+      "<b>Snarveier</b><br>" +
+      "Esc – tilbake til biblioteket<br>" +
+      "← / → – forrige / neste bilde<br>" +
+      "\\ – før/etter<br>" +
+      "G – korntest på grå gradient<br>" +
+      "Ctrl+Z / Ctrl+Shift+Z – angre / gjør om<br>" +
+      "Ctrl+Shift+C / V – kopier / lim inn innstillinger<br>" +
+      "1–5 – stjerner, P/X/U – valgt/forkast/fjern, 6–9 – farge<br>" +
+      "R – beskjær og rett opp, Enter – ferdig<br>" +
+      "Z eller klikk – tilpass / 100 %<br>" +
+      "+ / − – zoom, 0 – tilpass<br>" +
+      "Hold musen over en preset – forhåndsvis<br>" +
+      "Dobbeltklikk på glider – nullstill";
+
+    frag.append(actions, help);
+    container.replaceChildren(frag);
+    this.controls.push(this.presetSaveButton, this.lutSelect, this.lutImport, this.curveReset, reset);
+    this.renderLuts();
+  }
+
+  // ---------- Offentlig API ----------
+
+  setValues(settings: DevelopSettings): void {
+    this.current = settings;
+    for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
+    this.renderCurve(settings);
+    this.renderLuts();
+    this.markActivePreset();
+  }
+
+  setPresets(presets: Preset[]): void {
+    this.presets = presets;
+    const frag = document.createDocumentFragment();
+    for (const p of presets) {
+      const item = document.createElement("div");
+      item.className = "preset-item";
+      item.setAttribute("role", "listitem");
+      item.dataset.id = p.id;
+
+      const apply = button(p.name, "preset-apply");
+      apply.title = p.description || p.name;
+      apply.addEventListener("click", () => this.h.onPresetApply(p));
+      apply.addEventListener("mouseenter", () => this.h.onPresetHover(p));
+      apply.addEventListener("focus", () => this.h.onPresetHover(p));
+      apply.addEventListener("blur", () => this.h.onPresetHover(null));
+      item.append(apply);
+
+      if (!p.builtin) {
+        const del = button("×", "preset-delete");
+        del.title = `Slett «${p.name}»`;
+        del.setAttribute("aria-label", `Slett preset ${p.name}`);
+        del.addEventListener("click", () => this.h.onPresetDelete(p));
+        item.append(del);
+      }
+      frag.append(item);
+    }
+    this.presetList.replaceChildren(frag);
+    this.markActivePreset();
+  }
+
+  setLuts(luts: LutInfo[]): void {
+    this.luts = luts;
+    this.renderLuts();
+  }
+
+  /** Viser lagringsstatus ved siden av «Tilbakestill alt». */
+  setSaveState(text: string, isError = false): void {
+    this.saveState.textContent = text;
+    this.saveState.classList.toggle("error", isError);
+  }
+
+  /** Slår av kontrollene (f.eks. mens bildet lastes eller hvis redigeringene ikke kunne leses). */
+  setEnabled(enabled: boolean): void {
+    for (const parts of this.sliders.values()) parts.input.disabled = !enabled;
+    for (const c of this.controls) c.disabled = !enabled;
+    this.presetList.classList.toggle("disabled", !enabled);
+    for (const b of this.presetList.querySelectorAll("button")) b.disabled = !enabled;
+    if (!enabled) {
+      this.presetForm.hidden = true;
+      this.presetSaveButton.hidden = false;
+    }
+  }
+
+  // ---------- Intern visning ----------
+
+  private markActivePreset(): void {
+    for (const item of this.presetList.querySelectorAll<HTMLElement>(".preset-item")) {
+      const preset = this.presets.find((p) => p.id === item.dataset.id);
+      const active = preset !== undefined && lookMatches(this.current, preset.look);
+      item.classList.toggle("active", active);
+      item.querySelector(".preset-apply")?.setAttribute("aria-current", active ? "true" : "false");
+    }
+  }
+
+  private renderCurve(settings: DevelopSettings): void {
+    const samples = sampleCurve(settings.curve, 65);
+    const points = Array.from(samples, (y, i) => `${((i / 64) * 100).toFixed(1)},${(100 - y * 100).toFixed(1)}`);
+    this.curvePath.setAttribute("points", points.join(" "));
+    const identity = isIdentityCurve(settings.curve);
+    this.curveInfo.textContent = identity ? "Lineær (ingen kurve)" : "Kurve fra preset";
+    this.curveReset.hidden = identity;
+  }
+
+  private renderLuts(): void {
+    const selected = this.current.lut;
+    const opts: HTMLOptionElement[] = [option("", "Ingen")];
+    const builtin = this.luts.filter((l) => l.builtin);
+    const imported = this.luts.filter((l) => !l.builtin);
+    const group = (label: string, list: LutInfo[]): HTMLOptGroupElement | null => {
+      if (list.length === 0) return null;
+      const g = document.createElement("optgroup");
+      g.label = label;
+      for (const l of list) g.append(option(l.id, l.name));
+      return g;
+    };
+    this.lutSelect.replaceChildren(...opts);
+    const b = group("Innebygde", builtin);
+    const i = group("Importerte", imported);
+    if (b) this.lutSelect.append(b);
+    if (i) this.lutSelect.append(i);
+    if (selected && !this.luts.some((l) => l.id === selected)) {
+      this.lutSelect.append(option(selected, `${selected} (mangler)`));
+    }
+    this.lutSelect.value = selected;
+    const strength = this.sliders.get("lutStrength");
+    if (strength) strength.row.classList.toggle("inactive", selected === "");
+  }
+
+  private createSlider(def: SliderDef): HTMLDivElement {
+    const id = `slider-${def.key}`;
+    const row = document.createElement("div");
+    row.className = "slider-row";
+
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    label.textContent = def.label;
+
+    const output = document.createElement("output");
+    output.htmlFor.add(id);
+
+    const input = document.createElement("input");
+    input.type = "range";
+    input.id = id;
+    input.min = String(def.min);
+    input.max = String(def.max);
+    input.step = String(def.step);
+    input.title = "Dobbeltklikk for å nullstille";
+    if (def.track) {
+      input.classList.add("tinted");
+      input.style.setProperty("--track", def.track);
+    }
+
+    const parts: SliderParts = { def, row, input, output };
+    input.addEventListener("input", () => {
+      const value = clampSetting(def.key, Number(input.value));
+      this.show(parts, value);
+      this.h.onChange(def.key, value);
+    });
+    const reset = (): void => {
+      if (input.disabled) return;
+      const value = DEFAULT_SETTINGS[def.key];
+      this.show(parts, value);
+      this.h.onChange(def.key, value);
+    };
+    input.addEventListener("dblclick", reset);
+    label.addEventListener("dblclick", reset);
+
+    row.append(label, output, input);
+    this.sliders.set(def.key, parts);
+    this.show(parts, DEFAULT_SETTINGS[def.key]);
+    return row;
+  }
+
+  private show(parts: SliderParts, value: number): void {
+    parts.input.value = String(value);
+    parts.output.textContent = parts.def.format(value);
+    parts.row.classList.toggle("changed", value !== DEFAULT_SETTINGS[parts.def.key]);
+  }
+}
+
+function section(title: string): HTMLElement {
+  const s = document.createElement("section");
+  s.className = "develop-group";
+  const h3 = document.createElement("h3");
+  h3.textContent = title;
+  s.append(h3);
+  return s;
+}
+
+function button(text: string, className: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = className;
+  b.textContent = text;
+  return b;
+}
+
+function option(value: string, text: string): HTMLOptionElement {
+  const o = document.createElement("option");
+  o.value = value;
+  o.textContent = text;
+  return o;
+}

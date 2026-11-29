@@ -1,0 +1,13 @@
+.copy-dialog form { gap: 12px; }
+.copy-groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+  font-size: 13px;
+}
+.copy-groups label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.copy-groups input { accent-color: var(--accent, #c9a26b); }
+.copy-quick { display: flex; gap: 14px; }
+@media (max-width: 420px) {
+  .copy-groups { grid-template-columns: 1fr; }
+}

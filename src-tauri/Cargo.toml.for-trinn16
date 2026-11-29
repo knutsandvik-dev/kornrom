@@ -1,0 +1,56 @@
+[package]
+name = "kornrom"
+version = "0.1.0"
+description = "Kornrom – enkel fotoeditor med analog filmlook"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+# _lib-suffiks unngår navnekollisjon med binæren på Windows.
+name = "kornrom_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+# Kompilerer LibRaw (C++) fra vendor/LibRaw.
+cc = { version = "1", features = ["parallel"] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# Katalog (SQLite, innebygd – ingen systemavhengighet)
+rusqlite = { version = "0.32", features = ["bundled"] }
+# Rekursiv mappeskanning uten å følge symlinker
+walkdir = "2"
+# Trådpooler for miniatyrer og bildebehandling
+rayon = "1"
+# Dekoding/skalering/JPEG-koding (kun formatene vi trenger)
+image = { version = "0.25.6", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
+# Opptaksdato, kamera og objektiv fra EXIF i JPEG/TIFF/PNG/WebP
+kamadak-exif = "0.6"
+# Filovervåking med innebygd debounce (re-eksporterer notify)
+notify-debouncer-mini = "0.6"
+# Trinn 4a: half-float (f16) for RGBA16F-forhåndsvisning til WebGL2
+half = "2"
+# Trinn 7: 16-bit TIFF-eksport
+tiff = "0.9"
+
+[dev-dependencies]
+anyhow = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+# Bildebehandling er tregt i debug; optimaliser avhengigheter også under utvikling.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Optimaliser egen kode også under utvikling (bildebehandling er tregt i debug)
+[profile.dev]
+opt-level = 2

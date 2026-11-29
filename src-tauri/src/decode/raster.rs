@@ -13,6 +13,10 @@ pub struct RasterDecoder;
 
 impl Decoder for RasterDecoder {
     fn decode(&self, path: &Path, _hints: &DecodeHints) -> Result<LinearImage, DecodeError> {
+        if crate::heif::is_heif(path) {
+            let img = crate::heif::decode(path).map_err(|e| DecodeError::Io(std::io::Error::other(e)))?;
+            return Ok(to_linear(&img));
+        }
         let mut decoder = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
         let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
         let mut img = DynamicImage::from_decoder(decoder)?;

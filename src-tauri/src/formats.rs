@@ -26,6 +26,10 @@ pub fn ext_lower(path: &Path) -> Option<String> {
 }
 
 pub fn kind_for_ext(ext: &str) -> Option<FileKind> {
+    // Trinn 16: HEIC behandles som rasterbilde (dekodes med libheif).
+    if crate::heif::SUPPORTED && crate::heif::EXTENSIONS.contains(&ext) {
+        return Some(FileKind::Raster);
+    }
     if RAW_EXTENSIONS.contains(&ext) {
         Some(FileKind::Raw)
     } else if RASTER_EXTENSIONS.contains(&ext) {

@@ -11,6 +11,7 @@ import {
   type UiState,
 } from "./api";
 import { Editor } from "./develop/editor";
+import { SettingsClipboard, mergePatch } from "./develop/settingsClipboard";
 import { editedThumbs } from "./develop/editedThumbs";
 import { ExportDialog } from "./develop/exportDialog";
 import { showContextMenu } from "./library/contextMenu";
@@ -323,6 +324,74 @@ function updateSelectionInfo(count: number): void {
   }
 }
 
+// ---------- Trinn 15: angre / gjør om ----------
+
+const undoButton = document.createElement("button");
+undoButton.type = "button";
+undoButton.className = "small";
+undoButton.textContent = "↶ Angre";
+undoButton.title = "Angre (Ctrl+Z)";
+const redoButton = document.createElement("button");
+redoButton.type = "button";
+redoButton.className = "small";
+redoButton.textContent = "↷ Gjør om";
+redoButton.title = "Gjør om (Ctrl+Shift+Z eller Ctrl+Y)";
+undoButton.addEventListener("click", () => editor.undo());
+redoButton.addEventListener("click", () => editor.redo());
+el("editor-back").after(undoButton, redoButton);
+editor.setHistoryListener((canUndo, canRedo) => {
+  undoButton.disabled = !canUndo;
+  redoButton.disabled = !canRedo;
+});
+
+function handleUndoKey(ev: KeyboardEvent): void {
+  if (state.mode !== "develop" || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+  if (document.querySelector("dialog[open]")) return;
+  const t = ev.target;
+  if (t instanceof HTMLTextAreaElement) return;
+  if (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type)) return;
+  const key = ev.key.toLowerCase();
+  if (key === "z" && !ev.shiftKey) {
+    ev.preventDefault();
+    editor.undo();
+  } else if ((key === "z" && ev.shiftKey) || (key === "y" && !ev.shiftKey)) {
+    ev.preventDefault();
+    editor.redo();
+  }
+}
+
+// ---------- Trinn 14: kopier og lim inn innstillinger ----------
+
+const settingsClipboard = new SettingsClipboard({
+  mode: () => state.mode,
+  source: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
+  targets: () => selectedFiles(),
+  editorSettings: () => editor.editableSettings,
+  editorSize: () => editor.previewSize,
+  applyToEditor: (patch) => {
+    const current = editor.editableSettings;
+    if (!current) return false;
+    return editor.applyPastedSettings(mergePatch(current, patch, editor.previewSize));
+  },
+  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+  changed: () => grid.setFiles(state.files, false),
+  status: (text, isError) => setStatus(text, isError),
+});
+
+const copyButton = document.createElement("button");
+copyButton.type = "button";
+copyButton.className = "small";
+copyButton.textContent = "Kopier innst.";
+copyButton.title = "Kopier innstillinger fra valgt bilde (Ctrl+Shift+C)";
+const pasteButton = document.createElement("button");
+pasteButton.type = "button";
+pasteButton.className = "small";
+pasteButton.textContent = "Lim inn";
+pasteButton.title = "Lim inn innstillinger på valgte bilder (Ctrl+Shift+V)";
+copyButton.addEventListener("click", () => void settingsClipboard.copy());
+pasteButton.addEventListener("click", () => void settingsClipboard.paste());
+el("library-view").querySelector(".toolbar")?.append(copyButton, pasteButton);
+
 // ---------- Trinn 11: filter og merking ----------
 
 /** Merking endret i redigering mens et filter er aktivt – filtrer på nytt ved retur til biblioteket. */
@@ -582,6 +651,8 @@ async function init(): Promise<void> {
   });
   window.addEventListener("blur", () => void editor.flushSave());
   document.addEventListener("keydown", (ev) => marking.handleKey(ev));
+  document.addEventListener("keydown", (ev) => settingsClipboard.handleKey(ev));
+  document.addEventListener("keydown", (ev) => handleUndoKey(ev));
 
   await listen<ScanProgress>("scan-progress", (ev) => {
     isScanning = ev.payload.phase === "scanning" || ev.payload.phase === "queued";

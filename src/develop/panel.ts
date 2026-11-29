@@ -177,6 +177,9 @@ export class DevelopPanel {
       "← / → – forrige / neste bilde<br>" +
       "\\ – før/etter<br>" +
       "G – korntest på grå gradient<br>" +
+      "Y – før | etter delt (dra i skillet)<br>" +
+      "Ctrl+Z / Ctrl+Shift+Z – angre / gjør om<br>" +
+      "Ctrl+Shift+C / V – kopier / lim inn innstillinger<br>" +
       "1–5 – stjerner, P/X/U – valgt/forkast/fjern, 6–9 – farge<br>" +
       "R – beskjær og rett opp, Enter – ferdig<br>" +
       "Z eller klikk – tilpass / 100 %<br>" +

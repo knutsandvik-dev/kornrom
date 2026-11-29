@@ -140,6 +140,18 @@ fn decode_raw_small(path: &Path) -> Result<DynamicImage, ThumbError> {
 }
 
 fn load_raster(path: &Path) -> Result<(DynamicImage, ImageMeta), ThumbError> {
+    if crate::heif::is_heif(path) {
+        let img = crate::heif::decode(path).map_err(|e| ThumbError::Io(std::io::Error::other(e)))?;
+        let exif = read_exif(path);
+        let meta = ImageMeta {
+            width: Some(img.width()),
+            height: Some(img.height()),
+            captured_at: exif.captured_at,
+            camera: exif.camera,
+            lens: exif.lens,
+        };
+        return Ok((img, meta));
+    }
     let mut decoder = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder)?;

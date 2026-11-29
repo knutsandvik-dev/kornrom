@@ -19,6 +19,8 @@ export interface RenderInput {
   pixelScale: number;
   /** Beskjæring/rotasjon (utdata → kilde). Mangler = hele bildet uendret (f.eks. korntest). */
   geometry?: Geometry;
+  /** Trinn 16: delt før/etter – x-posisjon i enhetspiksler (venstre = før). Mangler/negativ = av. */
+  splitX?: number;
 }
 
 /** RenderInput + tilstand for GPU-ressurser som pipelinen har forberedt. */

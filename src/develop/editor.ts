@@ -34,6 +34,8 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { CompareSplit } from "./compare";
+import { EditHistory } from "./history";
 import { editedThumbs } from "./editedThumbs";
 import { CropTool } from "./cropTool";
 import { geometryFor, type Geometry } from "./geometry";
@@ -117,6 +119,12 @@ export class Editor {
   private frame = 0;
   private drag: Drag | null = null;
   private _active = false;
+  /** Trinn 16: delt før/etter. */
+  private compare!: CompareSplit;
+  /** Trinn 15: angre / gjør om. */
+  private readonly history = new EditHistory<DevelopSettings>(() => this.settings, cloneSettings);
+  /** Sant mens et angre-steg settes inn (skal ikke bli et nytt steg). */
+  private restoring = false;
   private crop!: CropTool;
   private geomKey = "";
   private readonly placeholder: Placeholder;
@@ -172,6 +180,7 @@ export class Editor {
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
+    this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
     this.crop = new CropTool(el.stage, this.panel.cropSlot, {
       settings: () => this.settings,
       source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
@@ -232,6 +241,7 @@ export class Editor {
     this.settings = cloneDefaults();
     this.hoverSettings = null;
     this.editsLocked = true;
+    this.history.reset(this.settings);
     this.dirty = false;
     this.panel.setValues(this.settings);
     this.panel.setEnabled(false);
@@ -285,6 +295,11 @@ export class Editor {
       case "\\":
         ev.preventDefault();
         this.toggleBypass();
+        return;
+      case "y":
+      case "Y":
+        ev.preventDefault();
+        this.compare.toggle();
         return;
       case "r":
       case "R":
@@ -481,6 +496,7 @@ export class Editor {
     }
     this.panel.setValues(this.settings);
     this.ensureLut(this.settings.lut);
+    this.history.reset(this.settings);
     this.crop?.sync();
   }
 
@@ -488,6 +504,7 @@ export class Editor {
 
   /** Etter en endring: oppdater bilde (og eventuelt panel), lagre etter kort pause. */
   private commit(updatePanel = false): void {
+    if (!this.restoring) this.history.touched();
     if (updatePanel) this.panel.setValues(this.settings);
     this.crop?.sync();
     this.requestRender();
@@ -667,6 +684,66 @@ export class Editor {
     this.crop?.layout();
   }
 
+  // ---------- Kopier / lim inn (trinn 14) ----------
+
+  /** Gjeldende innstillinger (også ulagrede), eller null hvis bildet ikke kan redigeres nå. */
+  get editableSettings(): DevelopSettings | null {
+    if (!this._active || this.editsLocked || !this.preview || this.grainTest) return null;
+    return cloneSettings(this.settings);
+  }
+
+  get previewSize(): { w: number; h: number } | null {
+    return this.preview ? { w: this.preview.width, h: this.preview.height } : null;
+  }
+
+  /** Setter inn innstillinger (ferdig flettet) og lagrer. */
+  applyPastedSettings(next: DevelopSettings): boolean {
+    if (!this._active || this.editsLocked || !this.preview || this.grainTest) return false;
+    this.hoverSettings = null;
+    this.settings = cloneSettings(next);
+    this.ensureLut(this.settings.lut);
+    this.commit(true);
+    return true;
+  }
+
+  // ---------- Angre / gjør om (trinn 15) ----------
+
+  undo(): void {
+    this.stepHistory(-1);
+  }
+
+  redo(): void {
+    this.stepHistory(1);
+  }
+
+  /** Kalles når «Angre» / «Gjør om» blir tilgjengelig eller ikke. */
+  setHistoryListener(listener: (canUndo: boolean, canRedo: boolean) => void): void {
+    this.history.onChange = () => listener(this.history.canUndo, this.history.canRedo);
+    this.history.onChange();
+  }
+
+  private stepHistory(direction: 1 | -1): void {
+    if (!this._active || this.editsLocked || !this.preview || this.grainTest) return;
+    const snapshot = direction < 0 ? this.history.undo() : this.history.redo();
+    if (!snapshot) {
+      this.cb.onStatus(direction < 0 ? "Ingenting å angre" : "Ingenting å gjøre om");
+      return;
+    }
+    this.hoverSettings = null;
+    this.settings = snapshot;
+    this.ensureLut(this.settings.lut);
+    this.restoring = true;
+    try {
+      this.commit(true);
+    } finally {
+      this.restoring = false;
+    }
+    const left = this.history.undoCount;
+    this.cb.onStatus(
+      `${direction < 0 ? "Angret" : "Gjort om"} · ${left} steg kan angres · Ctrl+Shift+Z gjør om`,
+    );
+  }
+
   // ---------- Lagring ----------
 
   private scheduleSave(): void {
@@ -750,6 +827,7 @@ export class Editor {
         grainCoordScale: 1,
         pixelScale: 1,
         geometry: this.currentGeometry(),
+        splitX: this.compare?.active ? this.compare.fraction * this.el.canvas.width : -1,
       };
       this.pipeline?.render(this.viewport, input, this.bypass);
     });

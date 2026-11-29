@@ -1,0 +1,864 @@
+// Redigeringsvisningen: laster forhåndsvisning, styrer zoom/panorering, glidere og før/etter.
+import "./editor.css";
+
+import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
+
+import { api, thumbUrl, type FileEntry } from "../api";
+import { Placeholder, parseQuick } from "./quickPreview";
+import type { PassStages, RenderInput } from "../gl/pass";
+import { Pipeline } from "../gl/pipeline";
+import { exposurePass } from "../gl/passes/exposure";
+import { curvePass } from "../gl/passes/curve";
+import { grainPass, grainSeedFor } from "../gl/passes/grain";
+import { halationPass } from "../gl/passes/halation";
+import { lutPass } from "../gl/passes/lut";
+import { splitTonePass } from "../gl/passes/splitTone";
+import { vignettePass } from "../gl/passes/vignette";
+import { highlightsShadowsPass } from "../gl/passes/highlightsShadows";
+import { saturationPass } from "../gl/passes/saturation";
+import { toneCurvePass } from "../gl/passes/toneCurve";
+import { whiteBalancePass } from "../gl/passes/whiteBalance";
+import { PresetStore, type Preset } from "../presets/store";
+import { IDENTITY_CURVE, type CurvePoint } from "./curve";
+import { LutStore } from "./lut";
+import { DevelopPanel } from "./panel";
+import { GRAIN_TEST_SEED, makeGrainTestImage } from "./grainTest";
+import { parsePreview, type PreviewImage } from "./previewData";
+import {
+  applyLook,
+  cloneDefaults,
+  cloneSettings,
+  fromSidecar,
+  isDefault,
+  toSidecar,
+  type DevelopSettings,
+} from "./settings";
+import { Viewport } from "./viewport";
+import { editedThumbs } from "./editedThumbs";
+import { CropTool } from "./cropTool";
+import { geometryFor, type Geometry } from "./geometry";
+import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
+import type { ExportWriteResult } from "../api";
+
+/** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse). */
+const PREVIEW_SIZE = 2560;
+/**
+ * Rekkefølgen her ER fargepipelinen:
+ * a WB → b eksponering → c høylys/skygger → d tonekurve → d2 preset-kurve → e metning/vibrance
+ * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
+ */
+export const STAGES: PassStages = {
+  linear: [whiteBalancePass, exposurePass, highlightsShadowsPass],
+  tone: toneCurvePass,
+  display: [curvePass, saturationPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass],
+};
+/** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
+const SAVE_DELAY_MS = 300;
+
+export interface EditorElements {
+  view: HTMLElement;
+  stage: HTMLElement;
+  canvas: HTMLCanvasElement;
+  loading: HTMLElement;
+  error: HTMLElement;
+  title: HTMLElement;
+  size: HTMLElement;
+  zoom: HTMLElement;
+  back: HTMLButtonElement;
+  fit: HTMLButtonElement;
+  zoom100: HTMLButtonElement;
+  before: HTMLButtonElement;
+  grainTest: HTMLButtonElement;
+  panel: HTMLElement;
+}
+
+export interface EditorCallbacks {
+  onClose(): void;
+  onStatus(text: string, isError?: boolean): void;
+  /** Piltast i redigeringsvisningen: forrige (−1) / neste (+1) bilde. */
+  onNavigate(direction: 1 | -1): void;
+  /** Redigeringer lagret (`true`) eller fjernet (`false`) for en fil. */
+  onEditsChanged(fileId: number, hasEdit: boolean): void;
+}
+
+interface Drag {
+  id: number;
+  x: number;
+  y: number;
+  moved: boolean;
+}
+
+export class Editor {
+  private pipeline: Pipeline | null = null;
+  private pipelineError: string | null = null;
+  private readonly viewport = new Viewport();
+  private readonly panel: DevelopPanel;
+  private settings: DevelopSettings = cloneDefaults();
+  /** Midlertidig forhåndsvisning av en preset (hover). Lagres aldri. */
+  private hoverSettings: DevelopSettings | null = null;
+  private readonly presets = new PresetStore(api);
+  private readonly luts = new LutStore(api);
+  /** LUT-er som har feilet – meldes bare én gang. */
+  private readonly failedLuts = new Set<string>();
+  private sourceIsRaw = false;
+  private grainSeed = 0;
+  /** Gjeldende forhåndsvisning (beholdes så korntesten kan bytte tilbake uten ny lasting). */
+  private preview: PreviewImage | null = null;
+  private grainTest = false;
+  private bypass = false;
+  /** Redigeringene kunne ikke leses – ikke lagre (ville overskrevet filen). */
+  private editsLocked = true;
+  private dirty = false;
+  private saveTimer = 0;
+  /** Lagringer kjøres i rekkefølge, aldri samtidig. */
+  private saveChain: Promise<void> = Promise.resolve();
+  private file: FileEntry | null = null;
+  private loadToken = 0;
+  private frame = 0;
+  private drag: Drag | null = null;
+  private _active = false;
+  private crop!: CropTool;
+  private geomKey = "";
+  private readonly placeholder: Placeholder;
+  private neighborProvider: ((file: FileEntry) => FileEntry[]) | null = null;
+
+  constructor(
+    private readonly el: EditorElements,
+    private readonly cb: EditorCallbacks,
+  ) {
+    this.panel = new DevelopPanel(el.panel, {
+      onChange: (key, value) => {
+        this.hoverSettings = null;
+        this.settings[key] = value;
+        this.commit();
+      },
+      onReset: () => {
+        this.settings = cloneDefaults();
+        this.commit(true);
+      },
+      onCurveReset: () => {
+        this.settings.curve = IDENTITY_CURVE.map((p): CurvePoint => [p[0], p[1]]);
+        this.commit(true);
+      },
+      onLutSelect: (id) => {
+        this.settings.lut = id;
+        this.ensureLut(id);
+        this.commit(true);
+      },
+      onLutImport: () => void this.importLut(),
+      onPresetApply: (preset) => {
+        this.hoverSettings = null;
+        this.settings = applyLook(this.settings, preset.look);
+        this.ensureLut(this.settings.lut);
+        this.commit(true);
+        this.cb.onStatus(`Preset: ${preset.name}`);
+      },
+      onPresetHover: (preset) => this.hoverPreset(preset),
+      onPresetSave: (name) => this.savePreset(name),
+      onPresetDelete: (preset) => void this.deletePreset(preset),
+    });
+    void this.loadLibraries();
+
+    el.back.addEventListener("click", () => this.close());
+    el.fit.addEventListener("click", () => {
+      this.viewport.applyFit();
+      this.afterViewChange();
+    });
+    el.zoom100.addEventListener("click", () => {
+      this.viewport.zoom100();
+      this.afterViewChange();
+    });
+    el.before.addEventListener("click", () => this.toggleBypass());
+    el.grainTest.addEventListener("click", () => this.toggleGrainTest());
+
+    new ResizeObserver(() => this.resize()).observe(el.stage);
+    this.crop = new CropTool(el.stage, this.panel.cropSlot, {
+      settings: () => this.settings,
+      source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
+      view: () => ({
+        scale: this.viewport.scale,
+        offsetX: this.viewport.offsetX,
+        offsetY: this.viewport.offsetY,
+        dpr: this.dpr(),
+      }),
+      locked: () => this.editsLocked || !this.pipeline?.hasImage,
+      update: (patch) => {
+        this.hoverSettings = null;
+        Object.assign(this.settings, patch);
+        this.commit();
+      },
+      modeChanged: () => {
+        this.geomKey = "";
+        this.requestRender();
+      },
+      status: (text, isError) => this.cb.onStatus(text, isError),
+    });
+    this.placeholder = new Placeholder(el.stage, el.canvas);
+
+    const canvas = el.canvas;
+    canvas.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
+    canvas.addEventListener("pointermove", (ev) => this.onPointerMove(ev));
+    canvas.addEventListener("pointerup", (ev) => this.onPointerUp(ev));
+    canvas.addEventListener("pointercancel", () => this.endDrag());
+    canvas.addEventListener("wheel", (ev) => this.onWheel(ev), { passive: false });
+    canvas.addEventListener("webglcontextlost", (ev) => {
+      ev.preventDefault();
+      this.showError("Grafikkonteksten gikk tapt – prøver å gjenopprette …");
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      try {
+        this.pipeline?.restore();
+        this.showError(null);
+        this.requestRender();
+      } catch (err) {
+        this.showError(`Kunne ikke gjenopprette grafikken: ${errorText(err)}`);
+      }
+    });
+  }
+
+  get active(): boolean {
+    return this._active;
+  }
+
+  get currentFile(): FileEntry | null {
+    return this.file;
+  }
+
+  open(file: FileEntry): void {
+    if (this.file && this.file.id !== file.id) void this.flushSave();
+    this._active = true;
+    this.el.view.hidden = false;
+    this.file = file;
+    this.settings = cloneDefaults();
+    this.hoverSettings = null;
+    this.editsLocked = true;
+    this.dirty = false;
+    this.panel.setValues(this.settings);
+    this.panel.setEnabled(false);
+    this.panel.setSaveState("");
+    this.setBypass(false);
+    this.preview = null;
+    this.setGrainTest(false);
+    this.crop?.reset();
+    this.grainSeed = grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName);
+    this.el.title.textContent = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
+    this.el.size.textContent = "";
+    this.showError(null);
+    this.resize();
+
+    const pipeline = this.ensurePipeline();
+    if (!pipeline) return;
+    pipeline.clearImage();
+    this.viewport.setImage(0, 0);
+    this.updateZoomLabel();
+    this.requestRender();
+    void this.load(file, pipeline);
+  }
+
+  close(): void {
+    if (!this._active) return;
+    void this.flushSave();
+    this._active = false;
+    this.loadToken++; // ignorer pågående lasting
+    this.endDrag();
+    this.el.view.hidden = true;
+    this.crop?.reset();
+    this.el.loading.hidden = true;
+    this.placeholder.clear();
+    this.cb.onClose();
+  }
+
+  /** Tastatursnarveier – kalles fra main.ts mens redigeringsvisningen er aktiv. */
+  handleKey(ev: KeyboardEvent): void {
+    const t = ev.target;
+    if (t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
+    if (t instanceof HTMLInputElement && t.type !== "range" && t.type !== "checkbox") return;
+    if (ev.ctrlKey || ev.metaKey) return;
+
+    const onSlider = t instanceof HTMLInputElement && t.type === "range";
+    switch (ev.key) {
+      case "Escape":
+        ev.preventDefault();
+        if (this.crop.active) this.crop.exit();
+        else this.close();
+        return;
+      case "\\":
+        ev.preventDefault();
+        this.toggleBypass();
+        return;
+      case "r":
+      case "R":
+        ev.preventDefault();
+        this.crop.toggle();
+        return;
+      case "Enter":
+        if (this.crop.active) {
+          ev.preventDefault();
+          this.crop.exit();
+          return;
+        }
+        break;
+      case "g":
+      case "G":
+        ev.preventDefault();
+        this.toggleGrainTest();
+        return;
+    }
+    if (onSlider) return;
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      ev.preventDefault();
+      // Holdt-inne tast blar bare videre når forrige bilde er ferdig lastet.
+      if (!ev.repeat || this.el.loading.hidden) this.cb.onNavigate(ev.key === "ArrowRight" ? 1 : -1);
+      return;
+    }
+    if (!this.viewport.hasImage) return;
+    switch (ev.key) {
+      case "z":
+      case "Z": {
+        const c = this.canvasCenter();
+        this.viewport.toggleFit(c.x, c.y);
+        break;
+      }
+      case "0":
+        this.viewport.applyFit();
+        break;
+      case "+":
+      case "=":
+        this.viewport.zoomStep(1);
+        break;
+      case "-":
+        this.viewport.zoomStep(-1);
+        break;
+      default:
+        return;
+    }
+    ev.preventDefault();
+    this.afterViewChange();
+  }
+
+  // ---------- Lasting ----------
+
+  private ensurePipeline(): Pipeline | null {
+    if (this.pipeline) return this.pipeline;
+    if (this.pipelineError) {
+      this.showError(this.pipelineError);
+      return null;
+    }
+    try {
+      this.pipeline = new Pipeline(this.el.canvas, STAGES);
+      return this.pipeline;
+    } catch (err) {
+      this.pipelineError =
+        `Redigering krever WebGL2, men det kunne ikke startes:\n${errorText(err)}\n\n` +
+        "Linux: prøv å starte med WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev\n" +
+        "og sjekk at grafikkdriveren er installert.";
+      this.showError(this.pipelineError);
+      return null;
+    }
+  }
+
+  private async load(file: FileEntry, pipeline: Pipeline): Promise<void> {
+    const token = ++this.loadToken;
+    this.el.loading.hidden = false;
+    const t0 = performance.now();
+    const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
+
+    // Plassholder: miniatyr med en gang, deretter kameraets innebygde JPEG (RAW).
+    this.placeholder.clear();
+    this.placeholder.show(thumbUrl(file), 0, false);
+    let quickMs: number | null = null;
+    api
+      .loadQuickPreview(file.id)
+      .then((buf) => {
+        if (token !== this.loadToken || this.el.loading.hidden) return;
+        const quick = parseQuick(buf);
+        if (!quick) return;
+        quickMs = Math.round(performance.now() - t0);
+        this.placeholder.show(URL.createObjectURL(quick.blob), quick.flip, true);
+      })
+      .catch(() => {
+        /* bare en plassholder – den ekte forhåndsvisningen kommer uansett */
+      });
+
+    // Forhåndsvisning og redigeringer hentes samtidig.
+    const editsPromise = api.loadEdits(file.id).then(
+      (json) => ({ ok: true as const, json }),
+      (err: unknown) => ({ ok: false as const, err }),
+    );
+    try {
+      const buf = await api.loadPreview(file.id, maxSize);
+      const edits = await editsPromise;
+      if (token !== this.loadToken) return;
+
+      const img = parsePreview(buf);
+      this.applyEdits(file, edits.ok ? edits.json : null, edits.ok ? null : edits.err);
+      this.preview = img;
+      this.showImage(img, pipeline);
+      this.placeholder.clear();
+      const ms = Math.round(performance.now() - t0);
+      if (edits.ok) {
+        const parts = [file.fileName, `${img.width}×${img.height}`];
+        if (quickMs !== null) parts.push(`kamerabilde etter ${quickMs} ms`);
+        parts.push(`klar for redigering etter ${ms} ms`);
+        this.cb.onStatus(parts.join(" · "));
+      }
+      void this.prefetchNeighbors(file, maxSize, token);
+    } catch (err) {
+      if (token !== this.loadToken) return;
+      this.placeholder.clear();
+      this.showError(`Kunne ikke åpne bildet:\n${errorText(err)}`);
+      this.cb.onStatus(`Kunne ikke åpne ${file.fileName}`, true);
+    } finally {
+      if (token === this.loadToken) this.el.loading.hidden = true;
+    }
+  }
+
+  /** Gir editoren tilgang til neste/forrige bilde (for forhåndslasting). */
+  setNeighborProvider(provider: (file: FileEntry) => FileEntry[]): void {
+    this.neighborProvider = provider;
+  }
+
+  /** Lager forhåndsvisning av nabobildene i bakgrunnen, så ← / → går raskt. */
+  private async prefetchNeighbors(file: FileEntry, maxSize: number, token: number): Promise<void> {
+    const neighbors = this.neighborProvider?.(file) ?? [];
+    for (const next of neighbors) {
+      if (token !== this.loadToken) return;
+      try {
+        await api.prefetchPreview(next.id, maxSize);
+      } catch {
+        /* forhåndslasting er bare en bonus */
+      }
+    }
+  }
+
+  private showImage(img: PreviewImage, pipeline: Pipeline): void {
+    this.sourceIsRaw = img.sourceIsRaw;
+    pipeline.setImage(img.width, img.height, img.data);
+    this.viewport.setImage(img.width, img.height);
+    this.geomKey = "";
+    this.resize();
+    this.el.size.textContent = this.grainTest
+      ? "Korntest – grå gradient"
+      : `${img.width} × ${img.height}${img.sourceIsRaw ? " · RAW" : ""}`;
+  }
+
+  /** Bytter mellom bildet og en grå testgradient. Innstillingene (inkl. korn) gjelder fortsatt bildet. */
+  private toggleGrainTest(): void {
+    const pipeline = this.pipeline;
+    if (!pipeline || !this.preview) return;
+    this.setGrainTest(!this.grainTest);
+    this.showImage(this.grainTest ? makeGrainTestImage() : this.preview, pipeline);
+    this.cb.onStatus(
+      this.grainTest
+        ? "Korntest: juster Korn-gliderne og se på gradienten – trykk G for å gå tilbake til bildet"
+        : "Tilbake til bildet",
+    );
+  }
+
+  private setGrainTest(on: boolean): void {
+    this.grainTest = on;
+    this.el.grainTest.setAttribute("aria-pressed", String(on));
+    this.el.grainTest.classList.toggle("active", on);
+  }
+
+  /** Setter innstillinger fra sidecar. Ved lesefeil låses redigering så filen ikke overskrives. */
+  private applyEdits(file: FileEntry, json: string | null, loadError: unknown): void {
+    try {
+      if (loadError !== null) throw loadError;
+      this.settings = json ? fromSidecar(json) : cloneDefaults();
+      this.editsLocked = false;
+      this.panel.setEnabled(true);
+      this.panel.setSaveState(json ? "Redigeringer lastet" : "");
+    } catch (err) {
+      this.settings = cloneDefaults();
+      this.editsLocked = true;
+      this.panel.setEnabled(false);
+      this.panel.setSaveState("Låst", true);
+      this.cb.onStatus(
+        `Kunne ikke lese redigeringene for ${file.fileName}: ${errorText(err)} – filen er ikke endret, redigering er låst`,
+        true,
+      );
+    }
+    this.panel.setValues(this.settings);
+    this.ensureLut(this.settings.lut);
+    this.crop?.sync();
+  }
+
+  // ---------- Presets og LUT-er ----------
+
+  /** Etter en endring: oppdater bilde (og eventuelt panel), lagre etter kort pause. */
+  private commit(updatePanel = false): void {
+    if (updatePanel) this.panel.setValues(this.settings);
+    this.crop?.sync();
+    this.requestRender();
+    this.scheduleSave();
+  }
+
+  private async loadLibraries(): Promise<void> {
+    try {
+      this.panel.setPresets(await this.presets.load());
+    } catch (err) {
+      this.panel.setPresets(this.presets.all());
+      this.cb.onStatus(`Kunne ikke lese egne presets: ${errorText(err)}`, true);
+    }
+    try {
+      this.panel.setLuts(await this.luts.refresh());
+    } catch (err) {
+      this.panel.setLuts(this.luts.list());
+      this.cb.onStatus(`Kunne ikke lese importerte LUT-er: ${errorText(err)}`, true);
+    }
+  }
+
+  private hoverPreset(preset: Preset | null): void {
+    if (this.editsLocked || !this.pipeline?.hasImage) return;
+    this.hoverSettings = preset ? applyLook(this.settings, preset.look) : null;
+    if (this.hoverSettings) this.ensureLut(this.hoverSettings.lut);
+    this.requestRender();
+  }
+
+  /** Laster LUT-data til GPU-en (asynkront) og tegner på nytt når den er klar. */
+  private ensureLut(id: string): void {
+    const pipeline = this.pipeline;
+    if (!id || !pipeline || pipeline.hasLut(id)) return;
+    this.luts
+      .get(id)
+      .then((lut) => {
+        pipeline.setLut(id, lut);
+        this.requestRender();
+      })
+      .catch((err: unknown) => {
+        if (this.failedLuts.has(id)) return;
+        this.failedLuts.add(id);
+        this.cb.onStatus(`Fargeprofilen «${this.luts.name(id)}» kunne ikke lastes: ${errorText(err)}`, true);
+      });
+  }
+
+  private async importLut(): Promise<void> {
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        directory: false,
+        title: "Importer 3D-LUT (.cube)",
+        filters: [{ name: "3D-LUT", extensions: ["cube", "CUBE"] }],
+      });
+      if (typeof picked !== "string") return;
+      const info = await api.importLut(picked);
+      this.failedLuts.delete(info.id);
+      this.panel.setLuts(await this.luts.refresh());
+      this.settings.lut = info.id;
+      this.ensureLut(info.id);
+      this.commit(true);
+      this.cb.onStatus(`LUT importert: ${info.name}`);
+    } catch (err) {
+      this.cb.onStatus(`Kunne ikke importere LUT: ${errorText(err)}`, true);
+    }
+  }
+
+  private async savePreset(name: string): Promise<void> {
+    try {
+      const preset = await this.presets.saveCurrent(name, this.settings);
+      this.panel.setPresets(this.presets.all());
+      this.cb.onStatus(`Preset «${preset.name}» lagret`);
+    } catch (err) {
+      this.cb.onStatus(errorText(err), true);
+      throw err;
+    }
+  }
+
+  private async deletePreset(preset: Preset): Promise<void> {
+    const ok = await ask(`Slette presetet «${preset.name}»?\n\nBilder som allerede er redigert, endres ikke.`, {
+      title: "Slette preset?",
+      kind: "warning",
+      okLabel: "Slett",
+      cancelLabel: "Avbryt",
+    });
+    if (!ok) return;
+    try {
+      await this.presets.remove(preset.id);
+      this.panel.setPresets(this.presets.all());
+      this.cb.onStatus(`Preset «${preset.name}» slettet`);
+    } catch (err) {
+      this.cb.onStatus(`Kunne ikke slette preset: ${errorText(err)}`, true);
+    }
+  }
+
+  // ---------- Eksport ----------
+
+  /** Kan gjeldende bilde eksporteres nå? */
+  get canExport(): boolean {
+    return this._active && this.file !== null && this.preview !== null && !this.grainTest && this.el.loading.hidden;
+  }
+
+  /**
+   * Eksporterer gjeldende bilde med nøyaktig samme shadere som visningen.
+   * `maxSize` = lengste side (0 = full oppløsning, begrenset av GPU-en).
+   */
+  async exportCurrent(
+    options: ExportOptions,
+    onProgress: (text: string, fraction: number) => void,
+    isCancelled: () => boolean,
+  ): Promise<ExportWriteResult & { width: number; height: number; bits: 8 | 16 }> {
+    const file = this.file;
+    const preview = this.preview;
+    const pipeline = this.pipeline;
+    if (!file || !preview || !pipeline) throw new Error("Ingen bilde å eksportere");
+    await this.flushSave();
+    const settings = cloneSettings(this.settings);
+    const grainSeed = this.grainSeed;
+
+    const limit = Math.min(MAX_EXPORT_SIZE, pipeline.maxTextureSize);
+    const maxSize = options.maxSize > 0 ? Math.min(options.maxSize, limit) : limit;
+    onProgress("Dekoder originalen …", 0.02);
+    const img = parsePreview(await api.loadExportSource(file.id, maxSize));
+    if (isCancelled()) throw new ExportCancelled();
+
+    let lut: { id: string; data: Awaited<ReturnType<LutStore["get"]>> } | null = null;
+    if (settings.lut) {
+      try {
+        lut = { id: settings.lut, data: await this.luts.get(settings.lut) };
+      } catch (err) {
+        throw new Error(`Fargeprofilen «${this.luts.name(settings.lut)}» kunne ikke lastes: ${errorText(err)}`);
+      }
+    }
+    // Korn og halation er definert i forhåndsvisningens piksler – skaler til eksportstørrelsen.
+    const pixelScale = Math.max(img.width, img.height) / Math.max(preview.width, preview.height);
+    const input: RenderInput = {
+      settings,
+      sourceIsRaw: img.sourceIsRaw,
+      grainSeed,
+      grainCoordScale: 1 / pixelScale,
+      pixelScale,
+      geometry: geometryFor(settings, img.width, img.height),
+    };
+    const rendered = await renderToBody(STAGES, img, input, {
+      header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
+      wantBits: options.format === "tiff" ? 16 : 8,
+      lut,
+      onProgress: (done, total) => onProgress(`Rendrer flis ${done} av ${total} …`, 0.1 + (0.7 * done) / total),
+      isCancelled,
+    });
+    onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : "Skriver TIFF …", 0.85);
+    const result = await api.exportWrite(rendered.body);
+    return { ...result, width: rendered.width, height: rendered.height, bits: rendered.bits };
+  }
+
+  // ---------- Geometri (beskjæring og rett opp) ----------
+
+  /** Geometrien som tegnes nå. I beskjæringsmodus vises hele rammen med det roterte bildet. */
+  private currentGeometry(): Geometry | undefined {
+    const img = this.preview;
+    if (!img || this.grainTest) return undefined;
+    return geometryFor(this.hoverSettings ?? this.settings, img.width, img.height, this.crop?.active ?? false);
+  }
+
+  /** Tilpasser visningen når utsnittet får ny størrelse (beskjæring, 90°, inn/ut av beskjæringsmodus). */
+  private syncGeometryView(): void {
+    const g = this.currentGeometry();
+    if (!g) return;
+    const key = `${g.outW}x${g.outH}|${this.crop?.active ? 1 : 0}`;
+    if (key === this.geomKey) return;
+    this.geomKey = key;
+    this.viewport.setImage(g.outW, g.outH);
+    this.updateZoomLabel();
+    this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
+    this.el.size.textContent = this.crop?.active
+      ? "Beskjæring – hele rammen"
+      : `${g.outW} × ${g.outH}${this.sourceIsRaw ? " · RAW" : ""}`;
+    this.crop?.layout();
+  }
+
+  // ---------- Kopier / lim inn (trinn 14) ----------
+
+  /** Gjeldende innstillinger (også ulagrede), eller null hvis bildet ikke kan redigeres nå. */
+  get editableSettings(): DevelopSettings | null {
+    if (!this._active || this.editsLocked || !this.preview || this.grainTest) return null;
+    return cloneSettings(this.settings);
+  }
+
+  get previewSize(): { w: number; h: number } | null {
+    return this.preview ? { w: this.preview.width, h: this.preview.height } : null;
+  }
+
+  /** Setter inn innstillinger (ferdig flettet) og lagrer. */
+  applyPastedSettings(next: DevelopSettings): boolean {
+    if (!this._active || this.editsLocked || !this.preview || this.grainTest) return false;
+    this.hoverSettings = null;
+    this.settings = cloneSettings(next);
+    this.ensureLut(this.settings.lut);
+    this.commit(true);
+    return true;
+  }
+
+  // ---------- Lagring ----------
+
+  private scheduleSave(): void {
+    if (this.editsLocked || !this.file) return;
+    this.dirty = true;
+    this.panel.setSaveState("Endret …");
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => void this.flushSave(), SAVE_DELAY_MS);
+  }
+
+  /** Lagrer ventende endringer for gjeldende bilde (kalles også ved bytte av bilde og lukking). */
+  flushSave(): Promise<void> {
+    window.clearTimeout(this.saveTimer);
+    const file = this.file;
+    if (!this.dirty || this.editsLocked || !file) return this.saveChain;
+    this.dirty = false;
+    const snapshot: DevelopSettings = cloneSettings(this.settings);
+    const hasEdit = !isDefault(snapshot);
+    const thumbPreview = this.preview;
+
+    this.saveChain = this.saveChain.then(async () => {
+      try {
+        if (hasEdit) await api.saveEdits(file.id, toSidecar(snapshot));
+        else await api.deleteEdits(file.id);
+        editedThumbs.afterSave(file, hasEdit ? snapshot : null, thumbPreview);
+        if (this.file?.id === file.id) this.panel.setSaveState(hasEdit ? "Lagret" : "Ingen redigeringer");
+        this.cb.onEditsChanged(file.id, hasEdit);
+      } catch (err) {
+        if (this.file?.id === file.id) {
+          this.dirty = true; // prøv igjen ved neste endring
+          this.panel.setSaveState("Ikke lagret", true);
+        }
+        this.cb.onStatus(`Kunne ikke lagre redigeringer for ${file.fileName}: ${errorText(err)}`, true);
+      }
+    });
+    return this.saveChain;
+  }
+
+  // ---------- Visning ----------
+
+  private dpr(): number {
+    return window.devicePixelRatio || 1;
+  }
+
+  private resize(): void {
+    const stage = this.el.stage;
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    if (w === 0 || h === 0) return; // skjult
+    const dpr = this.dpr();
+    const cw = Math.round(w * dpr);
+    const ch = Math.round(h * dpr);
+    if (this.el.canvas.width !== cw || this.el.canvas.height !== ch) {
+      this.el.canvas.width = cw;
+      this.el.canvas.height = ch;
+    }
+    this.viewport.resize(cw, ch, Math.round(16 * dpr));
+    this.afterViewChange();
+  }
+
+  private afterViewChange(): void {
+    this.updateZoomLabel();
+    this.crop?.layout();
+    this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
+    this.requestRender();
+  }
+
+  private updateZoomLabel(): void {
+    this.el.zoom.textContent = this.viewport.label();
+  }
+
+  private requestRender(): void {
+    if (this.frame || !this._active) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.syncGeometryView();
+      const input: RenderInput = {
+        settings: this.hoverSettings ?? this.settings,
+        sourceIsRaw: this.sourceIsRaw,
+        grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
+        grainCoordScale: 1,
+        pixelScale: 1,
+        geometry: this.currentGeometry(),
+      };
+      this.pipeline?.render(this.viewport, input, this.bypass);
+    });
+  }
+
+  private toggleBypass(): void {
+    this.setBypass(!this.bypass);
+    this.requestRender();
+  }
+
+  private setBypass(on: boolean): void {
+    this.bypass = on;
+    this.el.before.setAttribute("aria-pressed", String(on));
+    this.el.before.classList.toggle("active", on);
+    this.el.before.textContent = on ? "Viser FØR (\\)" : "Før/etter (\\)";
+  }
+
+  private showError(message: string | null): void {
+    this.el.error.hidden = message === null;
+    this.el.error.textContent = message ?? "";
+  }
+
+  private canvasCenter(): { x: number; y: number } {
+    return { x: this.el.canvas.width / 2, y: this.el.canvas.height / 2 };
+  }
+
+  private devicePoint(ev: MouseEvent): { x: number; y: number } {
+    const rect = this.el.canvas.getBoundingClientRect();
+    const dpr = this.dpr();
+    return { x: (ev.clientX - rect.left) * dpr, y: (ev.clientY - rect.top) * dpr };
+  }
+
+  // ---------- Mus ----------
+
+  private onPointerDown(ev: PointerEvent): void {
+    if (ev.button !== 0 || !this.viewport.hasImage) return;
+    this.el.canvas.setPointerCapture(ev.pointerId);
+    this.drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: false };
+  }
+
+  private onPointerMove(ev: PointerEvent): void {
+    const d = this.drag;
+    if (!d || d.id !== ev.pointerId) return;
+    const dx = ev.clientX - d.x;
+    const dy = ev.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 4) return;
+    d.moved = true;
+    d.x = ev.clientX;
+    d.y = ev.clientY;
+    if (!this.viewport.canPan) return;
+    this.el.canvas.classList.add("panning");
+    const dpr = this.dpr();
+    this.viewport.panBy(dx * dpr, dy * dpr);
+    this.afterViewChange();
+  }
+
+  private onPointerUp(ev: PointerEvent): void {
+    const d = this.drag;
+    if (!d || d.id !== ev.pointerId) return;
+    if (!d.moved) {
+      const p = this.devicePoint(ev);
+      this.viewport.toggleFit(p.x, p.y);
+      this.afterViewChange();
+    }
+    this.endDrag();
+  }
+
+  private endDrag(): void {
+    if (this.drag && this.el.canvas.hasPointerCapture(this.drag.id)) {
+      this.el.canvas.releasePointerCapture(this.drag.id);
+    }
+    this.drag = null;
+    this.el.canvas.classList.remove("panning");
+  }
+
+  private onWheel(ev: WheelEvent): void {
+    if (!this.viewport.hasImage) return;
+    ev.preventDefault();
+    const perUnit = ev.deltaMode === 1 ? 0.05 : ev.deltaMode === 2 ? 0.5 : 0.0015;
+    const delta = Math.max(-200, Math.min(200, ev.deltaY)); // temmer «turbo»-hjul
+    const factor = Math.exp(-delta * perUnit);
+    const p = this.devicePoint(ev);
+    this.viewport.zoomTo(this.viewport.scale * factor, p.x, p.y);
+    this.afterViewChange();
+  }
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

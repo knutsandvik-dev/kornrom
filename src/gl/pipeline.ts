@@ -47,6 +47,7 @@ uniform vec2 uCanvasSize;
 uniform float uScale;
 uniform vec2 uOffset;
 uniform bool uBypass;
+uniform float uSplitX;   // delt for/etter: x i enhetspiksler, < 0 = av
 uniform vec3 uBackground;
 uniform vec2 uOutSize;   // utsnittets størrelse (utdata-piksler)
 uniform vec3 uGeomX;     // utdata -> kilde, x = dot(uGeomX, (x, y, 1))
@@ -98,7 +99,7 @@ void main() {
   gSrcPx = srcPx;
   gImgScale = uScale;
   vec3 c = sampleImage(srcPx);
-  if (uBypass) {
+  if (uBypass || (uSplitX >= 0.0 && frag.x < uSplitX)) {
     // «Før»: lineært lys rett til sRGB, uten noen justeringer.
     c = srgbEncode(c);
   } else {
@@ -371,6 +372,7 @@ export class Pipeline {
     gl.uniform1f(this.loc("uScale"), view.scale);
     gl.uniform2f(this.loc("uOffset"), view.offsetX, view.offsetY);
     gl.uniform1i(this.loc("uBypass"), bypass ? 1 : 0);
+    gl.uniform1f(this.loc("uSplitX"), target ? -1 : (input.splitX ?? -1));
     gl.uniform3f(this.loc("uBackground"), BACKGROUND[0], BACKGROUND[1], BACKGROUND[2]);
     for (const pass of [...this.stages.linear, this.stages.tone, ...this.stages.display]) {
       pass.setUniforms(gl, this.loc, ctx);
