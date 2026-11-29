@@ -1,6 +1,6 @@
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
-import { isIdentityCurve, sampleCurve } from "./curve";
+import { isIdentityCurve, sampleCurve, type CurvePoint } from "./curve";
 import type { LutInfo } from "./lut";
 import {
   DEFAULT_SETTINGS,
@@ -50,6 +50,10 @@ export class DevelopPanel {
   private presets: Preset[] = [];
   private luts: LutInfo[] = [];
   private current: DevelopSettings = { ...DEFAULT_SETTINGS };
+  /** Trinn 17: her monteres den redigerbare kurven. */
+  readonly curveHost: HTMLDivElement = document.createElement("div");
+  curveSync: ((curve: CurvePoint[]) => void) | null = null;
+  curveEnable: ((on: boolean) => void) | null = null;
   /** Plass for beskjæringskontrollene (fylles av CropTool). */
   readonly cropSlot: HTMLDivElement = document.createElement("div");
 
@@ -145,7 +149,8 @@ export class DevelopPanel {
         const side = document.createElement("div");
         side.className = "curve-side";
         side.append(this.curveInfo, this.curveReset);
-        row.append(svg, side);
+        this.curveHost.append(svg);
+        row.append(this.curveHost, side);
         s.append(row);
       } else if (group.extra === "lut") {
         const row = document.createElement("div");
@@ -177,6 +182,7 @@ export class DevelopPanel {
       "← / → – forrige / neste bilde<br>" +
       "\\ – før/etter<br>" +
       "G – korntest på grå gradient<br>" +
+      "Kurve: klikk = punkt, dra = flytt, dobbeltklikk = fjern<br>" +
       "Y – før | etter delt (dra i skillet)<br>" +
       "Ctrl+Z / Ctrl+Shift+Z – angre / gjør om<br>" +
       "Ctrl+Shift+C / V – kopier / lim inn innstillinger<br>" +
@@ -199,6 +205,7 @@ export class DevelopPanel {
     this.current = settings;
     for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
     this.renderCurve(settings);
+    this.curveSync?.(settings.curve);
     this.renderLuts();
     this.markActivePreset();
   }
@@ -247,6 +254,7 @@ export class DevelopPanel {
   /** Slår av kontrollene (f.eks. mens bildet lastes eller hvis redigeringene ikke kunne leses). */
   setEnabled(enabled: boolean): void {
     for (const parts of this.sliders.values()) parts.input.disabled = !enabled;
+    this.curveEnable?.(enabled);
     for (const c of this.controls) c.disabled = !enabled;
     this.presetList.classList.toggle("disabled", !enabled);
     for (const b of this.presetList.querySelectorAll("button")) b.disabled = !enabled;

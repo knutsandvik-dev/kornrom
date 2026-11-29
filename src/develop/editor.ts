@@ -34,6 +34,7 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { CurveEditor } from "./curveEditor";
 import { CompareSplit } from "./compare";
 import { EditHistory } from "./history";
 import { editedThumbs } from "./editedThumbs";
@@ -119,6 +120,8 @@ export class Editor {
   private frame = 0;
   private drag: Drag | null = null;
   private _active = false;
+  /** Trinn 17: redigerbar tonekurve. */
+  private curveEditor!: CurveEditor;
   /** Trinn 16: delt før/etter. */
   private compare!: CompareSplit;
   /** Trinn 15: angre / gjør om. */
@@ -181,6 +184,14 @@ export class Editor {
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
     this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
+    this.curveEditor = new CurveEditor(this.panel.curveHost, (curve) => {
+      if (this.editsLocked) return;
+      this.hoverSettings = null;
+      this.settings.curve = curve;
+      this.commit();
+    });
+    this.panel.curveSync = (curve) => this.curveEditor.set(curve);
+    this.panel.curveEnable = (on) => this.curveEditor.setEnabled(on);
     this.crop = new CropTool(el.stage, this.panel.cropSlot, {
       settings: () => this.settings,
       source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
