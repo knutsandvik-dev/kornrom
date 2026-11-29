@@ -143,6 +143,7 @@ const grid = new VirtualGrid(el("grid"), {
     saveUiState();
   },
   onOpen: (file) => openEditor(file),
+  onSelectionChange: (count) => updateSelectionInfo(count),
 });
 
 const editor = new Editor(
@@ -290,6 +291,30 @@ function navigate(direction: 1 | -1): void {
 
 const refreshFilesSoon = throttle(() => void refreshFiles(false), 800);
 
+// ---------- Trinn 12: flervalg og eksport av mange bilder ----------
+
+/** Valgte bilder i rutenettet (i visningsrekkefølge). */
+function selectedFiles(): FileEntry[] {
+  const ids = new Set(grid.selectedIds());
+  return state.files.filter((f) => ids.has(f.id));
+}
+
+const batchExportButton = document.createElement("button");
+batchExportButton.type = "button";
+batchExportButton.className = "small";
+batchExportButton.textContent = "Eksporter…";
+batchExportButton.title = "Eksporter valgte bilder (Ctrl+E). Velg flere med Ctrl/Shift+klikk eller Ctrl+A.";
+batchExportButton.disabled = true;
+el("library-view").querySelector(".toolbar")?.append(batchExportButton);
+
+function updateSelectionInfo(count: number): void {
+  batchExportButton.disabled = count === 0;
+  batchExportButton.textContent = count > 1 ? `Eksporter ${count.toLocaleString("nb-NO")} bilder…` : "Eksporter…";
+  if (count > 1) {
+    setStatus(`${count.toLocaleString("nb-NO")} bilder valgt · 1–5, P/X/U og 6–9 merker alle · Ctrl+E eksporterer · Esc velger ett`);
+  }
+}
+
 // ---------- Trinn 11: filter og merking ----------
 
 /** Merking endret i redigering mens et filter er aktivt – filtrer på nytt ved retur til biblioteket. */
@@ -318,6 +343,7 @@ function applyFilter(resetScroll: boolean): void {
 
 const marking = new Marking(el("info"), {
   target: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
+  targets: () => (state.mode === "develop" ? (editor.currentFile ? [editor.currentFile] : []) : selectedFiles()),
   mode: () => state.mode,
   instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
   changed: (file) => onMarked(file),
@@ -504,6 +530,8 @@ async function addFolders(): Promise<void> {
 async function init(): Promise<void> {
   const exportDialog = new ExportDialog(editor, setStatus);
   el("editor-export").addEventListener("click", () => void exportDialog.open());
+  const openBatchExport = (): void => void exportDialog.openBatch(selectedFiles());
+  batchExportButton.addEventListener("click", openBatchExport);
   el("add-root").addEventListener("click", () => void addFolders());
   el("welcome-add").addEventListener("click", () => void addFolders());
   el("scan-cancel").addEventListener("click", () => {
@@ -527,6 +555,11 @@ async function init(): Promise<void> {
   });
   document.addEventListener("keydown", (ev) => {
     if (exportDialog.isOpen) return;
+    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
+      ev.preventDefault();
+      openBatchExport();
+      return;
+    }
     if (state.mode === "develop" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
       ev.preventDefault();
       void exportDialog.open();

@@ -1,0 +1,5 @@
+/* Trinn 12: flervalg i rutenettet. Alle valgte har ramme; hovedbildet (sist klikket) er tydeligst. */
+.cell.selected .thumb { outline: 2px solid var(--accent, #c9a26b); outline-offset: -2px; }
+.cell.selected .thumb { background: #1f1b16; }
+.cell.primary .thumb { outline-width: 3px; outline-offset: -3px; }
+.cell.selected:not(.primary) .thumb { outline-color: rgba(201, 162, 107, 0.7); }

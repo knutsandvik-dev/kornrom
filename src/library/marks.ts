@@ -1,4 +1,5 @@
 // Stjerner, flagg og fargeetiketter (trinn 11): tastatur, knapper i høyre panel og merking i rutenettet.
+// Trinn 12: virker på alle valgte bilder samtidig (massemerking).
 //
 // Taster (i biblioteket og i redigeringsvisningen):
 //   1–5 = stjerner (samme tall igjen = fjern), 0 = ingen stjerner (bare i biblioteket – i redigering er 0 «tilpass»)
@@ -82,9 +83,22 @@ export function renderCellMarks(cell: HTMLElement, file: FileEntry): void {
   else cell.style.removeProperty("--label");
 }
 
+export function describePatch(p: MarkPatch): string {
+  const parts: string[] = [];
+  if (p.rating !== undefined) parts.push(p.rating > 0 ? "★".repeat(p.rating) : "stjerner fjernet");
+  if (p.flag !== undefined) parts.push(p.flag > 0 ? "valgt" : p.flag < 0 ? "forkastet" : "flagg fjernet");
+  if (p.label !== undefined) {
+    const l = labelDef(p.label);
+    parts.push(l ? `${l.name.toLowerCase()} etikett` : "etikett fjernet");
+  }
+  return parts.join(" · ");
+}
+
 export interface MarkingHost {
-  /** Bildet tastene virker på nå (valgt i biblioteket / åpent i redigering). */
+  /** Hovedbildet (valgt i biblioteket / åpent i redigering) – vises i panelet. */
   target(): FileEntry | null;
+  /** Alle bildene tastene virker på (flervalg). Mangler = bare `target()`. */
+  targets?(): FileEntry[];
   mode(): "library" | "develop";
   /** Alle FileEntry-objekter med denne id-en (listene kan ha egne kopier). */
   instances(id: number): FileEntry[];
@@ -184,67 +198,81 @@ export class Marking {
     if (t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
     if (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type)) return;
     if (t instanceof HTMLElement && t.isContentEditable) return;
-    const file = this.host.target();
-    if (!file) return;
-    const patch = this.patchForKey(ev.key, file);
+    const files = this.currentTargets();
+    if (files.length === 0) return;
+    const patch = this.patchForKey(ev.key, files);
     if (!patch) return;
     ev.preventDefault();
-    void this.apply(file, patch);
+    void this.apply(files, patch);
   }
 
-  private patchForKey(key: string, f: FileEntry): MarkPatch | null {
+  private currentTargets(): FileEntry[] {
+    const many = this.host.targets?.() ?? [];
+    if (many.length > 0) return many;
+    const one = this.host.target();
+    return one ? [one] : [];
+  }
+
+  /** Samme tast igjen fjerner – men bare hvis ALLE valgte allerede har verdien. */
+  private patchForKey(key: string, files: FileEntry[]): MarkPatch | null {
+    const all = (p: (f: FileEntry) => boolean): boolean => files.every(p);
     if (key.length === 1 && key >= "1" && key <= "5") {
       const n = Number(key);
-      return { rating: f.rating === n ? 0 : n };
+      return { rating: all((f) => f.rating === n) ? 0 : n };
     }
     if (key === "0") return this.host.mode() === "library" ? { rating: 0 } : null;
     const label = LABELS.find((l) => l.key === key);
-    if (label) return { label: f.label === label.id ? "" : label.id };
+    if (label) return { label: all((f) => f.label === label.id) ? "" : label.id };
     switch (key.toLowerCase()) {
       case "p":
-        return { flag: f.flag === 1 ? 0 : 1 };
+        return { flag: all((f) => f.flag === 1) ? 0 : 1 };
       case "x":
-        return { flag: f.flag === -1 ? 0 : -1 };
+        return { flag: all((f) => f.flag === -1) ? 0 : -1 };
       case "u":
-        return f.flag !== 0 ? { flag: 0 } : null;
+        return files.some((f) => f.flag !== 0) ? { flag: 0 } : null;
       default:
         return null;
     }
   }
 
+  /** Knappene i panelet: virker på alle valgte hvis bildet som vises er blant dem. */
   private clickPatch(make: (f: FileEntry) => MarkPatch): void {
-    const file = this.shown;
-    if (file) void this.apply(file, make(file));
+    const shown = this.shown;
+    if (!shown) return;
+    const targets = this.currentTargets();
+    const files = targets.some((f) => f.id === shown.id) ? targets : [shown];
+    void this.apply(files, make(shown));
   }
 
   /** Setter merking: oppdaterer med en gang (optimistisk), lagrer i bakgrunnen, ruller tilbake ved feil. */
-  async apply(file: FileEntry, patch: MarkPatch): Promise<void> {
-    const before: MarkValues = { rating: file.rating, flag: file.flag, label: file.label };
+  async apply(files: FileEntry[], patch: MarkPatch): Promise<void> {
+    const primary = files[0];
+    if (!primary) return;
     const seq = ++this.seq;
-    this.latest.set(file.id, seq);
-    const set = (v: MarkValues): void => {
-      for (const f of new Set([file, ...this.host.instances(file.id)])) {
+    const before = new Map<number, MarkValues>();
+    for (const f of files) {
+      before.set(f.id, { rating: f.rating, flag: f.flag, label: f.label });
+      this.latest.set(f.id, seq);
+    }
+    const set = (id: number, v: MarkValues): void => {
+      for (const f of new Set([...files.filter((x) => x.id === id), ...this.host.instances(id)])) {
         f.rating = v.rating;
         f.flag = v.flag;
         f.label = v.label;
       }
     };
-    set({ ...before, ...patch });
-    this.afterChange(file);
+    for (const [id, v] of before) set(id, { ...v, ...patch });
+    this.afterChange(this.host.target() ?? primary);
     try {
-      const res = await api.setFileMarks([file.id], patch);
-      if (this.latest.get(file.id) !== seq) return; // en nyere endring er på vei
-      const r = res.files.find((x) => x.id === file.id);
-      if (r) {
-        set(r);
-        this.afterChange(file);
-      }
+      const res = await api.setFileMarks([...before.keys()], patch);
+      for (const r of res.files) if (this.latest.get(r.id) === seq) set(r.id, r);
+      this.afterChange(this.host.target() ?? primary);
       if (res.warnings.length > 0) this.host.status(res.warnings.join(" · "), true);
-      else this.host.status(`${file.fileName}: ${describeMarks(file)}`);
+      else if (files.length === 1) this.host.status(`${primary.fileName}: ${describeMarks(primary)}`);
+      else this.host.status(`${files.length.toLocaleString("nb-NO")} bilder: ${describePatch(patch)}`);
     } catch (err) {
-      if (this.latest.get(file.id) !== seq) return;
-      set(before);
-      this.afterChange(file);
+      for (const [id, v] of before) if (this.latest.get(id) === seq) set(id, v);
+      this.afterChange(this.host.target() ?? primary);
       this.host.status(`Kunne ikke lagre merkingen: ${err instanceof Error ? err.message : String(err)}`, true);
     }
   }

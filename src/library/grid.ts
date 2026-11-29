@@ -1,5 +1,12 @@
 // Virtualisert rutenett: bare synlige rader (+ litt buffer) finnes i DOM, og celler gjenbrukes.
 // Tåler titusenvis av bilder uten å henge.
+//
+// Trinn 12: flervalg.
+//   klikk = velg ett, Ctrl/Cmd+klikk = legg til / fjern, Shift+klikk = område,
+//   Shift+piltast = utvid, Ctrl+A = alle, Esc = tilbake til ett bilde.
+// «Hovedbildet» (sist klikket) vises i infopanelet og åpnes med Enter.
+import "./grid.css";
+
 import { thumbUrl, type FileEntry } from "../api";
 import { renderCellMarks } from "./marks";
 
@@ -8,8 +15,11 @@ const LABEL_HEIGHT = 22;
 const OVERSCAN_ROWS = 3;
 
 export interface GridCallbacks {
+  /** Hovedbildet er endret (`null` = ingen). */
   onSelect(file: FileEntry | null): void;
   onOpen(file: FileEntry): void;
+  /** Antall valgte bilder er endret. */
+  onSelectionChange?(count: number): void;
 }
 
 interface CellParts {
@@ -27,7 +37,13 @@ export class VirtualGrid {
   private readonly free: HTMLDivElement[] = [];
   private readonly parts = new WeakMap<HTMLDivElement, CellParts>();
   private readonly spacer: HTMLDivElement;
+  /** Hovedbildet. */
   private selectedId: number | null = null;
+  /** Alle valgte bilder (inkluderer hovedbildet). */
+  private readonly selection = new Set<number>();
+  /** Utgangspunkt for Shift-utvidelse. */
+  private anchorId: number | null = null;
+  private lastCount = 0;
   private frame = 0;
 
   constructor(
@@ -40,9 +56,16 @@ export class VirtualGrid {
 
     viewport.addEventListener("scroll", () => this.schedule(), { passive: true });
     new ResizeObserver(() => this.layout()).observe(viewport);
+    viewport.addEventListener("mousedown", (ev) => {
+      // Shift+klikk skal ikke markere tekst.
+      if (ev.shiftKey) ev.preventDefault();
+    });
     viewport.addEventListener("click", (ev) => {
       const index = this.indexFromEvent(ev);
-      if (index !== null) this.select(index);
+      if (index === null) return;
+      if (ev.shiftKey) this.extendTo(index, ev.ctrlKey || ev.metaKey);
+      else if (ev.ctrlKey || ev.metaKey) this.toggle(index);
+      else this.select(index);
     });
     viewport.addEventListener("dblclick", (ev) => {
       const index = this.indexFromEvent(ev);
@@ -52,18 +75,25 @@ export class VirtualGrid {
     viewport.addEventListener("keydown", (ev) => this.handleKey(ev));
   }
 
-  /** Bytter innhold. `resetScroll` = gå til toppen (ny mappe/sortering). */
+  /** Bytter innhold. `resetScroll` = gå til toppen (ny mappe/sortering). Valg som finnes, beholdes. */
   setFiles(files: FileEntry[], resetScroll: boolean): void {
     this.files = files;
     if (resetScroll) this.viewport.scrollTop = 0;
-    if (this.selectedId !== null && !files.some((f) => f.id === this.selectedId)) {
-      this.selectedId = null;
-      this.cb.onSelect(null);
+    if (this.selection.size > 0) {
+      const present = new Set(files.map((f) => f.id));
+      for (const id of [...this.selection]) if (!present.has(id)) this.selection.delete(id);
+      if (this.anchorId !== null && !present.has(this.anchorId)) this.anchorId = null;
     }
+    if (this.selectedId !== null && !this.selection.has(this.selectedId)) {
+      const fallback = this.files.find((f) => this.selection.has(f.id));
+      this.selectedId = fallback?.id ?? null;
+      this.cb.onSelect(fallback ?? null);
+    }
+    this.notifyCount();
     this.layout();
   }
 
-  /** Velger et bilde ut fra ID (f.eks. gjenoppretting ved oppstart). Returnerer om det fantes. */
+  /** Velger ett bilde ut fra ID (f.eks. gjenoppretting ved oppstart). Returnerer om det fantes. */
   selectById(id: number): boolean {
     const index = this.files.findIndex((f) => f.id === id);
     if (index < 0) return false;
@@ -74,6 +104,101 @@ export class VirtualGrid {
   get selectedFileId(): number | null {
     return this.selectedId;
   }
+
+  /** Valgte bilder i visningsrekkefølge. */
+  selectedIds(): number[] {
+    if (this.selection.size === 0) return [];
+    return this.files.filter((f) => this.selection.has(f.id)).map((f) => f.id);
+  }
+
+  get selectionCount(): number {
+    return this.selection.size;
+  }
+
+  selectAll(): void {
+    if (this.files.length === 0) return;
+    for (const f of this.files) this.selection.add(f.id);
+    if (this.selectedId === null) this.setPrimary(this.files[0] ?? null);
+    this.anchorId ??= this.selectedId;
+    this.afterSelection();
+  }
+
+  // ---------- Utvalg ----------
+
+  private setPrimary(file: FileEntry | null): void {
+    const id = file?.id ?? null;
+    if (id === this.selectedId) return;
+    this.selectedId = id;
+    this.cb.onSelect(file);
+  }
+
+  /** Velg bare dette bildet. */
+  private select(index: number): void {
+    const file = this.files[index];
+    if (!file) return;
+    this.selection.clear();
+    this.selection.add(file.id);
+    this.anchorId = file.id;
+    this.setPrimary(file);
+    this.ensureVisible(index);
+    this.afterSelection();
+  }
+
+  private toggle(index: number): void {
+    const file = this.files[index];
+    if (!file) return;
+    if (this.selection.has(file.id)) {
+      this.selection.delete(file.id);
+      if (this.selectedId === file.id) {
+        const next = this.files.find((f) => this.selection.has(f.id)) ?? null;
+        this.setPrimary(next);
+      }
+    } else {
+      this.selection.add(file.id);
+      this.setPrimary(file);
+    }
+    this.anchorId = file.id;
+    this.afterSelection();
+  }
+
+  /** Shift: velg fra ankeret til `index` (Ctrl+Shift beholder det som allerede er valgt). */
+  private extendTo(index: number, keep: boolean): void {
+    const file = this.files[index];
+    if (!file) return;
+    const anchorIndex = this.anchorId === null ? -1 : this.files.findIndex((f) => f.id === this.anchorId);
+    if (anchorIndex < 0) {
+      this.select(index);
+      return;
+    }
+    if (!keep) this.selection.clear();
+    const [a, b] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex];
+    for (let i = a; i <= b; i++) {
+      const f = this.files[i];
+      if (f) this.selection.add(f.id);
+    }
+    this.setPrimary(file);
+    this.ensureVisible(index);
+    this.afterSelection();
+  }
+
+  private collapse(): void {
+    const index = this.selectedIndex();
+    if (index >= 0) this.select(index);
+  }
+
+  private afterSelection(): void {
+    this.render();
+    this.notifyCount();
+  }
+
+  private notifyCount(): void {
+    const n = this.selection.size;
+    if (n === this.lastCount) return;
+    this.lastCount = n;
+    this.cb.onSelectionChange?.(n);
+  }
+
+  // ---------- Layout og tegning ----------
 
   private layout(): void {
     const width = this.viewport.clientWidth;
@@ -165,7 +290,10 @@ export class VirtualGrid {
     cell.style.width = `${this.cellW}px`;
     cell.style.height = `${this.cellH}px`;
     cell.dataset.index = String(index);
-    cell.classList.toggle("selected", file.id === this.selectedId);
+    const inSelection = this.selection.has(file.id);
+    cell.classList.toggle("selected", inSelection);
+    cell.classList.toggle("primary", inSelection && this.selection.size > 1 && file.id === this.selectedId);
+    cell.setAttribute("aria-selected", String(inSelection));
 
     const src = thumbUrl(file);
     if (cell.dataset.src !== src) {
@@ -190,15 +318,6 @@ export class VirtualGrid {
     return this.selectedId === null ? -1 : this.files.findIndex((f) => f.id === this.selectedId);
   }
 
-  private select(index: number): void {
-    const file = this.files[index];
-    if (!file) return;
-    this.selectedId = file.id;
-    this.ensureVisible(index);
-    this.render();
-    this.cb.onSelect(file);
-  }
-
   private ensureVisible(index: number): void {
     const y = Math.floor(index / this.cols) * this.cellH;
     const vp = this.viewport;
@@ -208,6 +327,16 @@ export class VirtualGrid {
 
   private handleKey(ev: KeyboardEvent): void {
     if (this.files.length === 0) return;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
+      ev.preventDefault();
+      this.selectAll();
+      return;
+    }
+    if (ev.key === "Escape" && this.selection.size > 1) {
+      ev.preventDefault();
+      this.collapse();
+      return;
+    }
     const current = this.selectedIndex();
     const last = this.files.length - 1;
     let next: number | null = null;
@@ -227,6 +356,8 @@ export class VirtualGrid {
       default: return;
     }
     ev.preventDefault();
-    this.select(Math.min(last, Math.max(0, next)));
+    const target = Math.min(last, Math.max(0, next));
+    if (ev.shiftKey) this.extendTo(target, false);
+    else this.select(target);
   }
 }

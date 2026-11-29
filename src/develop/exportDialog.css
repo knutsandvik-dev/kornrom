@@ -46,3 +46,7 @@
 }
 .export-actions .go:disabled { opacity: 0.5; cursor: default; }
 .export-dialog fieldset { border: none; margin: 0; padding: 0; display: contents; }
+
+/* Trinn 12 */
+.export-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; color: var(--text, #d8d8d8); }
+.export-check input { accent-color: var(--accent, #c9a26b); }

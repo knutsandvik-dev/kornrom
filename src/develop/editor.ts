@@ -46,7 +46,7 @@ const PREVIEW_SIZE = 2560;
  * a WB → b eksponering → c høylys/skygger → d tonekurve → d2 preset-kurve → e metning/vibrance
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
-const STAGES: PassStages = {
+export const STAGES: PassStages = {
   linear: [whiteBalancePass, exposurePass, highlightsShadowsPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass],

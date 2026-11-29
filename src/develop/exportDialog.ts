@@ -1,13 +1,16 @@
 // Eksportdialog: format, kvalitet, størrelse og mappe. Valgene huskes til neste gang.
+// Trinn 12: også eksport av mange bilder (valgte i biblioteket), med «hopp over forkastede».
 import "./exportDialog.css";
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
-import { api } from "../api";
+import { api, type FileEntry } from "../api";
+import { exportFiles } from "./batchExport";
 import type { Editor } from "./editor";
 import { ExportCancelled, type ExportFormat, type ExportOptions } from "./exporter";
 
 const DEFAULTS: ExportOptions = { dir: "", format: "jpeg", quality: 92, maxSize: 0 };
+const MAX_ERROR_LINES = 8;
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -18,6 +21,9 @@ function el<T extends HTMLElement>(id: string): T {
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+const fmt = (n: number): string => n.toLocaleString("nb-NO");
+const mb = (bytes: number): string => (bytes / 1_048_576).toFixed(1).replace(".", ",");
 
 function sanitize(raw: unknown): ExportOptions {
   const o = { ...DEFAULTS };
@@ -33,6 +39,7 @@ function sanitize(raw: unknown): ExportOptions {
 export class ExportDialog {
   private readonly dialog = el<HTMLDialogElement>("export-dialog");
   private readonly form = el<HTMLFormElement>("export-form");
+  private readonly title = el("export-title");
   private readonly fileLabel = el("export-file");
   private readonly format = el<HTMLSelectElement>("export-format");
   private readonly qualityRow = el("export-quality-row");
@@ -48,16 +55,33 @@ export class ExportDialog {
   private readonly cancel = el<HTMLButtonElement>("export-cancel");
   private readonly go = el<HTMLButtonElement>("export-go");
   private readonly fieldset = el<HTMLFieldSetElement>("export-fields");
+  private readonly skipRow: HTMLDivElement;
+  private readonly skipRejected: HTMLInputElement;
 
   private options: ExportOptions = { ...DEFAULTS };
   private loaded = false;
   private busy = false;
   private cancelled = false;
+  /** `null` = ett bilde fra redigeringsvisningen, ellers bildene som skal eksporteres. */
+  private batch: FileEntry[] | null = null;
 
   constructor(
     private readonly editor: Editor,
     private readonly setStatus: (text: string, isError?: boolean) => void,
   ) {
+    // «Hopp over forkastede» – bare ved eksport av flere bilder.
+    this.skipRow = document.createElement("div");
+    this.skipRow.className = "export-field";
+    const skipLabel = document.createElement("label");
+    skipLabel.className = "export-check";
+    this.skipRejected = document.createElement("input");
+    this.skipRejected.type = "checkbox";
+    this.skipRejected.checked = true;
+    skipLabel.append(this.skipRejected, document.createTextNode(" Hopp over forkastede bilder"));
+    this.skipRow.append(skipLabel);
+    this.fieldset.append(this.skipRow);
+    this.skipRejected.addEventListener("change", () => this.describe());
+
     this.quality.addEventListener("input", () => this.syncQuality());
     this.format.addEventListener("change", () => this.syncFormat());
     this.pick.addEventListener("click", () => void this.pickFolder());
@@ -83,12 +107,29 @@ export class ExportDialog {
     return this.dialog.open;
   }
 
+  /** Eksporter bildet som er åpent i redigeringsvisningen. */
   async open(): Promise<void> {
     if (this.dialog.open) return;
     if (!this.editor.canExport) {
       this.setStatus("Åpne et bilde (og vent til det er lastet) for å eksportere. Korntesten kan ikke eksporteres.", true);
       return;
     }
+    this.batch = null;
+    await this.show();
+  }
+
+  /** Eksporter flere bilder fra biblioteket. */
+  async openBatch(files: FileEntry[]): Promise<void> {
+    if (this.dialog.open) return;
+    if (files.length === 0) {
+      this.setStatus("Velg ett eller flere bilder først (Ctrl+klikk, Shift+klikk eller Ctrl+A)", true);
+      return;
+    }
+    this.batch = [...files];
+    await this.show();
+  }
+
+  private async show(): Promise<void> {
     if (!this.loaded) {
       try {
         const json = await api.getExportOptions();
@@ -98,8 +139,7 @@ export class ExportDialog {
       }
       this.loaded = true;
     }
-    const file = this.editor.currentFile;
-    this.fileLabel.textContent = file ? (file.folder ? `${file.folder}/${file.fileName}` : file.fileName) : "";
+    this.describe();
     this.format.value = this.options.format;
     this.quality.value = String(this.options.quality);
     this.size.value = String(this.options.maxSize);
@@ -112,6 +152,34 @@ export class ExportDialog {
     this.showError(null);
     this.dialog.showModal();
     this.go.focus();
+  }
+
+  /** Overskrift, filtekst og «hopp over»-valget for gjeldende modus. */
+  private describe(): void {
+    const batch = this.batch;
+    if (!batch) {
+      this.title.textContent = "Eksporter bilde";
+      const file = this.editor.currentFile;
+      this.fileLabel.textContent = file ? (file.folder ? `${file.folder}/${file.fileName}` : file.fileName) : "";
+      this.skipRow.hidden = true;
+      this.go.textContent = "Eksporter";
+      return;
+    }
+    const rejected = batch.filter((f) => f.flag < 0).length;
+    const count = this.toExport().length;
+    this.title.textContent = count === 1 ? "Eksporter 1 bilde" : `Eksporter ${fmt(count)} bilder`;
+    this.skipRow.hidden = rejected === 0;
+    const parts = [`${fmt(batch.length)} valgt`];
+    if (rejected > 0) parts.push(`${fmt(rejected)} forkastet${this.skipRejected.checked ? " (hoppes over)" : ""}`);
+    parts.push("hvert bilde eksporteres med sine egne redigeringer");
+    this.fileLabel.textContent = parts.join(" · ");
+    this.go.textContent = count === 1 ? "Eksporter" : `Eksporter ${fmt(count)}`;
+    if (!this.busy) this.go.disabled = count === 0 || this.options.dir === "";
+  }
+
+  private toExport(): FileEntry[] {
+    const batch = this.batch ?? [];
+    return this.skipRejected.checked ? batch.filter((f) => f.flag >= 0) : batch;
   }
 
   private syncQuality(): void {
@@ -127,7 +195,7 @@ export class ExportDialog {
     this.dirLabel.textContent = empty ? "Ingen mappe valgt" : this.options.dir;
     this.dirLabel.title = this.options.dir;
     this.dirLabel.classList.toggle("empty", empty);
-    this.go.disabled = empty || this.busy;
+    this.go.disabled = empty || this.busy || (this.batch !== null && this.toExport().length === 0);
   }
 
   private async pickFolder(): Promise<void> {
@@ -147,7 +215,7 @@ export class ExportDialog {
     this.busy = busy;
     this.fieldset.disabled = busy;
     this.cancel.textContent = busy ? "Avbryt eksport" : "Lukk";
-    this.go.disabled = busy || this.options.dir === "";
+    this.showDir();
   }
 
   private showError(message: string | null): void {
@@ -161,8 +229,7 @@ export class ExportDialog {
     this.bar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
   }
 
-  private async run(): Promise<void> {
-    if (this.busy || !this.options.dir) return;
+  private readOptions(): ExportFormat {
     const format: ExportFormat = this.format.value === "tiff" ? "tiff" : "jpeg";
     this.options = {
       dir: this.options.dir,
@@ -171,7 +238,16 @@ export class ExportDialog {
       maxSize: Math.max(0, Number(this.size.value) || 0),
     };
     api.setExportOptions(JSON.stringify(this.options)).catch((err) => console.warn("Kunne ikke lagre eksportvalg", err));
+    return format;
+  }
 
+  private async run(): Promise<void> {
+    if (this.busy || !this.options.dir) return;
+    if (this.batch) {
+      await this.runBatch();
+      return;
+    }
+    const format = this.readOptions();
     this.cancelled = false;
     this.setBusy(true);
     this.showError(null);
@@ -184,11 +260,10 @@ export class ExportDialog {
         () => this.cancelled,
       );
       const seconds = ((performance.now() - t0) / 1000).toFixed(1).replace(".", ",");
-      const mb = (r.bytes / 1_048_576).toFixed(1).replace(".", ",");
       const notes = [
         `${r.width}×${r.height}`,
         r.bits === 16 ? "16 bit" : "8 bit",
-        `${mb} MB`,
+        `${mb(r.bytes)} MB`,
         `${seconds} s`,
         ...(r.exif ? [] : ["uten EXIF"]),
         ...(format === "tiff" && r.bits === 8 ? ["GPU-en støtter ikke 16 bit – lagret som 8 bit"] : []),
@@ -198,13 +273,56 @@ export class ExportDialog {
       this.dialog.close();
     } catch (err) {
       this.setBusy(false);
+      this.progress.hidden = true;
       if (err instanceof ExportCancelled) {
-        this.progress.hidden = true;
         this.setStatus("Eksporten ble avbrutt");
         return;
       }
-      this.progress.hidden = true;
       this.showError(`Eksporten feilet:\n${errorText(err)}`);
     }
+  }
+
+  private async runBatch(): Promise<void> {
+    const files = this.toExport();
+    if (files.length === 0) return;
+    this.readOptions();
+    this.cancelled = false;
+    this.setBusy(true);
+    this.showError(null);
+    this.showProgress("Starter …", 0);
+    const t0 = performance.now();
+    const n = files.length;
+
+    const r = await exportFiles(
+      files,
+      this.options,
+      (i, text, fraction) => {
+        const name = files[i]?.fileName ?? "";
+        this.showProgress(`Bilde ${fmt(i + 1)} av ${fmt(n)}: ${name} – ${text}`, (i + fraction) / n);
+      },
+      () => this.cancelled,
+    );
+
+    this.setBusy(false);
+    const seconds = Math.round((performance.now() - t0) / 1000);
+    const summary = [`Eksportert ${fmt(r.exported)} av ${fmt(n)} bilder til ${this.options.dir}`, `${mb(r.bytes)} MB`, `${seconds} s`];
+    if (r.downgraded > 0) summary.push(`${fmt(r.downgraded)} lagret som 8 bit (GPU-en støtter ikke 16 bit)`);
+    if (r.cancelled) summary.push("avbrutt");
+
+    if (r.failed.length === 0) {
+      this.setStatus(summary.join(" · "), r.cancelled);
+      if (!r.cancelled) this.dialog.close();
+      else this.progress.hidden = true;
+      return;
+    }
+    // Noen feilet: la dialogen stå åpen med listen.
+    this.progress.hidden = true;
+    const lines = r.failed.slice(0, MAX_ERROR_LINES).map((f) => `• ${f.file.fileName}: ${f.error}`);
+    if (r.failed.length > MAX_ERROR_LINES) lines.push(`… og ${fmt(r.failed.length - MAX_ERROR_LINES)} til`);
+    this.showError(`${fmt(r.failed.length)} bilde(r) kunne ikke eksporteres:\n${lines.join("\n")}`);
+    this.setStatus(`${summary.join(" · ")} · ${fmt(r.failed.length)} feilet`, true);
+    // Neste forsøk eksporterer bare de som feilet.
+    this.batch = r.failed.map((f) => f.file);
+    this.describe();
   }
 }
