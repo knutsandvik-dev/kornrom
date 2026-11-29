@@ -46,6 +46,18 @@
     "macOS": {
       "signingIdentity": "-",
       "minimumSystemVersion": "11.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libgomp1"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "libgomp"
+        ]
+      }
     }
   }
 }

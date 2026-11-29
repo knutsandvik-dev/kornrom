@@ -56,7 +56,21 @@ fn build_libraw() {
         build.flag_if_supported("-std=c++11").flag_if_supported("-w");
     }
 
+    // Trinn 10: flertråding (OpenMP) i LibRaw. Foreløpig Linux med GCC; slå av med KORNROM_NO_OPENMP=1.
+    println!("cargo:rerun-if-env-changed=KORNROM_NO_OPENMP");
+    let openmp = target_os == "linux" && env::var_os("KORNROM_NO_OPENMP").is_none() && {
+        let compiler = build.get_compiler();
+        compiler.is_like_gnu() && !compiler.is_like_clang()
+    };
+    if openmp {
+        build.flag("-fopenmp");
+    }
+
     build.compile("kornrom_libraw");
+
+    if openmp {
+        println!("cargo:rustc-link-lib=gomp");
+    }
 
     if target_os == "windows" {
         println!("cargo:rustc-link-lib=ws2_32");

@@ -1,0 +1,88 @@
+/* ---------- Beskjæringsoverlegg ---------- */
+.crop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.crop-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 100vmax rgba(12, 12, 12, 0.62);
+  cursor: move;
+}
+.crop-third {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+.crop-third.v1, .crop-third.v2 { top: 0; bottom: 0; width: 1px; }
+.crop-third.h1, .crop-third.h2 { left: 0; right: 0; height: 1px; }
+.crop-third.v1 { left: 33.333%; }
+.crop-third.v2 { left: 66.666%; }
+.crop-third.h1 { top: 33.333%; }
+.crop-third.h2 { top: 66.666%; }
+.crop-box.moving .crop-third { background: rgba(255, 255, 255, 0.5); }
+
+.crop-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  box-sizing: border-box;
+  background: #eee;
+  border: 1px solid #222;
+  border-radius: 2px;
+}
+.crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.crop-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.crop-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+.crop-handle.n, .crop-handle.s { width: 22px; height: 8px; margin: -4px 0 0 -11px; }
+.crop-handle.e, .crop-handle.w { width: 8px; height: 22px; margin: -11px 0 0 -4px; }
+
+.crop-level {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.crop-level line {
+  stroke: var(--accent, #c9a26b);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+.crop-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: rgba(22, 22, 22, 0.8);
+  color: var(--text, #d8d8d8);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---------- Kontroller i panelet ---------- */
+.crop-controls { display: flex; flex-direction: column; gap: 8px; }
+.crop-controls .slider-row { margin-bottom: 0; }
+.crop-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+.crop-buttons select { flex: 1; min-width: 0; font-size: 12px; }
+.crop-toggle.active, .crop-buttons .small.active {
+  background: var(--accent, #c9a26b);
+  color: #1a1a1a;
+  border-color: var(--accent, #c9a26b);
+}
+.crop-help { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted, #8a8a8a); }

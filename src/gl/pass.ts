@@ -1,6 +1,7 @@
 // Et «piksel-pass» er én GLSL-funksjon `vec3 pass_<id>(vec3 c)` + uniforms.
 // Pipelinen setter passene sammen til ÉN fragment-shader (ingen mellombuffere = rask).
 // Pass som trenger naboer (halation) får forberedt en tekstur av pipelinen før hovedpasset.
+import type { Geometry } from "../develop/geometry";
 import type { DevelopSettings } from "../develop/settings";
 
 export type UniformLookup = (name: string) => WebGLUniformLocation | null;
@@ -16,6 +17,8 @@ export interface RenderInput {
   grainCoordScale: number;
   /** Rendrede bildepiksler per forhåndsvisningspiksel (1 i visning, f.eks. 2,4 ved eksport). */
   pixelScale: number;
+  /** Beskjæring/rotasjon (utdata → kilde). Mangler = hele bildet uendret (f.eks. korntest). */
+  geometry?: Geometry;
 }
 
 /** RenderInput + tilstand for GPU-ressurser som pipelinen har forberedt. */

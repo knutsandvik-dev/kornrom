@@ -48,10 +48,14 @@ uniform float uScale;
 uniform vec2 uOffset;
 uniform bool uBypass;
 uniform vec3 uBackground;
+uniform vec2 uOutSize;   // utsnittets størrelse (utdata-piksler)
+uniform vec3 uGeomX;     // utdata -> kilde, x = dot(uGeomX, (x, y, 1))
+uniform vec3 uGeomY;
 out vec4 outColor;
 
 // Felles for pass som trenger posisjon (halation, vignett, grain): settes i main().
 vec2 gImgPx;      // posisjon i forhåndsvisningens bildepiksler
+vec2 gSrcPx;      // samme punkt i kildebildet (etter beskjæring/rotasjon)
 float gImgScale;  // skjermpiksler per bildepiksel
 
 ${SRGB_GLSL}
@@ -79,13 +83,21 @@ vec3 sampleImage(vec2 imgPx) {
 void main() {
   vec2 frag = vec2(gl_FragCoord.x, uCanvasSize.y - gl_FragCoord.y); // origo øverst til venstre
   vec2 imgPx = (frag - uOffset) / uScale;
-  if (any(lessThan(imgPx, vec2(0.0))) || any(greaterThanEqual(imgPx, uTexSize))) {
+  if (any(lessThan(imgPx, vec2(0.0))) || any(greaterThanEqual(imgPx, uOutSize))) {
     outColor = vec4(uBackground, 1.0);
     return;
   }
+  // Utsnitt/rotasjon: utdata-piksel -> kildepiksel (affin avbildning fra geometry.ts).
+  vec3 hp = vec3(imgPx, 1.0);
+  vec2 srcPx = vec2(dot(uGeomX, hp), dot(uGeomY, hp));
+  if (any(lessThan(srcPx, vec2(0.0))) || any(greaterThanEqual(srcPx, uTexSize))) {
+    outColor = vec4(uBackground * 0.6, 1.0);
+    return;
+  }
   gImgPx = imgPx;
+  gSrcPx = srcPx;
   gImgScale = uScale;
-  vec3 c = sampleImage(imgPx);
+  vec3 c = sampleImage(srcPx);
   if (uBypass) {
     // «Før»: lineært lys rett til sRGB, uten noen justeringer.
     c = srgbEncode(c);
@@ -350,6 +362,11 @@ export class Pipeline {
 
     gl.uniform1i(this.loc("uImage"), UNIT_IMAGE);
     gl.uniform2f(this.loc("uTexSize"), this.image.width, this.image.height);
+    const geo = input.geometry;
+    gl.uniform2f(this.loc("uOutSize"), geo ? geo.outW : this.image.width, geo ? geo.outH : this.image.height);
+    const gm: readonly number[] = geo ? geo.m : [1, 0, 0, 0, 1, 0];
+    gl.uniform3f(this.loc("uGeomX"), gm[0] ?? 1, gm[1] ?? 0, gm[2] ?? 0);
+    gl.uniform3f(this.loc("uGeomY"), gm[3] ?? 0, gm[4] ?? 1, gm[5] ?? 0);
     gl.uniform2f(this.loc("uCanvasSize"), outW, outH);
     gl.uniform1f(this.loc("uScale"), view.scale);
     gl.uniform2f(this.loc("uOffset"), view.offsetX, view.offsetY);

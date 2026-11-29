@@ -8,6 +8,10 @@
 #include <cstring>
 #include <ctime>
 #include <new>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <string>
 
 #ifdef _WIN32
@@ -266,6 +270,23 @@ int kr_copy_thumb(void *p, uint8_t *dst, size_t len) {
 }
 
 const char *kr_strerror(int code) { return LibRaw::strerror(code); }
+
+// Trinn 10: antall OpenMP-tråder for tråden som kaller (OpenMP har innstillingen per tråd).
+void kr_set_threads(int n) {
+#ifdef _OPENMP
+    if (n > 0) omp_set_num_threads(n);
+#else
+    (void)n;
+#endif
+}
+
+int kr_max_threads() {
+#ifdef _OPENMP
+    return omp_get_max_threads();
+#else
+    return 1;
+#endif
+}
 
 const char *kr_version() { return LibRaw::version(); }
 

@@ -18,7 +18,7 @@ uniform float uHalationGain;
 uniform vec3 uHalationTint;
 vec3 pass_halation(vec3 c) {
   if (uHalationOn < 0.5) return c;
-  float h = texture(uHalationTex, gImgPx / uTexSize).r * uHalationScale;
+  float h = texture(uHalationTex, gSrcPx / uTexSize).r * uHalationScale;
   vec3 add = clamp(uHalationTint * (1.0 - exp(-h * uHalationGain)), 0.0, 1.0);
   return 1.0 - (1.0 - c) * (1.0 - add);
 }`,

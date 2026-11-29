@@ -1,5 +1,6 @@
 // Redigeringsinnstillinger, glider-definisjoner, «look»-felt for presets og sidecar-format.
 import { IDENTITY_CURVE, curvesEqual, normalizeCurve, type CurvePoint } from "./curve";
+import { sanitizeGeometry } from "./geometry";
 
 export interface DevelopSettings {
   /** Hvitbalanse relativt til utgangspunktet (kamera-WB). −100 = kjølig, +100 = varm. */
@@ -38,6 +39,17 @@ export interface DevelopSettings {
   grainRoughness: number;
   /** 0 = monokromt korn, 1 = uavhengig per kanal. */
   grainColor: number;
+  /** Beskjæring (trinn 10): utsnitt i rammen etter 90°-rotasjon, normalisert 0–1. */
+  cropLeft: number;
+  cropTop: number;
+  cropWidth: number;
+  cropHeight: number;
+  /** Finvinkel i grader (−45…45), positiv = med klokka. */
+  angle: number;
+  /** Kvarte omdreininger med klokka (0–3). */
+  rotation: number;
+  /** 1 = speilvendt vannrett. */
+  flipH: number;
 }
 
 export type SettingKey = keyof DevelopSettings;
@@ -69,6 +81,13 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   grainSize: 1.5,
   grainRoughness: 0.5,
   grainColor: 0,
+  cropLeft: 0,
+  cropTop: 0,
+  cropWidth: 1,
+  cropHeight: 1,
+  angle: 0,
+  rotation: 0,
+  flipH: 0,
 });
 
 /**
@@ -109,7 +128,7 @@ export interface SliderDef {
   track?: string;
 }
 
-export type GroupExtra = "curve" | "lut";
+export type GroupExtra = "curve" | "lut" | "crop";
 
 export interface SliderGroup {
   title: string;
@@ -129,6 +148,7 @@ const HUE_TRACK =
   "linear-gradient(90deg, #e05555, #e0c055, #77d055, #55d0c0, #5577e0, #b055e0, #e05555)";
 
 export const SLIDER_GROUPS: SliderGroup[] = [
+  { title: "Beskjær og rett opp", extra: "crop", sliders: [] },
   {
     title: "Hvitbalanse",
     sliders: [
@@ -310,5 +330,6 @@ export function fromSidecar(json: string): DevelopSettings {
   }
   if (src.curve !== undefined) result.curve = normalizeCurve(src.curve);
   if (src.lut !== undefined) result.lut = sanitizeLutId(src.lut);
+  sanitizeGeometry(result);
   return result;
 }

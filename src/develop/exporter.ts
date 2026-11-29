@@ -122,8 +122,8 @@ export async function renderToBody(
     const target = createTarget(gl, tile, opts.wantBits === 16);
     const bits: 8 | 16 = target.float ? opts.wantBits : 8;
 
-    const W = img.width;
-    const H = img.height;
+    const W = input.geometry?.outW ?? img.width;
+    const H = input.geometry?.outH ?? img.height;
     const header = encodeHeader({ ...opts.header, width: W, height: H, bits });
     const body = new Uint8Array(header.length + W * H * 3 * (bits / 8));
     body.set(header, 0);

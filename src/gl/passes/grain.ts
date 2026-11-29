@@ -80,7 +80,7 @@ float kr_grainNoise(vec2 p, uint seed, float footprint) {
 vec3 pass_grain(vec3 c) {
   if (uGrainStrength <= 0.0) return c;
   // Ved forstørrelse: evaluer i pikselsenteret, slik at kornet er pikselnøyaktig som i eksport.
-  vec2 px = gImgScale >= 1.0 ? floor(gImgPx) + 0.5 : gImgPx;
+  vec2 px = gImgScale >= 1.0 ? floor(gSrcPx) + 0.5 : gSrcPx;
   vec2 p = px * uGrainCoordScale;
   float footprint = max(1.0, uGrainCoordScale / gImgScale);
 

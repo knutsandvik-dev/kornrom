@@ -66,6 +66,8 @@ extern "C" {
     fn kr_copy_thumb(ctx: *mut c_void, dst: *mut u8, len: usize) -> c_int;
     fn kr_strerror(code: c_int) -> *const c_char;
     fn kr_version() -> *const c_char;
+    fn kr_set_threads(n: c_int);
+    fn kr_max_threads() -> c_int;
 }
 
 /// Øvre grense for innebygd forhåndsvisning (beskytter mot korrupte filer).
@@ -221,4 +223,15 @@ impl Drop for Processor {
         // SAFETY: ctx ble opprettet av kr_new og frigjøres nøyaktig én gang.
         unsafe { kr_free(self.ctx.as_ptr()) };
     }
+}
+
+/// Antall OpenMP-tråder LibRaw kan bruke i tråden som kaller (gjelder bare denne tråden).
+pub(super) fn set_threads(n: i32) {
+    // SAFETY: setter bare en OpenMP-innstilling; ingen pekere.
+    unsafe { kr_set_threads(n) }
+}
+
+pub(super) fn max_threads() -> i32 {
+    // SAFETY: ren spørring.
+    unsafe { kr_max_threads() }
 }

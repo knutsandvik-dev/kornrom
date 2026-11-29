@@ -28,7 +28,10 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        libraw: raw::libraw_version(),
+        libraw: {
+            let n = raw::libraw_threads();
+            format!("{} · {} {}", raw::libraw_version(), n, if n == 1 { "tråd" } else { "tråder" })
+        },
     }
 }
 

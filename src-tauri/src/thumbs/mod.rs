@@ -129,6 +129,8 @@ fn load_raw(path: &Path) -> Result<(DynamicImage, ImageMeta), ThumbError> {
 
 /// Reserve når RAW-filen mangler brukbar forhåndsvisning: dekod i halv oppløsning.
 fn decode_raw_small(path: &Path) -> Result<DynamicImage, ThumbError> {
+    // Miniatyrer lages allerede parallelt – ikke la hver av dem starte en full OpenMP-gruppe.
+    raw::limit_threads_for_current_thread(1);
     let img = raw::decode_file(path, &DecodeOptions { half_size: true, ..Default::default() })?;
     let lut = srgb_lut();
     let data: Vec<u8> = img.data.iter().map(|&v| lut[usize::from(v)]).collect();

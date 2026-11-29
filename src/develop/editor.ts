@@ -34,6 +34,8 @@ import {
   type DevelopSettings,
 } from "./settings";
 import { Viewport } from "./viewport";
+import { CropTool } from "./cropTool";
+import { geometryFor, type Geometry } from "./geometry";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
 import type { ExportWriteResult } from "../api";
 
@@ -114,6 +116,8 @@ export class Editor {
   private frame = 0;
   private drag: Drag | null = null;
   private _active = false;
+  private crop!: CropTool;
+  private geomKey = "";
   private readonly placeholder: Placeholder;
   private neighborProvider: ((file: FileEntry) => FileEntry[]) | null = null;
 
@@ -167,6 +171,27 @@ export class Editor {
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
+    this.crop = new CropTool(el.stage, this.panel.cropSlot, {
+      settings: () => this.settings,
+      source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
+      view: () => ({
+        scale: this.viewport.scale,
+        offsetX: this.viewport.offsetX,
+        offsetY: this.viewport.offsetY,
+        dpr: this.dpr(),
+      }),
+      locked: () => this.editsLocked || !this.pipeline?.hasImage,
+      update: (patch) => {
+        this.hoverSettings = null;
+        Object.assign(this.settings, patch);
+        this.commit();
+      },
+      modeChanged: () => {
+        this.geomKey = "";
+        this.requestRender();
+      },
+      status: (text, isError) => this.cb.onStatus(text, isError),
+    });
     this.placeholder = new Placeholder(el.stage, el.canvas);
 
     const canvas = el.canvas;
@@ -213,6 +238,7 @@ export class Editor {
     this.setBypass(false);
     this.preview = null;
     this.setGrainTest(false);
+    this.crop?.reset();
     this.grainSeed = grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName);
     this.el.title.textContent = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     this.el.size.textContent = "";
@@ -235,6 +261,7 @@ export class Editor {
     this.loadToken++; // ignorer pågående lasting
     this.endDrag();
     this.el.view.hidden = true;
+    this.crop?.reset();
     this.el.loading.hidden = true;
     this.placeholder.clear();
     this.cb.onClose();
@@ -251,12 +278,25 @@ export class Editor {
     switch (ev.key) {
       case "Escape":
         ev.preventDefault();
-        this.close();
+        if (this.crop.active) this.crop.exit();
+        else this.close();
         return;
       case "\\":
         ev.preventDefault();
         this.toggleBypass();
         return;
+      case "r":
+      case "R":
+        ev.preventDefault();
+        this.crop.toggle();
+        return;
+      case "Enter":
+        if (this.crop.active) {
+          ev.preventDefault();
+          this.crop.exit();
+          return;
+        }
+        break;
       case "g":
       case "G":
         ev.preventDefault();
@@ -394,6 +434,7 @@ export class Editor {
     this.sourceIsRaw = img.sourceIsRaw;
     pipeline.setImage(img.width, img.height, img.data);
     this.viewport.setImage(img.width, img.height);
+    this.geomKey = "";
     this.resize();
     this.el.size.textContent = this.grainTest
       ? "Korntest – grå gradient"
@@ -439,6 +480,7 @@ export class Editor {
     }
     this.panel.setValues(this.settings);
     this.ensureLut(this.settings.lut);
+    this.crop?.sync();
   }
 
   // ---------- Presets og LUT-er ----------
@@ -446,6 +488,7 @@ export class Editor {
   /** Etter en endring: oppdater bilde (og eventuelt panel), lagre etter kort pause. */
   private commit(updatePanel = false): void {
     if (updatePanel) this.panel.setValues(this.settings);
+    this.crop?.sync();
     this.requestRender();
     this.scheduleSave();
   }
@@ -584,6 +627,7 @@ export class Editor {
       grainSeed,
       grainCoordScale: 1 / pixelScale,
       pixelScale,
+      geometry: geometryFor(settings, img.width, img.height),
     };
     const rendered = await renderToBody(STAGES, img, input, {
       header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
@@ -595,6 +639,31 @@ export class Editor {
     onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : "Skriver TIFF …", 0.85);
     const result = await api.exportWrite(rendered.body);
     return { ...result, width: rendered.width, height: rendered.height, bits: rendered.bits };
+  }
+
+  // ---------- Geometri (beskjæring og rett opp) ----------
+
+  /** Geometrien som tegnes nå. I beskjæringsmodus vises hele rammen med det roterte bildet. */
+  private currentGeometry(): Geometry | undefined {
+    const img = this.preview;
+    if (!img || this.grainTest) return undefined;
+    return geometryFor(this.hoverSettings ?? this.settings, img.width, img.height, this.crop?.active ?? false);
+  }
+
+  /** Tilpasser visningen når utsnittet får ny størrelse (beskjæring, 90°, inn/ut av beskjæringsmodus). */
+  private syncGeometryView(): void {
+    const g = this.currentGeometry();
+    if (!g) return;
+    const key = `${g.outW}x${g.outH}|${this.crop?.active ? 1 : 0}`;
+    if (key === this.geomKey) return;
+    this.geomKey = key;
+    this.viewport.setImage(g.outW, g.outH);
+    this.updateZoomLabel();
+    this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
+    this.el.size.textContent = this.crop?.active
+      ? "Beskjæring – hele rammen"
+      : `${g.outW} × ${g.outH}${this.sourceIsRaw ? " · RAW" : ""}`;
+    this.crop?.layout();
   }
 
   // ---------- Lagring ----------
@@ -657,6 +726,7 @@ export class Editor {
 
   private afterViewChange(): void {
     this.updateZoomLabel();
+    this.crop?.layout();
     this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
     this.requestRender();
   }
@@ -669,12 +739,14 @@ export class Editor {
     if (this.frame || !this._active) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
+      this.syncGeometryView();
       const input: RenderInput = {
         settings: this.hoverSettings ?? this.settings,
         sourceIsRaw: this.sourceIsRaw,
         grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
         grainCoordScale: 1,
         pixelScale: 1,
+        geometry: this.currentGeometry(),
       };
       this.pipeline?.render(this.viewport, input, this.bypass);
     });

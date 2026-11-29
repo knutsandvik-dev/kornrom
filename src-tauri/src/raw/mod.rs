@@ -213,3 +213,14 @@ pub fn decode_buffer_for_target(
     let data = processor.copy_rgb16(&info)?;
     Ok(RawImage { width: info.width, height: info.height, data, metadata })
 }
+
+/// Antall tråder LibRaw kan bruke (1 = bygget uten OpenMP).
+pub fn libraw_threads() -> i32 {
+    ffi::max_threads().max(1)
+}
+
+/// Begrenser LibRaws OpenMP-tråder for tråden som kaller. Brukes i miniatyr-poolene,
+/// som allerede kjører mange bilder parallelt.
+pub fn limit_threads_for_current_thread(n: i32) {
+    ffi::set_threads(n);
+}

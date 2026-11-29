@@ -50,6 +50,8 @@ export class DevelopPanel {
   private presets: Preset[] = [];
   private luts: LutInfo[] = [];
   private current: DevelopSettings = { ...DEFAULT_SETTINGS };
+  /** Plass for beskjæringskontrollene (fylles av CropTool). */
+  readonly cropSlot: HTMLDivElement = document.createElement("div");
 
   constructor(
     container: HTMLElement,
@@ -150,6 +152,8 @@ export class DevelopPanel {
         row.className = "lut-row";
         row.append(this.lutSelect, this.lutImport);
         s.append(row);
+      } else if (group.extra === "crop") {
+        s.append(this.cropSlot);
       }
       for (const def of group.sliders) s.append(this.createSlider(def));
       frag.append(s);
@@ -173,6 +177,7 @@ export class DevelopPanel {
       "← / → – forrige / neste bilde<br>" +
       "\\ – før/etter<br>" +
       "G – korntest på grå gradient<br>" +
+      "R – beskjær og rett opp, Enter – ferdig<br>" +
       "Z eller klikk – tilpass / 100 %<br>" +
       "+ / − – zoom, 0 – tilpass<br>" +
       "Hold musen over en preset – forhåndsvis<br>" +
