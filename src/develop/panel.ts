@@ -1,5 +1,6 @@
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
+import { applyWorkflowLayout } from "./workflowLayout";
 import { isIdentityCurve, sampleCurve, type CurvePoint } from "./curve";
 import type { LutInfo } from "./lut";
 import {
@@ -207,6 +208,7 @@ export class DevelopPanel {
 
     frag.append(actions, help);
     container.replaceChildren(frag);
+    applyWorkflowLayout(container);
     this.controls.push(this.presetSaveButton, this.lutSelect, this.lutImport, this.curveReset, reset);
     this.renderLuts();
   }
