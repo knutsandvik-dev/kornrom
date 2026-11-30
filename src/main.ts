@@ -16,6 +16,7 @@ import { editedThumbs } from "./develop/editedThumbs";
 import { ExportDialog } from "./develop/exportDialog";
 import { showContextMenu } from "./library/contextMenu";
 import { FilterBar } from "./library/filterBar";
+import { CompareView } from "./library/compareView";
 import { CollectionsPanel, KeywordEditor } from "./library/organize";
 import { Marking } from "./library/marks";
 import { VirtualGrid } from "./library/grid";
@@ -454,6 +455,32 @@ function applyFilter(resetScroll: boolean): void {
   if (selectedId !== null) grid.selectById(selectedId);
   updateCount();
 }
+
+// Trinn 27: sammenlign valgte bilder side ved side.
+const compareView = new CompareView({
+  updated: (file) => {
+    for (const f of [...state.allFiles, ...state.files]) {
+      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
+    }
+    grid.setFiles(state.files, false);
+    showInfo(state.selectedFile);
+  },
+  status: (text, isError) => setStatus(text, isError),
+});
+const compareButton = document.createElement("button");
+compareButton.type = "button";
+compareButton.className = "small";
+compareButton.textContent = "Sammenlign…";
+compareButton.title = "Sammenlign 2–4 valgte bilder (C)";
+compareButton.addEventListener("click", () => compareView.open(selectedFiles()));
+el("library-view").querySelector(".toolbar")?.append(compareButton);
+document.addEventListener("keydown", (ev) => {
+  if (state.mode !== "library" || compareView.isOpen || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const target = ev.target;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+  if (target instanceof HTMLElement && target.isContentEditable) return;
+  if (ev.key.toLowerCase() === "c") { ev.preventDefault(); compareView.open(selectedFiles()); }
+});
 
 const marking = new Marking(el("info"), {
   target: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
