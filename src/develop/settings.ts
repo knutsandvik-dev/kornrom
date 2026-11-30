@@ -54,6 +54,10 @@ export interface DevelopSettings extends HslSettings {
   flipH: number;
   /** Trinn 19: lokale justeringer (gradert/radielt filter). */
   masks: LocalMask[];
+  /** RAW-fremkalling: 0 av, 1 bland, 3 rekonstruer. */
+  rawHighlight: number;
+  /** RAW-hvitbalanse: 0 kamera, 1 auto. */
+  rawWhiteBalance: number;
   lensDistortion: number;
   lensVignette: number;
   lensCA: number;
@@ -104,6 +108,8 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   flipH: 0,
   ...HSL_DEFAULTS,
   masks: [],
+  rawHighlight: 0,
+  rawWhiteBalance: 0,
   lensDistortion: 0,
   lensVignette: 0,
   lensCA: 0,
@@ -199,6 +205,10 @@ export const SLIDER_GROUPS: SliderGroup[] = [
   },
   { title: "HSL-farger", extra: "hsl", sliders: HSL_SLIDERS },
   { title: "Lokale justeringer", extra: "local", sliders: [] },
+  { title: "RAW-fremkalling", sliders: [
+    { key: "rawHighlight", label: "Høylys (0 av, 1 bland, 3 rekonstruer)", min: 0, max: 3, step: 1, format: (v) => String(v) },
+    { key: "rawWhiteBalance", label: "RAW-hvitbalanse (0 kamera, 1 auto)", min: 0, max: 1, step: 1, format: (v) => String(v) },
+  ] },
   { title: "Objektivkorrigering", sliders: [
     { key: "lensDistortion", label: "Fortegning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
     { key: "lensVignette", label: "Korriger vignettering", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
