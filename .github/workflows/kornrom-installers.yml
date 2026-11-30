@@ -1,0 +1,84 @@
+name: Kornrom installers (Windows, Linux, macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            name: linux-x64
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15-intel
+            name: macos-intel
+            target: x86_64-apple-darwin
+          - os: macos-latest
+            name: macos-apple-silicon
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.name }}
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config libheif-dev libheif-plugin-libde265 build-essential cmake
+
+      - name: macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install pkg-config automake autoconf libtool
+
+      - name: Fetch LibRaw on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/fetch-libraw.ps1
+
+      - name: Fetch LibRaw on Linux/macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash ./scripts/fetch-libraw.sh
+
+      - name: Install frontend packages
+        run: npm ci
+
+      - name: Build Tauri bundles
+        shell: bash
+        run: npm run tauri build -- --target '${{ matrix.target }}'
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: kornrom-${{ matrix.name }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.msi
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.app/**
+          if-no-files-found: error
