@@ -194,6 +194,7 @@ export class Editor {
     el.zoom100.addEventListener("click", () => {
       this.viewport.zoom100();
       this.afterViewChange();
+      void this.loadRawDetail(); // TRINN30E_DETAIL
     });
     el.before.addEventListener("click", () => this.toggleBypass());
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
@@ -417,6 +418,7 @@ export class Editor {
       case "Z": {
         const c = this.canvasCenter();
         this.viewport.toggleFit(c.x, c.y);
+        // 30G: detaljlasting styres av faktisk zoom via afterViewChange().
         break;
       }
       case "0":
@@ -550,6 +552,46 @@ export class Editor {
       if (token === this.loadToken) this.cb.onStatus(`RAW-dekoding feilet: ${errorText(err)}`, true);
     } finally {
       if (token === this.loadToken) this.el.loading.hidden = true;
+    }
+  }
+
+  /** Load a sharper RAW preview on demand. Never used by normal browsing/export. */
+  private rawDetailInFlight = false;
+  private async loadRawDetail(): Promise<void> {
+    if (this.rawDetailInFlight) return;
+    const file = this.file;
+    const pipeline = this.pipeline;
+    if (!file || !pipeline || !this.sourceIsRaw || this.grainTest || this.editsLocked) return;
+    if (this.preview && Math.max(this.preview.width, this.preview.height) >= 4096) return;
+    const token = ++this.loadToken;
+    const maxSize = Math.min(4096, pipeline.maxTextureSize);
+    if (maxSize <= 2048) return;
+    this.rawDetailInFlight = true;
+    this.cb.onStatus("Laster detaljvisning for RAW …");
+    try {
+      const buf = await api.loadPreview(file.id, maxSize, this.settings.rawHighlight, this.settings.rawWhiteBalance);
+      if (token !== this.loadToken || this.file?.id !== file.id) return;
+      const img = parsePreview(buf);
+      // Bevar det samme motivpunktet i midten og samme visuelle forstørrelse.
+      const old = this.preview;
+      const canvas = this.el.canvas;
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      const oldScale = this.viewport.scale;
+      const centerX = old ? (cx - this.viewport.offsetX) / Math.max(oldScale * old.width, 1) : 0.5;
+      const centerY = old ? (cy - this.viewport.offsetY) / Math.max(oldScale * old.height, 1) : 0.5;
+      const scale = old ? oldScale * old.width / img.width : 1;
+      this.preview = img;
+      this.showImage(img, pipeline);
+      this.viewport.zoomTo(scale, cx, cy);
+      this.viewport.panBy(cx - centerX * img.width * this.viewport.scale - this.viewport.offsetX,
+                          cy - centerY * img.height * this.viewport.scale - this.viewport.offsetY);
+      this.afterViewChange();
+      this.cb.onStatus(`Detaljvisning: ${img.width} × ${img.height} (ikke full sensoroppløsning)`);
+    } catch (err) {
+      if (token === this.loadToken) this.cb.onStatus(`Kunne ikke laste detaljvisning: ${errorText(err)}`, true);
+    } finally {
+      this.rawDetailInFlight = false;
     }
   }
 
@@ -949,6 +991,20 @@ export class Editor {
     this.local?.layout();
     this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
     this.requestRender();
+    this.scheduleAutoRawDetail(); // TRINN30G_AUTO_DETAIL
+  }
+
+  /** Hent detaljkilde bare når brukeren faktisk zoomer inn, ikke ved tilpasset visning. */
+  private autoDetailTimer: ReturnType<typeof setTimeout> | null = null;
+  private scheduleAutoRawDetail(): void {
+    if (this.autoDetailTimer !== null) clearTimeout(this.autoDetailTimer);
+    if (!this.sourceIsRaw || !this.preview || this.viewport.fit || this.grainTest) return;
+    if (Math.max(this.preview.width, this.preview.height) >= 4096) return;
+    if (this.viewport.scale < this.viewport.fitScale() * 1.5) return;
+    this.autoDetailTimer = setTimeout(() => {
+      this.autoDetailTimer = null;
+      void this.loadRawDetail();
+    }, 250);
   }
 
   private updateZoomLabel(): void {
