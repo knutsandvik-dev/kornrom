@@ -1,0 +1,13 @@
+.kr-filmstrip { flex:0 0 auto; min-width:0; background:#1b1b1b; border-top:1px solid #383838; color:#ddd; }
+.kr-filmstrip[hidden], .kr-filmstrip-track[hidden] { display:none; }
+.kr-filmstrip-head { display:flex; align-items:center; gap:12px; padding:4px 10px; font-size:11px; }
+.kr-filmstrip-count { color:#999; }
+.kr-filmstrip-track { display:flex; gap:7px; overflow-x:auto; padding:5px 10px 9px; scroll-behavior:smooth; }
+.kr-filmstrip-item { flex:0 0 108px; border:1px solid transparent; border-radius:5px; overflow:hidden; background:#262626; }
+.kr-filmstrip-item.active { border-color:#d6a458; box-shadow:0 0 0 1px #d6a458; }
+.kr-filmstrip-open { width:100%; display:flex; flex-direction:column; padding:0; border:0; background:none; color:#ddd; cursor:pointer; }
+.kr-filmstrip-open img { width:100%; height:65px; object-fit:cover; background:#101010; }
+.kr-filmstrip-open span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:3px 5px; font-size:10px; }
+.kr-filmstrip-marks { display:flex; justify-content:space-between; padding:0 4px 3px; }
+.kr-filmstrip-marks button { background:none; border:0; color:#d4ac66; padding:2px 6px; cursor:pointer; }
+.kr-filmstrip button:focus-visible { outline:2px solid #d6a458; outline-offset:-2px; }

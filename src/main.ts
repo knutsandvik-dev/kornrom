@@ -1,1508 +1,1528 @@
-import { initCompactWorkspace } from "./ui/compactWorkspace";
-import { listen } from "@tauri-apps/api/event";
-
-import { ask, open } from "@tauri-apps/plugin-dialog";
-
-
-
-import {
-
-  api,
-
-  type FileEntry,
-
-  type FolderInfo,
-
-  type RootInfo,
-
-  type ScanProgress,
-
-  type SortMode,
-
-  type UiState,
-
-} from "./api";
-
-import { Editor } from "./develop/editor";
-
-import { SettingsClipboard, mergePatch } from "./develop/settingsClipboard";
-
-import { editedThumbs } from "./develop/editedThumbs";
-
-import { ExportDialog } from "./develop/exportDialog";
-
-import { showContextMenu } from "./library/contextMenu";
-
-import { FilterBar } from "./library/filterBar";
-
-import { CompareView } from "./library/compareView";
-
-import { CollectionsPanel, KeywordEditor } from "./library/organize";
-
-import { Marking } from "./library/marks";
-
-import { VirtualGrid } from "./library/grid";
-
-import { ScanStatus } from "./library/scanStatus";
-
-import { LibraryTree, type Selection } from "./library/tree";
-
-
-
-type Mode = "library" | "develop";
-
-
-
-const state = {
-
-  roots: [] as RootInfo[],
-
-  selection: null as Selection | null,
-
-  recursive: true,
-
-  sort: "date" as SortMode,
-
-  mode: "library" as Mode,
-
-  /** Bildene i rutenettet nå (samme rekkefølge) – brukes til piltast-navigasjon i redigering. */
-
-  files: [] as FileEntry[],
-
-  /** Alle bildene i valgt mappe (før filter). */
-
-  allFiles: [] as FileEntry[],
-
-  /** Sist valgte bilde i rutenettet. */
-
-  selectedFile: null as FileEntry | null,
-
-  /** Bilde som skal velges når fillisten er lastet (gjenoppretting ved oppstart). */
-
-  pendingFileId: null as number | null,
-
-  restored: false,
-
-};
-
-
-
-/** Skanning pågår – da kan valgt undermappe midlertidig mangle i treet. */
-
-let isScanning = false;
-
-
-
-function el<T extends HTMLElement>(id: string): T {
-
-  const node = document.getElementById(id);
-
-  if (!node) throw new Error(`Mangler element #${id}`);
-
-  return node as T;
-
-}
-
-
-
-function setStatus(text: string, isError = false): void {
-
-  const status = el<HTMLSpanElement>("status");
-
-  status.textContent = text;
-
-  status.title = text;
-
-  status.classList.toggle("error", isError);
-
-}
-
-
-
-function errorText(err: unknown): string {
-
-  return err instanceof Error ? err.message : String(err);
-
-}
-
-
-
-/** Kjører fn høyst én gang per `ms`, men alltid til slutt (etterslep). */
-
-function throttle(fn: () => void, ms: number): () => void {
-
-  let timer = 0;
-
-  let last = 0;
-
-  return () => {
-
-    const wait = last + ms - Date.now();
-
-    if (wait <= 0) {
-
-      last = Date.now();
-
-      fn();
-
-    } else if (!timer) {
-
-      timer = window.setTimeout(() => {
-
-        timer = 0;
-
-        last = Date.now();
-
-        fn();
-
-      }, wait);
-
-    }
-
-  };
-
-}
-
-
-
-function debounce(fn: () => void, ms: number): () => void {
-
-  let timer = 0;
-
-  return () => {
-
-    window.clearTimeout(timer);
-
-    timer = window.setTimeout(fn, ms);
-
-  };
-
-}
-
-
-
-const selectedRoot = (): RootInfo | undefined =>
-
-  state.roots.find((r) => r.id === state.selection?.rootId);
-
-
-
-// ---------- Lagring av visningsvalg ----------
-
-
-
-const saveUiState = debounce(() => {
-
-  if (!state.restored) return; // ikke overskriv lagret valg før det er lest inn
-
-  const ui: UiState = {
-
-    rootId: state.selection?.rootId ?? null,
-
-    folder: state.selection?.folder ?? "",
-
-    recursive: state.recursive,
-
-    sort: state.sort,
-
-    fileId: grid.selectedFileId,
-
-  };
-
-  api.setUiState(JSON.stringify(ui)).catch((err) => console.warn("Kunne ikke lagre visningsvalg", err));
-
-}, 500);
-
-
-
-async function restoreUiState(): Promise<void> {
-
-  try {
-
-    const json = await api.getUiState();
-
-    if (!json) return;
-
-    const ui = JSON.parse(json) as Partial<UiState>;
-
-    if (typeof ui.recursive === "boolean") state.recursive = ui.recursive;
-
-    if (ui.sort === "date" || ui.sort === "name") state.sort = ui.sort;
-
-    if (typeof ui.rootId === "number") {
-
-      state.selection = { rootId: ui.rootId, folder: typeof ui.folder === "string" ? ui.folder : "" };
-
-    }
-
-    if (typeof ui.fileId === "number") state.pendingFileId = ui.fileId;
-
-  } catch (err) {
-
-    console.warn("Kunne ikke lese visningsvalg", err);
-
-  } finally {
-
-    el<HTMLInputElement>("opt-recursive").checked = state.recursive;
-
-    el<HTMLSelectElement>("opt-sort").value = state.sort;
-
-    state.restored = true;
-
-  }
-
-}
-
-
-
-// ---------- Visningskomponenter ----------
-
-
-
-const tree = new LibraryTree(
-
-  el("tree"),
-
-  (selection) => {
-
-    state.selection = selection;
-
-    collections.deactivate();
-
-    filterBar.setScopeAll(false);
-
-    saveUiState();
-
-    if (editor.active) editor.close();
-
-    void refreshFiles(true);
-
-  },
-
-  (root, x, y) => openRootMenu(root, x, y),
-
-);
-
-
-
-const grid = new VirtualGrid(el("grid"), {
-
-  onSelect: (file) => {
-
-    state.selectedFile = file;
-
-    el<HTMLButtonElement>("mode-develop").disabled = file === null;
-
-    showInfo(file);
-
-    saveUiState();
-
-  },
-
-  onOpen: (file) => openEditor(file),
-
-  onSelectionChange: (count) => updateSelectionInfo(count),
-
-});
-
-
-
-const editor = new Editor(
-
-  {
-
-    view: el("editor-view"),
-
-    stage: el("editor-stage"),
-
-    canvas: el<HTMLCanvasElement>("editor-canvas"),
-
-    loading: el("editor-loading"),
-
-    error: el("editor-error"),
-
-    title: el("editor-title"),
-
-    size: el("editor-size"),
-
-    zoom: el("editor-zoom"),
-
-    back: el<HTMLButtonElement>("editor-back"),
-
-    fit: el<HTMLButtonElement>("editor-fit"),
-
-    zoom100: el<HTMLButtonElement>("editor-100"),
-
-    before: el<HTMLButtonElement>("editor-before"),
-
-    grainTest: el<HTMLButtonElement>("editor-grain-test"),
-
-    panel: el("develop-panel"),
-
-  },
-
-  {
-
-    onClose: () => setMode("library"),
-
-    onStatus: (text, isError) => setStatus(text, isError),
-
-    onNavigate: (direction) => navigate(direction),
-
-    onEditsChanged: (fileId, hasEdit) => {
-
-      const file = state.files.find((f) => f.id === fileId);
-
-      if (file && file.hasEdit !== hasEdit) {
-
-        file.hasEdit = hasEdit;
-
-        refreshFilesSoon();
-
+import { Filmstrip } from "./ui/filmstrip";
+import { initCompactWorkspace } from "./ui/compactWorkspace";
+import { listen } from "@tauri-apps/api/event";
+
+import { ask, open } from "@tauri-apps/plugin-dialog";
+
+
+
+import {
+
+  api,
+
+  type FileEntry,
+
+  type FolderInfo,
+
+  type RootInfo,
+
+  type ScanProgress,
+
+  type SortMode,
+
+  type UiState,
+
+} from "./api";
+
+import { Editor } from "./develop/editor";
+
+import { SettingsClipboard, mergePatch } from "./develop/settingsClipboard";
+
+import { editedThumbs } from "./develop/editedThumbs";
+
+import { ExportDialog } from "./develop/exportDialog";
+
+import { showContextMenu } from "./library/contextMenu";
+
+import { FilterBar } from "./library/filterBar";
+
+import { CompareView } from "./library/compareView";
+
+import { CollectionsPanel, KeywordEditor } from "./library/organize";
+
+import { Marking } from "./library/marks";
+
+import { VirtualGrid } from "./library/grid";
+
+import { ScanStatus } from "./library/scanStatus";
+
+import { LibraryTree, type Selection } from "./library/tree";
+
+
+
+type Mode = "library" | "develop";
+
+
+
+const state = {
+
+  roots: [] as RootInfo[],
+
+  selection: null as Selection | null,
+
+  recursive: true,
+
+  sort: "date" as SortMode,
+
+  mode: "library" as Mode,
+
+  /** Bildene i rutenettet nå (samme rekkefølge) – brukes til piltast-navigasjon i redigering. */
+
+  files: [] as FileEntry[],
+
+  /** Alle bildene i valgt mappe (før filter). */
+
+  allFiles: [] as FileEntry[],
+
+  /** Sist valgte bilde i rutenettet. */
+
+  selectedFile: null as FileEntry | null,
+
+  /** Bilde som skal velges når fillisten er lastet (gjenoppretting ved oppstart). */
+
+  pendingFileId: null as number | null,
+
+  restored: false,
+
+};
+
+
+
+/** Skanning pågår – da kan valgt undermappe midlertidig mangle i treet. */
+
+let isScanning = false;
+
+
+
+function el<T extends HTMLElement>(id: string): T {
+
+  const node = document.getElementById(id);
+
+  if (!node) throw new Error(`Mangler element #${id}`);
+
+  return node as T;
+
+}
+
+
+
+function setStatus(text: string, isError = false): void {
+
+  const status = el<HTMLSpanElement>("status");
+
+  status.textContent = text;
+
+  status.title = text;
+
+  status.classList.toggle("error", isError);
+
+}
+
+
+
+function errorText(err: unknown): string {
+
+  return err instanceof Error ? err.message : String(err);
+
+}
+
+
+
+/** Kjører fn høyst én gang per `ms`, men alltid til slutt (etterslep). */
+
+function throttle(fn: () => void, ms: number): () => void {
+
+  let timer = 0;
+
+  let last = 0;
+
+  return () => {
+
+    const wait = last + ms - Date.now();
+
+    if (wait <= 0) {
+
+      last = Date.now();
+
+      fn();
+
+    } else if (!timer) {
+
+      timer = window.setTimeout(() => {
+
+        timer = 0;
+
+        last = Date.now();
+
+        fn();
+
+      }, wait);
+
+    }
+
+  };
+
+}
+
+
+
+function debounce(fn: () => void, ms: number): () => void {
+
+  let timer = 0;
+
+  return () => {
+
+    window.clearTimeout(timer);
+
+    timer = window.setTimeout(fn, ms);
+
+  };
+
+}
+
+
+
+const selectedRoot = (): RootInfo | undefined =>
+
+  state.roots.find((r) => r.id === state.selection?.rootId);
+
+
+
+// ---------- Lagring av visningsvalg ----------
+
+
+
+const saveUiState = debounce(() => {
+
+  if (!state.restored) return; // ikke overskriv lagret valg før det er lest inn
+
+  const ui: UiState = {
+
+    rootId: state.selection?.rootId ?? null,
+
+    folder: state.selection?.folder ?? "",
+
+    recursive: state.recursive,
+
+    sort: state.sort,
+
+    fileId: grid.selectedFileId,
+
+  };
+
+  api.setUiState(JSON.stringify(ui)).catch((err) => console.warn("Kunne ikke lagre visningsvalg", err));
+
+}, 500);
+
+
+
+async function restoreUiState(): Promise<void> {
+
+  try {
+
+    const json = await api.getUiState();
+
+    if (!json) return;
+
+    const ui = JSON.parse(json) as Partial<UiState>;
+
+    if (typeof ui.recursive === "boolean") state.recursive = ui.recursive;
+
+    if (ui.sort === "date" || ui.sort === "name") state.sort = ui.sort;
+
+    if (typeof ui.rootId === "number") {
+
+      state.selection = { rootId: ui.rootId, folder: typeof ui.folder === "string" ? ui.folder : "" };
+
+    }
+
+    if (typeof ui.fileId === "number") state.pendingFileId = ui.fileId;
+
+  } catch (err) {
+
+    console.warn("Kunne ikke lese visningsvalg", err);
+
+  } finally {
+
+    el<HTMLInputElement>("opt-recursive").checked = state.recursive;
+
+    el<HTMLSelectElement>("opt-sort").value = state.sort;
+
+    state.restored = true;
+
+  }
+
+}
+
+
+
+// ---------- Visningskomponenter ----------
+
+
+
+const tree = new LibraryTree(
+
+  el("tree"),
+
+  (selection) => {
+
+    state.selection = selection;
+
+    collections.deactivate();
+
+    filterBar.setScopeAll(false);
+
+    saveUiState();
+
+    if (editor.active) editor.close();
+
+    void refreshFiles(true);
+
+  },
+
+  (root, x, y) => openRootMenu(root, x, y),
+
+);
+
+
+
+const grid = new VirtualGrid(el("grid"), {
+
+  onSelect: (file) => {
+
+    state.selectedFile = file;
+
+    el<HTMLButtonElement>("mode-develop").disabled = file === null;
+
+    showInfo(file);
+
+    saveUiState();
+
+  },
+
+  onOpen: (file) => openEditor(file),
+
+  onSelectionChange: (count) => updateSelectionInfo(count),
+
+});
+
+
+
+const editor = new Editor(
+
+  {
+
+    view: el("editor-view"),
+
+    stage: el("editor-stage"),
+
+    canvas: el<HTMLCanvasElement>("editor-canvas"),
+
+    loading: el("editor-loading"),
+
+    error: el("editor-error"),
+
+    title: el("editor-title"),
+
+    size: el("editor-size"),
+
+    zoom: el("editor-zoom"),
+
+    back: el<HTMLButtonElement>("editor-back"),
+
+    fit: el<HTMLButtonElement>("editor-fit"),
+
+    zoom100: el<HTMLButtonElement>("editor-100"),
+
+    before: el<HTMLButtonElement>("editor-before"),
+
+    grainTest: el<HTMLButtonElement>("editor-grain-test"),
+
+    panel: el("develop-panel"),
+
+  },
+
+  {
+
+    onClose: () => setMode("library"),
+
+    onStatus: (text, isError) => setStatus(text, isError),
+
+    onNavigate: (direction) => navigate(direction),
+
+    onEditsChanged: (fileId, hasEdit) => {
+
+      const file = state.files.find((f) => f.id === fileId);
+
+      if (file && file.hasEdit !== hasEdit) {
+
+        file.hasEdit = hasEdit;
+
+        refreshFilesSoon();
+
+      }
+
+    },
+
+  },
+
+);
+
+
+
+editor.setNeighborProvider((file) => {
+
+  const i = state.files.findIndex((f) => f.id === file.id);
+
+  if (i < 0) return [];
+
+  return [state.files[i + 1], state.files[i - 1]].filter((f): f is FileEntry => f !== undefined);
+
+});
+
+
+
+const scanStatus = new ScanStatus(
+
+  el("scan-status"),
+
+  el("scan-text"),
+
+  el("scan-bar"),
+
+  el<HTMLButtonElement>("scan-cancel"),
+
+);
+
+
+
+const offlineBanner = document.createElement("div");
+
+offlineBanner.className = "offline-banner";
+
+offlineBanner.hidden = true;
+
+offlineBanner.setAttribute("role", "status");
+
+el("grid").before(offlineBanner);
+
+
+
+function updateOfflineBanner(): void {
+
+  const root = selectedRoot();
+
+  const offline = root !== undefined && !root.online;
+
+  offlineBanner.hidden = !offline;
+
+  if (offline) {
+
+    offlineBanner.textContent =
+
+      `«${root.name}» er frakoblet. Du ser bufrede miniatyrer – redigering er slått av til disken er tilbake.`;
+
+  }
+
+}
+
+
+
+function showInfo(file: FileEntry | null): void {
+
+  marking.show(file);
+
+  keywordEditor.show();
+
+  const info = el("info");
+
+  if (!file) {
+
+    info.innerHTML = '<p class="muted">Velg et bilde.</p>';
+
+    return;
+
+  }
+
+  const rows: [string, string][] = [["Fil", file.fileName]];
+
+  if (file.folder) rows.push(["Mappe", file.folder]);
+
+  if (file.width && file.height) rows.push(["Størrelse", `${file.width} × ${file.height}`]);
+
+  if (file.capturedAt !== null) {
+
+    const date = new Date(file.capturedAt * 1000).toLocaleString("nb-NO", {
+
+      timeZone: "UTC", // capturedAt er kameraets veggklokke
+
+      dateStyle: "medium",
+
+      timeStyle: "short",
+
+    });
+
+    rows.push(["Tatt", date]);
+
+  } else {
+
+    rows.push(["Endret", new Date(file.mtime * 1000).toLocaleString("nb-NO", { dateStyle: "medium", timeStyle: "short" })]);
+
+  }
+
+  if (file.camera) rows.push(["Kamera", file.camera]);
+
+  if (file.hasEdit) rows.push(["Status", "Har redigeringer"]);
+
+
+
+  const dl = document.createElement("dl");
+
+  for (const [label, value] of rows) {
+
+    const dt = document.createElement("dt");
+
+    dt.textContent = label;
+
+    const dd = document.createElement("dd");
+
+    dd.textContent = value;
+
+    dl.append(dt, dd);
+
+  }
+
+  info.replaceChildren(dl);
+
+}
+
+
+
+// ---------- Modus: bibliotek ↔ redigering ----------
+
+
+
+function setMode(mode: Mode): void {
+
+  state.mode = mode;
+
+  const develop = mode === "develop";
+
+  const empty = state.roots.length === 0;
+
+  el("library-view").hidden = develop || empty;
+
+  el("welcome").hidden = develop || !empty;
+
+  el("develop-panel").hidden = !develop;
+
+  el("develop-hint").hidden = develop;
+
+
+
+  const lib = el<HTMLButtonElement>("mode-library");
+
+  const dev = el<HTMLButtonElement>("mode-develop");
+
+  lib.classList.toggle("active", !develop);
+
+  dev.classList.toggle("active", develop);
+
+  lib.setAttribute("aria-pressed", String(!develop));
+
+  dev.setAttribute("aria-pressed", String(develop));
+
+
+
+  if (!develop) {
+
+    if (filterDirty) applyFilter(false);
+
+    showInfo(state.selectedFile);
+
+    el("grid").focus({ preventScroll: true });
+
+  }
+
+}
+
+
+
+function openEditor(file: FileEntry): void {
+
+  if (!selectedRoot()?.online) {
+
+    setStatus("Mappen er frakoblet – koble til disken for å redigere", true);
+
+    return;
+
+  }
+
+  setMode("develop");
+
+  showInfo(file);
+
+  editor.open(file);
+
+}
+
+
+
+function navigate(direction: 1 | -1): void {
+
+  const current = editor.currentFile;
+
+  if (!current) return;
+
+  const index = state.files.findIndex((f) => f.id === current.id);
+
+  const next = index < 0 ? undefined : state.files[index + direction];
+
+  if (!next) {
+
+    setStatus(direction > 0 ? "Siste bilde i mappen" : "Første bilde i mappen");
+
+    return;
+
+  }
+
+  grid.selectById(next.id); // holder rutenett, infopanel og lagret valg i synk
+
+  showInfo(next);
+
+  editor.open(next);
+
+}
+
+
+
+const refreshFilesSoon = throttle(() => void refreshFiles(false), 800);
+
+
+
+// Trinn 13: redigerte miniatyrer – tegn rutenettet på nytt når nye er klare.
+
+const redrawGridSoon = throttle(() => grid.setFiles(state.files, false), 300);
+
+editedThumbs.configure({
+
+  paused: () => state.mode === "develop",
+
+  onUpdated: () => redrawGridSoon(),
+
+});
+
+
+
+// ---------- Trinn 12: flervalg og eksport av mange bilder ----------
+
+
+
+/** Valgte bilder i rutenettet (i visningsrekkefølge). */
+
+function selectedFiles(): FileEntry[] {
+
+  const ids = new Set(grid.selectedIds());
+
+  return state.files.filter((f) => ids.has(f.id));
+
+}
+
+
+
+const batchExportButton = document.createElement("button");
+
+batchExportButton.type = "button";
+
+batchExportButton.className = "small";
+
+batchExportButton.textContent = "Eksporter…";
+
+batchExportButton.title = "Eksporter valgte bilder (Ctrl+E). Velg flere med Ctrl/Shift+klikk eller Ctrl+A.";
+
+batchExportButton.disabled = true;
+
+el("library-view").querySelector(".toolbar")?.append(batchExportButton);
+
+
+
+function updateSelectionInfo(count: number): void {
+
+  keywordEditor.show();
+
+  batchExportButton.disabled = count === 0;
+
+  batchExportButton.textContent = count > 1 ? `Eksporter ${count.toLocaleString("nb-NO")} bilder…` : "Eksporter…";
+
+  if (count > 1) {
+
+    setStatus(`${count.toLocaleString("nb-NO")} bilder valgt · 1–5, P/X/U og 6–9 merker alle · Ctrl+E eksporterer · Esc velger ett`);
+
+  }
+
+}
+
+
+
+// ---------- Trinn 15: angre / gjør om ----------
+
+
+
+const undoButton = document.createElement("button");
+
+undoButton.type = "button";
+
+undoButton.className = "small";
+
+undoButton.textContent = "↶ Angre";
+
+undoButton.title = "Angre (Ctrl+Z)";
+
+const redoButton = document.createElement("button");
+
+redoButton.type = "button";
+
+redoButton.className = "small";
+
+redoButton.textContent = "↷ Gjør om";
+
+redoButton.title = "Gjør om (Ctrl+Shift+Z eller Ctrl+Y)";
+
+undoButton.addEventListener("click", () => editor.undo());
+
+redoButton.addEventListener("click", () => editor.redo());
+
+el("editor-back").after(undoButton, redoButton);
+
+editor.setHistoryListener((canUndo, canRedo) => {
+
+  undoButton.disabled = !canUndo;
+
+  redoButton.disabled = !canRedo;
+
+});
+
+
+
+function handleUndoKey(ev: KeyboardEvent): void {
+
+  if (state.mode !== "develop" || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+
+  if (document.querySelector("dialog[open]")) return;
+
+  const t = ev.target;
+
+  if (t instanceof HTMLTextAreaElement) return;
+
+  if (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type)) return;
+
+  const key = ev.key.toLowerCase();
+
+  if (key === "z" && !ev.shiftKey) {
+
+    ev.preventDefault();
+
+    editor.undo();
+
+  } else if ((key === "z" && ev.shiftKey) || (key === "y" && !ev.shiftKey)) {
+
+    ev.preventDefault();
+
+    editor.redo();
+
+  }
+
+}
+
+
+
+// ---------- Trinn 14: kopier og lim inn innstillinger ----------
+
+
+
+const settingsClipboard = new SettingsClipboard({
+
+  mode: () => state.mode,
+
+  source: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
+
+  targets: () => selectedFiles(),
+
+  editorSettings: () => editor.editableSettings,
+
+  editorSize: () => editor.previewSize,
+
+  applyToEditor: (patch) => {
+
+    const current = editor.editableSettings;
+
+    if (!current) return false;
+
+    return editor.applyPastedSettings(mergePatch(current, patch, editor.previewSize));
+
+  },
+
+  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+
+  changed: () => grid.setFiles(state.files, false),
+
+  status: (text, isError) => setStatus(text, isError),
+
+});
+
+
+
+const copyButton = document.createElement("button");
+
+copyButton.type = "button";
+
+copyButton.className = "small";
+
+copyButton.textContent = "Kopier innst.";
+
+copyButton.title = "Kopier innstillinger fra valgt bilde (Ctrl+Shift+C)";
+
+const pasteButton = document.createElement("button");
+
+pasteButton.type = "button";
+
+pasteButton.className = "small";
+
+pasteButton.textContent = "Lim inn";
+
+pasteButton.title = "Lim inn innstillinger på valgte bilder (Ctrl+Shift+V)";
+
+copyButton.addEventListener("click", () => void settingsClipboard.copy());
+
+pasteButton.addEventListener("click", () => void settingsClipboard.paste());
+
+el("library-view").querySelector(".toolbar")?.append(copyButton, pasteButton);
+
+
+
+// ---------- Trinn 24: nøkkelord og samlinger ----------
+
+
+
+const keywordEditor = new KeywordEditor(el("info"), {
+
+  targets: () => {
+
+    if (state.mode === "develop") return editor.currentFile ? [editor.currentFile] : [];
+
+    const sel = selectedFiles();
+
+    return sel.length > 0 ? sel : state.selectedFile ? [state.selectedFile] : [];
+
+  },
+
+  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+
+  changed: () => {
+
+    if (filterBar.isActive()) applyFilter(false);
+
+    else grid.setFiles(state.files, false);
+
+  },
+
+  status: (text, isError) => setStatus(text, isError),
+
+});
+
+
+
+const collections = new CollectionsPanel(el("tree"), {
+
+  selected: () => selectedFiles(),
+
+  onActivate: () => {
+
+    filterBar.setScopeAll(false);
+
+    if (editor.active) editor.close();
+
+    void refreshFiles(true);
+
+  },
+
+  onContentChanged: () => void refreshFiles(false),
+
+  status: (text, isError) => setStatus(text, isError),
+
+});
+
+
+
+// ---------- Trinn 11: filter og merking ----------
+
+
+
+/** Merking endret i redigering mens et filter er aktivt – filtrer på nytt ved retur til biblioteket. */
+
+let filterDirty = false;
+
+
+
+const filterBar = new FilterBar(
+
+  el("library-view").querySelector<HTMLElement>(".toolbar") ?? el("grid"),
+
+  () => applyFilter(true),
+
+  () => {
+
+    // Trinn 25: «Hele biblioteket» slått av/på – hent listen på nytt.
+
+    if (editor.active) editor.close();
+
+    void refreshFiles(true);
+
+  },
+
+);
+
+
+
+function updateCount(): void {
+
+  const fmt = (n: number): string => n.toLocaleString("nb-NO");
+
+  const total = state.allFiles.length;
+
+  const shown = state.files.length;
+
+  el("view-count").textContent = shown === total ? `${fmt(total)} bilder` : `${fmt(shown)} av ${fmt(total)} bilder`;
+
+}
+
+
+
+function applyFilter(resetScroll: boolean): void {
+
+  filterDirty = false;
+
+  const selectedId = grid.selectedFileId;
+
+  state.files = filterBar.apply(state.allFiles);
+
+  grid.setFiles(state.files, resetScroll);
+
+  if (selectedId !== null) grid.selectById(selectedId);
+
+  updateCount();
+
+}
+
+
+
+// Trinn 27: sammenlign valgte bilder side ved side.
+
+const compareView = new CompareView({
+
+  updated: (file) => {
+
+    for (const f of [...state.allFiles, ...state.files]) {
+
+      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
+
+    }
+
+    grid.setFiles(state.files, false);
+
+    showInfo(state.selectedFile);
+
+  },
+
+  status: (text, isError) => setStatus(text, isError),
+
+});
+
+const compareButton = document.createElement("button");
+
+compareButton.type = "button";
+
+compareButton.className = "small";
+
+compareButton.textContent = "Sammenlign…";
+
+compareButton.title = "Sammenlign 2–4 valgte bilder (C)";
+
+compareButton.addEventListener("click", () => compareView.open(selectedFiles()));
+
+el("library-view").querySelector(".toolbar")?.append(compareButton);
+
+document.addEventListener("keydown", (ev) => {
+
+  if (state.mode !== "library" || compareView.isOpen || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+  const target = ev.target;
+
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+
+  if (target instanceof HTMLElement && target.isContentEditable) return;
+
+  if (ev.key.toLowerCase() === "c") { ev.preventDefault(); compareView.open(selectedFiles()); }
+
+});
+
+
+
+const marking = new Marking(el("info"), {
+
+  target: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
+
+  targets: () => (state.mode === "develop" ? (editor.currentFile ? [editor.currentFile] : []) : selectedFiles()),
+
+  mode: () => state.mode,
+
+  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+
+  changed: (file) => onMarked(file),
+
+  status: (text, isError) => setStatus(text, isError),
+
+});
+
+
+
+function onMarked(file: FileEntry): void {
+
+  if (state.mode === "develop" || !filterBar.isActive()) {
+
+    if (filterBar.isActive()) filterDirty = true;
+
+    grid.setFiles(state.files, false);
+
+    return;
+
+  }
+
+  // Biblioteket med filter: bildet kan falle ut av utvalget – velg da det neste.
+
+  const index = state.files.findIndex((f) => f.id === file.id);
+
+  state.files = filterBar.apply(state.allFiles);
+
+  grid.setFiles(state.files, false);
+
+  if (!state.files.some((f) => f.id === file.id)) {
+
+    const next = state.files[Math.min(Math.max(index, 0), state.files.length - 1)];
+
+    if (next) grid.selectById(next.id);
+
+  }
+
+  updateCount();
+
+}
+
+
+
+// ---------- Hurtigmeny for rotmapper ----------
+
+
+
+function openRootMenu(root: RootInfo, x: number, y: number): void {
+
+  showContextMenu(x, y, [
+
+    {
+
+      label: "Skann på nytt",
+
+      disabled: !root.online,
+
+      action: () => {
+
+        api
+
+          .rescanRoot(root.id)
+
+          .then(() => setStatus(`Skanner «${root.name}» på nytt`))
+
+          .catch((err) => setStatus(errorText(err), true));
+
+      },
+
+    },
+
+    {
+
+      label: "Inkluder undermapper",
+
+      checked: root.includeSubfolders,
+
+      action: () => void toggleSubfolders(root),
+
+    },
+
+    {
+
+      label: "Vis i filbehandler",
+
+      disabled: !root.online,
+
+      action: () => {
+
+        api.revealRoot(root.id).catch((err) => setStatus(errorText(err), true));
+
+      },
+
+    },
+
+    "separator",
+
+    { label: "Fjern fra biblioteket…", danger: true, action: () => void removeRoot(root) },
+
+  ]);
+
+}
+
+
+
+async function toggleSubfolders(root: RootInfo): Promise<void> {
+
+  const include = !root.includeSubfolders;
+
+  if (!include) {
+
+    const ok = await ask(
+
+      `Bilder i undermappene til «${root.name}» fjernes fra biblioteket.\n\n` +
+
+        "Filene på disken blir ikke rørt, og du kan slå valget på igjen når som helst.",
+
+      { title: "Ta bort undermapper?", kind: "warning", okLabel: "Fortsett", cancelLabel: "Avbryt" },
+
+    );
+
+    if (!ok) return;
+
+  }
+
+  try {
+
+    await api.setRootSubfolders(root.id, include);
+
+    if (!include && state.selection?.rootId === root.id) state.selection = { rootId: root.id, folder: "" };
+
+    setStatus(include ? `Tar med undermapper i «${root.name}» – skanner` : `Viser bare toppmappen i «${root.name}»`);
+
+    await refreshAll(true);
+
+  } catch (err) {
+
+    setStatus(errorText(err), true);
+
+  }
+
+}
+
+
+
+async function removeRoot(root: RootInfo): Promise<void> {
+
+  const ok = await ask(
+
+    `«${root.name}» fjernes fra Kornrom-biblioteket.\n\n` +
+
+      "Bildene dine på disken blir IKKE slettet. Bare katalogoppføringer og miniatyrer fjernes.\n" +
+
+      "Redigeringer (sidecar-filer ved siden av bildene) blir liggende.\n\n" +
+
+      root.path,
+
+    { title: "Fjerne mappe fra biblioteket?", kind: "warning", okLabel: "Fjern fra biblioteket", cancelLabel: "Avbryt" },
+
+  );
+
+  if (!ok) return;
+
+  try {
+
+    await api.removeLibraryRoot(root.id);
+
+    if (state.selection?.rootId === root.id) {
+
+      state.selection = null;
+
+      if (editor.active) editor.close();
+
+    }
+
+    setStatus(`«${root.name}» er fjernet fra biblioteket (ingen filer slettet)`);
+
+    await refreshAll(true);
+
+    saveUiState();
+
+  } catch (err) {
+
+    setStatus(`Kunne ikke fjerne mappen: ${errorText(err)}`, true);
+
+  }
+
+}
+
+
+
+// ---------- Data ----------
+
+
+
+async function refreshLibrary(): Promise<void> {
+
+  const roots = await api.libraryOverview();
+
+  state.roots = roots;
+
+  const develop = state.mode === "develop";
+
+  el("welcome").hidden = develop || roots.length > 0;
+
+  el("library-view").hidden = develop || roots.length === 0;
+
+
+
+  const entries = await Promise.all(
+
+    roots.map(async (r): Promise<[number, FolderInfo[]]> => [r.id, await api.listFolders(r.id)]),
+
+  );
+
+  tree.setData(roots, new Map(entries));
+
+
+
+  // Valgt mappe kan være fjernet (eller ikke skannet ennå) – fall tilbake til rotmappen/første rot.
+
+  const sel = state.selection;
+
+  if (sel && !roots.some((r) => r.id === sel.rootId)) state.selection = null;
+
+  else if (sel && sel.folder && !tree.hasFolder(sel.rootId, sel.folder) && !isScanning) {
+
+    state.selection = { rootId: sel.rootId, folder: "" };
+
+  }
+
+  const first = roots[0];
+
+  if (!state.selection && first) state.selection = { rootId: first.id, folder: "" };
+
+  tree.setSelected(state.selection);
+
+  updateOfflineBanner();
+
+}
+
+
+
+async function refreshFiles(resetScroll: boolean): Promise<void> {
+
+  const sel = state.selection;
+
+  updateOfflineBanner();
+
+  if (!sel) {
+
+    state.files = [];
+
+    state.allFiles = [];
+
+    grid.setFiles([], true);
+
+    return;
+
+  }
+
+  try {
+
+    const files = filterBar.scopeAll
+
+      ? await api.listAllFiles()
+
+      : collections.activeId !== null
+
+        ? await api.listCollectionFiles(collections.activeId, state.sort)
+
+        : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
+
+    state.allFiles = files;
+
+    void editedThumbs.ensure(files);
+
+    filterBar.setSource(files);
+
+    state.files = filterBar.apply(files);
+
+    grid.setFiles(state.files, resetScroll);
+
+    const root = selectedRoot();
+
+    el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
+
+    if (collections.activeId !== null) el("view-title").textContent = `Samling: ${collections.activeName}`;
+
+    if (filterBar.scopeAll) el("view-title").textContent = "Hele biblioteket";
+
+    updateCount();
+
+
+
+    if (state.pendingFileId !== null && grid.selectById(state.pendingFileId)) {
+
+      state.pendingFileId = null;
+
+    }
+
+  } catch (err) {
+
+    setStatus(`Kunne ikke hente bilder: ${errorText(err)}`, true);
+
+  }
+
+}
+
+
+
+async function refreshAll(resetScroll: boolean): Promise<void> {
+
+  try {
+
+    await refreshLibrary();
+
+    await refreshFiles(resetScroll);
+
+  } catch (err) {
+
+    setStatus(`Kunne ikke laste biblioteket: ${errorText(err)}`, true);
+
+  }
+
+}
+
+
+
+async function addFolders(): Promise<void> {
+
+  try {
+
+    const result = await open({ directory: true, multiple: true, title: "Legg til bildemappe(r)" });
+
+    if (result === null) return;
+
+    const paths = Array.isArray(result) ? result : [result];
+
+    const res = await api.addLibraryRoots(paths);
+
+
+
+    if (res.skipped.length > 0) {
+
+      setStatus(res.skipped.map((s) => `${s.path}: ${s.reason}`).join(" · "), true);
+
+    } else {
+
+      setStatus(`${res.added.length} mappe(r) lagt til – skanner i bakgrunnen`);
+
+    }
+
+    const firstAdded = res.added[0];
+
+    if (firstAdded) state.selection = { rootId: firstAdded.id, folder: "" };
+
+    if (editor.active) editor.close();
+
+    saveUiState();
+
+    await refreshAll(true);
+
+  } catch (err) {
+
+    setStatus(`Kunne ikke legge til mappe: ${errorText(err)}`, true);
+
+  }
+
+}
+
+
+
+// ---------- Oppstart ----------
+
+
+
+async function init(): Promise<void> {
+
+  const exportDialog = new ExportDialog(editor, setStatus);
+
+  el("editor-export").addEventListener("click", () => void exportDialog.open());
+
+  const openBatchExport = (): void => void exportDialog.openBatch(selectedFiles());
+
+  batchExportButton.addEventListener("click", openBatchExport);
+
+  el("add-root").addEventListener("click", () => void addFolders());
+
+  el("welcome-add").addEventListener("click", () => void addFolders());
+
+  el("scan-cancel").addEventListener("click", () => {
+
+    api.cancelScan().catch((err) => setStatus(`Kunne ikke avbryte: ${errorText(err)}`, true));
+
+  });
+
+  el<HTMLInputElement>("opt-recursive").addEventListener("change", (ev) => {
+
+    state.recursive = (ev.target as HTMLInputElement).checked;
+
+    saveUiState();
+
+    void refreshFiles(true);
+
+  });
+
+  el<HTMLSelectElement>("opt-sort").addEventListener("change", (ev) => {
+
+    state.sort = (ev.target as HTMLSelectElement).value === "name" ? "name" : "date";
+
+    saveUiState();
+
+    void refreshFiles(true);
+
+  });
+
+  el("mode-library").addEventListener("click", () => editor.close());
+
+  el("mode-develop").addEventListener("click", () => {
+
+    if (state.mode === "develop") return;
+
+    if (state.selectedFile) openEditor(state.selectedFile);
+
+    else setStatus("Velg et bilde i biblioteket først");
+
+  });
+
+  document.addEventListener("keydown", (ev) => {
+
+    if (exportDialog.isOpen) return;
+
+    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
+
+      ev.preventDefault();
+
+      openBatchExport();
+
+      return;
+
+    }
+
+    if (state.mode === "develop" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
+
+      ev.preventDefault();
+
+      void exportDialog.open();
+
+      return;
+
+    }
+
+    if (state.mode === "develop") editor.handleKey(ev);
+
+  });
+
+  // Lagre ventende redigeringer hvis vinduet skjules/lukkes.
+
+  document.addEventListener("visibilitychange", () => {
+
+    if (document.visibilityState === "hidden") void editor.flushSave();
+
+  });
+
+  window.addEventListener("blur", () => void editor.flushSave());
+
+  document.addEventListener("keydown", (ev) => marking.handleKey(ev));
+
+  document.addEventListener("keydown", (ev) => settingsClipboard.handleKey(ev));
+
+  document.addEventListener("keydown", (ev) => {
+
+    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "f") {
+
+      ev.preventDefault();
+
+      filterBar.focusSearch();
+
+    }
+
+  });
+
+  document.addEventListener("keydown", (ev) => handleUndoKey(ev));
+
+
+
+  await listen<ScanProgress>("scan-progress", (ev) => {
+
+    isScanning = ev.payload.phase === "scanning" || ev.payload.phase === "queued";
+
+    scanStatus.update(ev.payload);
+
+  });
+
+  const refreshLater = throttle(() => void refreshAll(false), 1000);
+
+  await listen("library-changed", () => refreshLater());
+
+
+
+  try {
+
+    const info = await api.appInfo();
+
+    setStatus(`${info.name} ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`);
+
+  } catch (err) {
+
+    setStatus(`Klarte ikke å kontakte backend: ${errorText(err)}`, true);
+
+  }
+
+  await restoreUiState();
+
+  await refreshAll(true);
+
+}
+
+
+
+void init();
+
+
+// Trinn 31B-1: enhance the existing UI after application initialization.
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initCompactWorkspace, { once: true });
+} else {
+  initCompactWorkspace();
+}
+
+// Trinn 31B-2: filmstripe, kun i redigeringsvisningen.
+const krFilmstripContainer = document.getElementById("develop-view") ?? document.getElementById("editor-view");
+if (krFilmstripContainer) {
+  const filmstrip = new Filmstrip(krFilmstripContainer, {
+    files: () => state.files,
+    current: () => editor.active ? editor.currentFile : null,
+    open: (file) => { editor.open(file); filmstrip.sync(); },
+    changed: (file) => {
+      for (const f of [...state.allFiles, ...state.files]) {
+        if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
       }
-
+      grid.setFiles(state.files, false);
     },
-
-  },
-
-);
-
-
-
-editor.setNeighborProvider((file) => {
-
-  const i = state.files.findIndex((f) => f.id === file.id);
-
-  if (i < 0) return [];
-
-  return [state.files[i + 1], state.files[i - 1]].filter((f): f is FileEntry => f !== undefined);
-
-});
-
-
-
-const scanStatus = new ScanStatus(
-
-  el("scan-status"),
-
-  el("scan-text"),
-
-  el("scan-bar"),
-
-  el<HTMLButtonElement>("scan-cancel"),
-
-);
-
-
-
-const offlineBanner = document.createElement("div");
-
-offlineBanner.className = "offline-banner";
-
-offlineBanner.hidden = true;
-
-offlineBanner.setAttribute("role", "status");
-
-el("grid").before(offlineBanner);
-
-
-
-function updateOfflineBanner(): void {
-
-  const root = selectedRoot();
-
-  const offline = root !== undefined && !root.online;
-
-  offlineBanner.hidden = !offline;
-
-  if (offline) {
-
-    offlineBanner.textContent =
-
-      `«${root.name}» er frakoblet. Du ser bufrede miniatyrer – redigering er slått av til disken er tilbake.`;
-
-  }
-
-}
-
-
-
-function showInfo(file: FileEntry | null): void {
-
-  marking.show(file);
-
-  keywordEditor.show();
-
-  const info = el("info");
-
-  if (!file) {
-
-    info.innerHTML = '<p class="muted">Velg et bilde.</p>';
-
-    return;
-
-  }
-
-  const rows: [string, string][] = [["Fil", file.fileName]];
-
-  if (file.folder) rows.push(["Mappe", file.folder]);
-
-  if (file.width && file.height) rows.push(["Størrelse", `${file.width} × ${file.height}`]);
-
-  if (file.capturedAt !== null) {
-
-    const date = new Date(file.capturedAt * 1000).toLocaleString("nb-NO", {
-
-      timeZone: "UTC", // capturedAt er kameraets veggklokke
-
-      dateStyle: "medium",
-
-      timeStyle: "short",
-
-    });
-
-    rows.push(["Tatt", date]);
-
-  } else {
-
-    rows.push(["Endret", new Date(file.mtime * 1000).toLocaleString("nb-NO", { dateStyle: "medium", timeStyle: "short" })]);
-
-  }
-
-  if (file.camera) rows.push(["Kamera", file.camera]);
-
-  if (file.hasEdit) rows.push(["Status", "Har redigeringer"]);
-
-
-
-  const dl = document.createElement("dl");
-
-  for (const [label, value] of rows) {
-
-    const dt = document.createElement("dt");
-
-    dt.textContent = label;
-
-    const dd = document.createElement("dd");
-
-    dd.textContent = value;
-
-    dl.append(dt, dd);
-
-  }
-
-  info.replaceChildren(dl);
-
-}
-
-
-
-// ---------- Modus: bibliotek ↔ redigering ----------
-
-
-
-function setMode(mode: Mode): void {
-
-  state.mode = mode;
-
-  const develop = mode === "develop";
-
-  const empty = state.roots.length === 0;
-
-  el("library-view").hidden = develop || empty;
-
-  el("welcome").hidden = develop || !empty;
-
-  el("develop-panel").hidden = !develop;
-
-  el("develop-hint").hidden = develop;
-
-
-
-  const lib = el<HTMLButtonElement>("mode-library");
-
-  const dev = el<HTMLButtonElement>("mode-develop");
-
-  lib.classList.toggle("active", !develop);
-
-  dev.classList.toggle("active", develop);
-
-  lib.setAttribute("aria-pressed", String(!develop));
-
-  dev.setAttribute("aria-pressed", String(develop));
-
-
-
-  if (!develop) {
-
-    if (filterDirty) applyFilter(false);
-
-    showInfo(state.selectedFile);
-
-    el("grid").focus({ preventScroll: true });
-
-  }
-
-}
-
-
-
-function openEditor(file: FileEntry): void {
-
-  if (!selectedRoot()?.online) {
-
-    setStatus("Mappen er frakoblet – koble til disken for å redigere", true);
-
-    return;
-
-  }
-
-  setMode("develop");
-
-  showInfo(file);
-
-  editor.open(file);
-
-}
-
-
-
-function navigate(direction: 1 | -1): void {
-
-  const current = editor.currentFile;
-
-  if (!current) return;
-
-  const index = state.files.findIndex((f) => f.id === current.id);
-
-  const next = index < 0 ? undefined : state.files[index + direction];
-
-  if (!next) {
-
-    setStatus(direction > 0 ? "Siste bilde i mappen" : "Første bilde i mappen");
-
-    return;
-
-  }
-
-  grid.selectById(next.id); // holder rutenett, infopanel og lagret valg i synk
-
-  showInfo(next);
-
-  editor.open(next);
-
-}
-
-
-
-const refreshFilesSoon = throttle(() => void refreshFiles(false), 800);
-
-
-
-// Trinn 13: redigerte miniatyrer – tegn rutenettet på nytt når nye er klare.
-
-const redrawGridSoon = throttle(() => grid.setFiles(state.files, false), 300);
-
-editedThumbs.configure({
-
-  paused: () => state.mode === "develop",
-
-  onUpdated: () => redrawGridSoon(),
-
-});
-
-
-
-// ---------- Trinn 12: flervalg og eksport av mange bilder ----------
-
-
-
-/** Valgte bilder i rutenettet (i visningsrekkefølge). */
-
-function selectedFiles(): FileEntry[] {
-
-  const ids = new Set(grid.selectedIds());
-
-  return state.files.filter((f) => ids.has(f.id));
-
-}
-
-
-
-const batchExportButton = document.createElement("button");
-
-batchExportButton.type = "button";
-
-batchExportButton.className = "small";
-
-batchExportButton.textContent = "Eksporter…";
-
-batchExportButton.title = "Eksporter valgte bilder (Ctrl+E). Velg flere med Ctrl/Shift+klikk eller Ctrl+A.";
-
-batchExportButton.disabled = true;
-
-el("library-view").querySelector(".toolbar")?.append(batchExportButton);
-
-
-
-function updateSelectionInfo(count: number): void {
-
-  keywordEditor.show();
-
-  batchExportButton.disabled = count === 0;
-
-  batchExportButton.textContent = count > 1 ? `Eksporter ${count.toLocaleString("nb-NO")} bilder…` : "Eksporter…";
-
-  if (count > 1) {
-
-    setStatus(`${count.toLocaleString("nb-NO")} bilder valgt · 1–5, P/X/U og 6–9 merker alle · Ctrl+E eksporterer · Esc velger ett`);
-
-  }
-
-}
-
-
-
-// ---------- Trinn 15: angre / gjør om ----------
-
-
-
-const undoButton = document.createElement("button");
-
-undoButton.type = "button";
-
-undoButton.className = "small";
-
-undoButton.textContent = "↶ Angre";
-
-undoButton.title = "Angre (Ctrl+Z)";
-
-const redoButton = document.createElement("button");
-
-redoButton.type = "button";
-
-redoButton.className = "small";
-
-redoButton.textContent = "↷ Gjør om";
-
-redoButton.title = "Gjør om (Ctrl+Shift+Z eller Ctrl+Y)";
-
-undoButton.addEventListener("click", () => editor.undo());
-
-redoButton.addEventListener("click", () => editor.redo());
-
-el("editor-back").after(undoButton, redoButton);
-
-editor.setHistoryListener((canUndo, canRedo) => {
-
-  undoButton.disabled = !canUndo;
-
-  redoButton.disabled = !canRedo;
-
-});
-
-
-
-function handleUndoKey(ev: KeyboardEvent): void {
-
-  if (state.mode !== "develop" || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
-
-  if (document.querySelector("dialog[open]")) return;
-
-  const t = ev.target;
-
-  if (t instanceof HTMLTextAreaElement) return;
-
-  if (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type)) return;
-
-  const key = ev.key.toLowerCase();
-
-  if (key === "z" && !ev.shiftKey) {
-
-    ev.preventDefault();
-
-    editor.undo();
-
-  } else if ((key === "z" && ev.shiftKey) || (key === "y" && !ev.shiftKey)) {
-
-    ev.preventDefault();
-
-    editor.redo();
-
-  }
-
-}
-
-
-
-// ---------- Trinn 14: kopier og lim inn innstillinger ----------
-
-
-
-const settingsClipboard = new SettingsClipboard({
-
-  mode: () => state.mode,
-
-  source: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
-
-  targets: () => selectedFiles(),
-
-  editorSettings: () => editor.editableSettings,
-
-  editorSize: () => editor.previewSize,
-
-  applyToEditor: (patch) => {
-
-    const current = editor.editableSettings;
-
-    if (!current) return false;
-
-    return editor.applyPastedSettings(mergePatch(current, patch, editor.previewSize));
-
-  },
-
-  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
-
-  changed: () => grid.setFiles(state.files, false),
-
-  status: (text, isError) => setStatus(text, isError),
-
-});
-
-
-
-const copyButton = document.createElement("button");
-
-copyButton.type = "button";
-
-copyButton.className = "small";
-
-copyButton.textContent = "Kopier innst.";
-
-copyButton.title = "Kopier innstillinger fra valgt bilde (Ctrl+Shift+C)";
-
-const pasteButton = document.createElement("button");
-
-pasteButton.type = "button";
-
-pasteButton.className = "small";
-
-pasteButton.textContent = "Lim inn";
-
-pasteButton.title = "Lim inn innstillinger på valgte bilder (Ctrl+Shift+V)";
-
-copyButton.addEventListener("click", () => void settingsClipboard.copy());
-
-pasteButton.addEventListener("click", () => void settingsClipboard.paste());
-
-el("library-view").querySelector(".toolbar")?.append(copyButton, pasteButton);
-
-
-
-// ---------- Trinn 24: nøkkelord og samlinger ----------
-
-
-
-const keywordEditor = new KeywordEditor(el("info"), {
-
-  targets: () => {
-
-    if (state.mode === "develop") return editor.currentFile ? [editor.currentFile] : [];
-
-    const sel = selectedFiles();
-
-    return sel.length > 0 ? sel : state.selectedFile ? [state.selectedFile] : [];
-
-  },
-
-  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
-
-  changed: () => {
-
-    if (filterBar.isActive()) applyFilter(false);
-
-    else grid.setFiles(state.files, false);
-
-  },
-
-  status: (text, isError) => setStatus(text, isError),
-
-});
-
-
-
-const collections = new CollectionsPanel(el("tree"), {
-
-  selected: () => selectedFiles(),
-
-  onActivate: () => {
-
-    filterBar.setScopeAll(false);
-
-    if (editor.active) editor.close();
-
-    void refreshFiles(true);
-
-  },
-
-  onContentChanged: () => void refreshFiles(false),
-
-  status: (text, isError) => setStatus(text, isError),
-
-});
-
-
-
-// ---------- Trinn 11: filter og merking ----------
-
-
-
-/** Merking endret i redigering mens et filter er aktivt – filtrer på nytt ved retur til biblioteket. */
-
-let filterDirty = false;
-
-
-
-const filterBar = new FilterBar(
-
-  el("library-view").querySelector<HTMLElement>(".toolbar") ?? el("grid"),
-
-  () => applyFilter(true),
-
-  () => {
-
-    // Trinn 25: «Hele biblioteket» slått av/på – hent listen på nytt.
-
-    if (editor.active) editor.close();
-
-    void refreshFiles(true);
-
-  },
-
-);
-
-
-
-function updateCount(): void {
-
-  const fmt = (n: number): string => n.toLocaleString("nb-NO");
-
-  const total = state.allFiles.length;
-
-  const shown = state.files.length;
-
-  el("view-count").textContent = shown === total ? `${fmt(total)} bilder` : `${fmt(shown)} av ${fmt(total)} bilder`;
-
-}
-
-
-
-function applyFilter(resetScroll: boolean): void {
-
-  filterDirty = false;
-
-  const selectedId = grid.selectedFileId;
-
-  state.files = filterBar.apply(state.allFiles);
-
-  grid.setFiles(state.files, resetScroll);
-
-  if (selectedId !== null) grid.selectById(selectedId);
-
-  updateCount();
-
-}
-
-
-
-// Trinn 27: sammenlign valgte bilder side ved side.
-
-const compareView = new CompareView({
-
-  updated: (file) => {
-
-    for (const f of [...state.allFiles, ...state.files]) {
-
-      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
-
-    }
-
-    grid.setFiles(state.files, false);
-
-    showInfo(state.selectedFile);
-
-  },
-
-  status: (text, isError) => setStatus(text, isError),
-
-});
-
-const compareButton = document.createElement("button");
-
-compareButton.type = "button";
-
-compareButton.className = "small";
-
-compareButton.textContent = "Sammenlign…";
-
-compareButton.title = "Sammenlign 2–4 valgte bilder (C)";
-
-compareButton.addEventListener("click", () => compareView.open(selectedFiles()));
-
-el("library-view").querySelector(".toolbar")?.append(compareButton);
-
-document.addEventListener("keydown", (ev) => {
-
-  if (state.mode !== "library" || compareView.isOpen || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-
-  const target = ev.target;
-
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
-
-  if (target instanceof HTMLElement && target.isContentEditable) return;
-
-  if (ev.key.toLowerCase() === "c") { ev.preventDefault(); compareView.open(selectedFiles()); }
-
-});
-
-
-
-const marking = new Marking(el("info"), {
-
-  target: () => (state.mode === "develop" ? editor.currentFile : state.selectedFile),
-
-  targets: () => (state.mode === "develop" ? (editor.currentFile ? [editor.currentFile] : []) : selectedFiles()),
-
-  mode: () => state.mode,
-
-  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
-
-  changed: (file) => onMarked(file),
-
-  status: (text, isError) => setStatus(text, isError),
-
-});
-
-
-
-function onMarked(file: FileEntry): void {
-
-  if (state.mode === "develop" || !filterBar.isActive()) {
-
-    if (filterBar.isActive()) filterDirty = true;
-
-    grid.setFiles(state.files, false);
-
-    return;
-
-  }
-
-  // Biblioteket med filter: bildet kan falle ut av utvalget – velg da det neste.
-
-  const index = state.files.findIndex((f) => f.id === file.id);
-
-  state.files = filterBar.apply(state.allFiles);
-
-  grid.setFiles(state.files, false);
-
-  if (!state.files.some((f) => f.id === file.id)) {
-
-    const next = state.files[Math.min(Math.max(index, 0), state.files.length - 1)];
-
-    if (next) grid.selectById(next.id);
-
-  }
-
-  updateCount();
-
-}
-
-
-
-// ---------- Hurtigmeny for rotmapper ----------
-
-
-
-function openRootMenu(root: RootInfo, x: number, y: number): void {
-
-  showContextMenu(x, y, [
-
-    {
-
-      label: "Skann på nytt",
-
-      disabled: !root.online,
-
-      action: () => {
-
-        api
-
-          .rescanRoot(root.id)
-
-          .then(() => setStatus(`Skanner «${root.name}» på nytt`))
-
-          .catch((err) => setStatus(errorText(err), true));
-
-      },
-
-    },
-
-    {
-
-      label: "Inkluder undermapper",
-
-      checked: root.includeSubfolders,
-
-      action: () => void toggleSubfolders(root),
-
-    },
-
-    {
-
-      label: "Vis i filbehandler",
-
-      disabled: !root.online,
-
-      action: () => {
-
-        api.revealRoot(root.id).catch((err) => setStatus(errorText(err), true));
-
-      },
-
-    },
-
-    "separator",
-
-    { label: "Fjern fra biblioteket…", danger: true, action: () => void removeRoot(root) },
-
-  ]);
-
-}
-
-
-
-async function toggleSubfolders(root: RootInfo): Promise<void> {
-
-  const include = !root.includeSubfolders;
-
-  if (!include) {
-
-    const ok = await ask(
-
-      `Bilder i undermappene til «${root.name}» fjernes fra biblioteket.\n\n` +
-
-        "Filene på disken blir ikke rørt, og du kan slå valget på igjen når som helst.",
-
-      { title: "Ta bort undermapper?", kind: "warning", okLabel: "Fortsett", cancelLabel: "Avbryt" },
-
-    );
-
-    if (!ok) return;
-
-  }
-
-  try {
-
-    await api.setRootSubfolders(root.id, include);
-
-    if (!include && state.selection?.rootId === root.id) state.selection = { rootId: root.id, folder: "" };
-
-    setStatus(include ? `Tar med undermapper i «${root.name}» – skanner` : `Viser bare toppmappen i «${root.name}»`);
-
-    await refreshAll(true);
-
-  } catch (err) {
-
-    setStatus(errorText(err), true);
-
-  }
-
-}
-
-
-
-async function removeRoot(root: RootInfo): Promise<void> {
-
-  const ok = await ask(
-
-    `«${root.name}» fjernes fra Kornrom-biblioteket.\n\n` +
-
-      "Bildene dine på disken blir IKKE slettet. Bare katalogoppføringer og miniatyrer fjernes.\n" +
-
-      "Redigeringer (sidecar-filer ved siden av bildene) blir liggende.\n\n" +
-
-      root.path,
-
-    { title: "Fjerne mappe fra biblioteket?", kind: "warning", okLabel: "Fjern fra biblioteket", cancelLabel: "Avbryt" },
-
-  );
-
-  if (!ok) return;
-
-  try {
-
-    await api.removeLibraryRoot(root.id);
-
-    if (state.selection?.rootId === root.id) {
-
-      state.selection = null;
-
-      if (editor.active) editor.close();
-
-    }
-
-    setStatus(`«${root.name}» er fjernet fra biblioteket (ingen filer slettet)`);
-
-    await refreshAll(true);
-
-    saveUiState();
-
-  } catch (err) {
-
-    setStatus(`Kunne ikke fjerne mappen: ${errorText(err)}`, true);
-
-  }
-
-}
-
-
-
-// ---------- Data ----------
-
-
-
-async function refreshLibrary(): Promise<void> {
-
-  const roots = await api.libraryOverview();
-
-  state.roots = roots;
-
-  const develop = state.mode === "develop";
-
-  el("welcome").hidden = develop || roots.length > 0;
-
-  el("library-view").hidden = develop || roots.length === 0;
-
-
-
-  const entries = await Promise.all(
-
-    roots.map(async (r): Promise<[number, FolderInfo[]]> => [r.id, await api.listFolders(r.id)]),
-
-  );
-
-  tree.setData(roots, new Map(entries));
-
-
-
-  // Valgt mappe kan være fjernet (eller ikke skannet ennå) – fall tilbake til rotmappen/første rot.
-
-  const sel = state.selection;
-
-  if (sel && !roots.some((r) => r.id === sel.rootId)) state.selection = null;
-
-  else if (sel && sel.folder && !tree.hasFolder(sel.rootId, sel.folder) && !isScanning) {
-
-    state.selection = { rootId: sel.rootId, folder: "" };
-
-  }
-
-  const first = roots[0];
-
-  if (!state.selection && first) state.selection = { rootId: first.id, folder: "" };
-
-  tree.setSelected(state.selection);
-
-  updateOfflineBanner();
-
-}
-
-
-
-async function refreshFiles(resetScroll: boolean): Promise<void> {
-
-  const sel = state.selection;
-
-  updateOfflineBanner();
-
-  if (!sel) {
-
-    state.files = [];
-
-    state.allFiles = [];
-
-    grid.setFiles([], true);
-
-    return;
-
-  }
-
-  try {
-
-    const files = filterBar.scopeAll
-
-      ? await api.listAllFiles()
-
-      : collections.activeId !== null
-
-        ? await api.listCollectionFiles(collections.activeId, state.sort)
-
-        : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
-
-    state.allFiles = files;
-
-    void editedThumbs.ensure(files);
-
-    filterBar.setSource(files);
-
-    state.files = filterBar.apply(files);
-
-    grid.setFiles(state.files, resetScroll);
-
-    const root = selectedRoot();
-
-    el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
-
-    if (collections.activeId !== null) el("view-title").textContent = `Samling: ${collections.activeName}`;
-
-    if (filterBar.scopeAll) el("view-title").textContent = "Hele biblioteket";
-
-    updateCount();
-
-
-
-    if (state.pendingFileId !== null && grid.selectById(state.pendingFileId)) {
-
-      state.pendingFileId = null;
-
-    }
-
-  } catch (err) {
-
-    setStatus(`Kunne ikke hente bilder: ${errorText(err)}`, true);
-
-  }
-
-}
-
-
-
-async function refreshAll(resetScroll: boolean): Promise<void> {
-
-  try {
-
-    await refreshLibrary();
-
-    await refreshFiles(resetScroll);
-
-  } catch (err) {
-
-    setStatus(`Kunne ikke laste biblioteket: ${errorText(err)}`, true);
-
-  }
-
-}
-
-
-
-async function addFolders(): Promise<void> {
-
-  try {
-
-    const result = await open({ directory: true, multiple: true, title: "Legg til bildemappe(r)" });
-
-    if (result === null) return;
-
-    const paths = Array.isArray(result) ? result : [result];
-
-    const res = await api.addLibraryRoots(paths);
-
-
-
-    if (res.skipped.length > 0) {
-
-      setStatus(res.skipped.map((s) => `${s.path}: ${s.reason}`).join(" · "), true);
-
-    } else {
-
-      setStatus(`${res.added.length} mappe(r) lagt til – skanner i bakgrunnen`);
-
-    }
-
-    const firstAdded = res.added[0];
-
-    if (firstAdded) state.selection = { rootId: firstAdded.id, folder: "" };
-
-    if (editor.active) editor.close();
-
-    saveUiState();
-
-    await refreshAll(true);
-
-  } catch (err) {
-
-    setStatus(`Kunne ikke legge til mappe: ${errorText(err)}`, true);
-
-  }
-
-}
-
-
-
-// ---------- Oppstart ----------
-
-
-
-async function init(): Promise<void> {
-
-  const exportDialog = new ExportDialog(editor, setStatus);
-
-  el("editor-export").addEventListener("click", () => void exportDialog.open());
-
-  const openBatchExport = (): void => void exportDialog.openBatch(selectedFiles());
-
-  batchExportButton.addEventListener("click", openBatchExport);
-
-  el("add-root").addEventListener("click", () => void addFolders());
-
-  el("welcome-add").addEventListener("click", () => void addFolders());
-
-  el("scan-cancel").addEventListener("click", () => {
-
-    api.cancelScan().catch((err) => setStatus(`Kunne ikke avbryte: ${errorText(err)}`, true));
-
+    status: (text, error) => setStatus(text, error),
   });
-
-  el<HTMLInputElement>("opt-recursive").addEventListener("change", (ev) => {
-
-    state.recursive = (ev.target as HTMLInputElement).checked;
-
-    saveUiState();
-
-    void refreshFiles(true);
-
-  });
-
-  el<HTMLSelectElement>("opt-sort").addEventListener("change", (ev) => {
-
-    state.sort = (ev.target as HTMLSelectElement).value === "name" ? "name" : "date";
-
-    saveUiState();
-
-    void refreshFiles(true);
-
-  });
-
-  el("mode-library").addEventListener("click", () => editor.close());
-
-  el("mode-develop").addEventListener("click", () => {
-
-    if (state.mode === "develop") return;
-
-    if (state.selectedFile) openEditor(state.selectedFile);
-
-    else setStatus("Velg et bilde i biblioteket først");
-
-  });
-
-  document.addEventListener("keydown", (ev) => {
-
-    if (exportDialog.isOpen) return;
-
-    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
-
-      ev.preventDefault();
-
-      openBatchExport();
-
-      return;
-
-    }
-
-    if (state.mode === "develop" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
-
-      ev.preventDefault();
-
-      void exportDialog.open();
-
-      return;
-
-    }
-
-    if (state.mode === "develop") editor.handleKey(ev);
-
-  });
-
-  // Lagre ventende redigeringer hvis vinduet skjules/lukkes.
-
-  document.addEventListener("visibilitychange", () => {
-
-    if (document.visibilityState === "hidden") void editor.flushSave();
-
-  });
-
-  window.addEventListener("blur", () => void editor.flushSave());
-
-  document.addEventListener("keydown", (ev) => marking.handleKey(ev));
-
-  document.addEventListener("keydown", (ev) => settingsClipboard.handleKey(ev));
-
-  document.addEventListener("keydown", (ev) => {
-
-    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "f") {
-
-      ev.preventDefault();
-
-      filterBar.focusSearch();
-
-    }
-
-  });
-
-  document.addEventListener("keydown", (ev) => handleUndoKey(ev));
-
-
-
-  await listen<ScanProgress>("scan-progress", (ev) => {
-
-    isScanning = ev.payload.phase === "scanning" || ev.payload.phase === "queued";
-
-    scanStatus.update(ev.payload);
-
-  });
-
-  const refreshLater = throttle(() => void refreshAll(false), 1000);
-
-  await listen("library-changed", () => refreshLater());
-
-
-
-  try {
-
-    const info = await api.appInfo();
-
-    setStatus(`${info.name} ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`);
-
-  } catch (err) {
-
-    setStatus(`Klarte ikke å kontakte backend: ${errorText(err)}`, true);
-
-  }
-
-  await restoreUiState();
-
-  await refreshAll(true);
-
-}
-
-
-
-void init();
-
-
-// Trinn 31B-1: enhance the existing UI after application initialization.
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initCompactWorkspace, { once: true });
-} else {
-  initCompactWorkspace();
+  // Only refresh visible thumbnails while editing; no RAW decoding or repeated DOM rebuilds.
+  window.setInterval(() => { if (editor.active) filmstrip.sync(); }, 500);
 }
