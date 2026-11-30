@@ -54,6 +54,9 @@ export interface DevelopSettings extends HslSettings {
   flipH: number;
   /** Trinn 19: lokale justeringer (gradert/radielt filter). */
   masks: LocalMask[];
+  lensDistortion: number;
+  lensVignette: number;
+  lensCA: number;
   /** Trinn 21: skarphet (0–150), radius i px (0,5–3), maske (0–100). */
   sharpAmount: number;
   sharpRadius: number;
@@ -101,6 +104,9 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   flipH: 0,
   ...HSL_DEFAULTS,
   masks: [],
+  lensDistortion: 0,
+  lensVignette: 0,
+  lensCA: 0,
   sharpAmount: 0,
   sharpRadius: 1,
   sharpMasking: 0,
@@ -193,6 +199,11 @@ export const SLIDER_GROUPS: SliderGroup[] = [
   },
   { title: "HSL-farger", extra: "hsl", sliders: HSL_SLIDERS },
   { title: "Lokale justeringer", extra: "local", sliders: [] },
+  { title: "Objektivkorrigering", sliders: [
+    { key: "lensDistortion", label: "Fortegning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensVignette", label: "Korriger vignettering", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensCA", label: "Rød/blå fargeforskyvning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
+  ] },
   {
     title: "Detalj",
     sliders: [

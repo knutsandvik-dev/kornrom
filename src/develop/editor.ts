@@ -9,6 +9,7 @@ import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
+import { lensCorrectionPass } from "../gl/passes/lensCorrection";
 import { detailPass } from "../gl/passes/detail";
 import { hslPass } from "../gl/passes/hsl";
 import { localDisplayPass, localLinearPass } from "../gl/passes/local";
@@ -60,7 +61,7 @@ const PREVIEW_SIZE = 2560;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
+  linear: [lensCorrectionPass, detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };

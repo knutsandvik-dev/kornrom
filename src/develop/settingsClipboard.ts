@@ -46,6 +46,7 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
     keys: ["sharpAmount", "sharpRadius", "sharpMasking", "noiseLuma", "noiseColor"],
     defaultOn: true,
   },
+  { id: "lens", label: "Objektivkorrigering", keys: ["lensDistortion", "lensVignette", "lensCA"], defaultOn: true },
   { id: "grain", label: "Korn", keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
   { id: "local", label: "Lokale justeringer", keys: ["masks"], defaultOn: false },
   {
