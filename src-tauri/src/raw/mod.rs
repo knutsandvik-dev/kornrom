@@ -49,11 +49,24 @@ impl Demosaic {
     }
 }
 
+/// LibRaw highlight modes; old images retain Off by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HighlightMode { #[default] Off, Blend, Reconstruct }
+impl HighlightMode {
+    fn as_libraw(self) -> i32 { match self { Self::Off => 0, Self::Blend => 1, Self::Reconstruct => 3 } }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WhiteBalanceMode { #[default] Camera, Auto }
+impl WhiteBalanceMode { fn as_libraw(self) -> i32 { match self { Self::Camera => 0, Self::Auto => 1 } } }
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DecodeOptions {
     /// Halv oppløsning (rask, uten demosaicing) – nyttig for forhåndsvisning.
     pub half_size: bool,
     pub demosaic: Demosaic,
+    pub highlight: HighlightMode,
+    pub white_balance: WhiteBalanceMode,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -131,7 +144,10 @@ pub fn decode_file(path: &Path, options: &DecodeOptions) -> Result<RawImage, Raw
 pub fn decode_buffer(buf: Vec<u8>, options: &DecodeOptions) -> Result<RawImage, RawError> {
     let mut processor = ffi::Processor::open(buf)?;
     let metadata = convert_meta(&processor.metadata()?);
-    let info = processor.process(options.half_size, options.demosaic.libraw_quality())?;
+    let info = processor.process_with_raw_options(
+        options.half_size, options.demosaic.libraw_quality(),
+        options.highlight.as_libraw(), options.white_balance.as_libraw(),
+    )?;
     let data = processor.copy_rgb16(&info)?;
     Ok(RawImage { width: info.width, height: info.height, data, metadata })
 }
@@ -198,6 +214,25 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
 
 /// Dekoder fra én buffer (filen leses bare én gang). Halv oppløsning velges automatisk når
 /// den fortsatt gir minst `target_long_side` piksler på lengste side.
+/// Decode for preview/export using explicit RAW choices.
+/// The legacy function below keeps the old defaults for existing callers.
+pub fn decode_buffer_for_target_with_options(
+    buf: Vec<u8>, target_long_side: Option<u32>, options: DecodeOptions,
+) -> Result<RawImage, RawError> {
+    let mut processor = ffi::Processor::open(buf)?;
+    let metadata = convert_meta(&processor.metadata()?);
+    let half_size = target_long_side.is_some_and(|target| {
+        let long = metadata.width.max(metadata.height);
+        long > 0 && long / 2 >= target
+    });
+    let info = processor.process_with_raw_options(
+        half_size, options.demosaic.libraw_quality(),
+        options.highlight.as_libraw(), options.white_balance.as_libraw(),
+    )?;
+    let data = processor.copy_rgb16(&info)?;
+    Ok(RawImage { width: info.width, height: info.height, data, metadata })
+}
+
 pub fn decode_buffer_for_target(
     buf: Vec<u8>,
     target_long_side: Option<u32>,

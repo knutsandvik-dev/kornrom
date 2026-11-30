@@ -32,6 +32,8 @@ pub(super) struct KrMeta {
 struct KrDecodeParams {
     half_size: i32,
     demosaic: i32,
+    highlight: i32,
+    white_balance: i32,
 }
 
 #[repr(C)]
@@ -165,7 +167,17 @@ impl Processor {
     }
 
     pub fn process(&mut self, half_size: bool, demosaic: i32) -> Result<ProcessedInfo, RawError> {
-        let params = KrDecodeParams { half_size: i32::from(half_size), demosaic };
+        self.process_with_raw_options(half_size, demosaic, 0, 0)
+    }
+
+    pub fn process_with_raw_options(
+        &mut self, half_size: bool, demosaic: i32, highlight: i32, white_balance: i32,
+    ) -> Result<ProcessedInfo, RawError> {
+        let params = KrDecodeParams {
+            half_size: i32::from(half_size), demosaic,
+            highlight: if highlight == 1 || highlight == 3 { highlight } else { 0 },
+            white_balance: if white_balance == 1 { 1 } else { 0 },
+        };
         let mut info = KrImageInfo::default();
         // SAFETY: ctx gyldig, params/info er gyldige pekere for kallets varighet.
         check(unsafe { kr_process(self.ctx.as_ptr(), &params, &mut info) })?;

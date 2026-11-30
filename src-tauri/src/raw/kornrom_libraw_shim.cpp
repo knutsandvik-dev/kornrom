@@ -70,6 +70,8 @@ struct KrMeta {
 struct KrDecodeParams {
     int32_t half_size;
     int32_t demosaic; // LibRaw user_qual: 3 = AHD, 4 = DCB
+    int32_t highlight; // 0 = av, 1 = bland, 3 = rekonstruksjon
+    int32_t white_balance; // 0 = kamera, 1 = auto
 };
 
 struct KrImageInfo {
@@ -181,14 +183,14 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
     KrCtx *ctx = static_cast<KrCtx *>(p);
     try {
         libraw_output_params_t &o = ctx->lr.imgdata.params;
-        o.use_camera_wb = 1;
-        o.use_auto_wb = 0;
+        o.use_camera_wb = params->white_balance == 0 ? 1 : 0;
+        o.use_auto_wb = params->white_balance == 1 ? 1 : 0;
         o.output_color = 1;
         o.gamm[0] = 1.0;
         o.gamm[1] = 1.0;
         o.no_auto_bright = 1;
         o.output_bps = 16;
-        o.highlight = 0;
+        o.highlight = (params->highlight == 1 || params->highlight == 3) ? params->highlight : 0;
         o.user_qual = params->demosaic;
         o.half_size = params->half_size ? 1 : 0;
 
