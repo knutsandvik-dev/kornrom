@@ -1,0 +1,12 @@
+/* Kornrom 31B-1. No changes to RAW, viewport or export logic. */
+.kr31b .topbar { min-height:46px; padding-block:4px; gap:12px; }
+.kr31b .topbar .logo { font-size:16px; font-weight:650; }
+.kr31b .topbar .modes { gap:4px; }
+.kr31b .topbar .mode { padding:7px 12px; border-radius:5px; }
+.kr31b .panel.right { width:var(--kr31b-panel-width,320px); min-width:260px; max-width:480px; position:relative; }
+#kr31b-grip { position:absolute; z-index:20; top:0; bottom:0; left:-5px; width:10px; cursor:col-resize; touch-action:none; background:transparent; }
+#kr31b-grip:hover, #kr31b-grip.dragging { background:rgba(201,162,107,.25); }
+#kr31b-grip:focus-visible { outline:2px solid #c9a26b; }
+.kr31b-zoom { display:inline-flex; gap:4px; align-items:center; padding:3px 5px; border:1px solid #3a3a3a; border-radius:7px; background:#242424; }
+.kr31b-zoom button { min-height:28px; padding:4px 8px; }
+@media(max-width:900px) { .kr31b .panel.right { width:min(38vw,var(--kr31b-panel-width,320px)); min-width:240px; } }
