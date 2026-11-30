@@ -22,3 +22,7 @@ testbilder/*
 .DS_Store
 Thumbs.db
 *.swp
+
+*.for-trinn*
+__pycache__/
+LES-MEG.txt
