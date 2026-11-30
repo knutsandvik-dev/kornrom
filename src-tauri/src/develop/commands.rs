@@ -29,10 +29,14 @@ async fn preview_bytes(
     loader: &PreviewLoader,
     file_id: i64,
     max_size: Option<u32>,
+    raw_highlight: Option<i32>,
+    raw_white_balance: Option<i32>,
 ) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let max = preview::clamp_size(max_size);
     let location = locate(library, file_id)?;
-    let key = PreviewKey { file_id, size: location.size, mtime: location.mtime, max };
+    let raw_highlight = if location.kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 => 1, 3 => 3, _ => 0 } } else { 0 };
+    let raw_white_balance = if location.kind == FileKind::Raw && raw_white_balance == Some(1) { 1 } else { 0 };
+    let key = PreviewKey { file_id, size: location.size, mtime: location.mtime, max, raw_highlight, raw_white_balance };
     if let Some(bytes) = loader.cached(&key) {
         return Ok(bytes);
     }
@@ -54,8 +58,10 @@ pub async fn load_preview(
     loader: State<'_, PreviewLoader>,
     file_id: i64,
     max_size: Option<u32>,
+    raw_highlight: Option<i32>,
+    raw_white_balance: Option<i32>,
 ) -> Result<Response, String> {
-    let bytes = preview_bytes(&library, &loader, file_id, max_size).await?;
+    let bytes = preview_bytes(&library, &loader, file_id, max_size, raw_highlight, raw_white_balance).await?;
     Ok(Response::new(bytes.as_ref().clone()))
 }
 
@@ -68,7 +74,7 @@ pub async fn prefetch_preview(
     file_id: i64,
     max_size: Option<u32>,
 ) -> Result<(), String> {
-    let _ = preview_bytes(&library, &loader, file_id, max_size).await;
+    let _ = preview_bytes(&library, &loader, file_id, max_size, None, None).await;
     Ok(())
 }
 
@@ -92,6 +98,8 @@ pub async fn load_export_source(
     library: State<'_, LibraryState>,
     file_id: i64,
     max_size: Option<u32>,
+    raw_highlight: Option<i32>,
+    raw_white_balance: Option<i32>,
 ) -> Result<Response, String> {
     let max = preview::clamp_export_size(max_size);
     let location = locate(&library, file_id)?;
@@ -100,7 +108,9 @@ pub async fn load_export_source(
     }
     let path = location.abs_path.clone();
     let kind = location.kind;
-    let bytes = tauri::async_runtime::spawn_blocking(move || preview::build_preview(&path, kind, max))
+    let h = if kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 => 1, 3 => 3, _ => 0 } } else { 0 };
+    let wb = if kind == FileKind::Raw && raw_white_balance == Some(1) { 1 } else { 0 };
+    let bytes = tauri::async_runtime::spawn_blocking(move || preview::build_preview_with_raw(&path, kind, max, h, wb))
         .await
         .map_err(|e| format!("Dekodingen ble avbrutt: {e}"))?
         .map_err(|e| format!("Kunne ikke dekode {}: {e}", location.abs_path.display()))?;

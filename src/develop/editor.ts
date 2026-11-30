@@ -1,4 +1,4 @@
-// Redigeringsvisningen: laster forhåndsvisning, styrer zoom/panorering, glidere og før/etter.
+﻿// Redigeringsvisningen: laster forhåndsvisning, styrer zoom/panorering, glidere og før/etter.
 import "./editor.css";
 
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -54,7 +54,7 @@ import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } fr
 import type { ExportWriteResult } from "../api";
 
 /** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse). */
-const PREVIEW_SIZE = 2560;
+const PREVIEW_SIZE = 2048;
 /**
  * Rekkefølgen her ER fargepipelinen:
  * a WB → b eksponering → c høylys/skygger → d tonekurve → d2 preset-kurve → e metning/vibrance
@@ -157,6 +157,7 @@ export class Editor {
         this.hoverSettings = null;
         this.settings[key] = value;
         this.commit();
+          if (key === "rawHighlight" || key === "rawWhiteBalance") this.queueRawPreview();
       },
       onReset: () => {
         this.settings = cloneDefaults();
@@ -457,9 +458,15 @@ export class Editor {
   }
 
   private async load(file: FileEntry, pipeline: Pipeline): Promise<void> {
+    if (this.rawReloadTimer !== null) {
+      clearTimeout(this.rawReloadTimer);
+      this.rawReloadTimer = null;
+    }
     const token = ++this.loadToken;
     this.el.loading.hidden = false;
     const t0 = performance.now();
+    // TRINN30D_FAST_RAW: 2048px target enables LibRaw half_size on 4934px RAF files.
+    // Export still uses the original full-resolution path.
     const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
 
     // Plassholder: miniatyr med en gang, deretter kameraets innebygde JPEG (RAW).
@@ -479,18 +486,18 @@ export class Editor {
         /* bare en plassholder – den ekte forhåndsvisningen kommer uansett */
       });
 
-    // Forhåndsvisning og redigeringer hentes samtidig.
+    // RAW-sidecar leses før dekoding, slik at hvitbalanse/høylys blir korrekt.
     const editsPromise = api.loadEdits(file.id).then(
       (json) => ({ ok: true as const, json }),
       (err: unknown) => ({ ok: false as const, err }),
     );
     try {
-      const buf = await api.loadPreview(file.id, maxSize);
       const edits = await editsPromise;
       if (token !== this.loadToken) return;
-
-      const img = parsePreview(buf);
       this.applyEdits(file, edits.ok ? edits.json : null, edits.ok ? null : edits.err);
+      const buf = await api.loadPreview(file.id, maxSize, this.settings.rawHighlight, this.settings.rawWhiteBalance);
+      if (token !== this.loadToken) return;
+      const img = parsePreview(buf);
       this.preview = img;
       this.showImage(img, pipeline);
       this.placeholder.clear();
@@ -507,6 +514,40 @@ export class Editor {
       this.placeholder.clear();
       this.showError(`Kunne ikke åpne bildet:\n${errorText(err)}`);
       this.cb.onStatus(`Kunne ikke åpne ${file.fileName}`, true);
+    } finally {
+      if (token === this.loadToken) this.el.loading.hidden = true;
+    }
+  }
+
+  /** Re-decode when RAW settings change. Tokens prevent stale results overwriting new ones. */
+  private rawReloadTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Wait until user stops dragging before launching expensive LibRaw work. */
+  private queueRawPreview(): void {
+    if (this.rawReloadTimer !== null) clearTimeout(this.rawReloadTimer);
+    this.rawReloadTimer = setTimeout(() => {
+      this.rawReloadTimer = null;
+      void this.reloadRawPreview();
+    }, 350);
+  }
+
+  private async reloadRawPreview(): Promise<void> {
+    const file = this.file;
+    const pipeline = this.pipeline;
+    if (!file || !pipeline || !this.sourceIsRaw || this.editsLocked) return;
+    const token = ++this.loadToken;
+    // TRINN30D_FAST_RAW: 2048px target enables LibRaw half_size on 4934px RAF files.
+    // Export still uses the original full-resolution path.
+    const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
+    this.el.loading.hidden = false;
+    try {
+      const buf = await api.loadPreview(file.id, maxSize, this.settings.rawHighlight, this.settings.rawWhiteBalance);
+      if (token !== this.loadToken || this.file?.id !== file.id) return;
+      const img = parsePreview(buf);
+      this.preview = img;
+      if (!this.grainTest) this.showImage(img, pipeline);
+      this.cb.onStatus("RAW-fremkalling oppdatert");
+    } catch (err) {
+      if (token === this.loadToken) this.cb.onStatus(`RAW-dekoding feilet: ${errorText(err)}`, true);
     } finally {
       if (token === this.loadToken) this.el.loading.hidden = true;
     }
@@ -712,7 +753,7 @@ export class Editor {
     const limit = Math.min(MAX_EXPORT_SIZE, pipeline.maxTextureSize);
     const maxSize = options.maxSize > 0 ? Math.min(options.maxSize, limit) : limit;
     onProgress("Dekoder originalen …", 0.02);
-    const img = parsePreview(await api.loadExportSource(file.id, maxSize));
+    const img = parsePreview(await api.loadExportSource(file.id, maxSize, settings.rawHighlight, settings.rawWhiteBalance));
     if (isCancelled()) throw new ExportCancelled();
 
     let lut: { id: string; data: Awaited<ReturnType<LutStore["get"]>> } | null = null;
@@ -1020,3 +1061,4 @@ export class Editor {
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+

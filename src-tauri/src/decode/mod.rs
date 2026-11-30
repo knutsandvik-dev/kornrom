@@ -31,6 +31,8 @@ pub enum DecodeError {
 pub struct DecodeHints {
     /// Ønsket lengste side på sluttresultatet. Dekoderen leverer minst denne størrelsen når mulig.
     pub target_long_side: Option<u32>,
+    pub raw_highlight: i32,
+    pub raw_white_balance: i32,
 }
 
 /// Lineært RGB-bilde (f32, interleaved). Verdier er normalt 0–1, men kan være høyere.

@@ -79,14 +79,14 @@ impl PreviewLoader {
                 }
             }
             Role::Builder(slot) => {
-                let result: Outcome = catch_unwind(AssertUnwindSafe(|| build(path, kind, key.max)))
+                let result: Outcome = catch_unwind(AssertUnwindSafe(|| build(path, kind, key.max, key.raw_highlight, key.raw_white_balance)))
                     .unwrap_or_else(|_| Err("Intern feil under dekoding".to_string()))
                     .map(Arc::new);
                 {
                     let mut inflight = lock(&self.inner.inflight);
                     if let Ok(bytes) = &result {
                         let mut cache = lock(&self.inner.cache);
-                        cache.retain(|(k, _)| k.file_id != key.file_id || k.max != key.max);
+                        cache.retain(|(k, _)| *k != key);
                         cache.push_front((key, Arc::clone(bytes)));
                         cache.truncate(CACHE_ENTRIES);
                     }
@@ -105,9 +105,9 @@ fn ms(a: Instant, b: Instant) -> u128 {
     b.duration_since(a).as_millis()
 }
 
-fn build(path: &Path, kind: FileKind, max: u32) -> Result<Vec<u8>, String> {
+fn build(path: &Path, kind: FileKind, max: u32, raw_highlight: i32, raw_white_balance: i32) -> Result<Vec<u8>, String> {
     let t0 = Instant::now();
-    let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max) })
+    let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max), raw_highlight, raw_white_balance })
         .map_err(|e| format!("Kunne ikke åpne {}: {e}", path.display()))?;
     let (sw, sh) = (img.width, img.height);
     let t1 = Instant::now();
@@ -146,7 +146,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("tmp");
         let path = png(&dir, "a.png");
         let loader = PreviewLoader::default();
-        let key = PreviewKey { file_id: 1, size: 1, mtime: 1, max: 2560 };
+        let key = PreviewKey { file_id: 1, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
 
         let results: Vec<Outcome> = std::thread::scope(|s| {
             let handles: Vec<_> = (0..4).map(|_| s.spawn(|| loader.get_or_build(key, &path, FileKind::Raster))).collect();
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn errors_are_not_cached() {
         let loader = PreviewLoader::default();
-        let key = PreviewKey { file_id: 2, size: 1, mtime: 1, max: 2560 };
+        let key = PreviewKey { file_id: 2, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
         assert!(loader.get_or_build(key, Path::new("finnes/ikke.png"), FileKind::Raster).is_err());
         assert!(loader.cached(&key).is_none());
     }
@@ -177,12 +177,12 @@ mod tests {
         let loader = PreviewLoader::default();
         let built = AtomicUsize::new(0);
         for id in 0..8 {
-            let key = PreviewKey { file_id: id, size: 1, mtime: 1, max: 256 };
+            let key = PreviewKey { file_id: id, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 };
             loader.get_or_build(key, &path, FileKind::Raster).expect("ok");
             built.fetch_add(1, Ordering::Relaxed);
         }
-        assert!(loader.cached(&PreviewKey { file_id: 0, size: 1, mtime: 1, max: 256 }).is_none());
-        assert!(loader.cached(&PreviewKey { file_id: 7, size: 1, mtime: 1, max: 256 }).is_some());
+        assert!(loader.cached(&PreviewKey { file_id: 0, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 }).is_none());
+        assert!(loader.cached(&PreviewKey { file_id: 7, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 }).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

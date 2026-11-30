@@ -34,7 +34,10 @@ pub fn clamp_size(requested: Option<u32>) -> u32 {
 
 /// Dekoder et bilde og lager ferdig binær forhåndsvisning (lengste side ≤ `max`).
 pub fn build_preview(path: &Path, kind: FileKind, max: u32) -> Result<Vec<u8>, DecodeError> {
-    let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max) })?;
+    build_preview_with_raw(path, kind, max, 0, 0)
+}
+pub fn build_preview_with_raw(path: &Path, kind: FileKind, max: u32, raw_highlight: i32, raw_white_balance: i32) -> Result<Vec<u8>, DecodeError> {
+    let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max), raw_highlight, raw_white_balance })?;
     let small = downscale(img, max)?;
     let flags = if kind == FileKind::Raw { FLAG_RAW } else { 0 };
     Ok(encode_rgba16f(&small, flags))
@@ -127,6 +130,8 @@ pub struct PreviewKey {
     pub size: i64,
     pub mtime: i64,
     pub max: u32,
+    pub raw_highlight: i32,
+    pub raw_white_balance: i32,
 }
 
 #[derive(Default)]
@@ -202,7 +207,7 @@ mod tests {
     #[test]
     fn cache_keeps_latest() {
         let cache = PreviewCache::default();
-        let key = |id| PreviewKey { file_id: id, size: 1, mtime: 1, max: 2560 };
+        let key = |id| PreviewKey { file_id: id, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
         for id in 0..6 {
             cache.put(key(id), Arc::new(vec![id as u8]));
         }

@@ -108,8 +108,8 @@ export const api = {
   getUiState: () => invoke<string | null>("get_ui_state"),
   setUiState: (json: string) => invoke<void>("set_ui_state", { json }),
   /** Binær RGBA16F-forhåndsvisning (se develop/previewData.ts). */
-  loadPreview: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
-    toArrayBuffer(await invoke<unknown>("load_preview", { fileId, maxSize })),
+  loadPreview: async (fileId: number, maxSize: number, rawHighlight = 0, rawWhiteBalance = 0): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_preview", { fileId, maxSize, rawHighlight, rawWhiteBalance })),
   /** Sidecar-JSON for et bilde, eller `null` hvis det ikke har redigeringer. */
   loadEdits: (fileId: number) => invoke<string | null>("load_edits", { fileId }),
   saveEdits: (fileId: number, json: string) => invoke<void>("save_edits", { fileId, json }),
@@ -154,8 +154,8 @@ export const api = {
   loadUserPresets: () => invoke<string | null>("load_user_presets"),
   saveUserPresets: (json: string) => invoke<void>("save_user_presets", { json }),
   /** Bildet i full oppløsning (lengste side ≤ maxSize) – samme binærformat som forhåndsvisningen. */
-  loadExportSource: async (fileId: number, maxSize: number): Promise<ArrayBuffer> =>
-    toArrayBuffer(await invoke<unknown>("load_export_source", { fileId, maxSize })),
+  loadExportSource: async (fileId: number, maxSize: number, rawHighlight = 0, rawWhiteBalance = 0): Promise<ArrayBuffer> =>
+    toArrayBuffer(await invoke<unknown>("load_export_source", { fileId, maxSize, rawHighlight, rawWhiteBalance })),
   /** Sender ferdig rendrede piksler (binært) – backend koder og skriver filen. */
   exportWrite: (body: Uint8Array) => invoke<ExportWriteResult>("export_write", body),
   getExportOptions: () => invoke<string | null>("get_export_options"),
