@@ -3,6 +3,9 @@
 import './negativeConverter.css';
 import { balancePositive, drawGeometry, estimateStraighten, type Geometry } from './negativeV2';
 import './negativeV2.css';
+import './negativeCrop.css';
+import './negativeCrop31.css';
+import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -136,17 +139,116 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     geometry.quarterTurns = 0; geometry.mirrorX = geometry.mirrorY = false;
     geometry.straighten = 0; straighten.value = '0'; straightenOut.textContent = '0°';
   });
+  // v3: Crop is applied after geometry, before preview/export.
+  let cropMode: 'none' | 'auto' | 'manual' | 'visual' = 'none';
+  let autoCrop: CropRect | null = null;
+  const cropBar = document.createElement('div'); cropBar.className = 'kr-negative-crop';
+  const cropInfo = document.createElement('span'); cropInfo.textContent = 'Beskjæring av';
+  const inset = document.createElement('input'); inset.type = 'range';
+  inset.min = '0'; inset.max = '30'; inset.step = '0.5'; inset.value = '4';
+  inset.setAttribute('aria-label', 'Beskjær kant i prosent');
+  const insetText = document.createElement('output'); insetText.textContent = '4 %';
+  const cropButton = (name: string, handler: () => void) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+    b.addEventListener('click', handler); cropBar.append(b);
+  };
+  cropButton('Auto beskjær', () => { cropMode = 'auto'; autoCrop = null; schedule(); });
+  cropButton('Manuell kant', () => { cropMode = 'manual'; schedule(); });
+  cropButton('Vis hele', () => { cropMode = 'none'; schedule(); });
+  inset.addEventListener('input', () => {
+    cropMode = 'manual'; insetText.textContent = `${inset.value} %`; schedule();
+  });
+  cropBar.append(inset, insetText, cropInfo);
+  // Interactive crop is drawn over the FULL image. Export only changes on confirmation.
+  const cropWrap = document.createElement('div'); cropWrap.className = 'kr-visual-crop-wrap';
+  const overlay = document.createElement('div'); overlay.className = 'kr-visual-crop-overlay';
+  overlay.hidden = true;
+  cropWrap.append(canvas, overlay);
+  let drawing = false;
+  let dragMode: 'draw' | 'move' | 'resize' = 'draw';
+  let dragStart = { x: 0, y: 0 };
+  let dragRect: CropRect = { x: 0, y: 0, w: 0, h: 0 };
+  let visualRect: CropRect | null = null;
+  let cropEditing = false;
+  const selection = document.createElement('div'); selection.className = 'kr-visual-crop-selection';
+  const handle = document.createElement('span'); handle.className = 'kr-visual-crop-handle';
+  handle.setAttribute('aria-label', 'Dra hjørnet for å endre utsnitt');
+  selection.append(handle); overlay.append(selection);
+  const clampN = (v: number) => Math.max(0, Math.min(1, v));
+  const pointer = (ev: PointerEvent) => {
+    const r = overlay.getBoundingClientRect();
+    return { x: clampN((ev.clientX - r.left) / Math.max(1, r.width)),
+             y: clampN((ev.clientY - r.top) / Math.max(1, r.height)) };
+  };
+  const showSelection = () => {
+    overlay.hidden = !cropEditing;
+    if (!visualRect) return;
+    selection.style.left = `${visualRect.x * 100}%`;
+    selection.style.top = `${visualRect.y * 100}%`;
+    selection.style.width = `${visualRect.w * 100}%`;
+    selection.style.height = `${visualRect.h * 100}%`;
+  };
+  const startVisual = () => {
+    cropEditing = true; cropMode = 'none';
+    visualRect = visualRect ?? { x: .08, y: .08, w: .84, h: .84 };
+    schedule(); showSelection();
+    cropInfo.textContent = 'Dra på bildet for nytt utsnitt, inne i rammen for å flytte, hjørnet for størrelse. Enter bekrefter, Esc avbryter.';
+  };
+  cropButton('Tegn utsnitt', startVisual);
+  const confirmVisual = () => {
+    if (!cropEditing || !visualRect || visualRect.w < .02 || visualRect.h < .02) return;
+    cropEditing = false; cropMode = 'visual'; overlay.hidden = true; schedule();
+  };
+  cropButton('Bruk utsnitt', confirmVisual);
+  const cancelVisual = () => {
+    if (!cropEditing) return;
+    cropEditing = false; overlay.hidden = true; visualRect = null;
+    cropMode = 'none'; schedule();
+  };
+  overlay.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const p = pointer(ev);
+    dragStart = p; dragRect = { ...(visualRect ?? { x: 0, y: 0, w: 0, h: 0 }) };
+    dragMode = ev.target === handle ? 'resize' : ev.target === selection ? 'move' : 'draw';
+    if (dragMode === 'draw') visualRect = { x: p.x, y: p.y, w: .001, h: .001 };
+    drawing = true; overlay.setPointerCapture(ev.pointerId); showSelection();
+  });
+  overlay.addEventListener('pointermove', ev => {
+    if (!drawing || !visualRect) return;
+    const p = pointer(ev);
+    if (dragMode === 'draw') {
+      visualRect = { x: Math.min(p.x, dragStart.x), y: Math.min(p.y, dragStart.y),
+        w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+    } else if (dragMode === 'move') {
+      visualRect.x = Math.max(0, Math.min(1 - dragRect.w, dragRect.x + p.x - dragStart.x));
+      visualRect.y = Math.max(0, Math.min(1 - dragRect.h, dragRect.y + p.y - dragStart.y));
+    } else {
+      visualRect.w = Math.max(.02, Math.min(1 - dragRect.x, dragRect.w + p.x - dragStart.x));
+      visualRect.h = Math.max(.02, Math.min(1 - dragRect.y, dragRect.h + p.y - dragStart.y));
+    }
+    showSelection();
+  });
+  const endDraw = () => { drawing = false; };
+  overlay.addEventListener('pointerup', endDraw);
+  overlay.addEventListener('pointercancel', endDraw);
+  dialog.addEventListener('keydown', ev => {
+    if (!cropEditing || ev.target instanceof HTMLInputElement) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); confirmVisual(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelVisual(); }
+  });
   const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = 'Nøytral filmbase';
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = true;
   const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk'; close.addEventListener('click', () => dialog.close());
   actions.append(reset, exportButton, close);
-  dialog.append(heading, info, input, baseText, controls, geomControls, canvas, status, actions);
+  dialog.append(heading, info, input, baseText, controls, geomControls, cropBar, cropWrap, status, actions);
   document.body.append(dialog);
   let source: ImageData | null = null;
   let base: RGB = [255, 255, 255];
   let job = 0;
   let imageTransform = new DOMMatrix();
+  let activeCrop: CropRect | null = null;
   const scratch = document.createElement('canvas');
   const render = () => {
     if (!source) return;
@@ -159,6 +261,31 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       if (!scratchCtx) throw new Error('Canvas er ikke tilgjengelig');
       scratchCtx.putImageData(balanced, 0, 0);
       imageTransform = drawGeometry(ctx, scratch, geometry);
+      // Keep original geometry transform for film-base sampling, and track crop offset.
+      const full = document.createElement('canvas');
+      full.width = canvas.width; full.height = canvas.height;
+      const fullCtx = full.getContext('2d');
+      if (!fullCtx) throw new Error('Canvas er ikke tilgjengelig');
+      fullCtx.drawImage(canvas, 0, 0);
+      activeCrop = null;
+      if (cropMode === 'auto') {
+        autoCrop = detectFrame(fullCtx.getImageData(0, 0, full.width, full.height));
+        if (!autoCrop) {
+          cropInfo.textContent = 'Ingen sikker filmramme funnet. Bruk Manuell kant.';
+        } else activeCrop = autoCrop;
+      } else if (cropMode === 'manual') activeCrop = insetRect(full.width, full.height, Number(inset.value) / 100);
+      else if (cropMode === 'visual' && visualRect) {
+        const x = Math.floor(visualRect.x * full.width), y = Math.floor(visualRect.y * full.height);
+        activeCrop = { x, y, w: Math.max(1, Math.min(full.width - x, Math.round(visualRect.w * full.width))),
+          h: Math.max(1, Math.min(full.height - y, Math.round(visualRect.h * full.height))) };
+      }
+      if (activeCrop) {
+        const cropped = cropCanvas(full, activeCrop);
+        canvas.width = cropped.width; canvas.height = cropped.height;
+        ctx.drawImage(cropped, 0, 0);
+        cropInfo.textContent = `Utsnitt ${canvas.width} × ${canvas.height}`;
+      } else if (cropMode === 'none') cropInfo.textContent = 'Beskjæring av';
+      showSelection();
       status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
     } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
   };
@@ -209,11 +336,11 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     } catch (err) { status.textContent = `Kunne ikke lese bildet: ${String(err)}`; }
   });
   canvas.addEventListener('click', ev => {
-    if (!source) return;
+    if (!source || cropEditing) return;
     const rect = canvas.getBoundingClientRect();
     const px = (ev.clientX - rect.left) * canvas.width / rect.width;
     const py = (ev.clientY - rect.top) * canvas.height / rect.height;
-    const original = new DOMPoint(px, py).matrixTransform(imageTransform.inverse());
+    const original = new DOMPoint(px + (activeCrop?.x ?? 0), py + (activeCrop?.y ?? 0)).matrixTransform(imageTransform.inverse());
     const x = Math.max(0, Math.min(source.width - 1, Math.floor(original.x + source.width / 2)));
     const y = Math.max(0, Math.min(source.height - 1, Math.floor(original.y + source.height / 2)));
     // Sample from ORIGINAL, not the already-converted canvas.
