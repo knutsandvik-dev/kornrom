@@ -1,6 +1,7 @@
 // Kornrom 31B-2: filmstripe for raskt bildebytte, merking og arbeidsflyt.
 import { api, thumbUrl, type FileEntry } from '../api';
 import './filmstrip.css';
+import './filmstrip33b.css';
 const KEY = 'kornrom.filmstrip.visible.v1';
 
 export interface FilmstripHost {
@@ -19,10 +20,13 @@ export class Filmstrip {
   private lastKey = '';
   private busy = false;
   private visible = true;
+  private thumbHeight = 84; // TRINN33B
 
   constructor(container: HTMLElement, private host: FilmstripHost) {
     try { this.visible = localStorage.getItem(KEY) !== '0'; } catch { /* optional */ }
+    try { const n = Number(localStorage.getItem('kornrom.filmstrip.height.v1')); if (n >= 60 && n <= 140) this.thumbHeight = n; } catch { /* optional */ }
     this.root.className = 'kr-filmstrip';
+    this.root.style.setProperty('--kr-filmstrip-img-height', `${this.thumbHeight}px`);
     this.root.setAttribute('aria-label', 'Filmstripe');
     const header = document.createElement('div'); header.className = 'kr-filmstrip-head';
     this.toggle.type = 'button'; this.toggle.className = 'small';
@@ -33,7 +37,21 @@ export class Filmstrip {
       window.dispatchEvent(new Event('resize'));
     });
     this.label.className = 'kr-filmstrip-count';
-    header.append(this.toggle, this.label);
+    const sizeLabel = document.createElement('label');
+    sizeLabel.className = 'kr-filmstrip-size';
+    sizeLabel.textContent = 'Høyde';
+    const size = document.createElement('input');
+    size.type = 'range'; size.min = '60'; size.max = '140'; size.step = '10';
+    size.value = String(this.thumbHeight);
+    size.setAttribute('aria-label', 'Høyde på filmstripens miniatyrer');
+    size.addEventListener('input', () => {
+      this.thumbHeight = Number(size.value);
+      this.root.style.setProperty('--kr-filmstrip-img-height', `${this.thumbHeight}px`);
+      try { localStorage.setItem('kornrom.filmstrip.height.v1', String(this.thumbHeight)); } catch { /* optional */ }
+      window.dispatchEvent(new Event('resize'));
+    });
+    sizeLabel.append(size);
+    header.append(this.toggle, this.label, sizeLabel);
     this.track.className = 'kr-filmstrip-track';
     this.track.setAttribute('role', 'listbox');
     this.track.setAttribute('aria-label', 'Bilder i gjeldende visning');
@@ -81,15 +99,22 @@ export class Filmstrip {
     open.title = file.fileName; open.setAttribute('aria-label', `Åpne ${file.fileName}`);
     const img = document.createElement('img'); img.loading = 'lazy'; img.src = thumbUrl(file); img.alt = '';
     const name = document.createElement('span'); name.textContent = file.fileName;
-    open.append(img, name); open.addEventListener('click', () => this.host.open(file));
+    const photo = document.createElement('span'); photo.className = 'kr-filmstrip-photo';
+    const type = document.createElement('span'); type.className = 'kr-filmstrip-type';
+    const ext = file.fileName.split('.').pop()?.toUpperCase() ?? '';
+    type.textContent = ['CR2','CR3','NEF','RAF','ARW','DNG','ORF','RW2'].includes(ext) ? 'RAW' : ext === 'JPEG' ? 'JPG' : ext;
+    photo.append(img, type);
+    open.append(photo, name); open.addEventListener('click', () => this.host.open(file));
     const marks = document.createElement('div'); marks.className = 'kr-filmstrip-marks';
     const stars = document.createElement('button'); stars.type = 'button';
-    stars.textContent = file.rating > 0 ? `★ ${file.rating}` : '☆';
+    stars.textContent = file.rating > 0 ? `${'★'.repeat(Math.min(5, file.rating))}` : '☆☆☆☆☆';
     stars.title = 'Gi én stjerne mer (etter 5: nullstill)';
     stars.setAttribute('aria-label', `${file.rating} stjerner, klikk for neste nivå`);
     stars.addEventListener('click', () => void this.mark(file, { rating: (file.rating + 1) % 6 }));
     const flag = document.createElement('button'); flag.type = 'button';
-    flag.textContent = file.flag === -1 ? '✕' : '⚑';
+    flag.textContent = file.flag === -1 ? '✕' : file.flag === 1 ? '⚑' : '○';
+    flag.classList.toggle('picked', file.flag === 1);
+    flag.classList.toggle('rejected', file.flag === -1);
     flag.title = 'Bytt valgt / forkastet / umerket';
     flag.setAttribute('aria-label', flag.title);
     flag.addEventListener('click', () => void this.mark(file, { flag: file.flag === 1 ? -1 : file.flag === -1 ? 0 : 1 }));
