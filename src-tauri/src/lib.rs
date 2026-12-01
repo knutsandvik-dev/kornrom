@@ -92,6 +92,7 @@ pub fn run() {
             presets::load_user_presets,
             presets::save_user_presets,
             develop::commands::load_export_source,
+            develop::negative_save::save_negative_copy,
             export::export_write,
             export::get_export_options,
             export::set_export_options,

@@ -5,6 +5,7 @@ import { balancePositive, drawGeometry, estimateStraighten, type Geometry } from
 import './negativeV2.css';
 import './negativeCrop.css';
 import './negativeCrop31.css';
+import { invoke } from '@tauri-apps/api/core';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
@@ -258,7 +259,10 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = 'Nøytral filmbase';
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = true;
   const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk'; close.addEventListener('click', () => dialog.close());
-  actions.append(reset, exportButton, close);
+  const saveCopy = document.createElement('button');
+  saveCopy.type = 'button'; saveCopy.textContent = 'Lagre kopi i bibliotek';
+  saveCopy.disabled = true;
+  actions.append(reset, exportButton, saveCopy, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   document.body.append(dialog);
   let source: ImageData | null = null;
@@ -332,7 +336,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
         source = new ImageData(bytes, width, height);
         base = [255, 255, 255];
         baseText.textContent = 'Filmbase: nøytral. Klikk på ubelyst filmkant.';
-        exportButton.disabled = false;
+        exportButton.disabled = false; saveCopy.disabled = false;
         render();
       } catch (err) { status.textContent = `Kunne ikke dekode ARW: ${String(err)}`; }
     })();
@@ -373,6 +377,21 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       a.href = url; a.download = (input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
       a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
     }, 'image/png');
+  });
+  saveCopy.addEventListener('click', async () => {
+    if (!source || raw?.fileId == null) {
+      status.textContent = 'Velg først et bilde fra Kornrom-biblioteket.';
+      return;
+    }
+    saveCopy.disabled = true;
+    try {
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
+      const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+      const path = await invoke<string>('save_negative_copy', { fileId: raw.fileId, bytes });
+      status.textContent = `Kopi lagret: ${path}. Skann mappen på nytt i biblioteket for å vise bildet.`;
+    } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
+    finally { saveCopy.disabled = false; }
   });
   dialog.showModal();
 }
