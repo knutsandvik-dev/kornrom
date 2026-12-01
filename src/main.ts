@@ -3047,6 +3047,7 @@ const reviewMode = new ReviewMode({
     grid.setFiles(state.files, false);
   },
   status: (text, error) => setStatus(text, error),
+  compare: (first, second) => compareView.open([first, second]),
 });
 const reviewButton = document.createElement('button');
 reviewButton.type = 'button';

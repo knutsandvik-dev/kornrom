@@ -7,6 +7,7 @@ export interface ReviewHost {
   selected(): FileEntry | null;
   updated(file: FileEntry): void;
   status(message: string, error?: boolean): void;
+  compare(first: FileEntry, second: FileEntry): void; // TRINN33_COMPARE
 }
 
 export class ReviewMode {
@@ -33,13 +34,14 @@ export class ReviewMode {
     const controls = document.createElement('footer');
     const prev = this.button('← Forrige', () => this.step(-1));
     const next = this.button('Neste →', () => this.step(1));
+    const compare = this.button('Sammenlign neste (C)', () => this.compareNext());
     const pick = this.button('P · Valgt', () => void this.flag(1));
     const reject = this.button('X · Forkast', () => void this.flag(-1));
     const clear = this.button('U · Fjern flagg', () => void this.flag(0));
     const autoLabel = document.createElement('label');
     this.advance.type = 'checkbox'; this.advance.checked = true;
     autoLabel.append(this.advance, document.createTextNode(' Neste etter vurdering'));
-    controls.append(prev, next, this.rating, pick, reject, clear, autoLabel);
+    controls.append(prev, next, compare, this.rating, pick, reject, clear, autoLabel);
     const help = document.createElement('div'); help.className = 'kr-review-help';
     help.textContent = '1–5: stjerner · 0: fjern stjerner · P: valgt · X: forkast · U: fjern flagg · ←/→: bla · Esc: lukk';
     this.dialog.append(header, stage, controls, help);
@@ -52,6 +54,7 @@ export class ReviewMode {
       if (ev.key === 'ArrowRight') { ev.preventDefault(); this.step(1); }
       else if (ev.key === 'ArrowLeft') { ev.preventDefault(); this.step(-1); }
       else if (/^[0-5]$/.test(ev.key)) { ev.preventDefault(); void this.stars(Number(ev.key)); }
+      else if (ev.key.toLowerCase() === 'c') { ev.preventDefault(); this.compareNext(); }
       else if (ev.key.toLowerCase() === 'p') { ev.preventDefault(); void this.flag(1); }
       else if (ev.key.toLowerCase() === 'x') { ev.preventDefault(); void this.flag(-1); }
       else if (ev.key.toLowerCase() === 'u') { ev.preventDefault(); void this.flag(0); }
@@ -73,6 +76,16 @@ export class ReviewMode {
     this.render(); this.dialog.showModal(); this.openState = true;
   }
   close(): void { if (this.dialog.open) this.dialog.close(); }
+  private compareNext(): void {
+    if (this.busy) return;
+    const first = this.current();
+    const second = this.files[this.index + 1];
+    if (!first || !second) { this.host.status('Ingen neste bilde å sammenligne.', true); return; }
+    // Close review modal before opening the existing comparison modal.
+    this.close();
+    this.host.compare(first, second);
+  }
+
   private current(): FileEntry | undefined { return this.files[this.index]; }
   private step(delta: number): void {
     this.index = Math.max(0, Math.min(this.files.length - 1, this.index + delta));
