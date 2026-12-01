@@ -3132,5 +3132,15 @@ batchNegativeButton.type = 'button'; batchNegativeButton.className = 'small';
 batchNegativeButton.textContent = 'Lagre konverterte negativer…';
 batchNegativeButton.title = 'Eksperimentell fulloppløselig TIFF-eksport';
 batchNegativeButton.addEventListener('click', () =>
-  openNegativeBatchExport(selectedFiles(), state.files));
+  openNegativeBatchExport(selectedFiles(), state.files, async (savedCount) => {
+    // kr45cAfterExport: queue one rescan per online library root, not per TIFF.
+    if (savedCount < 1) return;
+    const online = state.roots.filter(root => root.online);
+    if (!online.length) { setStatus('TIFF lagret, men ingen bibliotekmapper er tilkoblet. Skann senere.', true); return; }
+    const results = await Promise.allSettled(online.map(root => api.rescanRoot(root.id)));
+    const failed = results.filter(result => result.status === 'rejected').length;
+    if (failed) setStatus(`TIFF lagret. ${failed} mapper kunne ikke skannes automatisk.`, true);
+    else setStatus(`${savedCount} TIFF-kopier lagret. Bibliotekskanning startet.`);
+    // The existing library-changed event refreshes grid and thumbnails after scanning.
+  }));
 el('library-view').querySelector('.toolbar')?.append(batchNegativeButton);

@@ -6,7 +6,10 @@ export interface BatchFile { id: number; fileName: string }
 interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
 const isRaw = (f: BatchFile): boolean => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName);
 
-export function openNegativeBatchExport(selected: readonly BatchFile[], visible: readonly BatchFile[]): void {
+export function openNegativeBatchExport(
+  selected: readonly BatchFile[], visible: readonly BatchFile[],
+  kr45cAfterExport?: (savedCount: number) => Promise<void>,
+): void {
   const dialog = document.createElement('dialog'); dialog.className = 'kr-neg-batch';
   const title = document.createElement('h2'); title.textContent = 'Lagre konverterte negativer';
   const note = document.createElement('p');
@@ -85,6 +88,18 @@ export function openNegativeBatchExport(selected: readonly BatchFile[], visible:
     total.textContent = `${saved} lagret, ${skipped} hoppet over (inkl. manglende sidecar), ${failed} feil${stop ? ', avbrutt' : ''}. Skann bildemappen på nytt for å se TIFF-filene.`;
     output.append(total);
     for (const msg of lines.slice(0,30)) { const p = document.createElement('p'); p.textContent = msg; output.append(p); }
+    if (saved > 0 && kr45cAfterExport) {
+      try {
+        await kr45cAfterExport(saved);
+        const info = document.createElement('p');
+        info.textContent = 'Biblioteket skannes automatisk. Nye TIFF-miniatyrer vises når skanningen er ferdig.';
+        output.append(info);
+      } catch (err) {
+        const info = document.createElement('p');
+        info.textContent = `Automatisk bibliotekoppdatering feilet: ${String(err)}`;
+        output.append(info);
+      }
+    }
     busy = false; close.disabled = false; scope.disabled = false; existing.disabled = false; cancel.disabled = true; update();
   });
   dialog.addEventListener('close',() => dialog.remove());
