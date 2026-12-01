@@ -6,11 +6,12 @@
 //   Shift+piltast = utvid, Ctrl+A = alle, Esc = tilbake til ett bilde.
 // «Hovedbildet» (sist klikket) vises i infopanelet og åpnes med Enter.
 import "./grid.css";
+import "./grid31c.css";
 
 import { thumbUrl, type FileEntry } from "../api";
 import { renderCellMarks } from "./marks";
 
-const TARGET_CELL = 180; // ønsket cellebredde i px
+const TARGET_CELL = 180; // TRINN31C_GRID // ønsket cellebredde i px
 const LABEL_HEIGHT = 22;
 const OVERSCAN_ROWS = 3;
 
@@ -31,6 +32,7 @@ interface CellParts {
 export class VirtualGrid {
   private files: FileEntry[] = [];
   private cols = 1;
+  private targetCell = this.readCellSize();
   private cellW = TARGET_CELL;
   private cellH = TARGET_CELL + LABEL_HEIGHT;
   private readonly active = new Map<number, HTMLDivElement>();
@@ -53,6 +55,7 @@ export class VirtualGrid {
     this.spacer = document.createElement("div");
     this.spacer.className = "grid-spacer";
     viewport.append(this.spacer);
+    this.installSizeControl();
 
     viewport.addEventListener("scroll", () => this.schedule(), { passive: true });
     new ResizeObserver(() => this.layout()).observe(viewport);
@@ -200,10 +203,43 @@ export class VirtualGrid {
 
   // ---------- Layout og tegning ----------
 
+  private readCellSize(): number {
+    try {
+      const n = Number(localStorage.getItem('kornrom.grid.cell.v1'));
+      return Number.isFinite(n) && n >= 110 && n <= 320 ? n : TARGET_CELL;
+    } catch { return TARGET_CELL; }
+  }
+
+  private installSizeControl(): void {
+    const bar = document.createElement('div');
+    bar.className = 'kr31c-sizebar';
+    const label = document.createElement('label');
+    label.textContent = 'Miniatyrer';
+    const input = document.createElement('input');
+    input.type = 'range'; input.min = '110'; input.max = '320'; input.step = '10';
+    input.value = String(this.targetCell);
+    input.setAttribute('aria-label', 'Størrelse på miniatyrer');
+    const out = document.createElement('output');
+    out.textContent = `${this.targetCell} px`;
+    label.append(input);
+    bar.append(label, out);
+    this.viewport.parentElement?.insertBefore(bar, this.viewport);
+    input.addEventListener('input', () => {
+      const oldCols = this.cols;
+      const oldRow = Math.floor(this.viewport.scrollTop / Math.max(1, this.cellH));
+      this.targetCell = Number(input.value);
+      out.textContent = `${this.targetCell} px`;
+      this.layout();
+      this.viewport.scrollTop = Math.max(0, Math.floor(oldRow * oldCols / this.cols) * this.cellH);
+      this.schedule();
+      try { localStorage.setItem('kornrom.grid.cell.v1', String(this.targetCell)); } catch { /* optional */ }
+    });
+  }
+
   private layout(): void {
     const width = this.viewport.clientWidth;
     if (width === 0) return; // skjult
-    this.cols = Math.max(1, Math.floor(width / TARGET_CELL));
+    this.cols = Math.max(1, Math.floor(width / this.targetCell));
     this.cellW = Math.floor(width / this.cols);
     this.cellH = this.cellW + LABEL_HEIGHT;
     const rows = Math.ceil(this.files.length / this.cols);
@@ -305,6 +341,8 @@ export class VirtualGrid {
       cell.title = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     }
     parts.badge.hidden = !file.hasEdit;
+    cell.dataset.filetype = file.fileName.split('.').pop()?.toUpperCase() ?? '';
+    cell.title = `${file.fileName} · ${file.rating ?? 0} stjerner${file.flag === 1 ? ' · Valgt' : file.flag === -1 ? ' · Forkastet' : ''}`;
     renderCellMarks(cell, file);
   }
 

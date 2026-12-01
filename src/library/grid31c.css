@@ -1,0 +1,6 @@
+/* Trinn 31C: compact library controls and file type indicators */
+.kr31c-sizebar { display:flex; align-items:center; gap:12px; padding:5px 12px; background:#222; border-bottom:1px solid #383838; color:#ccc; font-size:12px; }
+.kr31c-sizebar label { display:flex; align-items:center; gap:9px; }
+.kr31c-sizebar input { width:130px; accent-color:#c9a26b; }
+.kr31c-sizebar input:focus-visible { outline:2px solid #c9a26b; }
+.kr31c-sizebar output { min-width:46px; color:#aaa; }
