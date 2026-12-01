@@ -5,6 +5,7 @@ import { balancePositive, drawGeometry, estimateStraighten, type Geometry } from
 import './negativeV2.css';
 import './negativeCrop.css';
 import './negativeCrop31.css';
+import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
@@ -102,6 +103,22 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const exposure = slider('Eksponering (EV)', '-3', '3', '0.1', '0');
   const gamma = slider('Gamma', '0.4', '2.5', '0.05', '1');
   const balanceStrength = slider('Automatisk fargebalanse', '0', '100', '5', '35');
+  const rgbShifts: RGBShift = [0, 0, 0];
+  const rgbGroup = document.createElement('fieldset');
+  rgbGroup.className = 'kr-negative-rgb';
+  const legend = document.createElement('legend'); legend.textContent = 'RGB-mellomtoner';
+  rgbGroup.append(legend);
+  (['Rød', 'Grønn', 'Blå'] as const).forEach((name, i) => {
+    const label = document.createElement('label'); label.textContent = name;
+    const input = document.createElement('input'); input.type = 'range';
+    input.min = '-100'; input.max = '100'; input.step = '1'; input.value = '0';
+    const output = document.createElement('output'); output.textContent = '0';
+    input.addEventListener('input', () => {
+      rgbShifts[i] = Number(input.value) / 100;
+      output.textContent = input.value; schedule();
+    });
+    label.append(input, output); rgbGroup.append(label);
+  });
   const geometry: Geometry = { quarterTurns: 0, mirrorX: false, mirrorY: false, straighten: 0 };
   const geomControls = document.createElement('div'); geomControls.className = 'kr-negative-geometry';
   const geoButton = (text: string, action: () => void) => {
@@ -242,7 +259,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = true;
   const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk'; close.addEventListener('click', () => dialog.close());
   actions.append(reset, exportButton, close);
-  dialog.append(heading, info, input, baseText, controls, geomControls, cropBar, cropWrap, status, actions);
+  dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   document.body.append(dialog);
   let source: ImageData | null = null;
   let base: RGB = [255, 255, 255];
@@ -255,7 +272,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     const ctx = canvas.getContext('2d'); if (!ctx) return;
     try {
       const converted = convertNegative(source, base, Number(exposure.value), Number(gamma.value));
-      const balanced = balancePositive(converted, Number(balanceStrength.value) / 100);
+      const balanced = adjustRgbMidtones(balancePositive(converted, Number(balanceStrength.value) / 100), rgbShifts);
       scratch.width = source.width; scratch.height = source.height;
       const scratchCtx = scratch.getContext('2d');
       if (!scratchCtx) throw new Error('Canvas er ikke tilgjengelig');
