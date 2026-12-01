@@ -7,6 +7,7 @@
 // «Hovedbildet» (sist klikket) vises i infopanelet og åpnes med Enter.
 import "./grid.css";
 import "./grid31c.css";
+import "./grid31d.css"; // TRINN31D
 
 import { thumbUrl, type FileEntry } from "../api";
 import { renderCellMarks } from "./marks";
@@ -56,6 +57,7 @@ export class VirtualGrid {
     this.spacer.className = "grid-spacer";
     viewport.append(this.spacer);
     this.installSizeControl();
+    this.installHelp();
 
     viewport.addEventListener("scroll", () => this.schedule(), { passive: true });
     new ResizeObserver(() => this.layout()).observe(viewport);
@@ -202,6 +204,35 @@ export class VirtualGrid {
   }
 
   // ---------- Layout og tegning ----------
+
+  private installHelp(): void {
+    const bar = document.createElement('div');
+    bar.className = 'kr31d-help';
+    const caption = document.createElement('span');
+    caption.textContent = 'Tips: Ctrl+klikk for flervalg · Shift+klikk for område · Enter for å redigere';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Snarveier ?';
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label', 'Tastatursnarveier i biblioteket');
+    const title = document.createElement('h3'); title.textContent = 'Tastatursnarveier';
+    const list = document.createElement('ul');
+    for (const text of [
+      'Piltaster: flytt bildevalg',
+      'Shift + piltaster: utvid bildevalg',
+      'Ctrl + A: velg alle bilder',
+      'Ctrl + klikk: velg flere bilder',
+      'Shift + klikk: velg et område',
+      'Enter: åpne valgt bilde',
+      'Esc: gå tilbake til ett bilde',
+    ]) {
+      const li = document.createElement('li'); li.textContent = text; list.append(li);
+    }
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk';
+    close.addEventListener('click', () => dialog.close());
+    dialog.append(title, list, close);
+    btn.addEventListener('click', () => dialog.showModal());
+    bar.append(caption, btn, dialog);
+    this.viewport.parentElement?.insertBefore(bar, this.viewport);
+  }
 
   private readCellSize(): number {
     try {
