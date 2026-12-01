@@ -8,3 +8,4 @@ pub mod quick;
 pub mod sidecar;
 pub mod negative_tiff16;
 pub mod negative_batch_tiff;
+pub mod negative_sidecar;

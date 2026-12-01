@@ -7,7 +7,7 @@ import './negativeCrop.css';
 import './negativeCrop31.css';
 import { invoke } from '@tauri-apps/api/core';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
-import { copyNegativeSettings, getNegativeSettings, type NegativeSettings } from './negativeBatch';
+import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
@@ -264,9 +264,15 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = 'Lagre kopi i bibliotek';
   saveCopy.disabled = true;
+  let sidecarTimer = 0;
+  let applyingStored = false;
+  let sidecarEnabled = false;
+  const sidecarStatus = document.createElement('output');
+  sidecarStatus.setAttribute('aria-live', 'polite');
+  sidecarStatus.textContent = 'Sidecar: ikke lagret';
   const copyAll = document.createElement('button'); copyAll.type = 'button';
   copyAll.textContent = 'Kopier negativinnstillinger';
-  actions.append(reset, exportButton, saveCopy, copyAll, close);
+  actions.append(reset, exportButton, saveCopy, copyAll, sidecarStatus, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   document.body.append(dialog);
   let source: ImageData | null = null;
@@ -353,7 +359,24 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
     } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
   };
-  function schedule() { window.clearTimeout(job); job = window.setTimeout(render, 120); }
+  async function writeSidecar(): Promise<void> {
+    if (!raw || !source || !sidecarEnabled || applyingStored) return;
+    try {
+      const json = JSON.stringify({ version: 1, settings: snapshot() });
+      await invoke<void>('save_negative_sidecar', { fileId: raw.fileId, json });
+      sidecarStatus.textContent = 'Sidecar: lagret';
+    } catch (err) {
+      sidecarStatus.textContent = `Sidecar: lagring feilet (${String(err)})`;
+    }
+  }
+  function schedule() {
+    window.clearTimeout(job); job = window.setTimeout(render, 120);
+    if (raw && sidecarEnabled && !applyingStored) {
+      window.clearTimeout(sidecarTimer);
+      sidecarStatus.textContent = 'Sidecar: venter på lagring…';
+      sidecarTimer = window.setTimeout(() => { void writeSidecar(); }, 900);
+    }
+  }
   // ARW uses Kornrom's LibRaw decoder, not the browser file input.
   if (raw) {
     input.hidden = true;
@@ -380,8 +403,22 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
         base = [255, 255, 255];
         baseText.textContent = 'Filmbase: nøytral. Klikk på ubelyst filmkant.';
         exportButton.disabled = false; saveCopy.disabled = false;
-          const stored = getNegativeSettings(raw.fileId);
-          if (stored) applySettings(stored);
+          applyingStored = true;
+          try {
+            const sidecar = await invoke<string | null>('load_negative_sidecar', { fileId: raw.fileId });
+            const stored = sidecar
+              ? sanitizeNegativeSettings((JSON.parse(sidecar) as { settings: unknown }).settings)
+              : getNegativeSettings(raw.fileId);
+            if (stored) applySettings(stored);
+            sidecarStatus.textContent = sidecar ? 'Sidecar: lastet' : 'Sidecar: klar (lokale innstillinger beholdt)';
+            sidecarEnabled = true;
+          } catch (err) {
+            sidecarStatus.textContent = `Sidecar: lesefeil (${String(err)}). Redigering kan fortsette.`;
+            const local = getNegativeSettings(raw.fileId);
+            if (local) applySettings(local);
+            sidecarEnabled = false; // do not overwrite a damaged sidecar
+          } finally { applyingStored = false; }
+          render();
         render();
       } catch (err) { status.textContent = `Kunne ikke dekode ARW: ${String(err)}`; }
     })();

@@ -1,7 +1,7 @@
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
 import { openNegativeBatchExport } from './negative/negativeBatchExport';
 import { openNegativeConverter } from "./negative/negativeConverter";
-import { pasteNegativeSettings } from './negative/negativeBatch';
+import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
 import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
 import { Filmstrip } from "./ui/filmstrip";
@@ -3103,27 +3103,27 @@ el('library-view').querySelector('.toolbar')?.append(negativeButton);
 const pasteNegativeButton = document.createElement('button');
 pasteNegativeButton.type = 'button'; pasteNegativeButton.className = 'small';
 pasteNegativeButton.textContent = 'Lim inn negativ';
-pasteNegativeButton.addEventListener('click', () => {
+pasteNegativeButton.addEventListener('click', async () => {
   const selected = selectedFiles();
   const targets = selected.length ? selected : (state.selectedFile ? [state.selectedFile] : []);
   if (!targets.length) { setStatus('Velg ett eller flere negativer først.', true); return; }
-  const arw = targets.filter(f => /\.arw$/i.test(f.fileName));
-  if (!arw.length) { setStatus('Ingen Sony ARW-filer i utvalget.', true); return; }
-  if (!window.confirm(`Kopiere negativinnstillinger til ${arw.length} ARW-bilder?`)) return;
-  try { const n = pasteNegativeSettings(arw.map(f => f.id));
-    setStatus(`Negativinnstillinger lagret for ${n} bilder. Åpne et negativ for å se resultatet.`);
+  const arw = targets.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  if (!arw.length) { setStatus('Ingen støttede RAW-filer i utvalget.', true); return; }
+  if (!window.confirm(`Lagre kopierte negativinnstillinger som sidecar for ${arw.length} RAW-bilder? Eksisterende sidecar-filer kan erstattes.`)) return;
+  try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
+    setStatus(`${result.saved} sidecar-filer lagret, ${result.failed} feil.${result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : ''}`, result.failed > 0);
   } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
 });
 const pasteAllNegativeButton = document.createElement('button');
 pasteAllNegativeButton.type = 'button'; pasteAllNegativeButton.className = 'small';
 pasteAllNegativeButton.textContent = 'Til alle negativer';
 pasteAllNegativeButton.title = 'Bruk på alle ARW-bilder i gjeldende bibliotekvisning';
-pasteAllNegativeButton.addEventListener('click', () => {
-  const files = state.allFiles.filter(f => /\.arw$/i.test(f.fileName));
-  if (!files.length) { setStatus('Ingen ARW-filer i gjeldende visning.', true); return; }
-  if (!window.confirm(`Bruke kopierte negativinnstillinger på alle ${files.length} ARW-bildene i denne visningen?`)) return;
-  try { const n = pasteNegativeSettings(files.map(f => f.id));
-    setStatus(`Negativinnstillinger lagret for ${n} ARW-bilder.`);
+pasteAllNegativeButton.addEventListener('click', async () => {
+  const files = state.allFiles.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  if (!files.length) { setStatus('Ingen støttede RAW-filer i gjeldende visning.', true); return; }
+  if (!window.confirm(`Lagre sidecar til alle ${files.length} RAW-bildene i denne visningen? Eksisterende sidecar-filer kan erstattes.`)) return;
+  try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
+    setStatus(`${result.saved} sidecar-filer lagret, ${result.failed} feil.${result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : ''}`, result.failed > 0);
   } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
 });
 el('library-view').querySelector('.toolbar')?.append(pasteNegativeButton, pasteAllNegativeButton);

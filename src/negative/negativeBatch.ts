@@ -39,6 +39,11 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     } : null,
   };
 }
+export function getCopiedNegativeSettings(): NegativeSettings | null {
+  const raw = localStorage.getItem(COPY);
+  if (!raw) return null;
+  try { return sanitizeNegativeSettings(JSON.parse(raw) as unknown); } catch { return null; }
+}
 export function copyNegativeSettings(settings: NegativeSettings): void {
   localStorage.setItem(COPY, JSON.stringify(sanitizeNegativeSettings(settings)));
 }
