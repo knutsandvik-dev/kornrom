@@ -36,41 +36,72 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let gamma = if s.gamma.is_finite() { s.gamma.clamp(0.1,5.0) } else {1.0};
     let balance = if s.auto_balance.is_finite() { (s.auto_balance/100.0).clamp(0.0,1.0) } else {0.0};
     let base = s.film_base.map(|v| (v.max(1) as f32)/255.0);
-    let mut pixels = Vec::with_capacity(input.len());
+    // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
+    // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
+    let mut inverted = Vec::with_capacity(input.len());
+    let mut lum_hist = [0u32; 256];
     for rgb in input.chunks_exact(3) {
+        let mut v = [0f32; 3];
         for c in 0..3 {
-            let negative = ((rgb[c] as f32 / 65535.0) / base[c]).clamp(0.0,1.0);
-            let positive = 1.0-negative;
-            let exposed = (positive * 2.0_f32.powf(exp)).clamp(0.0,1.0);
-            let adjusted = exposed.powf(1.0/gamma);
-            pixels.push(adjusted);
+            v[c] = (1.0 - (rgb[c] as f32 / 65535.0) / base[c]).clamp(0.0, 1.0);
+            inverted.push(v[c]);
+        }
+        let luminance = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+        let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
+        lum_hist[bin] += 1;
+    }
+    let total = (input.len() / 3) as u32;
+    let percentile = |fraction: f32| -> f32 {
+        let target = ((total as f32 * fraction).ceil() as u32).max(1);
+        let mut n = 0u32;
+        for (i, value) in lum_hist.iter().enumerate() {
+            n += value;
+            if n >= target { return i as f32 / 255.0; }
+        }
+        1.0
+    };
+    let lo = percentile(0.01);
+    let hi = percentile(0.99).max(lo + 0.05);
+    let mut pixels = Vec::with_capacity(input.len());
+    for &v in &inverted {
+        let normalized = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        let exposed = (normalized * 2.0_f32.powf(exp)).clamp(0.0, 1.0);
+        pixels.push(exposed.powf(1.0 / gamma));
+    }
+    // Match the existing PNG RGB auto-balance concept: independent 1/99%
+    // channel percentiles on the developed image, blending by strength.
+    let mut hist = [[0u32; 256]; 3];
+    let step = ((w as usize * h as usize) / 120_000).max(1);
+    for p in pixels.chunks_exact(3).step_by(step) {
+        for c in 0..3 {
+            hist[c][(p[c] * 255.0).round().clamp(0.0, 255.0) as usize] += 1;
         }
     }
-    // Robust per-channel 1%-99% histogram endpoints, matching the preview concept.
-    let mut hist = [[0u32;256];3];
-    let step = ((w as usize*h as usize)/120_000).max(1);
-    for (i,p) in pixels.chunks_exact(3).enumerate().step_by(step) {
-        let _ = i;
-        for c in 0..3 { hist[c][(p[c]*255.0).round().clamp(0.0,255.0) as usize]+=1; }
-    }
-    let mut lo=[0.0;3]; let mut hi=[1.0;3];
+    let mut shadows = [0f32; 3];
+    let mut highlights = [1f32; 3];
     for c in 0..3 {
-        let total:u32=hist[c].iter().sum();
-        let find = |target:u32| -> f32 {
-            let mut n=0;
-            for (i,v) in hist[c].iter().enumerate() { n+=v; if n>=target.max(1) {return i as f32/255.0;} }
+        let total: u32 = hist[c].iter().sum();
+        let quantile = |fraction: f32| -> f32 {
+            let target = ((total as f32 * fraction).ceil() as u32).max(1);
+            let mut n = 0u32;
+            for (i, value) in hist[c].iter().enumerate() {
+                n += value;
+                if n >= target { return i as f32 / 255.0; }
+            }
             1.0
         };
-        lo[c]=find(total/100); hi[c]=find(total*99/100);
+        shadows[c] = quantile(0.01);
+        highlights[c] = quantile(0.99);
     }
-    let mut result=Vec::with_capacity(input.len());
+    let mut result = Vec::with_capacity(input.len());
     for p in pixels.chunks_exact(3) {
         for c in 0..3 {
-            let normalized=((p[c]-lo[c])/(hi[c]-lo[c]).max(0.1)).clamp(0.0,1.0);
-            let mixed=p[c]*(1.0-balance)+normalized*balance;
-            let mid=s.rgb_midtones[c];
-            let mid=if mid.is_finite(){mid.clamp(-1.0,1.0)}else{0.0};
-            result.push((mixed.powf(2.0_f32.powf(-mid))*65535.0).round() as u16);
+            let range = (highlights[c] - shadows[c]).max(24.0 / 255.0);
+            let normalized = ((p[c] - shadows[c]) / range).clamp(0.0, 1.0);
+            let mixed = p[c] * (1.0 - balance) + normalized * balance;
+            let mid = s.rgb_midtones[c];
+            let mid = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
+            result.push((mixed.powf(2.0_f32.powf(-mid)) * 65535.0).round() as u16);
         }
     }
     let mut img=ImageBuffer::<Rgb<u16>,Vec<u16>>::from_raw(w,h,result).ok_or("Invalid image")?;
