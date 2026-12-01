@@ -1,3 +1,7 @@
+import { openNegativeConverterFromArw } from './negative/negativeConverter';
+import { openNegativeBatchExport } from './negative/negativeBatchExport';
+import { openNegativeConverter } from "./negative/negativeConverter";
+import { pasteNegativeSettings } from './negative/negativeBatch';
 import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
 import { Filmstrip } from "./ui/filmstrip";
@@ -3082,3 +3086,51 @@ seriesButton.textContent = 'Velg beste…';
 seriesButton.title = 'Vurder bildepar og velg vinner';
 seriesButton.addEventListener('click', () => seriesPicker.open());
 el('library-view').querySelector('.toolbar')?.append(seriesButton);
+
+// Negativkonvertering v1: separat arbeidsflate for skannede negativfiler.
+const negativeButton = document.createElement('button');
+negativeButton.type = 'button';
+negativeButton.className = 'small';
+negativeButton.textContent = 'Negativ…';
+negativeButton.title = 'Konverter skannet negativ til positiv (beta)';
+negativeButton.addEventListener('click', () => {
+  const file = selectedFiles()[0] ?? state.selectedFile;
+  if (file && /\.arw$/i.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
+  else openNegativeConverter();
+});
+el('library-view').querySelector('.toolbar')?.append(negativeButton);
+// Paste negative settings to selected photos, or all visible photos after confirmation.
+const pasteNegativeButton = document.createElement('button');
+pasteNegativeButton.type = 'button'; pasteNegativeButton.className = 'small';
+pasteNegativeButton.textContent = 'Lim inn negativ';
+pasteNegativeButton.addEventListener('click', () => {
+  const selected = selectedFiles();
+  const targets = selected.length ? selected : (state.selectedFile ? [state.selectedFile] : []);
+  if (!targets.length) { setStatus('Velg ett eller flere negativer først.', true); return; }
+  const arw = targets.filter(f => /\.arw$/i.test(f.fileName));
+  if (!arw.length) { setStatus('Ingen Sony ARW-filer i utvalget.', true); return; }
+  if (!window.confirm(`Kopiere negativinnstillinger til ${arw.length} ARW-bilder?`)) return;
+  try { const n = pasteNegativeSettings(arw.map(f => f.id));
+    setStatus(`Negativinnstillinger lagret for ${n} bilder. Åpne et negativ for å se resultatet.`);
+  } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
+});
+const pasteAllNegativeButton = document.createElement('button');
+pasteAllNegativeButton.type = 'button'; pasteAllNegativeButton.className = 'small';
+pasteAllNegativeButton.textContent = 'Til alle negativer';
+pasteAllNegativeButton.title = 'Bruk på alle ARW-bilder i gjeldende bibliotekvisning';
+pasteAllNegativeButton.addEventListener('click', () => {
+  const files = state.allFiles.filter(f => /\.arw$/i.test(f.fileName));
+  if (!files.length) { setStatus('Ingen ARW-filer i gjeldende visning.', true); return; }
+  if (!window.confirm(`Bruke kopierte negativinnstillinger på alle ${files.length} ARW-bildene i denne visningen?`)) return;
+  try { const n = pasteNegativeSettings(files.map(f => f.id));
+    setStatus(`Negativinnstillinger lagret for ${n} ARW-bilder.`);
+  } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
+});
+el('library-view').querySelector('.toolbar')?.append(pasteNegativeButton, pasteAllNegativeButton);
+const batchNegativeButton = document.createElement('button');
+batchNegativeButton.type = 'button'; batchNegativeButton.className = 'small';
+batchNegativeButton.textContent = 'Lagre konverterte negativer…';
+batchNegativeButton.title = 'Eksperimentell fulloppløselig TIFF-eksport';
+batchNegativeButton.addEventListener('click', () =>
+  openNegativeBatchExport(selectedFiles(), state.files));
+el('library-view').querySelector('.toolbar')?.append(batchNegativeButton);

@@ -93,6 +93,7 @@ pub fn run() {
             presets::save_user_presets,
             develop::commands::load_export_source,
             develop::negative_save::save_negative_copy,
+            develop::negative_batch_tiff::export_negative_batch_tiff,
             export::export_write,
             export::get_export_options,
             export::set_export_options,

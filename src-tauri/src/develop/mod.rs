@@ -6,3 +6,5 @@ pub mod loader;
 pub mod preview;
 pub mod quick;
 pub mod sidecar;
+pub mod negative_tiff16;
+pub mod negative_batch_tiff;

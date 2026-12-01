@@ -7,6 +7,7 @@ import './negativeCrop.css';
 import './negativeCrop31.css';
 import { invoke } from '@tauri-apps/api/core';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
+import { copyNegativeSettings, getNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
@@ -121,6 +122,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     label.append(input, output); rgbGroup.append(label);
   });
   const geometry: Geometry = { quarterTurns: 0, mirrorX: false, mirrorY: false, straighten: 0 };
+  const rgbInputs = [...rgbGroup.querySelectorAll<HTMLInputElement>('input[type=range]')];
   const geomControls = document.createElement('div'); geomControls.className = 'kr-negative-geometry';
   const geoButton = (text: string, action: () => void) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
@@ -262,11 +264,52 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = 'Lagre kopi i bibliotek';
   saveCopy.disabled = true;
-  actions.append(reset, exportButton, saveCopy, close);
+  const copyAll = document.createElement('button'); copyAll.type = 'button';
+  copyAll.textContent = 'Kopier negativinnstillinger';
+  actions.append(reset, exportButton, saveCopy, copyAll, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   document.body.append(dialog);
   let source: ImageData | null = null;
   let base: RGB = [255, 255, 255];
+  const snapshot = (): NegativeSettings => ({
+    filmBase: [...base] as RGB,
+    exposure: Number(exposure.value), gamma: Number(gamma.value),
+    autoBalance: Number(balanceStrength.value),
+    rgbMidtones: [...rgbShifts] as RGBShift,
+    quarterTurns: geometry.quarterTurns, mirrorX: geometry.mirrorX,
+    mirrorY: geometry.mirrorY, straighten: geometry.straighten,
+    crop: cropMode === 'visual' && visualRect ? { ...visualRect } : null,
+  });
+  copyAll.addEventListener('click', () => {
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
+    copyNegativeSettings(snapshot());
+    status.textContent = 'Negativinnstillinger kopiert. Velg bilder i biblioteket og trykk «Lim inn negativ». ';
+  });
+  const applySettings = (v: NegativeSettings): void => {
+    base = [...v.filmBase] as RGB;
+    baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`;
+    exposure.value = String(v.exposure); gamma.value = String(v.gamma);
+    balanceStrength.value = String(v.autoBalance);
+    controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(input => {
+      const output = input.nextElementSibling;
+      if (output) output.textContent = input.value;
+    });
+    for (let i = 0; i < 3; i++) {
+      rgbShifts[i] = v.rgbMidtones[i];
+      if (rgbInputs[i]) {
+        rgbInputs[i].value = String(Math.round(v.rgbMidtones[i] * 100));
+        const out = rgbInputs[i].nextElementSibling;
+        if (out) out.textContent = rgbInputs[i].value;
+      }
+    }
+    geometry.quarterTurns = v.quarterTurns; geometry.mirrorX = v.mirrorX;
+    geometry.mirrorY = v.mirrorY; geometry.straighten = v.straighten;
+    straighten.value = String(v.straighten);
+    straightenOut.textContent = `${v.straighten.toFixed(1)}°`;
+    visualRect = v.crop ? { ...v.crop } : null;
+    cropMode = visualRect ? 'visual' : 'none';
+    schedule();
+  };
   let job = 0;
   let imageTransform = new DOMMatrix();
   let activeCrop: CropRect | null = null;
@@ -337,6 +380,8 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
         base = [255, 255, 255];
         baseText.textContent = 'Filmbase: nøytral. Klikk på ubelyst filmkant.';
         exportButton.disabled = false; saveCopy.disabled = false;
+          const stored = getNegativeSettings(raw.fileId);
+          if (stored) applySettings(stored);
         render();
       } catch (err) { status.textContent = `Kunne ikke dekode ARW: ${String(err)}`; }
     })();
