@@ -1,3 +1,4 @@
+import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
 import { Filmstrip } from "./ui/filmstrip";
 import { initCompactWorkspace } from "./ui/compactWorkspace";
@@ -3061,3 +3062,23 @@ document.addEventListener('keydown', ev => {
   if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.key.toLowerCase() !== 'r') return;
   ev.preventDefault(); reviewMode.open();
 });
+
+// Trinn 34: vurder bildepar og velg vinner.
+const seriesPicker = new SeriesPicker({
+  files: () => state.files,
+  selected: () => selectedFiles()[0] ?? state.selectedFile,
+  updated: (file) => {
+    for (const f of [...state.allFiles, ...state.files]) {
+      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
+    }
+    grid.setFiles(state.files, false);
+  },
+  status: (text, error) => setStatus(text, error),
+});
+const seriesButton = document.createElement('button');
+seriesButton.type = 'button';
+seriesButton.className = 'small';
+seriesButton.textContent = 'Velg beste…';
+seriesButton.title = 'Vurder bildepar og velg vinner';
+seriesButton.addEventListener('click', () => seriesPicker.open());
+el('library-view').querySelector('.toolbar')?.append(seriesButton);
