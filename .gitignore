@@ -26,3 +26,7 @@ Thumbs.db
 *.for-trinn*
 __pycache__/
 LES-MEG.txt
+
+*.for-negativ-*
+*.encoding-backup
+*.backup
