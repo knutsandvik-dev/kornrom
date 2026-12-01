@@ -1,0 +1,12 @@
+.kr-review { width:min(1250px,97vw); max-width:none; max-height:96vh; padding:10px; background:#171717; color:#eee; border:1px solid #444; border-radius:10px; }
+.kr-review::backdrop { background:rgba(0,0,0,.9); }
+.kr-review header,.kr-review footer { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:6px; }
+.kr-review header strong { margin-right:auto; }
+.kr-review header span { color:#aaa; font-size:12px; }
+.kr-review-stage { height:min(70vh,760px); display:flex; justify-content:center; align-items:center; background:#0d0d0d; overflow:hidden; }
+.kr-review-stage img { max-width:100%; max-height:100%; object-fit:contain; }
+.kr-review button { background:#303030; border:1px solid #555; border-radius:5px; padding:7px 10px; color:#eee; cursor:pointer; }
+.kr-review button:focus-visible { outline:2px solid #d7a858; }
+.kr-review footer span { color:#e7bc66; letter-spacing:2px; font-size:19px; margin-inline:auto; }
+.kr-review footer label { display:flex; align-items:center; gap:5px; font-size:12px; }
+.kr-review-help { font-size:11px; color:#aaa; padding:4px 8px; }
