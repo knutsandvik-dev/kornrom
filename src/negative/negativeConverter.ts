@@ -1,0 +1,183 @@
+// Kornrom: experimental color negative conversion MVP.
+// Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
+import './negativeConverter.css';
+
+/** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
+function float16ToNumber(bits: number): number {
+  const sign = bits & 0x8000 ? -1 : 1;
+  const exponent = (bits >>> 10) & 0x1f;
+  const fraction = bits & 0x03ff;
+  if (exponent === 0) return sign * 2 ** -14 * (fraction / 1024);
+  if (exponent === 31) return fraction === 0 ? sign * Infinity : NaN;
+  return sign * 2 ** (exponent - 15) * (1 + fraction / 1024);
+}
+
+import { api } from '../api';
+import { parsePreview } from '../develop/previewData';
+
+type RGB = [number, number, number];
+const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+
+export function sampleBase(data: Uint8ClampedArray, width: number, height: number, x: number, y: number): RGB {
+  const values: number[][] = [[], [], []];
+  const radius = 4;
+  for (let yy = Math.max(0, y - radius); yy <= Math.min(height - 1, y + radius); yy++) {
+    for (let xx = Math.max(0, x - radius); xx <= Math.min(width - 1, x + radius); xx++) {
+      const k = (yy * width + xx) * 4;
+      if (data[k + 3] < 128) continue;
+      for (let c = 0; c < 3; c++) values[c].push(data[k + c]);
+    }
+  }
+  return values.map(v => {
+    v.sort((a, b) => a - b);
+    return v.length ? Math.max(8, v[Math.floor(v.length / 2)]) : 255;
+  }) as RGB;
+}
+
+export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma = 1, black = 0.01, white = 0.99): ImageData {
+  const n = src.data.length / 4;
+  const corrected = new Float32Array(n * 3);
+  const luminances = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const k = i * 4;
+    for (let c = 0; c < 3; c++) {
+      // Divide by film-base transmission before inversion. Gamma-domain approximation.
+      corrected[i * 3 + c] = clamp(1 - src.data[k + c] / Math.max(8, base[c]));
+    }
+    luminances[i] = 0.2126 * corrected[i * 3] + 0.7152 * corrected[i * 3 + 1] + 0.0722 * corrected[i * 3 + 2];
+  }
+  // Sample quantiles using a fixed 256-bin luminance histogram; robust to outliers.
+  const bins = new Uint32Array(256);
+  for (let i = 0; i < n; i++) if (src.data[i * 4 + 3] >= 128) bins[Math.min(255, Math.floor(luminances[i] * 255))]++;
+  const total = bins.reduce((a, b) => a + b, 0);
+  const percentile = (p: number): number => {
+    if (!total) return p;
+    const target = Math.max(1, Math.ceil(total * p));
+    let count = 0;
+    for (let i = 0; i < 256; i++) { count += bins[i]; if (count >= target) return i / 255; }
+    return 1;
+  };
+  const lo = percentile(black), hi = Math.max(lo + 0.05, percentile(white));
+  const gain = Math.pow(2, clamp(exposure, -3, 3));
+  const invGamma = 1 / clamp(gamma, 0.3, 3);
+  const output = new Uint8ClampedArray(src.data.length);
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) {
+      const v = clamp(((corrected[i * 3 + c] - lo) / (hi - lo)) * gain);
+      output[i * 4 + c] = Math.round(255 * Math.pow(v, invGamma));
+    }
+    output[i * 4 + 3] = src.data[i * 4 + 3];
+  }
+  return new ImageData(output, src.width, src.height);
+}
+
+export function openNegativeConverterFromArw(fileId: number, fileName: string): void {
+  openNegativeConverter({ fileId, fileName });
+}
+
+export function openNegativeConverter(raw?: { fileId: number; fileName: string }): void {
+  const old = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
+  if (old) { old.remove(); }
+  const dialog = document.createElement('dialog'); dialog.id = 'kr-negative-dialog';
+  const heading = document.createElement('h2'); heading.textContent = 'Negativkonvertering · Beta';
+  const info = document.createElement('p'); info.textContent = 'Åpne en skannet negativfil, klikk på en ubelyst filmkant, juster og eksporter positiv PNG.';
+  const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
+  input.setAttribute('aria-label', 'Velg negativbilde');
+  const canvas = document.createElement('canvas'); canvas.title = 'Klikk på ubelyst filmkant for å måle filmbasen';
+  const status = document.createElement('p'); status.setAttribute('aria-live', 'polite'); status.className = 'kr-negative-status';
+  const baseText = document.createElement('output'); baseText.textContent = 'Filmbase: ikke målt (nøytral)';
+  const controls = document.createElement('div'); controls.className = 'kr-negative-controls';
+  const slider = (name: string, min: string, max: string, step: string, value: string) => {
+    const label = document.createElement('label'); label.textContent = name;
+    const range = document.createElement('input'); range.type = 'range'; range.min = min; range.max = max; range.step = step; range.value = value;
+    const out = document.createElement('output'); out.textContent = value;
+    range.addEventListener('input', () => { out.textContent = range.value; schedule(); });
+    label.append(range, out); controls.append(label); return range;
+  };
+  const exposure = slider('Eksponering (EV)', '-3', '3', '0.1', '0');
+  const gamma = slider('Gamma', '0.4', '2.5', '0.05', '1');
+  const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
+  const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = 'Nøytral filmbase';
+  const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = true;
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk'; close.addEventListener('click', () => dialog.close());
+  actions.append(reset, exportButton, close);
+  dialog.append(heading, info, input, baseText, controls, canvas, status, actions);
+  document.body.append(dialog);
+  let source: ImageData | null = null;
+  let base: RGB = [255, 255, 255];
+  let job = 0;
+  const render = () => {
+    if (!source) return;
+    const ctx = canvas.getContext('2d'); if (!ctx) return;
+    try {
+      ctx.putImageData(convertNegative(source, base, Number(exposure.value), Number(gamma.value)), 0, 0);
+      status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
+    } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
+  };
+  function schedule() { window.clearTimeout(job); job = window.setTimeout(render, 120); }
+  // ARW uses Kornrom's LibRaw decoder, not the browser file input.
+  if (raw) {
+    input.hidden = true;
+    status.textContent = `Dekoder ${raw.fileName} med LibRaw …`;
+    void (async () => {
+      try {
+        const decoded = parsePreview(await api.loadPreview(raw.fileId, 3000));
+        const width = decoded.width, height = decoded.height;
+        if (width < 1 || height < 1 || width * height > 12000000) throw new Error('Ugyldig bildestørrelse');
+        // The existing preview is linear RGBA16F decoded by parsePreview.
+        const pixels = decoded.data;
+        const bytes = new Uint8ClampedArray(width * height * 4);
+        for (let i = 0; i < width * height; i++) {
+          for (let c = 0; c < 3; c++) {
+            const value = float16ToNumber(pixels[i * 4 + c]);
+            const linear = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+            const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
+            bytes[i * 4 + c] = Math.round(srgb * 255);
+          }
+          bytes[i * 4 + 3] = 255;
+        }
+        canvas.width = width; canvas.height = height;
+        source = new ImageData(bytes, width, height);
+        base = [255, 255, 255];
+        baseText.textContent = 'Filmbase: nøytral. Klikk på ubelyst filmkant.';
+        exportButton.disabled = false;
+        render();
+      } catch (err) { status.textContent = `Kunne ikke dekode ARW: ${String(err)}`; }
+    })();
+  }
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0]; if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { status.textContent = 'Bruk JPEG, PNG eller WebP.'; return; }
+    try {
+      const bitmap = await createImageBitmap(file);
+      const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Canvas er ikke tilgjengelig');
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+      source = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral. Klikk på filmkanten.';
+      exportButton.disabled = false; render();
+    } catch (err) { status.textContent = `Kunne ikke lese bildet: ${String(err)}`; }
+  });
+  canvas.addEventListener('click', ev => {
+    if (!source) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.max(0, Math.min(canvas.width - 1, Math.floor((ev.clientX - rect.left) * canvas.width / rect.width)));
+    const y = Math.max(0, Math.min(canvas.height - 1, Math.floor((ev.clientY - rect.top) * canvas.height / rect.height)));
+    // Sample from ORIGINAL, not the already-converted canvas.
+    base = sampleBase(source.data, source.width, source.height, x, y);
+    baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`; render();
+  });
+  reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral'; render(); });
+  exportButton.addEventListener('click', () => {
+    if (!source) return;
+    canvas.toBlob(blob => {
+      if (!blob) { status.textContent = 'Eksport feilet'; return; }
+      const url = URL.createObjectURL(blob); const a = document.createElement('a');
+      a.href = url; a.download = (input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
+      a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }, 'image/png');
+  });
+  dialog.showModal();
+}
