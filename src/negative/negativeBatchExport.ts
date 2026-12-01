@@ -1,6 +1,6 @@
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
-import { getNegativeSettings } from './negativeBatch';
+import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import './negativeBatchExport.css';
 export interface BatchFile { id: number; fileName: string }
 interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
@@ -27,10 +27,21 @@ export function openNegativeBatchExport(selected: readonly BatchFile[], visible:
   const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk';
   let busy = false, stop = false;
   const targets = () => [...new Map((scope.value === 'selected' ? selected : visible)
-    .filter(isRaw).filter(f => getNegativeSettings(f.id) !== null).map(f => [f.id, f])).values()];
+    .filter(isRaw).map(f => [f.id, f])).values()];
+  async function readSidecar(fileId: number): Promise<NegativeSettings | null> {
+    const text = await invoke<string | null>('load_negative_sidecar', { fileId });
+    if (text === null) return null;
+    const value: unknown = JSON.parse(text);
+    if (!value || typeof value !== 'object') throw new Error('Ugyldig sidecar');
+    const record = value as Record<string, unknown>;
+    if (record.version !== 1 || !record.settings || typeof record.settings !== 'object') {
+      throw new Error('Ukjent sidecar-format');
+    }
+    return sanitizeNegativeSettings(record.settings);
+  }
   const update = () => {
     const n = targets().length;
-    summary.textContent = `${n} gjennomgåtte RAW-bilder klare.` + (n > 100 ? ' Maks 100 per kjøring.' : '');
+    summary.textContent = `${n} RAW-bilder valgt. Sidecar kontrolleres ved eksport.` + (n > 100 ? ' Maks 100 per kjøring.' : '');
     start.disabled = busy || n === 0 || n > 100;
   };
   scope.addEventListener('change',update);
@@ -45,8 +56,16 @@ export function openNegativeBatchExport(selected: readonly BatchFile[], visible:
     const lines: string[] = [];
     for (const f of files) {
       if (stop) break;
-      const s = getNegativeSettings(f.id);
-      if (!s) { skipped++; progress.value++; continue; }
+      let s: NegativeSettings | null;
+      try { s = await readSidecar(f.id); }
+      catch (err) {
+        failed++; lines.push(`${f.fileName}: sidecar kunne ikke leses (${String(err)})`);
+        progress.value++; continue;
+      }
+      if (!s) {
+        skipped++; lines.push(`${f.fileName}: mangler negativ-sidecar`);
+        progress.value++; continue;
+      }
       const item = { fileId:f.id, filmBase:s.filmBase.map(v=>Math.round(v)), rgbMidtones:s.rgbMidtones,
         exposure:s.exposure, gamma:s.gamma, autoBalance:s.autoBalance,
         quarterTurns:s.quarterTurns, mirrorX:s.mirrorX, mirrorY:s.mirrorY,
@@ -63,7 +82,7 @@ export function openNegativeBatchExport(selected: readonly BatchFile[], visible:
     }
     output.replaceChildren();
     const total = document.createElement('p');
-    total.textContent = `${saved} lagret, ${skipped} hoppet over, ${failed} feil${stop ? ', avbrutt' : ''}. Skann bildemappen på nytt for å se TIFF-filene.`;
+    total.textContent = `${saved} lagret, ${skipped} hoppet over (inkl. manglende sidecar), ${failed} feil${stop ? ', avbrutt' : ''}. Skann bildemappen på nytt for å se TIFF-filene.`;
     output.append(total);
     for (const msg of lines.slice(0,30)) { const p = document.createElement('p'); p.textContent = msg; output.append(p); }
     busy = false; close.disabled = false; scope.disabled = false; existing.disabled = false; cancel.disabled = true; update();
