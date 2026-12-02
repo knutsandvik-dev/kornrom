@@ -57,6 +57,7 @@ impl LibraryState {
 
         let db_path = data_dir.join("katalog.sqlite");
         let conn = db::open(&db_path)?;
+        crate::develop::negative_export_history::migrate(&conn)?;
 
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         let interactive_pool = rayon::ThreadPoolBuilder::new()

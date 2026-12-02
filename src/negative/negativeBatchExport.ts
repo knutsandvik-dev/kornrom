@@ -87,6 +87,23 @@ export function openNegativeBatchExport(
     cancel.disabled = false; progress.max = files.length; progress.value = 0;
     let saved = 0, skipped = 0, failed = 0;
     const lines: string[] = [];
+      let historyId: number | null = null;
+      let historyWarning = '';
+      try {
+        historyId = await invoke<number>('negative_history_begin', {
+          startedAt: Math.floor(Date.now()/1000), format: 'tiff16',
+          optionsJson: JSON.stringify({ existing: existing.value, scope: scope.value }),
+        });
+      } catch (err) { historyWarning = `Historikk kunne ikke startes: ${String(err)}`; }
+      async function historyRecord(f: BatchFile, status: 'saved'|'skipped'|'failed', path: string | null, error: string | null): Promise<void> {
+        if (historyId === null) return;
+        try {
+          await invoke<void>('negative_history_record', { runId: historyId,
+            item: { source_path: f.fileName, output_path: path, status, error,
+              width: null, height: null, bit_depth: status === 'saved' ? 16 : null } });
+        } catch (err) { historyWarning = `Historikkregistrering feilet: ${String(err)}`; }
+      }
+
     for (const f of files) {
       if (stop) break;
       let s: NegativeSettings | null;
@@ -110,13 +127,20 @@ export function openNegativeBatchExport(
         if (r?.error || !r?.path) { failed++; lines.push(`${f.fileName}: ${r?.error ?? 'Ukjent feil'}`); }
         else if (r.skipped) skipped++;
         else saved++;
-      } catch (err) { failed++; lines.push(`${f.fileName}: ${String(err)}`); }
+          await historyRecord(f, r?.error || !r?.path ? 'failed' : r.skipped ? 'skipped' : 'saved', r?.path ?? null, r?.error ?? null);
+      } catch (err) { failed++; lines.push(`${f.fileName}: ${String(err)}`); await historyRecord(f,'failed',null,String(err)); }
       progress.value++;
     }
+      if (historyId !== null) {
+        try { await invoke<void>('negative_history_finish', {
+          runId: historyId, endedAt: Math.floor(Date.now()/1000), status: stop ? 'cancelled' : failed ? 'completed' : 'completed',
+        }); } catch (err) { historyWarning = `Historikkavslutning feilet: ${String(err)}`; }
+      }
     output.replaceChildren();
     const total = document.createElement('p');
     total.textContent = `${saved} lagret, ${skipped} hoppet over (inkl. manglende sidecar), ${failed} feil${stop ? ', avbrutt' : ''}. Skann bildemappen på nytt for å se TIFF-filene.`;
     output.append(total);
+      if (historyWarning) { const warning = document.createElement('p'); warning.textContent = historyWarning; output.append(warning); }
     for (const msg of lines.slice(0,30)) { const p = document.createElement('p'); p.textContent = msg; output.append(p); }
     if (saved > 0 && kr45cAfterExport) {
       try {
