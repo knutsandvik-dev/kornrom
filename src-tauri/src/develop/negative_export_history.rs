@@ -143,6 +143,52 @@ mod tests {
  }
 
  #[test]
+ fn v47b3_cancelled_run_keeps_items() {
+  let conn = Connection::open_in_memory().unwrap();
+  migrate(&conn).unwrap();
+  let run = begin(&conn, 100, "tiff16", "{}").unwrap();
+  let item = ExportItem { source_path: "test.ARW".into(),
+   output_path: Some("test-positiv.tiff".into()), status: "saved".into(),
+   error: None, width: Some(2), height: Some(2), bit_depth: Some(16) };
+  record(&conn, run, &item).unwrap();
+  finish(&conn, run, 101, "cancelled").unwrap();
+  assert_eq!(items(&conn, run).unwrap().len(), 1);
+  assert_eq!(list(&conn, 10).unwrap()[0].status, "cancelled");
+  assert!(record(&conn, run, &item).is_err());
+ }
+
+ #[test]
+ fn v47b3_invalid_run_does_not_write() {
+  let conn = Connection::open_in_memory().unwrap();
+  migrate(&conn).unwrap();
+  let item = ExportItem { source_path: "test.RAF".into(),
+   output_path: None, status: "failed".into(), error: Some("missing RAW".into()),
+   width: None, height: None, bit_depth: None };
+  assert!(record(&conn, 999, &item).is_err());
+  let run = begin(&conn, 100, "tiff16", "{}").unwrap();
+  assert!(finish(&conn, run, 101, "not-a-status").is_err());
+  assert!(items(&conn, run).unwrap().is_empty());
+ }
+
+ #[test]
+ fn v47b3_exclusive_file_creation_preserves_existing() {
+  use std::io::Write;
+  let stamp = std::time::SystemTime::now()
+   .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+  let path = std::env::temp_dir().join(format!("kornrom-v47b3-{}-{stamp}.tmp", std::process::id()));
+  let result = (|| -> std::io::Result<()> {
+   let mut first = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+   first.write_all(b"existing output")?;
+   drop(first);
+   assert!(std::fs::OpenOptions::new().write(true).create_new(true).open(&path).is_err());
+   assert_eq!(std::fs::read(&path)?, b"existing output");
+   Ok(())
+  })();
+  let _ = std::fs::remove_file(&path);
+  result.unwrap();
+ }
+
+ #[test]
  fn rejects_invalid() {
   let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
   assert!(begin(&conn,0,"invalid","{}").is_err());
