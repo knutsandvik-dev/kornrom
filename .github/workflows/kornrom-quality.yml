@@ -1,0 +1,19 @@
+name: Kornrom quality checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  python-tools:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run read-only catalog tool tests
+        run: python -m unittest discover -s tests -p 'test_kornrom_tools.py' -v
