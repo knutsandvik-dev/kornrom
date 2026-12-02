@@ -11,3 +11,4 @@ pub mod negative_batch_tiff;
 pub mod negative_sidecar;
 pub mod negative_export_history;
 pub mod negative_history_commands;
+pub mod negative_export_identity;

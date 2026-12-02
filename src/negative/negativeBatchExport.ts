@@ -99,7 +99,7 @@ export function openNegativeBatchExport(
       async function historyRecord(f: BatchFile, status: 'saved'|'skipped'|'failed', path: string | null, error: string | null): Promise<void> {
         if (historyId === null) return;
         try {
-          await invoke<void>('negative_history_record', { runId: historyId,
+          await invoke<void>('negative_history_record', { runId: historyId, fileId: f.id,
             item: { source_path: f.fileName, output_path: path, status, error,
               width: null, height: null, bit_depth: status === 'saved' ? 16 : null } });
         } catch (err) { historyWarning = `Historikkregistrering feilet: ${String(err)}`; }
@@ -159,5 +159,25 @@ export function openNegativeBatchExport(
   });
   dialog.addEventListener('close',() => dialog.remove());
   dialog.append(title,note,scope,existing,summary,kr46dStatus,kr46dRefresh,progress,start,cancel,close,output);
-  document.body.append(dialog); update(); dialog.showModal(); installNegativeHistoryButton(dialog); void kr46dScan();
+  document.body.append(dialog); update(); dialog.showModal(); installNegativeHistoryButton(dialog, (names) => {
+    if (busy) return false;
+    const matches: BatchFile[] = [];
+    const missing: string[] = [];
+    const ambiguous: string[] = [];
+    for (const name of names) {
+      const normalized = name.replace(/\\/g, '/').split('/').pop() ?? name;
+      const candidates = visible.filter(f => f.fileName === normalized && isRaw(f));
+      if (candidates.length === 1) matches.push(candidates[0]);
+      else if (!candidates.length) missing.push(normalized);
+      else ambiguous.push(normalized);
+    }
+    if (missing.length || ambiguous.length || !matches.length) {
+      window.alert(`Kan ikke velge feilede negativer sikkert. Mangler i gjeldende visning: ${missing.join(', ') || 'ingen'}. Flere med samme navn: ${ambiguous.join(', ') || 'ingen'}. Ingen eksport startet.`);
+      return false;
+    }
+    // Close current dialog before opening a fresh batch selection.
+    dialog.close();
+    window.setTimeout(() => openNegativeBatchExport(matches, matches, kr45cAfterExport), 0);
+    return true;
+  }); void kr46dScan();
 }

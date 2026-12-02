@@ -53,6 +53,20 @@ pub fn record(conn: &Connection, run_id: i64, item: &ExportItem) -> rusqlite::Re
  params![run_id,item.source_path,item.output_path,item.status,item.error,item.width,item.height,item.bit_depth])?;
  Ok(())
 }
+/// Record export result and source identity atomically in one INSERT.
+/// Old records remain untouched. Caller must supply an unambiguous file ID.
+pub fn record_with_identity(conn: &Connection, run_id: i64, item: &ExportItem,
+    source: &super::negative_export_identity::SourceIdentity, full_path: &std::path::Path,
+) -> rusqlite::Result<()> {
+ if !valid_status(&item.status) { return Err(rusqlite::Error::InvalidQuery); }
+ let active: Option<i64> = conn.query_row("SELECT id FROM negative_export_runs WHERE id=?1 AND status='running'",[run_id],|r|r.get(0)).optional()?;
+ if active.is_none() { return Err(rusqlite::Error::InvalidQuery); }
+ let path = full_path.to_str().ok_or(rusqlite::Error::InvalidQuery)?;
+ conn.execute("INSERT INTO negative_export_items(run_id,source_path,output_path,status,error,width,height,bit_depth,source_file_id,source_full_path,source_root_id,source_rel_path,source_size,source_mtime) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+ params![run_id,item.source_path,item.output_path,item.status,item.error,item.width,item.height,item.bit_depth,source.file_id,path,source.root_id,source.rel_path,source.size,source.mtime])?;
+ Ok(())
+}
+
 pub fn finish(conn: &Connection, run_id: i64, ended_at: i64, status: &str) -> rusqlite::Result<()> {
  if !matches!(status,"completed"|"cancelled"|"failed") { return Err(rusqlite::Error::InvalidQuery); }
  let n=conn.execute("UPDATE negative_export_runs SET completed_at=?2,status=?3 WHERE id=?1 AND status='running'",params![run_id,ended_at,status])?;
