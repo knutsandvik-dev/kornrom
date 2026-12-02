@@ -1,0 +1,5 @@
+.kr-neg-status { display:inline-flex; align-items:center; border-radius:4px; padding:2px 5px; margin:3px; font-size:10px; font-weight:600; color:#eee; background:#555; }
+.kr-neg-status[data-state='untreated'] { background:#4b5563; }
+.kr-neg-status[data-state='ready'] { background:#805e12; color:#fff3c4; }
+.kr-neg-status[data-state='exported'] { background:#176e49; color:#eafff1; }
+.kr-neg-status[data-state='unknown'] { background:#5b5262; }

@@ -1,3 +1,4 @@
+import { addNegativeBadge } from './negativeStatus';
 // Kornrom 31B-2: filmstripe for raskt bildebytte, merking og arbeidsflyt.
 import { api, thumbUrl, type FileEntry } from '../api';
 import './filmstrip.css';
@@ -119,6 +120,7 @@ export class Filmstrip {
     flag.setAttribute('aria-label', flag.title);
     flag.addEventListener('click', () => void this.mark(file, { flag: file.flag === 1 ? -1 : file.flag === -1 ? 0 : 1 }));
     marks.append(stars, flag); item.append(open, marks);
+    void addNegativeBadge(item, file, this.host.files().map(f => f.fileName));
     return item;
   }
 
