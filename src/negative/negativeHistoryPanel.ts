@@ -15,11 +15,11 @@ function csvFor(run: Run, items: Item[]): string {
     .map(row=>row.map(csvCell).join(';')).join('\r\n');
 }
 function button(text:string,fn:()=>void):HTMLButtonElement {const b=document.createElement('button');b.type='button';b.textContent=text;b.addEventListener('click',fn);return b;}
-export function installNegativeHistoryButton(host:HTMLElement):void {
+export function installNegativeHistoryButton(host:HTMLElement, kr46e4Retry?: (names: string[]) => boolean):void {
   if (host.querySelector('.kr-history-open')) return;
-  const b=button('Eksporthistorikk',()=>{void openHistory();});b.className='kr-history-open';host.append(b);
+  const b=button('Eksporthistorikk',()=>{void openHistory(kr46e4Retry);});b.className='kr-history-open';host.append(b);
 }
-async function openHistory():Promise<void> {
+async function openHistory(kr46e4Retry?: (names: string[]) => boolean):Promise<void> {
   const dlg=document.createElement('dialog');dlg.className='kr-history-dialog';
   const title=document.createElement('h2');title.textContent='Eksporthistorikk';
   const status=document.createElement('p');status.setAttribute('aria-live','polite');
@@ -40,7 +40,16 @@ async function openHistory():Promise<void> {
       const table=document.createElement('table');
       const tr=document.createElement('tr');for(const name of ['Original','Eksportfil','Status','Feil']){const th=document.createElement('th');th.textContent=name;tr.append(th);}table.append(tr);
       for(const item of items){const row=document.createElement('tr');for(const v of [item.source_path,item.output_path,item.status,item.error]){const td=document.createElement('td');td.textContent=v??'';row.append(td);}table.append(row);}
-      detail.append(heading,save,table);status.textContent='Detaljer lastet';
+      detail.append(heading,save,table);
+      const failed = [...new Set(items.filter(i => i.status === 'failed').map(i => i.source_path))];
+      if (failed.length && kr46e4Retry) {
+        const retry = button(`Prøv ${failed.length} feilede på nytt…`, () => {
+          // Selection only. A separate dialog requires confirmation before exporting.
+          if (kr46e4Retry(failed)) dlg.close();
+        });
+        retry.className = 'kr46e4-retry';
+        detail.append(retry);
+      }status.textContent='Detaljer lastet';
     } catch(e){status.textContent=`Kunne ikke hente detaljer: ${String(e)}`;}
   }
   try {
