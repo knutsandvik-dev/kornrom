@@ -1,3 +1,4 @@
+import { installNegativeHistoryButton } from './negativeHistoryPanel';
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
 import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
@@ -158,5 +159,5 @@ export function openNegativeBatchExport(
   });
   dialog.addEventListener('close',() => dialog.remove());
   dialog.append(title,note,scope,existing,summary,kr46dStatus,kr46dRefresh,progress,start,cancel,close,output);
-  document.body.append(dialog); update(); dialog.showModal(); void kr46dScan();
+  document.body.append(dialog); update(); dialog.showModal(); installNegativeHistoryButton(dialog); void kr46dScan();
 }

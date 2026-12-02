@@ -23,3 +23,9 @@ pub async fn negative_history_list(library: State<'_, LibraryState>, limit: u32)
  let conn=library.lock_db();
  history::list(&conn,limit).map_err(|e|e.to_string())
 }
+
+#[tauri::command]
+pub async fn negative_history_items(library: State<'_, LibraryState>, run_id: i64) -> Result<Vec<ExportItem>, String> {
+ let conn=library.lock_db();
+ history::items(&conn,run_id).map_err(|e|e.to_string())
+}

@@ -98,6 +98,7 @@ pub fn run() {
               develop::negative_history_commands::negative_history_record,
               develop::negative_history_commands::negative_history_finish,
               develop::negative_history_commands::negative_history_list,
+              develop::negative_history_commands::negative_history_items,
             develop::negative_sidecar::load_negative_sidecar,
             develop::negative_sidecar::save_negative_sidecar,
             export::export_write,

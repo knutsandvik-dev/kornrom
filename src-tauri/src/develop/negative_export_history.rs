@@ -1,0 +1,101 @@
+//! v4.6E-1: persistent export history. No changes to the RAW/negative processing pipeline.
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS negative_export_runs (
+ id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL,
+ completed_at INTEGER, format TEXT NOT NULL CHECK(format IN ('tiff16','png8')),
+ status TEXT NOT NULL CHECK(status IN ('running','completed','cancelled','failed')),
+ options_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS negative_export_items (
+ id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES negative_export_runs(id) ON DELETE CASCADE,
+ source_path TEXT NOT NULL, output_path TEXT,
+ status TEXT NOT NULL CHECK(status IN ('saved','skipped','failed')),
+ error TEXT, width INTEGER, height INTEGER, bit_depth INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_negative_export_items_run ON negative_export_items(run_id);
+"#;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportItem {
+ pub source_path: String,
+ pub output_path: Option<String>,
+ pub status: String,
+ pub error: Option<String>,
+ pub width: Option<u32>,
+ pub height: Option<u32>,
+ pub bit_depth: Option<u8>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportRun {
+ pub id: i64, pub started_at: i64, pub completed_at: Option<i64>,
+ pub format: String, pub status: String, pub saved: i64, pub skipped: i64, pub failed: i64,
+}
+fn valid_status(s: &str) -> bool { matches!(s, "saved" | "skipped" | "failed") }
+
+pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+ conn.execute_batch(SCHEMA)
+}
+pub fn begin(conn: &Connection, started_at: i64, format: &str, options_json: &str) -> rusqlite::Result<i64> {
+ if !matches!(format, "tiff16" | "png8") || serde_json::from_str::<serde_json::Value>(options_json).is_err() {
+  return Err(rusqlite::Error::InvalidQuery);
+ }
+ conn.execute("INSERT INTO negative_export_runs(started_at,format,status,options_json) VALUES(?1,?2,'running',?3)",params![started_at,format,options_json])?;
+ Ok(conn.last_insert_rowid())
+}
+pub fn record(conn: &Connection, run_id: i64, item: &ExportItem) -> rusqlite::Result<()> {
+ if !valid_status(&item.status) { return Err(rusqlite::Error::InvalidQuery); }
+ let active: Option<i64> = conn.query_row("SELECT id FROM negative_export_runs WHERE id=?1 AND status='running'",[run_id],|r|r.get(0)).optional()?;
+ if active.is_none() { return Err(rusqlite::Error::InvalidQuery); }
+ conn.execute("INSERT INTO negative_export_items(run_id,source_path,output_path,status,error,width,height,bit_depth) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+ params![run_id,item.source_path,item.output_path,item.status,item.error,item.width,item.height,item.bit_depth])?;
+ Ok(())
+}
+pub fn finish(conn: &Connection, run_id: i64, ended_at: i64, status: &str) -> rusqlite::Result<()> {
+ if !matches!(status,"completed"|"cancelled"|"failed") { return Err(rusqlite::Error::InvalidQuery); }
+ let n=conn.execute("UPDATE negative_export_runs SET completed_at=?2,status=?3 WHERE id=?1 AND status='running'",params![run_id,ended_at,status])?;
+ if n!=1 {return Err(rusqlite::Error::InvalidQuery)}
+ Ok(())
+}
+pub fn list(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<ExportRun>> {
+ let mut st=conn.prepare("SELECT r.id,r.started_at,r.completed_at,r.format,r.status,
+ SUM(CASE WHEN i.status='saved' THEN 1 ELSE 0 END),
+ SUM(CASE WHEN i.status='skipped' THEN 1 ELSE 0 END),
+ SUM(CASE WHEN i.status='failed' THEN 1 ELSE 0 END)
+ FROM negative_export_runs r LEFT JOIN negative_export_items i ON i.run_id=r.id
+ GROUP BY r.id ORDER BY r.id DESC LIMIT ?1")?;
+ let rows = st.query_map([limit.min(500)],|r|Ok(ExportRun{id:r.get(0)?,started_at:r.get(1)?,completed_at:r.get(2)?,format:r.get(3)?,status:r.get(4)?,saved:r.get(5)?,skipped:r.get(6)?,failed:r.get(7)?}))?;
+ rows.collect()
+}
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ #[test]
+ fn history_roundtrip() {
+  let conn=Connection::open_in_memory().unwrap();
+  migrate(&conn).unwrap(); migrate(&conn).unwrap();
+  let id=begin(&conn,123,"tiff16","{}").unwrap();
+  record(&conn,id,&ExportItem{source_path:"a.ARW".into(),output_path:Some("a-positiv.tiff".into()),status:"saved".into(),error:None,width:Some(6024),height:Some(4024),bit_depth:Some(16)}).unwrap();
+  record(&conn,id,&ExportItem{source_path:"b.ARW".into(),output_path:None,status:"failed".into(),error:Some("Disk full".into()),width:None,height:None,bit_depth:None}).unwrap();
+  finish(&conn,id,124,"completed").unwrap();
+  let rows=list(&conn,10).unwrap();
+  assert_eq!((rows[0].saved,rows[0].skipped,rows[0].failed),(1,0,1));
+  assert!(record(&conn,id,&ExportItem{source_path:"c".into(),output_path:None,status:"saved".into(),error:None,width:None,height:None,bit_depth:None}).is_err());
+ }
+ #[test]
+ fn rejects_invalid() {
+  let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
+  assert!(begin(&conn,0,"invalid","{}").is_err());
+  assert!(begin(&conn,0,"tiff16","bad json").is_err());
+ }
+}
+
+/// Results for one run, oldest first.
+pub fn items(conn: &Connection, run_id: i64) -> rusqlite::Result<Vec<ExportItem>> {
+ let mut st=conn.prepare("SELECT source_path,output_path,status,error,width,height,bit_depth FROM negative_export_items WHERE run_id=?1 ORDER BY id")?;
+ let rows=st.query_map([run_id],|r|Ok(ExportItem{source_path:r.get(0)?,output_path:r.get(1)?,status:r.get(2)?,error:r.get(3)?,width:r.get(4)?,height:r.get(5)?,bit_depth:r.get(6)?}))?;
+ rows.collect()
+}
