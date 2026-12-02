@@ -22,6 +22,36 @@ export function openNegativeBatchExport(
   existing.add(new Option('Hopp over eksisterende', 'skip'));
   existing.add(new Option('Lag ny kopi', 'copy'));
   const summary = document.createElement('p');
+  const kr46dStatus = document.createElement('p');
+  kr46dStatus.className = 'kr46d-status';
+  kr46dStatus.setAttribute('aria-live', 'polite');
+  const kr46dRefresh = document.createElement('button');
+  kr46dRefresh.type = 'button';
+  kr46dRefresh.textContent = 'Oppdater oversikt';
+  let kr46dBusy = false;
+  async function kr46dScan(): Promise<void> {
+    if (kr46dBusy || busy) return;
+    kr46dBusy = true; kr46dRefresh.disabled = true;
+    const files = targets();
+    kr46dStatus.textContent = `Kontrollerer ${files.length} negativer…`;
+    let ready = 0, untreated = 0, invalid = 0;
+    for (const f of files) {
+      try {
+        const text = await invoke<string | null>('load_negative_sidecar', { fileId: f.id });
+        if (!text) untreated++;
+        else {
+          const obj: unknown = JSON.parse(text);
+          if (obj && typeof obj === 'object' && 'settings' in obj) ready++;
+          else invalid++;
+        }
+      } catch { invalid++; }
+    }
+    kr46dStatus.textContent = `${ready} klare · ${untreated} ubehandlede · ${invalid} ugyldige sidecar. ` +
+      'Eksporterte kopier kontrolleres ved lagring.';
+    kr46dBusy = false; kr46dRefresh.disabled = false;
+  }
+  kr46dRefresh.addEventListener('click', () => { void kr46dScan(); });
+  scope.addEventListener('change', () => { void kr46dScan(); });
   const progress = document.createElement('progress'); progress.max = 1; progress.value = 0;
   progress.style.width = '100%';
   const output = document.createElement('div'); output.className = 'kr-neg-batch-output'; output.setAttribute('aria-live','polite');
@@ -103,6 +133,6 @@ export function openNegativeBatchExport(
     busy = false; close.disabled = false; scope.disabled = false; existing.disabled = false; cancel.disabled = true; update();
   });
   dialog.addEventListener('close',() => dialog.remove());
-  dialog.append(title,note,scope,existing,summary,progress,start,cancel,close,output);
-  document.body.append(dialog); update(); dialog.showModal();
+  dialog.append(title,note,scope,existing,summary,kr46dStatus,kr46dRefresh,progress,start,cancel,close,output);
+  document.body.append(dialog); update(); dialog.showModal(); void kr46dScan();
 }
