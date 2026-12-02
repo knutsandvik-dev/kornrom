@@ -1,0 +1,13 @@
+.kr-negative-lab { width:min(1220px,96vw); max-height:94vh; overflow:auto; }
+.kr-negative-lab .kr-negative-lab-work { width:min(100%,calc(100% - 320px)); display:inline-block; vertical-align:top; min-height:220px; }
+.kr-negative-lab .kr-negative-lab-work canvas { display:block; max-width:100%; height:auto; }
+.kr-negative-lab .kr-negative-lab-tools { display:inline-block; width:300px; max-width:100%; vertical-align:top; margin-left:12px; }
+.kr-negative-lab-group { border:1px solid #4c4c4c; border-radius:7px; margin:0 0 8px; background:rgba(90,90,90,.14); }
+.kr-negative-lab-group > summary { padding:10px 12px; cursor:pointer; font-weight:600; user-select:none; }
+.kr-negative-lab-group > :not(summary) { margin:8px; }
+.kr-negative-lab-group label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; }
+.kr-negative-lab-actions { position:sticky; bottom:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:10px; background:#242424; border-top:1px solid #555; }
+.kr-negative-lab-actions-label { font-weight:700; color:#e9bb76; margin-right:auto; }
+.kr-negative-lab-actions button { min-height:32px; }
+.kr-negative-lab :focus-visible { outline:2px solid #e9bb76; outline-offset:2px; }
+@media(max-width:780px){.kr-negative-lab .kr-negative-lab-work,.kr-negative-lab .kr-negative-lab-tools{display:block;width:100%;margin-left:0}.kr-negative-lab .kr-negative-lab-work{min-height:0}}

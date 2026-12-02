@@ -1,0 +1,38 @@
+/** v4.6A: Non-destructive, compact grouping of existing negative editor controls. */
+import './negativeLabLayout.css';
+
+export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
+  controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
+  crop: HTMLElement; actions: HTMLElement; image: HTMLElement;
+}): void {
+  dialog.classList.add('kr-negative-lab');
+  const key = 'kornrom.negativeLab.open.v1';
+  let saved: Record<string, boolean> = {};
+  try { saved = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, boolean>; } catch { /* defaults */ }
+  const sidebar = document.createElement('aside'); sidebar.className = 'kr-negative-lab-tools';
+  sidebar.setAttribute('aria-label', 'Negativverktøy');
+  const group = (id: string, title: string, open: boolean, nodes: HTMLElement[]) => {
+    const details = document.createElement('details');
+    details.open = typeof saved[id] === 'boolean' ? saved[id] : open;
+    details.className = 'kr-negative-lab-group';
+    const summary = document.createElement('summary'); summary.textContent = title;
+    details.append(summary, ...nodes);
+    details.addEventListener('toggle', () => {
+      saved[id] = details.open;
+      try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* optional persistence */ }
+    });
+    sidebar.append(details);
+  };
+  group('color', 'Lys og farge', true, [sections.controls, sections.rgb]);
+  group('geometry', 'Rotasjon og speiling', false, [sections.geometry]);
+  group('crop', 'Beskjæring', false, [sections.crop]);
+  const work = document.createElement('div'); work.className = 'kr-negative-lab-work';
+  sections.image.parentElement?.insertBefore(work, sections.image);
+  work.append(sections.image);
+  work.insertAdjacentElement('afterend', sidebar);
+  sections.actions.classList.add('kr-negative-lab-actions');
+  const toolbarLabel = document.createElement('span');
+  toolbarLabel.className = 'kr-negative-lab-actions-label';
+  toolbarLabel.textContent = 'Negativlab';
+  sections.actions.prepend(toolbarLabel);
+}

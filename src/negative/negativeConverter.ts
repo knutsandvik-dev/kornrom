@@ -5,6 +5,7 @@ import { balancePositive, drawGeometry, estimateStraighten, type Geometry } from
 import './negativeV2.css';
 import './negativeCrop.css';
 import './negativeCrop31.css';
+import { installNegativeLabLayout } from './negativeLabLayout';
 import { invoke } from '@tauri-apps/api/core';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
@@ -274,6 +275,10 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   copyAll.textContent = 'Kopier negativinnstillinger';
   actions.append(reset, exportButton, saveCopy, copyAll, sidecarStatus, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
+  installNegativeLabLayout(dialog, {
+    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
+    actions, image: cropWrap,
+  });
   document.body.append(dialog);
   let source: ImageData | null = null;
   let base: RGB = [255, 255, 255];
