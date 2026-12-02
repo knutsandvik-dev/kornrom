@@ -1,0 +1,9 @@
+.kr-neg-roll { border-top:1px solid #555; padding:8px; margin-top:8px; }
+.kr-neg-roll-top { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+.kr-neg-roll-top button { min-height:32px; }
+.kr-neg-roll-strip { display:flex; overflow-x:auto; gap:6px; padding:4px 0; scroll-snap-type:x proximity; }
+.kr-neg-roll-item { flex:0 0 82px; width:82px; padding:4px; border:2px solid transparent; border-radius:6px; background:#333; color:#ddd; cursor:pointer; scroll-snap-align:center; }
+.kr-neg-roll-item.active { border-color:#e9bb76; }
+.kr-neg-roll-item img { width:100%; height:56px; object-fit:contain; display:block; }
+.kr-neg-roll-item span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px; }
+.kr-neg-roll-item:focus-visible { outline:2px solid #e9bb76; }

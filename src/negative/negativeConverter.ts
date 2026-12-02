@@ -1,3 +1,4 @@
+import { installNegativeRoll } from './negativeRoll';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
@@ -280,6 +281,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     actions, image: cropWrap,
   });
   document.body.append(dialog);
+  installNegativeRoll(dialog, raw?.fileId);
   let source: ImageData | null = null;
   let base: RGB = [255, 255, 255];
   const snapshot = (): NegativeSettings => ({

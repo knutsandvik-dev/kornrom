@@ -1,3 +1,5 @@
+import { thumbUrl } from './api';
+import { setNegativeRoll } from './negative/negativeRoll';
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
 import { openNegativeBatchExport } from './negative/negativeBatchExport';
 import { openNegativeConverter } from "./negative/negativeConverter";
@@ -3089,6 +3091,16 @@ el('library-view').querySelector('.toolbar')?.append(seriesButton);
 
 // Negativkonvertering v1: separat arbeidsflate for skannede negativfiler.
 const negativeButton = document.createElement('button');
+// v4.6C-1: Capture the current library order when Negativlab opens.
+negativeButton.addEventListener('click', () => {
+  setNegativeRoll(state.allFiles.map(f => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
+}, { capture: true });
+window.addEventListener('kornrom:negative-roll-open', (event: Event) => {
+  const id = (event as CustomEvent<{ id: number }>).detail?.id;
+  const file = state.allFiles.find(f => f.id === id);
+  if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
+});
+
 negativeButton.type = 'button';
 negativeButton.className = 'small';
 negativeButton.textContent = 'Negativ…';
