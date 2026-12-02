@@ -281,7 +281,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     actions, image: cropWrap,
   });
   document.body.append(dialog);
-  installNegativeRoll(dialog, raw?.fileId);
+  installNegativeRoll(dialog, raw?.fileId, flushNegativeSidecarBeforeNavigate);
   let source: ImageData | null = null;
   let base: RGB = [255, 255, 255];
   const snapshot = (): NegativeSettings => ({
@@ -366,22 +366,44 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
     } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
   };
-  async function writeSidecar(): Promise<void> {
-    if (!raw || !source || !sidecarEnabled || applyingStored) return;
-    try {
-      const json = JSON.stringify({ version: 1, settings: snapshot() });
-      await invoke<void>('save_negative_sidecar', { fileId: raw.fileId, json });
+  // Serialize writes so an older autosave cannot overwrite a newer snapshot.
+  let sidecarQueue: Promise<void> = Promise.resolve();
+  let sidecarError: unknown = null;
+  function writeSidecar(): Promise<void> {
+    if (!raw || !source || !sidecarEnabled || applyingStored) return Promise.resolve();
+    const fileId = raw.fileId;
+    const json = JSON.stringify({ version: 1, settings: snapshot() });
+    sidecarStatus.textContent = 'Sidecar: lagrer…';
+    const job = sidecarQueue.catch(() => {}).then(async () => {
+      await invoke<void>('save_negative_sidecar', { fileId, json });
+      sidecarError = null;
       sidecarStatus.textContent = 'Sidecar: lagret';
-    } catch (err) {
+    }).catch((err: unknown) => {
+      sidecarError = err;
       sidecarStatus.textContent = `Sidecar: lagring feilet (${String(err)})`;
+      throw err;
+    });
+    sidecarQueue = job;
+    return job;
+  }
+  async function flushNegativeSidecarBeforeNavigate(): Promise<boolean> {
+    window.clearTimeout(sidecarTimer);
+    if (!raw || !source || !sidecarEnabled || applyingStored) {
+      sidecarStatus.textContent = 'Sidecar: kan ikke lagre – bildebytte stoppet';
+      return false;
     }
+    try {
+      // Snapshot taken now; queued behind any earlier write.
+      await writeSidecar();
+      return sidecarError === null;
+    } catch { return false; }
   }
   function schedule() {
     window.clearTimeout(job); job = window.setTimeout(render, 120);
     if (raw && sidecarEnabled && !applyingStored) {
       window.clearTimeout(sidecarTimer);
       sidecarStatus.textContent = 'Sidecar: venter på lagring…';
-      sidecarTimer = window.setTimeout(() => { void writeSidecar(); }, 900);
+      sidecarTimer = window.setTimeout(() => { void writeSidecar().catch(() => {}); }, 900);
     }
   }
   // ARW uses Kornrom's LibRaw decoder, not the browser file input.

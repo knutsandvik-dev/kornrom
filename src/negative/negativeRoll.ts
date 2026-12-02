@@ -4,7 +4,7 @@ let roll: RollPhoto[] = [];
 export function setNegativeRoll(files: RollPhoto[]): void {
   roll = files.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
 }
-export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number): void {
+export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number, beforeNavigate?: () => Promise<boolean>): void {
   if (activeId === undefined || roll.length < 2) return;
   const index = roll.findIndex(f => f.id === activeId);
   if (index < 0) return;
@@ -17,12 +17,27 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   prev.disabled = index === 0; next.disabled = index === roll.length - 1;
   top.append(prev, count, next);
   const strip = document.createElement('div'); strip.className = 'kr-neg-roll-strip';
-  const choose = (i: number): void => {
-    if (i < 0 || i >= roll.length || i === index) return;
-    // Until v4.6C-2 can await a confirmed sidecar write, require explicit approval.
-    if (!window.confirm('Bytte negativ? Vent til «Sidecar: lagret» vises. Ulagrede endringer kan gå tapt.')) return;
-    dialog.close();
-    window.dispatchEvent(new CustomEvent('kornrom:negative-roll-open', { detail: { id: roll[i].id } }));
+  let switching = false;
+  const choose = async (i: number): Promise<void> => {
+    if (i < 0 || i >= roll.length || i === index || switching) return;
+    switching = true;
+    prev.disabled = true;
+    next.disabled = true;
+    count.textContent = 'Lagrer negativinnstillinger…';
+    try {
+      if (!beforeNavigate || !(await beforeNavigate())) {
+        count.textContent = 'Lagring mislyktes – bildebytte avbrutt';
+        return;
+      }
+      dialog.close();
+      window.dispatchEvent(new CustomEvent('kornrom:negative-roll-open', { detail: { id: roll[i].id } }));
+    } catch (err) {
+      count.textContent = `Lagring mislyktes: ${String(err)}`;
+    } finally {
+      switching = false;
+      prev.disabled = index === 0;
+      next.disabled = index === roll.length - 1;
+    }
   };
   prev.addEventListener('click', () => choose(index - 1));
   next.addEventListener('click', () => choose(index + 1));
