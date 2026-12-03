@@ -537,3 +537,89 @@ mod report_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+
+
+
+#[cfg(test)]
+mod catalog_protection_tests {
+    use super::*;
+
+    #[test]
+    fn assesses_catalog_protection() {
+        let mut d = RestoreDiagnostics {
+            phase: Some(RestorePhase::Prepared),
+            active_valid: true,
+            backup_valid: true,
+            prepared_valid: true,
+            sidecars_present: false,
+        };
+
+        assert_eq!(
+            assess_catalog_protection(&d),
+            CatalogProtection::PreserveBeforeProceeding
+        );
+
+        d.phase = Some(RestorePhase::Replacing);
+        assert_eq!(
+            assess_catalog_protection(&d),
+            CatalogProtection::ManualReview
+        );
+
+        d.phase = Some(RestorePhase::Completed);
+        assert_eq!(
+            assess_catalog_protection(&d),
+            CatalogProtection::NoActionRequired
+        );
+
+        d.phase = Some(RestorePhase::Prepared);
+        d.sidecars_present = true;
+        assert_eq!(
+            assess_catalog_protection(&d),
+            CatalogProtection::ManualReview
+        );
+
+        d.sidecars_present = false;
+        d.active_valid = false;
+        assert_eq!(
+            assess_catalog_protection(&d),
+            CatalogProtection::ManualReview
+        );
+    }
+}
+
+/// Diagnostic assessment of catalog protection.
+/// Does not modify any database files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogProtection {
+    PreserveBeforeProceeding,
+    ManualReview,
+    NoActionRequired,
+}
+
+pub fn assess_catalog_protection(
+    diagnostics: &RestoreDiagnostics,
+) -> CatalogProtection {
+    if diagnostics.sidecars_present {
+        return CatalogProtection::ManualReview;
+    }
+
+    match diagnostics.phase {
+        Some(RestorePhase::Prepared)
+            if diagnostics.active_valid =>
+        {
+            CatalogProtection::PreserveBeforeProceeding
+        }
+
+        Some(RestorePhase::Replacing) =>
+            CatalogProtection::ManualReview,
+
+        Some(RestorePhase::Completed)
+            if diagnostics.active_valid =>
+        {
+            CatalogProtection::NoActionRequired
+        }
+
+        _ => CatalogProtection::ManualReview,
+    }
+}
