@@ -199,3 +199,17 @@ export interface CollectionInfo {
   name: string;
   count: number;
 }
+
+
+// v4.7E-3: Oversikt over automatiske sikkerhetskopier.
+export interface CatalogBackup {
+  name: string;
+  size: number;
+  valid: boolean;
+  tables: number;
+  error: string | null;
+}
+
+export async function listCatalogBackups(): Promise<CatalogBackup[]> {
+  return invoke<CatalogBackup[]>("list_catalog_backups");
+}

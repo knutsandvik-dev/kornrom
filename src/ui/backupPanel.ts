@@ -1,0 +1,104 @@
+﻿import { listCatalogBackups } from "../api";
+
+export class BackupPanel {
+  private overlay: HTMLDivElement;
+  private content: HTMLDivElement;
+
+  constructor() {
+    this.overlay = document.createElement("div");
+    this.overlay.className = "backup-overlay";
+    this.overlay.hidden = true;
+
+    const panel = document.createElement("section");
+    panel.className = "backup-panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-label", "Sikkerhetskopier");
+
+    const header = document.createElement("div");
+    header.className = "backup-header";
+
+    const title = document.createElement("h2");
+    title.textContent = "Sikkerhetskopier";
+
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.textContent = "Oppdater";
+    refresh.addEventListener("click", () => void this.refresh());
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Lukk";
+    close.addEventListener("click", () => this.close());
+
+    header.append(title, refresh, close);
+
+    this.content = document.createElement("div");
+    this.content.className = "backup-content";
+    this.content.setAttribute("aria-live", "polite");
+
+    panel.append(header, this.content);
+    this.overlay.append(panel);
+    document.body.append(this.overlay);
+
+    this.overlay.addEventListener("click", (event) => {
+      if (event.target === this.overlay) this.close();
+    });
+
+    this.overlay.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") this.close();
+    });
+  }
+
+  open(): void {
+    this.overlay.hidden = false;
+    void this.refresh();
+  }
+
+  close(): void {
+    this.overlay.hidden = true;
+  }
+
+  async refresh(): Promise<void> {
+    this.content.replaceChildren();
+    this.content.textContent = "Henter sikkerhetskopier...";
+
+    try {
+      const backups = await listCatalogBackups();
+
+      this.content.replaceChildren();
+
+      if (backups.length === 0) {
+        this.content.textContent = "Ingen sikkerhetskopier funnet.";
+        return;
+      }
+
+      for (const backup of backups) {
+        const item = document.createElement("div");
+        item.className = "backup-item";
+
+        const name = document.createElement("strong");
+        name.textContent = backup.name;
+
+        const details = document.createElement("p");
+        details.textContent =
+          `${(backup.size / 1024).toFixed(1)} KB | ` +
+          `${backup.valid ? "Gyldig" : "Feil"} | ` +
+          `${backup.tables} tabeller`;
+
+        item.append(name, details);
+
+        if (backup.error) {
+          const error = document.createElement("p");
+          error.textContent = backup.error;
+          item.append(error);
+        }
+
+        this.content.append(item);
+      }
+    } catch (error) {
+      this.content.textContent =
+        `Kunne ikke hente sikkerhetskopier: ${String(error)}`;
+    }
+  }
+}

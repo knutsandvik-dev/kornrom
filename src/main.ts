@@ -1,3 +1,5 @@
+import { BackupPanel } from "./ui/backupPanel";
+import "./ui/backupPanel.css";
 import { thumbUrl } from './api';
 import { setNegativeRoll } from './negative/negativeRoll';
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
@@ -1910,6 +1912,18 @@ compareButton.addEventListener("click", () => compareView.open(selectedFiles()))
 
 
 el("library-view").querySelector(".toolbar")?.append(compareButton);
+
+const backupPanel = new BackupPanel();
+
+const backupButton = document.createElement("button");
+backupButton.type = "button";
+backupButton.className = "small";
+backupButton.textContent = "Sikkerhetskopier";
+backupButton.title = "Vis automatiske sikkerhetskopier";
+backupButton.addEventListener("click", () => backupPanel.open());
+
+el("library-view").querySelector(".toolbar")?.append(backupButton);
+
 
 
 

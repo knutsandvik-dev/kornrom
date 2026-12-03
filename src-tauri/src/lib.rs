@@ -61,6 +61,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             library::commands::library_overview,
+        library::backup_list::list_catalog_backups,
             library::commands::list_folders,
             library::commands::list_files,
             library::commands::add_library_roots,
