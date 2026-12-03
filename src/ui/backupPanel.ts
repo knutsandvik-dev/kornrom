@@ -1,4 +1,4 @@
-﻿import { listCatalogBackups } from "../api";
+import { listCatalogBackups, getRestoreStatus } from "../api";
 
 export class BackupPanel {
   private overlay: HTMLDivElement;
@@ -64,10 +64,20 @@ export class BackupPanel {
     this.content.textContent = "Henter sikkerhetskopier...";
 
     try {
-      const backups = await listCatalogBackups();
+      const [backups, restore] = await Promise.all([listCatalogBackups(), getRestoreStatus()]);
+      const status = document.createElement("div");
+      status.className = "backup-item";
+      const heading = document.createElement("strong");
+      heading.textContent = "Gjenopprettingsstatus";
+      const detail = document.createElement("p");
+      detail.textContent = restore.message;
+      const journals = document.createElement("p");
+      journals.textContent = `SQLite-journalfiler: WAL ${restore.hasWal ? "ja" : "nei"}, SHM ${restore.hasShm ? "ja" : "nei"}, journal ${restore.hasJournal ? "ja" : "nei"}.`;
+      status.append(heading, detail, journals);
 
       this.content.replaceChildren();
 
+      this.content.append(status);
       if (backups.length === 0) {
         this.content.textContent = "Ingen sikkerhetskopier funnet.";
         return;

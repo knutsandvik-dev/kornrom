@@ -65,6 +65,7 @@ pub fn run() {
             app_info,
             library::commands::library_overview,
         library::backup_list::list_catalog_backups,
+        library::restore_status_command::get_restore_status,
             library::commands::list_folders,
             library::commands::list_files,
             library::commands::add_library_roots,

@@ -213,3 +213,17 @@ export interface CatalogBackup {
 export async function listCatalogBackups(): Promise<CatalogBackup[]> {
   return invoke<CatalogBackup[]>("list_catalog_backups");
 }
+
+// E7 diagnostics: read-only, never queues or replaces the catalog.
+export interface RestoreStatus {
+  status: string;
+  message: string;
+  hasRequest: boolean;
+  hasState: boolean;
+  hasWal: boolean;
+  hasShm: boolean;
+  hasJournal: boolean;
+}
+export function getRestoreStatus(): Promise<RestoreStatus> {
+  return invoke<RestoreStatus>("get_restore_status");
+}
