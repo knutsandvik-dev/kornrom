@@ -1,4 +1,4 @@
-import { listCatalogBackups, getRestoreStatus } from "../api";
+import { listCatalogBackups, getRestoreStatus, previewCatalogRestore } from "../api";
 
 export class BackupPanel {
   private overlay: HTMLDivElement;
@@ -97,6 +97,23 @@ export class BackupPanel {
           `${backup.tables} tabeller`;
 
         item.append(name, details);
+        const previewButton = document.createElement("button");
+        previewButton.type = "button";
+        previewButton.textContent = "Kontroller gjenoppretting";
+        previewButton.disabled = !backup.valid;
+        previewButton.addEventListener("click", async () => {
+          previewButton.disabled = true;
+          try {
+            const result = await previewCatalogRestore(backup.name);
+            const message = [result.warning,
+              result.eligible ? "Forhandskontroll: ingen sperrer funnet." : "Forhandskontroll: ikke klar.",
+              ...result.reasons].join("\n");
+            window.alert(message);
+          } catch (error) {
+            window.alert(`Kunne ikke kontrollere: ${String(error)}`);
+          } finally { previewButton.disabled = !backup.valid; }
+        });
+        item.append(previewButton);
 
         if (backup.error) {
           const error = document.createElement("p");

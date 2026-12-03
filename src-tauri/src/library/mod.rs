@@ -5,6 +5,7 @@ pub mod backup_list;
 pub mod backup_restore;
 pub mod restore_diagnostics;
 pub mod restore_status_command;
+pub mod restore_preview_command;
 pub mod startup_restore;
 pub mod commands;
 pub mod db;

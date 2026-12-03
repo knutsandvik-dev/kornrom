@@ -227,3 +227,13 @@ export interface RestoreStatus {
 export function getRestoreStatus(): Promise<RestoreStatus> {
   return invoke<RestoreStatus>("get_restore_status");
 }
+// Read-only restore preview; does not queue a restore.
+export interface RestorePreview {
+  name: string;
+  eligible: boolean;
+  reasons: string[];
+  warning: string;
+}
+export function previewCatalogRestore(name: string): Promise<RestorePreview> {
+  return invoke<RestorePreview>("preview_catalog_restore", { name });
+}
