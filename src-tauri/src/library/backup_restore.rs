@@ -281,10 +281,25 @@ pub fn preserve_catalog(
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     ).map_err(|e| e.to_string())?;
 
-    let mut dst = Connection::open_with_flags(
+    // Reserve the destination atomically. Never overwrite an existing file.
+    let reserved = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .map_err(|e| format!("Kunne ikke reservere sikkerhetskopi: {e}"))?;
+
+    drop(reserved);
+
+    let mut dst = match Connection::open_with_flags(
         destination,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    ).map_err(|e| e.to_string())?;
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    ) {
+        Ok(conn) => conn,
+        Err(error) => {
+            let _ = std::fs::remove_file(destination);
+            return Err(error.to_string());
+        }
+    };
 
     let result = (|| -> Result<(), String> {
         {
@@ -487,6 +502,119 @@ mod prepare_tests {
         ).unwrap();
         assert_eq!(original_backup, 42);
         drop(backup);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+/// Refuse file replacement when SQLite sidecar files exist.
+/// This is a conservative precondition, not proof that the DB is unused.
+pub fn check_restore_sidecars(
+    catalog_path: &Path,
+) -> Result<(), String> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = std::path::PathBuf::from(
+            format!("{}{}", catalog_path.display(), suffix)
+        );
+
+        if sidecar.exists() {
+            return Err(format!(
+                "Gjenoppretting avbrutt: SQLite-sidefil finnes: {}",
+                sidecar.display()
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod sidecar_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn rejects_sqlite_sidecars() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-sidecar-test-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let catalog = root.join("katalog.sqlite");
+        std::fs::write(&catalog, b"test").unwrap();
+
+        assert!(check_restore_sidecars(&catalog).is_ok());
+
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let sidecar = std::path::PathBuf::from(
+                format!("{}{}", catalog.display(), suffix)
+            );
+
+            std::fs::write(&sidecar, b"test").unwrap();
+
+            assert!(
+                check_restore_sidecars(&catalog).is_err(),
+                "Accepted sidecar: {suffix}"
+            );
+
+            std::fs::remove_file(sidecar).unwrap();
+        }
+
+        assert!(check_restore_sidecars(&catalog).is_ok());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH, Duration};
+
+    #[test]
+    fn detects_sqlite_write_lock() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-lock-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let path = root.join("katalog.sqlite");
+
+        let first = Connection::open(&path).unwrap();
+        first.execute_batch(
+            "CREATE TABLE photos(id INTEGER);"
+        ).unwrap();
+
+        let second = Connection::open(&path).unwrap();
+        second.busy_timeout(Duration::ZERO).unwrap();
+
+        first.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let result = second.execute_batch("BEGIN IMMEDIATE");
+
+        assert!(result.is_err());
+
+        first.execute_batch("ROLLBACK").unwrap();
+
+        drop(second);
+        drop(first);
 
         std::fs::remove_dir_all(root).unwrap();
     }
