@@ -1,16 +1,19 @@
-//! v4.7E-7-1: Read-only startup inspection of pending catalog restores.
-//! This module never modifies, moves or deletes files. It only reports
-//! what startup should do. File replacement is implemented in a later step.
+//! v4.7E-7: Startup handling of pending catalog restores.
+//! E7-1: read-only decision. E7-4: a queued restore is PREPARED at startup.
+//! The active catalog is never modified in this module. Replacement comes later.
 
 use std::path::{Path, PathBuf};
 
 use super::backup_restore::{
-    check_restore_sidecars, read_restore_phase, validate_backup, RestorePhase,
+    check_restore_sidecars, prepare_catalog_swap, read_restore_phase, validate_backup,
+    write_restore_phase, RestorePhase,
 };
 
 pub const REQUEST_FILE: &str = "pending-catalog-restore.txt";
+pub const FAILED_REQUEST_FILE: &str = "pending-catalog-restore.failed.txt";
 pub const STATE_FILE: &str = "catalog-restore-state.txt";
 pub const ACTIVE_FILE: &str = "katalog.sqlite";
+/// Safety copy of the active catalog, made during preparation.
 pub const ORIGINAL_FILE: &str = "katalog-restore-original.sqlite";
 pub const PREPARED_FILE: &str = "katalog-restore-prepared.sqlite";
 
@@ -28,6 +31,7 @@ pub enum StartupDecision {
 
 pub struct RestorePaths {
     pub request: PathBuf,
+    pub failed_request: PathBuf,
     pub state: PathBuf,
     pub active: PathBuf,
     pub original: PathBuf,
@@ -38,6 +42,7 @@ impl RestorePaths {
     pub fn in_dir(data_dir: &Path) -> Self {
         Self {
             request: data_dir.join(REQUEST_FILE),
+            failed_request: data_dir.join(FAILED_REQUEST_FILE),
             state: data_dir.join(STATE_FILE),
             active: data_dir.join(ACTIVE_FILE),
             original: data_dir.join(ORIGINAL_FILE),
@@ -94,10 +99,49 @@ pub fn startup_decision(paths: &RestorePaths) -> StartupDecision {
     StartupDecision::Queued(backup)
 }
 
-/// Called first in setup. Logs the decision and returns it. Read-only.
+/// Read-only. Logs the decision and returns it.
 pub fn inspect_on_startup(data_dir: &Path) -> StartupDecision {
     let decision = startup_decision(&RestorePaths::in_dir(data_dir));
     eprintln!("[kornrom] startup restore check: {decision:?}");
+    decision
+}
+
+/// E7-4: Prepare a queued restore. Writes only new files; never touches the active catalog.
+/// - Leftovers or sidecars: nothing is written, the request is kept (manual review).
+/// - Preparation fails: files from THIS attempt are removed, request renamed to .failed.txt.
+/// - Success: state = Prepared, request removed.
+pub fn prepare_queued(paths: &RestorePaths, backup: &Path) -> Result<(), String> {
+    if paths.state.exists() {
+        return Err("restore state already exists".into());
+    }
+    for leftover in [&paths.original, &paths.prepared] {
+        if leftover.exists() {
+            return Err(format!("leftover file from earlier attempt: {}", leftover.display()));
+        }
+    }
+    check_restore_sidecars(&paths.active)?;
+
+    if let Err(e) = prepare_catalog_swap(&paths.active, backup, &paths.original, &paths.prepared) {
+        // Both files were verified absent above, so anything here is from this attempt.
+        let _ = std::fs::remove_file(&paths.original);
+        let _ = std::fs::remove_file(&paths.prepared);
+        let _ = std::fs::rename(&paths.request, &paths.failed_request);
+        return Err(format!("preparation failed: {e}"));
+    }
+    write_restore_phase(&paths.state, RestorePhase::Prepared)?;
+    std::fs::remove_file(&paths.request).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Called first in setup(), before the catalog is opened.
+pub fn run_on_startup(data_dir: &Path) -> StartupDecision {
+    let decision = inspect_on_startup(data_dir);
+    if let StartupDecision::Queued(backup) = &decision {
+        match prepare_queued(&RestorePaths::in_dir(data_dir), backup) {
+            Ok(()) => eprintln!("[kornrom] restore prepared from {}", backup.display()),
+            Err(e) => eprintln!("[kornrom] restore not prepared: {e}"),
+        }
+    }
     decision
 }
 
@@ -127,6 +171,15 @@ mod tests {
         db.execute("INSERT INTO photos VALUES (?1)", [id]).unwrap();
     }
 
+    fn read_id(path: &Path) -> i64 {
+        let db = Connection::open(path).unwrap();
+        db.query_row("SELECT id FROM photos", [], |row| row.get(0)).unwrap()
+    }
+
+    fn write_request(paths: &RestorePaths, backup: &Path) {
+        std::fs::write(&paths.request, backup.to_string_lossy().as_bytes()).unwrap();
+    }
+
     #[test]
     fn e7_no_pending_when_empty() {
         let f = Fixture::new();
@@ -143,7 +196,6 @@ mod tests {
         std::fs::write(&paths.request, &text).unwrap();
 
         assert_eq!(startup_decision(&paths), StartupDecision::Queued(backup.clone()));
-        // Read-only: request still exists with identical content.
         assert_eq!(std::fs::read_to_string(&paths.request).unwrap(), text);
         assert!(backup.exists());
     }
@@ -164,5 +216,78 @@ mod tests {
         let paths = RestorePaths::in_dir(&f.dir);
         std::fs::write(&paths.state, "nonsense").unwrap();
         assert!(matches!(startup_decision(&paths), StartupDecision::ManualReview(_)));
+    }
+
+    #[test]
+    fn e7_queued_restore_is_prepared_without_touching_active() {
+        let f = Fixture::new();
+        let paths = RestorePaths::in_dir(&f.dir);
+        let backup = f.dir.join("katalog-auto-test.sqlite");
+        make_db(&paths.active, 99);
+        make_db(&backup, 42);
+        write_request(&paths, &backup);
+
+        assert_eq!(run_on_startup(&f.dir), StartupDecision::Queued(backup.clone()));
+        assert!(matches!(read_restore_phase(&paths.state), Ok(RestorePhase::Prepared)));
+        assert!(!paths.request.exists());
+        assert_eq!(read_id(&paths.active), 99);
+        assert_eq!(read_id(&paths.original), 99);
+        assert_eq!(read_id(&paths.prepared), 42);
+        assert_eq!(read_id(&backup), 42);
+        assert_eq!(startup_decision(&paths), StartupDecision::InspectPrepared);
+    }
+
+    #[test]
+    fn e7_leftover_file_blocks_preparation() {
+        let f = Fixture::new();
+        let paths = RestorePaths::in_dir(&f.dir);
+        let backup = f.dir.join("katalog-auto-test.sqlite");
+        make_db(&paths.active, 99);
+        make_db(&backup, 42);
+        make_db(&paths.original, 7);
+        write_request(&paths, &backup);
+
+        run_on_startup(&f.dir);
+        assert!(paths.request.exists());
+        assert!(!paths.state.exists());
+        assert!(!paths.prepared.exists());
+        assert_eq!(read_id(&paths.original), 7);
+        assert_eq!(read_id(&paths.active), 99);
+    }
+
+    #[test]
+    fn e7_active_sidecar_blocks_preparation() {
+        let f = Fixture::new();
+        let paths = RestorePaths::in_dir(&f.dir);
+        let backup = f.dir.join("katalog-auto-test.sqlite");
+        make_db(&paths.active, 99);
+        make_db(&backup, 42);
+        std::fs::write(f.dir.join("katalog.sqlite-wal"), b"marker").unwrap();
+        write_request(&paths, &backup);
+
+        run_on_startup(&f.dir);
+        assert!(paths.request.exists());
+        assert!(!paths.state.exists());
+        assert!(!paths.original.exists());
+        assert!(!paths.prepared.exists());
+    }
+
+    #[test]
+    fn e7_failed_preparation_cleans_up_and_marks_request() {
+        let f = Fixture::new();
+        let paths = RestorePaths::in_dir(&f.dir);
+        let backup = f.dir.join("katalog-auto-test.sqlite");
+        make_db(&backup, 42);
+        // No active catalog: preparation must fail.
+        write_request(&paths, &backup);
+
+        run_on_startup(&f.dir);
+        assert!(!paths.request.exists());
+        assert!(paths.failed_request.exists());
+        assert!(!paths.state.exists());
+        assert!(!paths.original.exists());
+        assert!(!paths.prepared.exists());
+        assert!(!paths.active.exists());
+        assert_eq!(read_id(&backup), 42);
     }
 }

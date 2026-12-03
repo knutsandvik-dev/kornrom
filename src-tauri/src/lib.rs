@@ -45,9 +45,9 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            // v4.7E-7-2: read-only restore check before the catalog is opened.
+            // v4.7E-7-4: check and prepare queued restore before the catalog is opened.
             let restore_data_dir = app.path().app_data_dir()?;
-            let _restore_decision = library::startup_restore::inspect_on_startup(&restore_data_dir);
+            let _restore_decision = library::startup_restore::run_on_startup(&restore_data_dir);
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
             // Backup runs after the catalog is initialized, without blocking startup.
