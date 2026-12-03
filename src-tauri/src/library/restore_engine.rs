@@ -55,6 +55,42 @@ fn staged_swap(state: &Path, active: &Path, prepared: &Path, moved: &Path, safet
     Ok(SwapOutcome::Completed)
 }
 
+/// Recover a missing active catalog after an interrupted swap.
+/// Isolated closed test directories only. NOT called by application startup.
+/// Preserve the moved original and independent safety copy for investigation.
+fn recover_interrupted(state: &Path, active: &Path, moved: &Path, safety: &Path) -> Result<(), String> {
+    let paths = [state, active, moved, safety];
+    for i in 0..paths.len() {
+        for j in (i + 1)..paths.len() {
+            if paths[i] == paths[j] { return Err("duplicate restore paths".into()); }
+        }
+    }
+    if read_restore_phase(state)? != RestorePhase::Replacing {
+        return Err("restore phase is not Replacing".into());
+    }
+    if active.exists() { return Err("active catalog already exists".into()); }
+    for path in [active, moved, safety] { check_restore_sidecars(path)?; }
+    validate_backup(moved)?;
+    validate_backup(safety)?;
+    // SQLite Backup API includes committed transactions and keeps moved intact.
+    let source = rusqlite::Connection::open_with_flags(
+        moved, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ).map_err(|e| e.to_string())?;
+    let mut destination = rusqlite::Connection::open(active).map_err(|e| e.to_string())?;
+    let result = (|| -> Result<(), String> {
+        let backup = rusqlite::backup::Backup::new(&source, &mut destination)
+            .map_err(|e| e.to_string())?;
+        backup.run_to_completion(100, std::time::Duration::from_millis(10), None)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    drop(destination);
+    drop(source);
+    result?;
+    validate_backup(active)?;
+    update_restore_phase(state, RestorePhase::Failed)?;
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +128,43 @@ mod tests {
         db.query_row("SELECT id FROM photos", [], |r| r.get(0)).unwrap()
     }
     #[test]
+    fn e7_phase6_recovers_missing_active_and_preserves_evidence() {
+        let f = Fixture::new(); let (s,a,p,m,safety) = f.setup();
+        assert!(staged_swap(&s,&a,&p,&m,&safety,Fault::AfterMove).is_err());
+        recover_interrupted(&s,&a,&m,&safety).unwrap();
+        assert_eq!(value(&a),99); assert_eq!(value(&m),99);
+        assert_eq!(value(&safety),99); assert_eq!(value(&p),42);
+        assert_eq!(read_restore_phase(&s).unwrap(),RestorePhase::Failed);
+    }
+    #[test]
+    fn e7_phase6_refuses_to_overwrite_active() {
+        let f = Fixture::new(); let (s,a,_p,m,safety) = f.setup();
+        update_restore_phase(&s,RestorePhase::Replacing).unwrap();
+        assert!(recover_interrupted(&s,&a,&m,&safety).is_err());
+        assert_eq!(value(&a),99);
+    }
+    #[test]
+    fn e7_phase6_rejects_wrong_phase() {
+        let f = Fixture::new(); let (s,a,_p,m,safety) = f.setup();
+        assert!(recover_interrupted(&s,&a,&m,&safety).is_err());
+        assert_eq!(read_restore_phase(&s).unwrap(),RestorePhase::Prepared);
+    }
+    #[test]
+    fn e7_phase6_rejects_sidecar_before_recovery() {
+        let f = Fixture::new(); let (s,a,p,m,safety) = f.setup();
+        assert!(staged_swap(&s,&a,&p,&m,&safety,Fault::AfterMove).is_err());
+        std::fs::write(f.path("moved.sqlite-wal"),b"marker").unwrap();
+        assert!(recover_interrupted(&s,&a,&m,&safety).is_err());
+        assert!(!a.exists());
+    }
+    #[test]
+    fn e7_phase6_rejects_corrupt_moved_original() {
+        let f = Fixture::new(); let (s,a,p,m,safety) = f.setup();
+        assert!(staged_swap(&s,&a,&p,&m,&safety,Fault::AfterMove).is_err());
+        std::fs::write(&m,b"corrupt").unwrap();
+        assert!(recover_interrupted(&s,&a,&m,&safety).is_err());
+        assert!(!a.exists());
+    }    #[test]
     fn e7_stage1_success_keeps_original_and_safety() {
         let f = Fixture::new(); let (s,a,p,m,safety) = f.setup();
         assert_eq!(staged_swap(&s,&a,&p,&m,&safety,Fault::None).unwrap(), SwapOutcome::Completed);
