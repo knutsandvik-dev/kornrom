@@ -383,3 +383,53 @@ mod integration_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// Human-readable recommendation. Never performs recovery actions.
+pub fn recovery_recommendation(
+    assessment: RecoveryAssessment,
+) -> &'static str {
+    match assessment {
+        RecoveryAssessment::Ready =>
+            "Databasene er klargjort. Kontroller at Kornrom er avsluttet f?r videre behandling.",
+
+        RecoveryAssessment::Interrupted =>
+            "Gjenopprettingen kan ha blitt avbrutt. Kontroller databasefilene og sikkerhetskopien manuelt.",
+
+        RecoveryAssessment::Completed =>
+            "Gjenopprettingen ser fullf?rt ut. Kontroller katalogen f?r normal bruk.",
+
+        RecoveryAssessment::ManualReview =>
+            "Manuell kontroll er n?dvendig. Ingen databasefiler skal erstattes automatisk.",
+    }
+}
+
+
+#[cfg(test)]
+mod recommendation_tests {
+    use super::*;
+
+    #[test]
+    fn recovery_recommendations_are_available() {
+        for assessment in [
+            RecoveryAssessment::Ready,
+            RecoveryAssessment::Interrupted,
+            RecoveryAssessment::Completed,
+            RecoveryAssessment::ManualReview,
+        ] {
+            let recommendation = recovery_recommendation(assessment);
+
+            assert!(!recommendation.is_empty());
+            assert!(recommendation.len() > 20);
+        }
+
+        assert!(
+            recovery_recommendation(RecoveryAssessment::Interrupted)
+                .contains("avbrutt")
+        );
+
+        assert!(
+            recovery_recommendation(RecoveryAssessment::ManualReview)
+                .contains("Manuell kontroll")
+        );
+    }
+}
