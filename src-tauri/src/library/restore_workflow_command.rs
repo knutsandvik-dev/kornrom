@@ -46,6 +46,16 @@ pub fn get_restore_workflow(app: tauri::AppHandle) -> Result<RestoreWorkflow, St
 mod tests {
     use super::*;
     #[test]
+    fn e7_phase7_gate_remains_disabled_with_pending_request() {
+        assert!(!PRODUCTION_RESTORE_ENABLED);
+        let base = std::env::temp_dir().join(format!("kornrom-phase7-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("pending-catalog-restore.txt"), b"missing.sqlite").unwrap();
+        let workflow = describe(&RestorePaths::in_dir(&base));
+        assert!(!workflow.can_queue);
+        assert!(!workflow.can_replace);
+        let _ = std::fs::remove_dir_all(base);
+    }    #[test]
     fn e7_complete_production_gate_is_off() {
         assert!(!PRODUCTION_RESTORE_ENABLED);
         let base = std::env::temp_dir().join(format!("kornrom-workflow-{}", std::process::id()));

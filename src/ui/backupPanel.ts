@@ -114,7 +114,24 @@ export class BackupPanel {
             const message = [result.warning,
               result.eligible ? "Forhandskontroll: ingen sperrer funnet." : "Forhandskontroll: ikke klar.",
               ...result.reasons].join("\n");
-            window.alert(message);
+            // e7-confirmation-panel: accessible, read-only confirmation of preview.
+            const dialog = document.createElement("dialog");
+            dialog.setAttribute("aria-label", "Gjenopprettingskontroll");
+            const heading = document.createElement("h3");
+            heading.textContent = `Kontroll av ${backup.name}`;
+            const description = document.createElement("p");
+            description.textContent = message;
+            description.style.whiteSpace = "pre-line";
+            const warning = document.createElement("p");
+            warning.textContent = "Dette er kun en kontroll. Gjenoppretting og omstart er deaktivert.";
+            const dismiss = document.createElement("button");
+            dismiss.type = "button";
+            dismiss.textContent = "Lukk";
+            dismiss.addEventListener("click", () => dialog.close());
+            dialog.addEventListener("close", () => dialog.remove(), { once: true });
+            dialog.append(heading, description, warning, dismiss);
+            document.body.append(dialog);
+            dialog.showModal();
           } catch (error) {
             window.alert(`Kunne ikke kontrollere: ${String(error)}`);
           } finally { previewButton.disabled = !backup.valid; }
