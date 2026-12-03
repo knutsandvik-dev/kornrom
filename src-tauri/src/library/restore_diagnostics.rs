@@ -623,3 +623,83 @@ pub fn assess_catalog_protection(
         _ => CatalogProtection::ManualReview,
     }
 }
+
+#[cfg(test)]
+mod interrupted_recovery_tests {
+    use super::*;
+    use rusqlite::Connection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn interrupted_restore_requires_manual_review() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-interrupted-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let state = root.join("restore-state.txt");
+        let active = root.join("katalog.sqlite");
+        let backup = root.join("backup.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        for (path, value) in [
+            (&active, 99),
+            (&backup, 42),
+            (&prepared, 42),
+        ] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TABLE photos(id INTEGER);
+                 INSERT INTO photos VALUES({value});"
+            )).unwrap();
+            drop(db);
+        }
+
+        std::fs::write(&state, b"replacing").unwrap();
+
+        let (diagnostics, assessment) =
+            diagnose_restore(&state, &active, &backup, &prepared);
+
+        assert_eq!(
+            diagnostics.phase,
+            Some(RestorePhase::Replacing)
+        );
+
+        assert_eq!(
+            assessment,
+            RecoveryAssessment::Interrupted
+        );
+
+        assert_eq!(
+            assess_catalog_protection(&diagnostics),
+            CatalogProtection::ManualReview
+        );
+
+        // Verify that the original catalog remains unchanged.
+        let db = Connection::open(&active).unwrap();
+
+        let value: i64 = db.query_row(
+            "SELECT id FROM photos",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+
+        assert_eq!(value, 99);
+        drop(db);
+
+        // Diagnostic operations must not change the state.
+        assert_eq!(
+            std::fs::read_to_string(&state).unwrap(),
+            "replacing"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
