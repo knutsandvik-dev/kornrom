@@ -280,3 +280,40 @@ pub fn libraw_threads() -> i32 {
 pub fn limit_threads_for_current_thread(n: i32) {
     ffi::set_threads(n);
 }
+
+
+// v4.7C-7: manual opt-in benchmark. Production defaults are untouched.
+#[cfg(test)]
+mod v47c7_raw_comparison {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "Requires KORNROM_TEST_RAW pointing to a disposable RAW test image"]
+    fn compare_demosaic_highlights_whitebalance() {
+        let path = std::env::var_os("KORNROM_TEST_RAW")
+            .map(PathBuf::from).expect("Set KORNROM_TEST_RAW to a RAW test file");
+        assert!(path.is_file(), "Test RAW file not found: {}", path.display());
+        let configs = [
+            ("AHD camera off", Demosaic::Ahd, HighlightMode::Off, WhiteBalanceMode::Camera),
+            ("DCB camera off", Demosaic::Dcb, HighlightMode::Off, WhiteBalanceMode::Camera),
+            ("AHD camera blend", Demosaic::Ahd, HighlightMode::Blend, WhiteBalanceMode::Camera),
+            ("AHD auto off", Demosaic::Ahd, HighlightMode::Off, WhiteBalanceMode::Auto),
+        ];
+        let mut baseline: Option<Vec<u16>> = None;
+        for (label, demosaic, highlight, white_balance) in configs {
+            let options = DecodeOptions { half_size: false, demosaic, highlight, white_balance };
+            let start = Instant::now();
+            let image = decode_file(&path, &options).expect("RAW decode failed");
+            let elapsed = start.elapsed().as_millis();
+            let diff = if let Some(reference) = &baseline {
+                assert_eq!(reference.len(), image.data.len(), "Different output dimensions");
+                let changed = reference.iter().zip(&image.data).filter(|(a,b)| a != b).count();
+                let max_diff = reference.iter().zip(&image.data)
+                    .map(|(a,b)| a.abs_diff(*b)).max().unwrap_or(0);
+                format!("changed_channels={changed} max_channel_delta={max_diff}")
+            } else { baseline = Some(image.data.clone()); "baseline".to_string() };
+            println!("KR_RAW_COMPARE_V47C7 config={label:?} ms={elapsed} dims={}x{} {diff}", image.width, image.height);
+        }
+    }
+}
