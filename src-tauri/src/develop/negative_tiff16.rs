@@ -46,12 +46,12 @@ pub fn convert_rgb16(input: &[u16], params: NegativeParams) -> Result<Vec<u16>, 
 }
 
 /// Writes a new RGB16 TIFF; refuses to overwrite an existing file.
-pub fn write_tiff16_new(path: &Path, width: u32, height: u32, rgb: Vec<u16>) -> Result<(), String> {
+pub fn write_tiff16_new(path: &Path, width: u32, height: u32, rgb: &[u16]) -> Result<(), String> {
     let count = (width as usize).checked_mul(height as usize).and_then(|v| v.checked_mul(3))
         .ok_or("Image dimensions overflow")?;
     if width == 0 || height == 0 || rgb.len() != count { return Err("Invalid RGB16 image dimensions".into()); }
     if path.exists() { return Err("Output file already exists".into()); }
-    let image = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_raw(width, height, rgb)
+    let image = ImageBuffer::<Rgb<u16>, &[u16]>::from_raw(width, height, rgb)
         .ok_or("Invalid RGB16 buffer")?;
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)
         .map_err(|e| format!("Cannot create TIFF: {e}"))?;

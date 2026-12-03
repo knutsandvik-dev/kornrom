@@ -1,4 +1,4 @@
-﻿//! v4.4: Full-resolution 16-bit TIFF, one file per invocation for progress/cancel.
+//! v4.4: Full-resolution 16-bit TIFF, one file per invocation for progress/cancel.
 //! No original files are modified. This is still an approximate color transform.
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -183,13 +183,27 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     let dir=path.parent().ok_or("Mangler bildemappe")?;
     let first=dir.join(format!("{stem}-positiv.tiff"));
     if existing=="skip" && first.exists(){return Ok((first.to_string_lossy().into_owned(),true));}
+    // KR_PROFILE_V47C4: wall-clock timings and estimated live buffer sizes.
+    let profile_start = std::time::Instant::now();
     let img=raw::decode_file(path,&DecodeOptions::default()).map_err(|e|e.to_string())?;
+    let decode_ms = profile_start.elapsed().as_millis();
+    let raw_mib = (img.data.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
+    let process_start = std::time::Instant::now();
     let (w,h,rgb)=process_rgb(&img.data,img.width,img.height,item)?;
+    let process_ms = process_start.elapsed().as_millis();
+    let output_mib = (rgb.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
+    eprintln!("KR_PROFILE_V47C4 decode_ms={decode_ms} process_ms={process_ms} raw_mib={raw_mib:.1} output_mib={output_mib:.1} dims={w}x{h}");
+    // v47c3: release decoded RAW buffer before TIFF encoder duplicates/output allocations.
+    drop(img);
     for n in 0..1000 {
         let suffix=if n==0 {String::new()}else{format!("-{n}")};
         let out=dir.join(format!("{stem}-positiv{suffix}.tiff"));
         if out.exists(){continue;}
-        match negative_tiff16::write_tiff16_new(&out,w,h,rgb.clone()) {
+        let write_start = std::time::Instant::now();
+        // v47c5: transfer ownership; no full-size RGB clone.
+        let write_result = negative_tiff16::write_tiff16_new(&out,w,h,&rgb);
+        eprintln!("KR_PROFILE_V47C4 write_ms={} borrowed_rgb_mib={output_mib:.1}", write_start.elapsed().as_millis());
+        match write_result {
             Ok(())=>return Ok((out.to_string_lossy().into_owned(),false)),
             Err(e) if e.contains("already exists")=>continue,
             Err(e)=>return Err(e),
@@ -242,7 +256,7 @@ mod tests {
         let name = format!("kornrom-v47b3-{}-{}.tiff", std::process::id(),
                            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
         let path = std::env::temp_dir().join(name);
-        super::negative_tiff16::write_tiff16_new(&path, w, h, rgb.clone()).unwrap();
+        super::negative_tiff16::write_tiff16_new(&path, w, h, &rgb).unwrap();
         let decoded = image::open(&path).unwrap().to_rgb16();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(decoded.dimensions(), (w, h));
