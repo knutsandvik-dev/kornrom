@@ -139,6 +139,7 @@ mod restore_engine_tests;
 pub mod restore_engine;
 pub mod restore_recovery_plan;
 pub mod restore_audit_command;
+pub mod restore_cancel_command;
 #[cfg(test)]
 mod restore_recovery_lab;
 #[cfg(test)]

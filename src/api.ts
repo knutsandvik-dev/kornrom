@@ -260,3 +260,7 @@ export interface RestoreAudit {
 export function getRestoreAudit(): Promise<RestoreAudit> {
   return invoke<RestoreAudit>("get_restore_audit");
 }
+// Cancel a queued request only; rejects any started restore.
+export function cancelPendingCatalogRestore(): Promise<void> {
+  return invoke<void>("cancel_pending_catalog_restore");
+}

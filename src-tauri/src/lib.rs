@@ -69,6 +69,7 @@ pub fn run() {
         library::restore_preview_command::preview_catalog_restore,
         library::restore_workflow_command::get_restore_workflow,
         library::restore_audit_command::get_restore_audit,
+        library::restore_cancel_command::cancel_pending_catalog_restore,
             library::commands::list_folders,
             library::commands::list_files,
             library::commands::add_library_roots,

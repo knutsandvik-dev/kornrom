@@ -1,4 +1,4 @@
-import { listCatalogBackups, getRestoreStatus, previewCatalogRestore, getRestoreWorkflow, getRestoreAudit } from "../api";
+import { listCatalogBackups, getRestoreStatus, previewCatalogRestore, getRestoreWorkflow, getRestoreAudit, cancelPendingCatalogRestore } from "../api";
 
 export class BackupPanel {
   private overlay: HTMLDivElement;
@@ -83,6 +83,23 @@ export class BackupPanel {
       const auditInfo = document.createElement("p");
       auditInfo.textContent = `Sikkerhetskontroll: ${audit.recoveryAction}. Utskifting: ${audit.replacementEnabled ? "aktiv" : "deaktivert"}.`;
       status.append(auditInfo);
+      if (audit.requestExists && !audit.stateExists) {
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.textContent = "Avbryt ventende gjenoppretting";
+        cancelButton.addEventListener("click", async () => {
+          if (!window.confirm("Vil du fjerne foresporselen om gjenoppretting? Ingen databasefiler blir endret.")) return;
+          cancelButton.disabled = true;
+          try {
+            await cancelPendingCatalogRestore();
+            await this.refresh();
+          } catch (error) {
+            window.alert(`Kunne ikke avbryte: ${String(error)}`);
+            cancelButton.disabled = false;
+          }
+        });
+        status.append(cancelButton);
+      }
       if (audit.blockingReasons.length) {
         const reasons = document.createElement("ul");
         for (const reason of audit.blockingReasons) {
