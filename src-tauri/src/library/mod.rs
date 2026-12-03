@@ -140,3 +140,5 @@ pub mod restore_engine;
 pub mod restore_recovery_plan;
 #[cfg(test)]
 mod restore_recovery_lab;
+#[cfg(test)]
+mod restore_e2e_tests;
