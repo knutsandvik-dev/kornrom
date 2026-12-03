@@ -237,3 +237,13 @@ export interface RestorePreview {
 export function previewCatalogRestore(name: string): Promise<RestorePreview> {
   return invoke<RestorePreview>("preview_catalog_restore", { name });
 }
+export interface RestoreWorkflow {
+  phase: string;
+  canQueue: boolean;
+  canReplace: boolean;
+  nextStep: string;
+  safeguards: string[];
+}
+export function getRestoreWorkflow(): Promise<RestoreWorkflow> {
+  return invoke<RestoreWorkflow>("get_restore_workflow");
+}

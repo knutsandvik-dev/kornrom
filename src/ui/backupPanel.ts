@@ -1,4 +1,4 @@
-import { listCatalogBackups, getRestoreStatus, previewCatalogRestore } from "../api";
+import { listCatalogBackups, getRestoreStatus, previewCatalogRestore, getRestoreWorkflow } from "../api";
 
 export class BackupPanel {
   private overlay: HTMLDivElement;
@@ -64,7 +64,7 @@ export class BackupPanel {
     this.content.textContent = "Henter sikkerhetskopier...";
 
     try {
-      const [backups, restore] = await Promise.all([listCatalogBackups(), getRestoreStatus()]);
+      const [backups, restore, workflow] = await Promise.all([listCatalogBackups(), getRestoreStatus(), getRestoreWorkflow()]);
       const status = document.createElement("div");
       status.className = "backup-item";
       const heading = document.createElement("strong");
@@ -74,6 +74,9 @@ export class BackupPanel {
       const journals = document.createElement("p");
       journals.textContent = `SQLite-journalfiler: WAL ${restore.hasWal ? "ja" : "nei"}, SHM ${restore.hasShm ? "ja" : "nei"}, journal ${restore.hasJournal ? "ja" : "nei"}.`;
       status.append(heading, detail, journals);
+      const workflowInfo = document.createElement("p");
+      workflowInfo.textContent = `Arbeidsflyt: ${workflow.phase}. ${workflow.nextStep}. Katalogutskifting: ${workflow.canReplace ? "aktiv" : "deaktivert"}.`;
+      status.append(workflowInfo);
 
       this.content.replaceChildren();
 
