@@ -433,3 +433,107 @@ mod recommendation_tests {
         );
     }
 }
+
+
+/// Generate a read-only diagnostic report.
+/// Never modifies catalog or backup files.
+pub fn restore_diagnostic_report(
+    state_file: &Path,
+    active: &Path,
+    backup: &Path,
+    prepared: &Path,
+) -> String {
+    let (diagnostics, assessment) =
+        diagnose_restore(state_file, active, backup, prepared);
+
+    let phase = match diagnostics.phase {
+        Some(value) => value.as_str(),
+        None => "unknown",
+    };
+
+    let status = |path: &Path| -> String {
+        match inspect_database(path) {
+            DatabaseStatus::Valid => "Gyldig".into(),
+            DatabaseStatus::Missing => "Mangler".into(),
+            DatabaseStatus::Corrupt => "Korrupt".into(),
+            DatabaseStatus::Error(error) => {
+                format!("Feil: {error}")
+            }
+        }
+    };
+
+    let assessment_text = match assessment {
+        RecoveryAssessment::Ready => "Ready",
+        RecoveryAssessment::Interrupted => "Interrupted",
+        RecoveryAssessment::Completed => "Completed",
+        RecoveryAssessment::ManualReview => "ManualReview",
+    };
+
+    format!(
+        "Kornrom - gjenopprettingsdiagnostikk\n\
+         Tilstand: {phase}\n\
+         Aktiv katalog: {}\n\
+         Sikkerhetskopi: {}\n\
+         Forberedt database: {}\n\
+         SQLite-sidefiler: {}\n\
+         Vurdering: {assessment_text}\n\
+         Anbefaling: {}",
+        status(active),
+        status(backup),
+        status(prepared),
+        if diagnostics.sidecars_present {
+            "Funnet"
+        } else {
+            "Ikke funnet"
+        },
+        recovery_recommendation(assessment),
+    )
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    use rusqlite::Connection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn generates_restore_diagnostic_report() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-report-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let state = root.join("restore-state.txt");
+        let active = root.join("katalog.sqlite");
+        let backup = root.join("backup.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        std::fs::write(&state, b"prepared").unwrap();
+
+        for path in [&active, &backup, &prepared] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch("CREATE TABLE photos(id INTEGER);").unwrap();
+            drop(db);
+        }
+
+        let report = restore_diagnostic_report(
+            &state, &active, &backup, &prepared
+        );
+
+        assert!(report.contains("Tilstand: prepared"));
+        assert!(report.contains("Aktiv katalog: Gyldig"));
+        assert!(report.contains("Sikkerhetskopi: Gyldig"));
+        assert!(report.contains("Forberedt database: Gyldig"));
+        assert!(report.contains("Vurdering: Ready"));
+        assert!(report.contains("Anbefaling:"));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
