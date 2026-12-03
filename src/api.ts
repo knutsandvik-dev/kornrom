@@ -248,3 +248,15 @@ export interface RestoreWorkflow {
 export function getRestoreWorkflow(): Promise<RestoreWorkflow> {
   return invoke<RestoreWorkflow>("get_restore_workflow");
 }
+// Read-only audit of the catalog restore state.
+export interface RestoreAudit {
+  startupState: string;
+  recoveryAction: string;
+  blockingReasons: string[];
+  replacementEnabled: boolean;
+  requestExists: boolean;
+  stateExists: boolean;
+}
+export function getRestoreAudit(): Promise<RestoreAudit> {
+  return invoke<RestoreAudit>("get_restore_audit");
+}

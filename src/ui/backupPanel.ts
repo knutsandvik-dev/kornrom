@@ -1,4 +1,4 @@
-import { listCatalogBackups, getRestoreStatus, previewCatalogRestore, getRestoreWorkflow } from "../api";
+import { listCatalogBackups, getRestoreStatus, previewCatalogRestore, getRestoreWorkflow, getRestoreAudit } from "../api";
 
 export class BackupPanel {
   private overlay: HTMLDivElement;
@@ -64,7 +64,7 @@ export class BackupPanel {
     this.content.textContent = "Henter sikkerhetskopier...";
 
     try {
-      const [backups, restore, workflow] = await Promise.all([listCatalogBackups(), getRestoreStatus(), getRestoreWorkflow()]);
+      const [backups, restore, workflow, audit] = await Promise.all([listCatalogBackups(), getRestoreStatus(), getRestoreWorkflow(), getRestoreAudit()]);
       const status = document.createElement("div");
       status.className = "backup-item";
       const heading = document.createElement("strong");
@@ -80,6 +80,18 @@ export class BackupPanel {
       const workflowInfo = document.createElement("p");
       workflowInfo.textContent = `Arbeidsflyt: ${workflow.phase}. ${workflow.nextStep}. Katalogutskifting: ${workflow.canReplace ? "aktiv" : "deaktivert"}.`;
       status.append(workflowInfo);
+      const auditInfo = document.createElement("p");
+      auditInfo.textContent = `Sikkerhetskontroll: ${audit.recoveryAction}. Utskifting: ${audit.replacementEnabled ? "aktiv" : "deaktivert"}.`;
+      status.append(auditInfo);
+      if (audit.blockingReasons.length) {
+        const reasons = document.createElement("ul");
+        for (const reason of audit.blockingReasons) {
+          const line = document.createElement("li");
+          line.textContent = reason;
+          reasons.append(line);
+        }
+        status.append(reasons);
+      }
 
       this.content.replaceChildren();
 
