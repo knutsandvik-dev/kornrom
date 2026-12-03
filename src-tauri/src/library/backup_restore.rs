@@ -619,3 +619,429 @@ mod lock_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+
+/// Prepare a catalog replacement without modifying the active catalog.
+/// Caller must ensure that the catalog is not in use.
+pub fn prepare_catalog_swap(
+    active: &Path,
+    backup: &Path,
+    safety: &Path,
+    prepared: &Path,
+) -> Result<(), String> {
+    if active == backup
+        || active == safety
+        || active == prepared
+        || backup == safety
+        || backup == prepared
+        || safety == prepared
+    {
+        return Err("Kilde- og m?lfilene m? v?re forskjellige".into());
+    }
+
+    check_restore_sidecars(active)?;
+    validate_backup(backup)?;
+
+    preserve_catalog(active, safety)?;
+
+    if let Err(error) = prepare_restored_catalog(backup, prepared) {
+        return Err(format!(
+            "Kunne ikke forberede gjenoppretting: {error}"
+        ));
+    }
+
+    validate_backup(safety)?;
+    validate_backup(prepared)?;
+
+    Ok(())
+}
+
+
+#[cfg(test)]
+mod swap_prepare_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn prepares_catalog_swap_safely() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-swap-prepare-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let active = root.join("katalog.sqlite");
+        let backup = root.join("backup.sqlite");
+        let safety = root.join("safety.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        for (path, value) in [(&active, 99), (&backup, 42)] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TABLE photos(id INTEGER);
+                 INSERT INTO photos VALUES({value});"
+            )).unwrap();
+        }
+
+        prepare_catalog_swap(
+            &active, &backup, &safety, &prepared
+        ).unwrap();
+
+        for (path, expected) in [
+            (&active, 99),
+            (&backup, 42),
+            (&safety, 99),
+            (&prepared, 42),
+        ] {
+            let db = Connection::open(path).unwrap();
+            let value: i64 = db.query_row(
+                "SELECT id FROM photos",
+                [],
+                |row| row.get(0),
+            ).unwrap();
+
+            assert_eq!(value, expected);
+        }
+
+        // Existing safety backup must not be overwritten.
+        assert!(
+            prepare_catalog_swap(
+                &active, &backup, &safety, &prepared
+            ).is_err()
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod swap_failure_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn preserves_catalog_when_preparation_fails() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-swap-failure-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let active = root.join("katalog.sqlite");
+        let backup = root.join("backup.sqlite");
+        let safety = root.join("safety.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        for (path, value) in [(&active, 99), (&backup, 42)] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TABLE photos(id INTEGER);
+                 INSERT INTO photos VALUES({value});"
+            )).unwrap();
+        }
+
+        // Simulate a destination that already exists.
+        std::fs::write(&prepared, b"existing destination").unwrap();
+
+        assert!(
+            prepare_catalog_swap(
+                &active, &backup, &safety, &prepared
+            ).is_err()
+        );
+
+        // The existing destination must remain untouched.
+        assert_eq!(
+            std::fs::read(&prepared).unwrap(),
+            b"existing destination"
+        );
+
+        // The original catalog must remain unchanged.
+        let db = Connection::open(&active).unwrap();
+        let value: i64 = db.query_row(
+            "SELECT id FROM photos",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+
+        assert_eq!(value, 99);
+        drop(db);
+
+        // The safety backup should remain available.
+        assert!(safety.is_file());
+        validate_backup(&safety).unwrap();
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+/// State of a catalog restore operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestorePhase {
+    Prepared,
+    Replacing,
+    Completed,
+    Failed,
+}
+
+impl RestorePhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prepared => "prepared",
+            Self::Replacing => "replacing",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "prepared" => Ok(Self::Prepared),
+            "replacing" => Ok(Self::Replacing),
+            "completed" => Ok(Self::Completed),
+            "failed" => Ok(Self::Failed),
+            _ => Err("Ukjent gjenopprettingstilstand".into()),
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+
+    #[test]
+    fn restore_phase_roundtrip() {
+        for phase in [
+            RestorePhase::Prepared,
+            RestorePhase::Replacing,
+            RestorePhase::Completed,
+            RestorePhase::Failed,
+        ] {
+            let text = phase.as_str();
+            let parsed = RestorePhase::parse(text).unwrap();
+            assert_eq!(parsed, phase);
+        }
+
+        assert!(RestorePhase::parse("unknown").is_err());
+        assert!(RestorePhase::parse("").is_err());
+    }
+}
+
+
+/// Create a restore state file without overwriting an existing one.
+pub fn write_restore_phase(
+    path: &Path,
+    phase: RestorePhase,
+) -> Result<(), String> {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+
+    file.write_all(phase.as_str().as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    file.sync_all().map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Read and validate a restore state file.
+pub fn read_restore_phase(path: &Path) -> Result<RestorePhase, String> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())?;
+
+    RestorePhase::parse(content.trim())
+}
+
+
+#[cfg(test)]
+mod phase_file_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn restore_phase_file_roundtrip() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-phase-file-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let path = root.join("restore-state.txt");
+
+        write_restore_phase(&path, RestorePhase::Prepared).unwrap();
+
+        assert_eq!(
+            read_restore_phase(&path).unwrap(),
+            RestorePhase::Prepared
+        );
+
+        // An existing state file must not be overwritten.
+        assert!(
+            write_restore_phase(&path, RestorePhase::Replacing).is_err()
+        );
+
+        assert_eq!(
+            read_restore_phase(&path).unwrap(),
+            RestorePhase::Prepared
+        );
+
+        // Invalid state must be rejected.
+        std::fs::write(&path, b"invalid").unwrap();
+        assert!(read_restore_phase(&path).is_err());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+/// Update an existing restore state using a temporary file.
+/// This does not guarantee durability across sudden power loss.
+pub fn update_restore_phase(
+    path: &Path,
+    phase: RestorePhase,
+) -> Result<(), String> {
+    use std::io::Write;
+
+    // Require an existing, valid state.
+    let current = read_restore_phase(path)?;
+
+    if current == phase {
+        return Ok(());
+    }
+
+    let temporary = path.with_extension("state-tmp");
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|e| e.to_string())?;
+
+    let result = (|| -> Result<(), String> {
+        file.write_all(phase.as_str().as_bytes())
+            .map_err(|e| e.to_string())?;
+
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+
+        std::fs::rename(&temporary, path)
+            .map_err(|e| e.to_string())?;
+
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+
+    result
+}
+
+
+#[cfg(test)]
+mod phase_update_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn updates_restore_phase_safely() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-phase-update-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let path = root.join("restore-state.txt");
+
+        write_restore_phase(&path, RestorePhase::Prepared).unwrap();
+
+        update_restore_phase(&path, RestorePhase::Replacing).unwrap();
+
+        assert_eq!(
+            read_restore_phase(&path).unwrap(),
+            RestorePhase::Replacing
+        );
+
+        assert!(!path.with_extension("state-tmp").exists());
+
+        // A missing state file must not be created by an update.
+        let missing = root.join("missing-state.txt");
+        assert!(
+            update_restore_phase(&missing, RestorePhase::Completed).is_err()
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod interrupted_phase_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn interrupted_phase_update_preserves_state() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-phase-interrupted-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let state = root.join("restore-state.txt");
+        write_restore_phase(&state, RestorePhase::Prepared).unwrap();
+
+        // Simulate a temporary file left by an interrupted update.
+        let temporary = state.with_extension("state-tmp");
+        std::fs::write(&temporary, b"replacing").unwrap();
+
+        assert!(
+            update_restore_phase(&state, RestorePhase::Replacing).is_err()
+        );
+
+        // Original state must remain intact.
+        assert_eq!(
+            read_restore_phase(&state).unwrap(),
+            RestorePhase::Prepared
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
