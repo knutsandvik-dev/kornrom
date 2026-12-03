@@ -192,7 +192,9 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     let (w,h,rgb)=process_rgb(&img.data,img.width,img.height,item)?;
     let process_ms = process_start.elapsed().as_millis();
     let output_mib = (rgb.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
+    if std::env::var_os("KORNROM_PROFILE_TIFF").is_some() {
     eprintln!("KR_PROFILE_V47C4 decode_ms={decode_ms} process_ms={process_ms} raw_mib={raw_mib:.1} output_mib={output_mib:.1} dims={w}x{h}");
+    }
     // v47c3: release decoded RAW buffer before TIFF encoder duplicates/output allocations.
     drop(img);
     for n in 0..1000 {
@@ -202,7 +204,9 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
         let write_start = std::time::Instant::now();
         // v47c5: transfer ownership; no full-size RGB clone.
         let write_result = negative_tiff16::write_tiff16_new(&out,w,h,&rgb);
+        if std::env::var_os("KORNROM_PROFILE_TIFF").is_some() {
         eprintln!("KR_PROFILE_V47C4 write_ms={} borrowed_rgb_mib={output_mib:.1}", write_start.elapsed().as_millis());
+        }
         match write_result {
             Ok(())=>return Ok((out.to_string_lossy().into_owned(),false)),
             Err(e) if e.contains("already exists")=>continue,
