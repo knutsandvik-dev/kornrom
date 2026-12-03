@@ -213,3 +213,173 @@ mod directory_status_tests {
         ));
     }
 }
+
+
+/// Diagnostic assessment only. Never performs recovery actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryAssessment {
+    Ready,
+    Interrupted,
+    Completed,
+    ManualReview,
+}
+
+pub fn assess_restore(
+    diagnostics: &RestoreDiagnostics,
+) -> RecoveryAssessment {
+    // Sidecars require manual inspection before any file replacement.
+    if diagnostics.sidecars_present {
+        return RecoveryAssessment::ManualReview;
+    }
+
+    match diagnostics.phase {
+        Some(RestorePhase::Prepared)
+            if diagnostics.active_valid
+                && diagnostics.backup_valid
+                && diagnostics.prepared_valid =>
+        {
+            RecoveryAssessment::Ready
+        }
+
+        Some(RestorePhase::Replacing) =>
+            RecoveryAssessment::Interrupted,
+
+        Some(RestorePhase::Completed)
+            if diagnostics.active_valid =>
+        {
+            RecoveryAssessment::Completed
+        }
+
+        _ => RecoveryAssessment::ManualReview,
+    }
+}
+
+
+#[cfg(test)]
+mod assessment_tests {
+    use super::*;
+
+    #[test]
+    fn assesses_restore_states() {
+        let mut d = RestoreDiagnostics {
+            phase: Some(RestorePhase::Prepared),
+            active_valid: true,
+            backup_valid: true,
+            prepared_valid: true,
+            sidecars_present: false,
+        };
+
+        assert_eq!(assess_restore(&d), RecoveryAssessment::Ready);
+
+        d.phase = Some(RestorePhase::Replacing);
+        assert_eq!(assess_restore(&d), RecoveryAssessment::Interrupted);
+
+        d.phase = Some(RestorePhase::Completed);
+        assert_eq!(assess_restore(&d), RecoveryAssessment::Completed);
+
+        d.phase = Some(RestorePhase::Failed);
+        assert_eq!(assess_restore(&d), RecoveryAssessment::ManualReview);
+
+        d.phase = Some(RestorePhase::Prepared);
+        d.sidecars_present = true;
+        assert_eq!(assess_restore(&d), RecoveryAssessment::ManualReview);
+
+        d.sidecars_present = false;
+        d.prepared_valid = false;
+        assert_eq!(assess_restore(&d), RecoveryAssessment::ManualReview);
+
+        d.phase = None;
+        assert_eq!(assess_restore(&d), RecoveryAssessment::ManualReview);
+    }
+}
+
+
+/// Inspect restore files and return a diagnostic assessment.
+/// This function never modifies database files.
+pub fn diagnose_restore(
+    state_file: &Path,
+    active: &Path,
+    backup: &Path,
+    prepared: &Path,
+) -> (RestoreDiagnostics, RecoveryAssessment) {
+    let diagnostics = inspect_restore(
+        state_file,
+        active,
+        backup,
+        prepared,
+    );
+
+    let assessment = assess_restore(&diagnostics);
+
+    (diagnostics, assessment)
+}
+
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use rusqlite::Connection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn diagnoses_restore_end_to_end() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-diagnose-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let state = root.join("restore-state.txt");
+        let active = root.join("katalog.sqlite");
+        let backup = root.join("backup.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        std::fs::write(&state, b"prepared").unwrap();
+
+        for path in [&active, &backup, &prepared] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE photos(id INTEGER);"
+            ).unwrap();
+            drop(db);
+        }
+
+        // All files valid: ready for further inspection.
+        let (diagnostics, assessment) =
+            diagnose_restore(&state, &active, &backup, &prepared);
+
+        assert_eq!(
+            diagnostics.phase,
+            Some(RestorePhase::Prepared)
+        );
+        assert!(diagnostics.active_valid);
+        assert!(diagnostics.backup_valid);
+        assert!(diagnostics.prepared_valid);
+        assert_eq!(assessment, RecoveryAssessment::Ready);
+
+        // Simulate interrupted replacement.
+        std::fs::write(&state, b"replacing").unwrap();
+
+        let (_, assessment) =
+            diagnose_restore(&state, &active, &backup, &prepared);
+
+        assert_eq!(assessment, RecoveryAssessment::Interrupted);
+
+        // Missing prepared database requires manual review.
+        std::fs::remove_file(&prepared).unwrap();
+        std::fs::write(&state, b"prepared").unwrap();
+
+        let (_, assessment) =
+            diagnose_restore(&state, &active, &backup, &prepared);
+
+        assert_eq!(assessment, RecoveryAssessment::ManualReview);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
