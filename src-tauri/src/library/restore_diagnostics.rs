@@ -703,3 +703,87 @@ mod interrupted_recovery_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+mod interrupted_swap_tests {
+    use super::*;
+    use rusqlite::Connection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn detects_interrupted_swap_with_missing_catalog() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-interrupted-swap-{}-{stamp}",
+            std::process::id()
+        ));
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let state = root.join("restore-state.txt");
+        let active = root.join("katalog.sqlite");
+        let original = root.join("original.sqlite");
+        let backup = root.join("backup.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        // Create disposable databases with different values.
+        for (path, value) in [
+            (&active, 99),
+            (&backup, 42),
+            (&prepared, 42),
+        ] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TABLE photos(id INTEGER);
+                 INSERT INTO photos VALUES({value});"
+            )).unwrap();
+            drop(db);
+        }
+
+        // Simulate interruption after moving the active database.
+        std::fs::write(&state, b"replacing").unwrap();
+        std::fs::rename(&active, &original).unwrap();
+
+        assert!(!active.exists());
+        assert!(original.exists());
+
+        let (diagnostics, assessment) =
+            diagnose_restore(&state, &active, &backup, &prepared);
+
+        assert_eq!(
+            diagnostics.phase,
+            Some(RestorePhase::Replacing)
+        );
+        assert!(!diagnostics.active_valid);
+
+        assert_eq!(
+            assessment,
+            RecoveryAssessment::Interrupted
+        );
+
+        assert_eq!(
+            assess_catalog_protection(&diagnostics),
+            CatalogProtection::ManualReview
+        );
+
+        // Verify that the original data remain intact.
+        let db = Connection::open(&original).unwrap();
+        let value: i64 = db.query_row(
+            "SELECT id FROM photos",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+
+        assert_eq!(value, 99);
+        drop(db);
+
+        // Diagnostics must not recreate the missing catalog.
+        assert!(!active.exists());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
