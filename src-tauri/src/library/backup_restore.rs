@@ -1147,3 +1147,7 @@ mod fault_tests;
 #[cfg(test)]
 #[path = "backup_restore_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "backup_restore_e5_tests.rs"]
+mod e5_tests;
