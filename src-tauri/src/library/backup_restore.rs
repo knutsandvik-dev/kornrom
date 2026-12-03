@@ -1138,3 +1138,8 @@ mod safety_tests;
 #[cfg(test)]
 #[path = "backup_restore_test_swap.rs"]
 mod test_swap;
+
+
+#[cfg(test)]
+#[path = "backup_restore_fault_tests.rs"]
+mod fault_tests;
