@@ -1,5 +1,6 @@
 //! Bildebibliotek: rotmapper, skanning, filovervåking og SQLite-katalog.
 
+pub mod auto_backup;
 pub mod commands;
 pub mod db;
 pub mod scan;

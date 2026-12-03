@@ -47,6 +47,10 @@ pub fn run() {
         .setup(|app| {
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
+            // Backup runs after the catalog is initialized, without blocking startup.
+            let source = app.path().app_data_dir()?.join("katalog.sqlite");
+            let backups = app.path().document_dir()?.join("Kornrom-backup").join("automatisk");
+            library::auto_backup::spawn(source, backups);
             app.manage(develop::loader::PreviewLoader::default());
             library::watch::spawn_monitor(app.handle().clone());
             Ok(())

@@ -284,7 +284,7 @@ mod tests {
         std::fs::create_dir_all(&child).expect("mapper");
         let base_canon = std::fs::canonicalize(&base).expect("canon");
 
-        let existing = vec![base_canon.clone()];
+        let existing = vec![super::simplify(base_canon.clone())];
         assert!(validate_root(base.to_str().expect("utf8"), &existing).is_err());
         assert!(validate_root(child.to_str().expect("utf8"), &existing).is_err());
         assert!(validate_root(base.to_str().expect("utf8"), &[]).is_ok());
