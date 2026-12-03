@@ -122,11 +122,11 @@ pub fn prepare_queued(paths: &RestorePaths, backup: &Path) -> Result<(), String>
     check_restore_sidecars(&paths.active)?;
 
     if let Err(e) = prepare_catalog_swap(&paths.active, backup, &paths.original, &paths.prepared) {
-        // Both files were verified absent above, so anything here is from this attempt.
-        let _ = std::fs::remove_file(&paths.original);
-        let _ = std::fs::remove_file(&paths.prepared);
-        let _ = std::fs::rename(&paths.request, &paths.failed_request);
-        return Err(format!("preparation failed: {e}"));
+        // Preserve partial outputs for manual review. An interruption or
+        // concurrent process may have left useful evidence in these files.
+        // Never delete or overwrite a possible only-good catalog copy.
+        // Keep the request unchanged so diagnostics can inspect the attempt.
+        return Err(format!("preparation failed; manual review required: {e}"));
     }
     write_restore_phase(&paths.state, RestorePhase::Prepared)?;
     std::fs::remove_file(&paths.request).map_err(|e| e.to_string())?;
@@ -282,8 +282,8 @@ mod tests {
         write_request(&paths, &backup);
 
         run_on_startup(&f.dir);
-        assert!(!paths.request.exists());
-        assert!(paths.failed_request.exists());
+        assert!(paths.request.exists());
+        assert!(!paths.failed_request.exists());
         assert!(!paths.state.exists());
         assert!(!paths.original.exists());
         assert!(!paths.prepared.exists());
