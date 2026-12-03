@@ -1128,3 +1128,8 @@ mod isolated_swap_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+
+#[cfg(test)]
+#[path = "backup_restore_safety_tests.rs"]
+mod safety_tests;
