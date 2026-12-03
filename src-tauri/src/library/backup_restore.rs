@@ -1133,3 +1133,8 @@ mod isolated_swap_tests {
 #[cfg(test)]
 #[path = "backup_restore_safety_tests.rs"]
 mod safety_tests;
+
+
+#[cfg(test)]
+#[path = "backup_restore_test_swap.rs"]
+mod test_swap;
