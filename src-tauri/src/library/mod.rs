@@ -136,3 +136,4 @@ pub fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
 pub mod restore_swap_lab;
 #[cfg(test)]
 mod restore_engine_tests;
+pub mod restore_engine;
