@@ -74,6 +74,9 @@ export class BackupPanel {
       const journals = document.createElement("p");
       journals.textContent = `SQLite-journalfiler: WAL ${restore.hasWal ? "ja" : "nei"}, SHM ${restore.hasShm ? "ja" : "nei"}, journal ${restore.hasJournal ? "ja" : "nei"}.`;
       status.append(heading, detail, journals);
+      const recoveryDetail = document.createElement("p");
+      recoveryDetail.textContent = `Gjenopprettingskontroll: ${restore.recoveryAction}`;
+      status.append(recoveryDetail);
       const workflowInfo = document.createElement("p");
       workflowInfo.textContent = `Arbeidsflyt: ${workflow.phase}. ${workflow.nextStep}. Katalogutskifting: ${workflow.canReplace ? "aktiv" : "deaktivert"}.`;
       status.append(workflowInfo);

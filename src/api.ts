@@ -223,6 +223,7 @@ export interface RestoreStatus {
   hasWal: boolean;
   hasShm: boolean;
   hasJournal: boolean;
+  recoveryAction: string;
 }
 export function getRestoreStatus(): Promise<RestoreStatus> {
   return invoke<RestoreStatus>("get_restore_status");
