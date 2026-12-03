@@ -134,3 +134,5 @@ pub fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 pub mod restore_swap_lab;
+#[cfg(test)]
+mod restore_engine_tests;
