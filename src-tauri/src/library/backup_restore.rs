@@ -1045,3 +1045,86 @@ mod interrupted_phase_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+mod isolated_swap_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn swaps_and_rolls_back_disposable_catalog() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let root = std::env::temp_dir().join(format!(
+            "kornrom-isolated-swap-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let active = root.join("katalog.sqlite");
+        let backup = root.join("backup.sqlite");
+        let safety = root.join("safety.sqlite");
+        let prepared = root.join("prepared.sqlite");
+
+        // Create two disposable SQLite databases.
+        for (path, value) in [(&active, 99), (&backup, 42)] {
+            let db = Connection::open(path).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TABLE photos(id INTEGER);
+                 INSERT INTO photos VALUES({value});"
+            )).unwrap();
+            drop(db);
+        }
+
+        // Preserve the original and prepare the replacement.
+        prepare_catalog_swap(
+            &active, &backup, &safety, &prepared
+        ).unwrap();
+
+        assert!(validate_backup(&safety).is_ok());
+        assert!(validate_backup(&prepared).is_ok());
+
+        // Ensure no SQLite sidecars remain.
+        check_restore_sidecars(&active).unwrap();
+        check_restore_sidecars(&prepared).unwrap();
+
+        // Replace only the disposable test catalog.
+        std::fs::rename(&active, root.join("original.sqlite")).unwrap();
+        std::fs::rename(&prepared, &active).unwrap();
+
+        let restored = Connection::open(&active).unwrap();
+        let value: i64 = restored.query_row(
+            "SELECT id FROM photos",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+
+        assert_eq!(value, 42);
+        drop(restored);
+
+        // Roll back using the preserved safety database.
+        std::fs::remove_file(&active).unwrap();
+
+        let rollback = root.join("rollback.sqlite");
+        prepare_restored_catalog(&safety, &rollback).unwrap();
+        std::fs::rename(&rollback, &active).unwrap();
+
+        let original = Connection::open(&active).unwrap();
+        let value: i64 = original.query_row(
+            "SELECT id FROM photos",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+
+        assert_eq!(value, 99);
+        drop(original);
+
+        // The original backup must remain untouched.
+        assert!(validate_backup(&backup).is_ok());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
