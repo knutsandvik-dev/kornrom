@@ -109,4 +109,31 @@ mod tests {
         assert!(dropped.load(Ordering::SeqCst));
         handle.join().unwrap();
     }
+
+    #[test]
+    fn e7_integration_delayed_worker_ack_succeeds() {
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            tx.send(()).unwrap();
+        });
+        wait_for_ack(&rx, Duration::from_secs(2)).unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn e7_integration_worker_ack_timeout_fails_closed() {
+        let (tx, rx) = mpsc::channel::<()>();
+        let result = wait_for_ack(&rx, Duration::from_millis(10));
+        assert!(result.unwrap_err().contains("timed out"));
+        drop(tx);
+    }
+
+    #[test]
+    fn e7_integration_worker_disconnection_fails_closed() {
+        let (tx, rx) = mpsc::channel::<()>();
+        drop(tx);
+        let result = wait_for_ack(&rx, Duration::from_secs(1));
+        assert!(result.unwrap_err().contains("disconnected"));
+    }
 }

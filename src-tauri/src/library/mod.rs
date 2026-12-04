@@ -139,6 +139,15 @@ impl LibraryState {
         Ok(rx)
     }
 
+    /// Waits for worker exit acknowledgment. Timeout MUST block catalog replacement.
+    /// This method alone does not close the main LibraryState SQLite connection.
+    pub fn wait_for_worker_shutdown(
+        &self,
+        ack: &std::sync::mpsc::Receiver<()>,
+        timeout: std::time::Duration,
+    ) -> Result<(), String> {
+        shutdown_protocol::wait_for_ack(ack, timeout)
+    }
     fn lock_watcher(&self) -> MutexGuard<'_, RootWatcher> {
         self.watcher.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
