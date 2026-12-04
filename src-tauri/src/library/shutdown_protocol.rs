@@ -136,4 +136,36 @@ mod tests {
         let result = wait_for_ack(&rx, Duration::from_secs(1));
         assert!(result.unwrap_err().contains("disconnected"));
     }
+
+    #[test]
+    fn e7_sqlite_worker_connection_dropped_before_ack() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        struct OwnedConnection {
+            connection: Option<rusqlite::Connection>,
+            released: Arc<AtomicBool>,
+        }
+        impl Drop for OwnedConnection {
+            fn drop(&mut self) {
+                self.connection.take();
+                self.released.store(true, Ordering::SeqCst);
+            }
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("kornrom-shutdown-sqlite-{}-{stamp}.db", std::process::id()));
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1);").unwrap();
+        let released = Arc::new(AtomicBool::new(false));
+        let owned = OwnedConnection { connection: Some(db), released: Arc::clone(&released) };
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || finish_worker_shutdown(owned, tx));
+        wait_for_ack(&rx, Duration::from_secs(2)).unwrap();
+        assert!(released.load(Ordering::SeqCst));
+        handle.join().unwrap();
+        let reopened = rusqlite::Connection::open(&path).unwrap();
+        let count: i64 = reopened.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
 }
