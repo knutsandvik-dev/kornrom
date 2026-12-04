@@ -160,7 +160,7 @@ impl<R: Runtime> Worker<R> {
                 other => other,
             };
             if self.control.shutdown.load(Ordering::SeqCst) {
-                pending.retain(|j| matches!(j, Job::Shutdown(_)));
+                super::shutdown_protocol::retain_shutdown(&mut pending);
                 continue;
             }
             let root_id = job.root_id();
@@ -212,7 +212,7 @@ impl<R: Runtime> Worker<R> {
             // Avbryt gjelder også skanninger som står i kø (filendringer beholdes).
             if self.control.cancel.swap(false, Ordering::SeqCst) {
                 pending.extend(rx.try_iter());
-                pending.retain(|j| matches!(j, Job::Sync { .. } | Job::Shutdown(_)));
+                super::shutdown_protocol::retain_sync_and_shutdown(&mut pending);
             }
             self.control.current_root.store(0, Ordering::SeqCst);
             self.control.running.store(false, Ordering::SeqCst);

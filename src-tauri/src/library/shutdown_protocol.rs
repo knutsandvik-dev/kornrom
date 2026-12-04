@@ -1,0 +1,87 @@
+//! Testable shutdown queue policy. Does not access the catalog or Tauri.
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+use super::scan::Job;
+
+pub(super) fn retain_shutdown(queue: &mut VecDeque<Job>) {
+    queue.retain(|job| matches!(job, Job::Shutdown(_)));
+}
+
+pub(super) fn retain_sync_and_shutdown(queue: &mut VecDeque<Job>) {
+    queue.retain(|job| matches!(job, Job::Sync { .. } | Job::Shutdown(_)));
+}
+
+/// Wait for worker acknowledgment. A timeout is a failure, not permission to swap catalogs.
+pub(super) fn wait_for_ack(rx: &Receiver<()>, timeout: Duration) -> Result<(), String> {
+    match rx.recv_timeout(timeout) {
+        Ok(()) => Ok(()),
+        Err(RecvTimeoutError::Timeout) => Err("Worker shutdown timed out".into()),
+        Err(RecvTimeoutError::Disconnected) => Err("Worker acknowledgment channel disconnected".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+
+    #[test]
+    fn e7_component_shutdown_survives_queue_pruning() {
+        let (tx, rx) = mpsc::channel();
+        let mut jobs = VecDeque::from(vec![Job::Scan(1), Job::Shutdown(tx), Job::Scan(2)]);
+        retain_shutdown(&mut jobs);
+        assert_eq!(jobs.len(), 1);
+        if let Some(Job::Shutdown(ack)) = jobs.pop_front() { ack.send(()).unwrap(); }
+        else { panic!("shutdown was removed"); }
+        wait_for_ack(&rx, Duration::from_millis(250)).unwrap();
+    }
+
+    #[test]
+    fn e7_component_sync_retention_keeps_shutdown() {
+        let (tx, rx) = mpsc::channel();
+        let mut jobs = VecDeque::from(vec![
+            Job::Scan(1), Job::Sync { root_id: 2, paths: Vec::new() }, Job::Shutdown(tx)
+        ]);
+        retain_sync_and_shutdown(&mut jobs);
+        assert_eq!(jobs.len(), 2);
+        assert!(matches!(jobs.pop_front(), Some(Job::Sync { .. })));
+        if let Some(Job::Shutdown(ack)) = jobs.pop_front() { ack.send(()).unwrap(); }
+        else { panic!("shutdown was removed"); }
+        wait_for_ack(&rx, Duration::from_millis(250)).unwrap();
+    }
+
+    #[test]
+    fn e7_component_real_thread_acknowledges_after_exit() {
+        let (job_tx, job_rx) = mpsc::channel::<Job>();
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            while let Ok(job) = job_rx.recv() {
+                if let Job::Shutdown(ack) = job {
+                    // All thread-owned resources are dropped before acknowledgment.
+                    drop(job_rx);
+                    let _ = ack.send(());
+                    return;
+                }
+            }
+        });
+        job_tx.send(Job::Scan(1)).unwrap();
+        job_tx.send(Job::Shutdown(ack_tx)).unwrap();
+        wait_for_ack(&ack_rx, Duration::from_secs(2)).unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn e7_component_timeout_fails_closed() {
+        let (_tx, rx) = mpsc::channel::<()>();
+        assert!(wait_for_ack(&rx, Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
+    fn e7_component_disconnected_ack_fails_closed() {
+        let (tx, rx) = mpsc::channel::<()>();
+        drop(tx);
+        assert!(wait_for_ack(&rx, Duration::from_millis(100)).is_err());
+    }
+}
