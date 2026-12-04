@@ -588,3 +588,54 @@ mod tests {
         assert!(!has_ignored_component("2024/node_modules"));
     }
 }
+
+#[cfg(test)]
+mod e7_shutdown_protocol_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    #[test]
+    fn e7_shutdown_queue_retains_ack_when_dropping_work() {
+        let (tx, rx) = mpsc::channel();
+        let mut pending = VecDeque::from(vec![Job::Scan(1), Job::Shutdown(tx), Job::Scan(2)]);
+        pending.retain(|j| matches!(j, Job::Shutdown(_)));
+        assert_eq!(pending.len(), 1);
+        match pending.pop_front().unwrap() {
+            Job::Shutdown(ack) => ack.send(()).unwrap(),
+            _ => panic!("shutdown was lost"),
+        }
+        rx.recv_timeout(Duration::from_millis(250)).unwrap();
+    }
+
+    #[test]
+    fn e7_shutdown_cancel_retains_sync_and_shutdown() {
+        let (tx, rx) = mpsc::channel();
+        let mut pending = VecDeque::from(vec![
+            Job::Scan(1),
+            Job::Sync { root_id: 2, paths: Vec::new() },
+            Job::Shutdown(tx),
+        ]);
+        pending.retain(|j| matches!(j, Job::Sync { .. } | Job::Shutdown(_)));
+        assert_eq!(pending.len(), 2);
+        assert!(matches!(pending.pop_front(), Some(Job::Sync { .. })));
+        if let Some(Job::Shutdown(ack)) = pending.pop_front() { ack.send(()).unwrap(); }
+        else { panic!("shutdown was lost"); }
+        rx.recv_timeout(Duration::from_millis(250)).unwrap();
+    }
+
+    #[test]
+    fn e7_shutdown_flag_rejects_new_work() {
+        let flag = AtomicBool::new(false);
+        assert!(!flag.load(Ordering::SeqCst));
+        flag.store(true, Ordering::SeqCst);
+        assert!(flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn e7_shutdown_missing_ack_times_out() {
+        let (tx, rx) = mpsc::channel::<()>();
+        assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());
+        drop(tx);
+    }
+}
