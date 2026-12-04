@@ -42,6 +42,7 @@ pub enum Job {
     Scan(i64),
     /// Målrettet oppdatering av enkeltstier etter filovervåking.
     Sync { root_id: i64, paths: Vec<PathBuf> },
+    Shutdown(Sender<()>),
 }
 
 impl Job {
@@ -49,6 +50,7 @@ impl Job {
         match self {
             Job::Scan(id) => *id,
             Job::Sync { root_id, .. } => *root_id,
+            Job::Shutdown(_) => 0,
         }
     }
 }
@@ -147,7 +149,20 @@ impl<R: Runtime> Worker<R> {
                 },
             };
             pending.extend(rx.try_iter());
-
+            let job = match job {
+                Job::Shutdown(ack) => {
+                    self.control.running.store(false, Ordering::SeqCst);
+                    self.control.current_root.store(0, Ordering::SeqCst);
+                    drop(self);
+                    let _ = ack.send(());
+                    return;
+                }
+                other => other,
+            };
+            if self.control.shutdown.load(Ordering::SeqCst) {
+                pending.retain(|j| matches!(j, Job::Shutdown(_)));
+                continue;
+            }
             let root_id = job.root_id();
             self.control.running.store(true, Ordering::SeqCst);
             self.control.current_root.store(root_id, Ordering::SeqCst);
@@ -168,6 +183,7 @@ impl<R: Runtime> Worker<R> {
                     self.emit_progress(&progress);
                     self.emit_changed(root_id);
                 }
+                Job::Shutdown(_) => unreachable!("handled before dispatch"),
                 Job::Sync { paths, .. } => {
                     // Slå sammen påfølgende synk-jobber for samme mappe.
                     let mut all_paths = paths;
@@ -196,7 +212,7 @@ impl<R: Runtime> Worker<R> {
             // Avbryt gjelder også skanninger som står i kø (filendringer beholdes).
             if self.control.cancel.swap(false, Ordering::SeqCst) {
                 pending.extend(rx.try_iter());
-                pending.retain(|j| matches!(j, Job::Sync { .. }));
+                pending.retain(|j| matches!(j, Job::Sync { .. } | Job::Shutdown(_)));
             }
             self.control.current_root.store(0, Ordering::SeqCst);
             self.control.running.store(false, Ordering::SeqCst);
@@ -204,7 +220,7 @@ impl<R: Runtime> Worker<R> {
     }
 
     fn cancelled(&self) -> bool {
-        self.control.cancel.load(Ordering::Relaxed)
+        self.control.cancel.load(Ordering::Relaxed) || self.control.shutdown.load(Ordering::Relaxed)
     }
 
     fn emit_progress(&self, progress: &ScanProgress) {
@@ -460,7 +476,7 @@ impl<R: Runtime> Worker<R> {
             }
             self.pool.install(|| {
                 chunk.par_iter().for_each(|loc| {
-                    if control.cancel.load(Ordering::Relaxed) {
+                    if control.cancel.load(Ordering::Relaxed) || control.shutdown.load(Ordering::Relaxed) {
                         return;
                     }
                     let result = thumbs::ensure(cache_dir, &loc.abs_path, loc.size, loc.mtime, loc.kind);

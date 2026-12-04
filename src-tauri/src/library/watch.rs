@@ -79,6 +79,11 @@ impl RootWatcher {
         }
     }
 
+    pub fn stop_all(&mut self) {
+        if let Ok(mut roots) = self.roots.lock() { roots.clear(); }
+        self.debouncer.take();
+    }
+
     pub fn is_watching(&self, root_id: i64) -> bool {
         self.roots.lock().map(|r| r.contains_key(&root_id)).unwrap_or(false)
     }
@@ -121,6 +126,7 @@ pub fn spawn_monitor<R: Runtime>(app: AppHandle<R>) {
         loop {
             std::thread::sleep(MONITOR_INTERVAL);
             let Some(state) = app.try_state::<LibraryState>() else { continue };
+            if state.scan_control.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
             let roots = {
                 let conn = state.lock_db();
                 db::all_roots(&conn).unwrap_or_default()

@@ -40,6 +40,7 @@ pub enum LibraryError {
 #[derive(Debug, Default)]
 pub struct ScanControl {
     pub cancel: AtomicBool,
+    pub shutdown: AtomicBool,
     pub running: AtomicBool,
     /// Rotmappen som behandles nå (0 = ingen).
     pub current_root: AtomicI64,
@@ -109,6 +110,7 @@ impl LibraryState {
 
     /// Legger en jobb i køen. `false` hvis arbeidertråden har stoppet.
     pub fn queue_job(&self, job: Job) -> bool {
+        if self.scan_control.shutdown.load(std::sync::atomic::Ordering::SeqCst) { return false; }
         self.jobs.send(job).is_ok()
     }
 
@@ -122,6 +124,19 @@ impl LibraryState {
 
     pub fn watcher_is_watching(&self, root_id: i64) -> bool {
         self.lock_watcher().is_watching(root_id)
+    }
+
+    /// Request worker exit. Await the acknowledgment off the UI thread.
+    /// Does not close the main SQLite connection or enable catalog replacement.
+    pub fn request_worker_shutdown(&self) -> Result<std::sync::mpsc::Receiver<()>, String> {
+        if self.scan_control.shutdown.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err("Shutdown already requested".into());
+        }
+        self.scan_control.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.lock_watcher().stop_all();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.jobs.send(Job::Shutdown(tx)).map_err(|e| e.to_string())?;
+        Ok(rx)
     }
 
     fn lock_watcher(&self) -> MutexGuard<'_, RootWatcher> {
