@@ -168,4 +168,20 @@ mod tests {
         drop(reopened);
         std::fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn e7_lifecycle_timeout_does_not_acknowledge() {
+        let (_sender, receiver) = mpsc::channel::<()>();
+        assert!(wait_for_ack(&receiver, Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
+    fn e7_lifecycle_ack_after_worker_thread_exit() {
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            finish_worker_shutdown(String::from("disposable worker"), tx);
+        });
+        wait_for_ack(&rx, Duration::from_secs(2)).unwrap();
+        handle.join().unwrap();
+    }
 }

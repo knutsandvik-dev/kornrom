@@ -148,6 +148,13 @@ impl LibraryState {
     ) -> Result<(), String> {
         shutdown_protocol::wait_for_ack(ack, timeout)
     }
+    /// Stops accepting new scan jobs and waits for worker-owned resources to drop.
+    /// Must be called off the UI thread. Does NOT close LibraryState.db.
+    /// A timeout is a hard failure and must never permit catalog replacement.
+    pub fn shutdown_worker_with_timeout(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let ack = self.request_worker_shutdown()?;
+        self.wait_for_worker_shutdown(&ack, timeout)
+    }
     fn lock_watcher(&self) -> MutexGuard<'_, RootWatcher> {
         self.watcher.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
