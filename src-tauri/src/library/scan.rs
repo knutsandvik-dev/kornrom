@@ -153,8 +153,7 @@ impl<R: Runtime> Worker<R> {
                 Job::Shutdown(ack) => {
                     self.control.running.store(false, Ordering::SeqCst);
                     self.control.current_root.store(0, Ordering::SeqCst);
-                    drop(self);
-                    let _ = ack.send(());
+                    super::shutdown_protocol::finish_worker_shutdown(self, ack);
                     return;
                 }
                 other => other,

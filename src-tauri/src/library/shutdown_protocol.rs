@@ -21,6 +21,13 @@ pub(super) fn wait_for_ack(rx: &Receiver<()>, timeout: Duration) -> Result<(), S
     }
 }
 
+
+/// Acknowledge only after the worker-owned state has been dropped.
+/// This is used by Worker::run, not just a simulated test path.
+pub(super) fn finish_worker_shutdown<T>(worker: T, ack: std::sync::mpsc::Sender<()>) {
+    drop(worker);
+    let _ = ack.send(());
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +90,23 @@ mod tests {
         let (tx, rx) = mpsc::channel::<()>();
         drop(tx);
         assert!(wait_for_ack(&rx, Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn e7_worker_ack_is_sent_after_worker_resources_drop() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        struct Resource(Arc<AtomicBool>);
+        impl Drop for Resource {
+            fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let observed = Arc::clone(&dropped);
+        let handle = thread::spawn(move || {
+            finish_worker_shutdown(Resource(observed), tx);
+        });
+        wait_for_ack(&rx, Duration::from_secs(2)).unwrap();
+        assert!(dropped.load(Ordering::SeqCst));
+        handle.join().unwrap();
     }
 }
