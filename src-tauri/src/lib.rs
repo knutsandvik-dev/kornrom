@@ -63,7 +63,7 @@ pub fn run() {
             // Backup runs after the catalog is initialized, without blocking startup.
             let source = app.path().app_data_dir()?.join("katalog.sqlite");
             let backups = app.path().document_dir()?.join("Kornrom-backup").join("automatisk");
-            library::auto_backup::spawn(source, backups);
+            app.manage(library::auto_backup::spawn(source, backups)?);
             app.manage(develop::loader::PreviewLoader::default());
             app.manage(library::watch::spawn_monitor(app.handle().clone())?);
             Ok(())
@@ -150,8 +150,9 @@ pub fn run() {
                         e7_shutdown_diagnostic("shutdown worker entered");
                         let library = handle.state::<library::LibraryState>();
                         let monitor = handle.state::<library::watch::OnlineMonitor>();
+ let backup = handle.state::<library::auto_backup::BackupWorkerState>();
                         let result = library::shutdown_coordinator::stop_background_workers(
-                            &library, &monitor, std::time::Duration::from_secs(15)
+                            &library, &monitor, &backup, std::time::Duration::from_secs(15)
                         );
                         match result {
                             Ok(()) => {

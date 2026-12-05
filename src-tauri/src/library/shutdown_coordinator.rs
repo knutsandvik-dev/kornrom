@@ -1,13 +1,14 @@
 //! Explicit coordinated shutdown for the scanner and online monitor.
 //! NOT wired to app exit. Does not close LibraryState.db or enable restore.
 use std::time::{Duration, Instant};
-use super::{LibraryState, watch::OnlineMonitor};
+use super::{LibraryState, watch::OnlineMonitor, auto_backup::BackupWorkerState};
 
 /// Must run off the UI thread. Both confirmations are mandatory.
 /// Failure is fail-closed: never proceed to catalog replacement.
 pub fn stop_background_workers(
     library: &LibraryState,
     monitor: &OnlineMonitor,
+ backup: &BackupWorkerState,
     timeout: Duration,
 ) -> Result<(), String> {
     let started = Instant::now();
@@ -20,6 +21,10 @@ pub fn stop_background_workers(
     let remaining = timeout.checked_sub(started.elapsed())
         .ok_or_else(|| "Shutdown timeout before worker exit".to_string())?;
     library.wait_for_worker_shutdown(&ack, remaining)?;
+
+ let remaining = timeout.checked_sub(started.elapsed())
+ .ok_or_else(|| "Shutdown timeout before automatic backup exit".to_string())?;
+ backup.wait_for_exit(remaining)?;
     Ok(())
 }
 

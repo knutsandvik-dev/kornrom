@@ -54,12 +54,41 @@ fn run(source: &Path, dir: &Path) -> Result<String, String> {
     Ok(format!("Backup opprettet: {}", target.display()))
 }
 
-pub fn spawn(source: PathBuf, backup_dir: PathBuf) {
-    let _ = std::thread::Builder::new().name("kornrom-catalog-backup".into())
-        .spawn(move || match run(&source, &backup_dir) {
-            Ok(msg) => println!("Kornrom backup: {msg}"),
-            Err(err) => eprintln!("Kornrom backup: {err}"),
-        });
+/// Owns the automatic-backup thread until its SQLite connections are closed.
+/// Timeout retains the handle; no thread is forcibly terminated.
+pub struct BackupWorkerState {
+    handle: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl BackupWorkerState {
+    pub fn wait_for_exit(&self, timeout: Duration) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let mut guard = self.handle.lock().map_err(|_| "backup handle lock poisoned".to_string())?;
+            match guard.as_ref() {
+                None => return Ok(()),
+                Some(handle) if handle.is_finished() => {
+                    let handle = guard.take().expect("finished handle exists");
+                    return handle.join().map_err(|_| "backup thread panicked".to_string());
+                }
+                Some(_) => {}
+            }
+            drop(guard);
+            if std::time::Instant::now() >= deadline {
+                return Err("automatic backup shutdown timeout; restore must remain disabled".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+pub fn spawn(source: PathBuf, backup_dir: PathBuf) -> std::io::Result<BackupWorkerState> {
+    let handle = std::thread::Builder::new().name("kornrom-catalog-backup".into())
+ .spawn(move || match run(&source, &backup_dir) {
+ Ok(msg) => println!("Kornrom backup: {msg}"),
+ Err(err) => eprintln!("Kornrom backup: {err}"),
+ })?;
+ Ok(BackupWorkerState { handle: std::sync::Mutex::new(Some(handle)) })
 }
 
 #[cfg(test)]
@@ -83,5 +112,31 @@ mod tests {
         assert_eq!(check.query_row("SELECT id FROM example", [], |r|r.get::<_,i64>(0)).unwrap(),42);
         drop(check);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod e7_backup_shutdown_tests {
+    use super::*;
+    fn state(handle: std::thread::JoinHandle<()>) -> BackupWorkerState {
+        BackupWorkerState { handle: std::sync::Mutex::new(Some(handle)) }
+    }
+    #[test]
+    fn e7_backup_shutdown_joins_completed_thread() {
+        let worker = state(std::thread::spawn(|| {}));
+        worker.wait_for_exit(Duration::from_secs(2)).unwrap();
+        worker.wait_for_exit(Duration::ZERO).unwrap();
+    }
+    #[test]
+    fn e7_backup_shutdown_timeout_preserves_handle_for_later_join() {
+        let worker = state(std::thread::spawn(|| std::thread::sleep(Duration::from_millis(80))));
+        assert!(worker.wait_for_exit(Duration::ZERO).is_err());
+        assert!(worker.handle.lock().unwrap().is_some());
+        worker.wait_for_exit(Duration::from_secs(2)).unwrap();
+    }
+    #[test]
+    fn e7_backup_shutdown_panicked_thread_fails_closed() {
+        let worker = state(std::thread::spawn(|| panic!("injected backup worker failure")));
+        assert!(worker.wait_for_exit(Duration::from_secs(2)).is_err());
     }
 }
