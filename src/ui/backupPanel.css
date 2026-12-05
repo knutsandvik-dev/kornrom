@@ -68,3 +68,46 @@
   margin: 4px 0;
   color: #bbb;
 }
+
+/* UI1-POLISH: oppsummering, liste og detaljer */
+.backup-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px;
+  margin-bottom: 16px;
+  border: 1px solid #444;
+  border-radius: 8px;
+  background: #2c2c2c;
+}
+.backup-summary > div { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.backup-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #c9a26b; }
+.backup-summary.is-ok .backup-dot { background: #5fb36a; }
+.backup-summary.is-warn { border-color: #8a6a3a; }
+.backup-sub { color: #aaa; font-size: 12px; }
+.backup-sub.is-error { color: #e07a6a; }
+.backup-list-title { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #8a8a8a; font-weight: 600; }
+.backup-empty { color: #aaa; }
+.backup-item { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.backup-item-text { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.backup-item-text strong { margin-bottom: 0; }
+.backup-action {
+  padding: 6px 12px;
+  border: 1px solid #555;
+  border-radius: 6px;
+  background: #383838;
+  color: #eee;
+  cursor: pointer;
+}
+.backup-action:hover:not(:disabled) { border-color: #c9a26b; }
+.backup-action:disabled { opacity: 0.45; cursor: default; }
+.backup-details { margin-top: 14px; color: #aaa; font-size: 12px; }
+.backup-details summary { cursor: pointer; padding: 4px 0; color: #ccc; }
+.backup-details dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; }
+.backup-details dt { color: #8a8a8a; }
+.backup-details dd { margin: 0; overflow-wrap: anywhere; }
+.backup-details ul { margin: 4px 0 0; padding-left: 18px; }
+.backup-dialog { max-width: min(520px, 90vw); border: 1px solid #444; border-radius: 10px; background: #242424; color: #eee; padding: 20px; }
+.backup-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.backup-dialog h3 { margin-top: 0; font-size: 16px; }

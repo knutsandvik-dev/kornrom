@@ -261,3 +261,12 @@ input[type="checkbox"] { accent-color: var(--accent); }
   white-space: nowrap;
 }
 .statusbar .error { color: var(--error); }
+
+/* UI1-POLISH: hindrer at innhold i høyrepanelet klippes i høyre kant */
+.panel.right { overflow-x: hidden; }
+.panel.right > *,
+.panel.right input,
+.panel.right select,
+.panel.right textarea,
+.panel.right button { max-width: 100%; min-width: 0; }
+.panel.right input[type="text"], .panel.right input:not([type]) { width: 100%; }

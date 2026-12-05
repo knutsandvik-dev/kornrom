@@ -22,7 +22,7 @@ pub fn get_restore_status(app: tauri::AppHandle) -> Result<RestoreStatus, String
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let paths = RestorePaths::in_dir(&data_dir);
     let (status, message) = match startup_decision(&paths) {
-        StartupDecision::NoPending => ("none", "Ingen gjenoppretting i ko".to_string()),
+        StartupDecision::NoPending => ("none", "Ingen gjenoppretting i kø".to_string()),
         StartupDecision::Queued(_) => ("queued", "Gjenoppretting venter pa neste oppstart".to_string()),
         StartupDecision::InspectPrepared => ("prepared", "Klargjort. Automatisk utskifting er deaktivert".to_string()),
         StartupDecision::ManualReview(reason) => ("review", format!("Manuell kontroll kreves: {reason}")),
