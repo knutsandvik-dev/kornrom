@@ -176,3 +176,5 @@ mod restore_recovery_lab;
 #[cfg(test)]
 mod restore_e2e_tests;
 mod shutdown_protocol;
+
+mod shutdown_coordinator;
