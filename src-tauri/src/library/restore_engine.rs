@@ -196,3 +196,80 @@ mod tests {
         assert_eq!(read_restore_phase(&s).unwrap(),RestorePhase::Prepared);
     }
 }
+#[cfg(test)]
+mod e7_p2_isolated_controller_tests {
+    use super::*;
+    use super::super::restore_execution_gate::{assess_prepared, ExecutionAssessment};
+    use super::super::startup_restore::RestorePaths;
+    use super::super::backup_restore::{prepare_catalog_swap, write_restore_phase};
+    use rusqlite::Connection;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Lab { dir: PathBuf }
+    impl Lab {
+        fn new() -> Self {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("kornrom-e7-p2-controller-{}-{stamp}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self { dir }
+        }
+        fn db(&self, name: &str, value: i64) -> PathBuf {
+            let path = self.dir.join(name);
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE entries(value INTEGER)").unwrap();
+            conn.execute("INSERT INTO entries VALUES (?1)", [value]).unwrap();
+            path
+        }
+        fn prepared(&self) -> RestorePaths {
+            let p = RestorePaths::in_dir(&self.dir);
+            let backup = self.db("backup.sqlite", 22);
+            self.db("katalog.sqlite", 11);
+            prepare_catalog_swap(&p.active, &backup, &p.original, &p.prepared).unwrap();
+            write_restore_phase(&p.state, RestorePhase::Prepared).unwrap();
+            p
+        }
+        fn read(path: &Path) -> i64 {
+            let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            conn.query_row("SELECT value FROM entries", [], |r| r.get(0)).unwrap()
+        }
+    }
+    impl Drop for Lab { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
+
+    // Test-only execution controller: require gate before real staged_swap.
+    fn execute_lab(p: &RestorePaths, fault: Fault) -> Result<SwapOutcome, String> {
+        if assess_prepared(p) != ExecutionAssessment::ReadyForIsolatedReview {
+            return Err("restore execution gate refused isolated swap".into());
+        }
+        let moved = p.active.with_file_name("katalog-restore-moved.sqlite");
+        staged_swap(&p.state, &p.active, &p.prepared, &moved, &p.original, fault)
+    }
+
+    #[test]
+    fn e7_p2_isolated_controller_success_preserves_original() {
+        let lab = Lab::new(); let p = lab.prepared();
+        assert_eq!(execute_lab(&p, Fault::None).unwrap(), SwapOutcome::Completed);
+        assert_eq!(Lab::read(&p.active), 22);
+        assert_eq!(Lab::read(&p.original), 11);
+        assert_eq!(Lab::read(&p.active.with_file_name("katalog-restore-moved.sqlite")), 11);
+    }
+
+    #[test]
+    fn e7_p2_isolated_controller_interruption_preserves_evidence() {
+        let lab = Lab::new(); let p = lab.prepared();
+        assert!(execute_lab(&p, Fault::AfterMove).is_err());
+        assert!(!p.active.exists());
+        assert_eq!(Lab::read(&p.original), 11);
+        assert_eq!(Lab::read(&p.prepared), 22);
+        assert_eq!(Lab::read(&p.active.with_file_name("katalog-restore-moved.sqlite")), 11);
+    }
+
+    #[test]
+    fn e7_p2_isolated_controller_refuses_sidecar_without_change() {
+        let lab = Lab::new(); let p = lab.prepared();
+        std::fs::write(lab.dir.join("katalog.sqlite-wal"), b"marker").unwrap();
+        assert!(execute_lab(&p, Fault::None).is_err());
+        assert_eq!(Lab::read(&p.active), 11);
+        assert_eq!(Lab::read(&p.prepared), 22);
+    }
+}
