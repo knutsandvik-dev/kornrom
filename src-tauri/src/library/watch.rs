@@ -36,6 +36,7 @@ impl RootWatcher {
                 let paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
                 let snapshot = roots_cb.lock().map(|m| m.clone()).unwrap_or_default();
                 for (root_id, paths) in group_by_root(&snapshot, paths) {
+                    if roots_cb.lock().map(|roots| roots.is_empty()).unwrap_or(true) { break; }
                     // Feiler bare hvis appen avsluttes.
                     let _ = jobs.send(Job::Sync { root_id, paths });
                 }

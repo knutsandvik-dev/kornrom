@@ -279,6 +279,7 @@ impl<R: Runtime> Worker<R> {
 
         // Fjern oppføringer for filer som ikke finnes lenger – men bare hvis skanningen var
         // feilfri og disken fortsatt er der (ellers kunne en frakoblet NAS tømt katalogen).
+        if self.cancelled() { return Ok(Outcome::Cancelled); }
         if walk_errors == 0 && root.path.is_dir() {
             let gone: Vec<db::FileLocation> = db::locations_under(&conn, root_id, "")?
                 .into_iter()
@@ -418,6 +419,7 @@ impl<R: Runtime> Worker<R> {
                     let mut seen = HashSet::new();
                     let mut errors = 0usize;
                     for entry in WalkDir::new(path).follow_links(false).into_iter().filter_entry(|e| !is_ignored(e)) {
+                        if self.cancelled() { return Ok(false); }
                         let Ok(entry) = entry else {
                             errors += 1;
                             continue;
