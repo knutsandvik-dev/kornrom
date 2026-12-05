@@ -149,6 +149,23 @@ impl<R: Runtime> Worker<R> {
                 },
             };
             pending.extend(rx.try_iter());
+            // When shutdown was requested, prioritize its acknowledgment over
+            // queued Scan/Sync work. The worker still finishes its active job.
+            let job = if self.control.shutdown.load(Ordering::SeqCst) {
+                let mut all = VecDeque::new();
+                all.push_back(job);
+                all.append(&mut pending);
+                let shutdown = all.into_iter().find(|j| matches!(j, Job::Shutdown(_)));
+                match shutdown {
+                    Some(shutdown) => shutdown,
+                    None => match rx.recv() {
+                        Ok(next) => next,
+                        Err(_) => break,
+                    },
+                }
+            } else {
+                job
+            };
             let job = match job {
                 Job::Shutdown(ack) => {
                     self.control.running.store(false, Ordering::SeqCst);

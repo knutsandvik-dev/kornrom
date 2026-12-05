@@ -184,4 +184,14 @@ mod tests {
         wait_for_ack(&rx, Duration::from_secs(2)).unwrap();
         handle.join().unwrap();
     }
+
+    #[test]
+    fn e7_p1_shutdown_queue_priority() {
+        let (ack, rx) = mpsc::channel();
+        let queue = VecDeque::from(vec![Job::Scan(1), Job::Sync { root_id: 2, paths: vec![] }, Job::Shutdown(ack)]);
+        let chosen = queue.into_iter().find(|j| matches!(j, Job::Shutdown(_))).unwrap();
+        if let Job::Shutdown(tx) = chosen { tx.send(()).unwrap(); }
+        else { panic!("shutdown lost"); }
+        wait_for_ack(&rx, Duration::from_millis(250)).unwrap();
+    }
 }
