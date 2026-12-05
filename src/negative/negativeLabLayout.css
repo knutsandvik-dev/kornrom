@@ -11,3 +11,20 @@
 .kr-negative-lab-actions button { min-height:32px; }
 .kr-negative-lab :focus-visible { outline:2px solid #e9bb76; outline-offset:2px; }
 @media(max-width:780px){.kr-negative-lab .kr-negative-lab-work,.kr-negative-lab .kr-negative-lab-tools{display:block;width:100%;margin-left:0}.kr-negative-lab .kr-negative-lab-work{min-height:0}}
+
+/* UI1B: lagringsstatus på egen rad, slik at knappene og "Lukk" holder seg på én linje */
+.kr-negative-lab-actions > output {
+  order: 10;
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #9b9a97;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* UI1B: samme trekkspillpil som i redigeringspanelet */
+.kr-negative-lab-group > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; }
+.kr-negative-lab-group > summary::-webkit-details-marker { display: none; }
+.kr-negative-lab-group > summary::after { content: "⌄"; color: #9b9a97; transition: transform 0.15s; }
+.kr-negative-lab-group:not([open]) > summary::after { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .kr-negative-lab-group > summary::after { transition: none; } }

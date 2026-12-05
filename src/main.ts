@@ -2987,7 +2987,10 @@ async function init(): Promise<void> {
 
 
 
-    setStatus(`${info.name} ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`);
+    setStatus(`Kornrom ${info.version} · klar`);
+      // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
+      const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
+      if (statusBarEl) statusBarEl.title = `${info.name} ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
 
 
 

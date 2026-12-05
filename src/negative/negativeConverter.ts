@@ -271,7 +271,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   let sidecarEnabled = false;
   const sidecarStatus = document.createElement('output');
   sidecarStatus.setAttribute('aria-live', 'polite');
-  sidecarStatus.textContent = 'Sidecar: ikke lagret';
+  sidecarStatus.textContent = 'Innstillinger: ikke lagret';
   const copyAll = document.createElement('button'); copyAll.type = 'button';
   copyAll.textContent = 'Kopier negativinnstillinger';
   actions.append(reset, exportButton, saveCopy, copyAll, sidecarStatus, close);
@@ -373,14 +373,14 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     if (!raw || !source || !sidecarEnabled || applyingStored) return Promise.resolve();
     const fileId = raw.fileId;
     const json = JSON.stringify({ version: 1, settings: snapshot() });
-    sidecarStatus.textContent = 'Sidecar: lagrer…';
+    sidecarStatus.textContent = 'Innstillinger: lagrer…';
     const job = sidecarQueue.catch(() => {}).then(async () => {
       await invoke<void>('save_negative_sidecar', { fileId, json });
       sidecarError = null;
-      sidecarStatus.textContent = 'Sidecar: lagret';
+      sidecarStatus.textContent = 'Innstillinger: lagret';
     }).catch((err: unknown) => {
       sidecarError = err;
-      sidecarStatus.textContent = `Sidecar: lagring feilet (${String(err)})`;
+      sidecarStatus.textContent = `Innstillinger: lagring feilet (${String(err)})`;
       throw err;
     });
     sidecarQueue = job;
@@ -389,7 +389,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   async function flushNegativeSidecarBeforeNavigate(): Promise<boolean> {
     window.clearTimeout(sidecarTimer);
     if (!raw || !source || !sidecarEnabled || applyingStored) {
-      sidecarStatus.textContent = 'Sidecar: kan ikke lagre – bildebytte stoppet';
+      sidecarStatus.textContent = 'Innstillinger: kan ikke lagre – bildebytte stoppet';
       return false;
     }
     try {
@@ -402,7 +402,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     window.clearTimeout(job); job = window.setTimeout(render, 120);
     if (raw && sidecarEnabled && !applyingStored) {
       window.clearTimeout(sidecarTimer);
-      sidecarStatus.textContent = 'Sidecar: venter på lagring…';
+      sidecarStatus.textContent = 'Innstillinger: venter på lagring…';
       sidecarTimer = window.setTimeout(() => { void writeSidecar().catch(() => {}); }, 900);
     }
   }
@@ -439,10 +439,10 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
               ? sanitizeNegativeSettings((JSON.parse(sidecar) as { settings: unknown }).settings)
               : getNegativeSettings(raw.fileId);
             if (stored) applySettings(stored);
-            sidecarStatus.textContent = sidecar ? 'Sidecar: lastet' : 'Sidecar: klar (lokale innstillinger beholdt)';
+            sidecarStatus.textContent = sidecar ? 'Innstillinger: lastet' : 'Innstillinger: klar (lokale innstillinger beholdt)';
             sidecarEnabled = true;
           } catch (err) {
-            sidecarStatus.textContent = `Sidecar: lesefeil (${String(err)}). Redigering kan fortsette.`;
+            sidecarStatus.textContent = `Innstillinger: lesefeil (${String(err)}). Redigering kan fortsette.`;
             const local = getNegativeSettings(raw.fileId);
             if (local) applySettings(local);
             sidecarEnabled = false; // do not overwrite a damaged sidecar
