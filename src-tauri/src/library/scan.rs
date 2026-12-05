@@ -155,7 +155,7 @@ impl<R: Runtime> Worker<R> {
                 let mut all = VecDeque::new();
                 all.push_back(job);
                 all.append(&mut pending);
-                let shutdown = all.into_iter().find(|j| matches!(j, Job::Shutdown(_)));
+                let shutdown = super::shutdown_protocol::take_shutdown(&mut all);
                 match shutdown {
                     Some(shutdown) => shutdown,
                     None => {

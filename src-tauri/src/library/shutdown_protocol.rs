@@ -33,6 +33,12 @@ pub(super) fn finish_worker_shutdown<T>(worker: T, ack: std::sync::mpsc::Sender<
 pub(super) fn shutdown_gate(ack: &Receiver<()>, timeout: Duration) -> Result<(), String> {
     wait_for_ack(ack, timeout)
 }
+/// Removes and returns a pending shutdown request without executing work.
+/// Used by the real Worker::run. Never touches catalog files.
+pub(super) fn take_shutdown(queue: &mut VecDeque<Job>) -> Option<Job> {
+    let position = queue.iter().position(|job| matches!(job, Job::Shutdown(_)))?;
+    queue.remove(position)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +225,27 @@ mod tests {
         let worker = thread::spawn(move || { tx.send(()).unwrap(); });
         shutdown_gate(&rx, Duration::from_secs(2)).unwrap();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn e7_p1_real_worker_queue_selects_shutdown_ahead_of_scan() {
+        let (tx, rx) = mpsc::channel();
+        let mut jobs = VecDeque::from(vec![
+            Job::Scan(10),
+            Job::Sync { root_id: 11, paths: Vec::new() },
+            Job::Shutdown(tx),
+        ]);
+        let selected = take_shutdown(&mut jobs).expect("shutdown must be selected");
+        assert_eq!(jobs.len(), 2);
+        if let Job::Shutdown(ack) = selected { ack.send(()).unwrap(); }
+        else { panic!("wrong job selected"); }
+        wait_for_ack(&rx, Duration::from_millis(250)).unwrap();
+    }
+
+    #[test]
+    fn e7_p1_real_worker_queue_missing_shutdown_is_none() {
+        let mut jobs = VecDeque::from(vec![Job::Scan(1), Job::Scan(2)]);
+        assert!(take_shutdown(&mut jobs).is_none());
+        assert_eq!(jobs.len(), 2);
     }
 }
