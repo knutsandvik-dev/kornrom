@@ -146,3 +146,62 @@ mod tests {
         assert!(inspect(&p).is_err());
     }
 }
+
+#[cfg(test)]
+mod e7_p2_recovery_controller_tests {
+    use super::*;
+    use super::super::backup_restore::write_restore_phase;
+    use rusqlite::Connection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Lab { dir: PathBuf }
+    impl Lab {
+        fn new() -> Self {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("kornrom-p2-recovery-controller-{}-{stamp}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self { dir }
+        }
+        fn paths(&self) -> RecoveryPaths { RecoveryPaths::in_dir(&self.dir) }
+        fn db(&self, path: &Path) {
+            let conn = Connection::open(path).unwrap();
+            conn.execute_batch("CREATE TABLE evidence (id INTEGER); INSERT INTO evidence VALUES (7);").unwrap();
+        }
+    }
+    impl Drop for Lab { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
+
+    #[test]
+    fn e7_p2_recovery_controller_interrupted_requires_review() {
+        let lab = Lab::new(); let p = lab.paths();
+        lab.db(&p.original); lab.db(&p.safety); lab.db(&p.prepared);
+        write_restore_phase(&p.state, RestorePhase::Replacing).unwrap();
+        let before = std::fs::read(&p.original).unwrap();
+        let snapshot = inspect(&p).unwrap();
+        assert!(!snapshot.active_valid);
+        assert_eq!(recommend(&snapshot), RecoveryAction::InterruptedNeedsReview);
+        assert!(!p.active.exists());
+        assert_eq!(std::fs::read(&p.original).unwrap(), before);
+    }
+
+    #[test]
+    fn e7_p2_recovery_controller_sidecar_blocks_interrupted() {
+        let lab = Lab::new(); let p = lab.paths();
+        lab.db(&p.original); lab.db(&p.safety);
+        write_restore_phase(&p.state, RestorePhase::Replacing).unwrap();
+        std::fs::write(lab.dir.join("katalog-restore-original.sqlite-wal"), b"evidence").unwrap();
+        let snapshot = inspect(&p).unwrap();
+        assert!(snapshot.sidecars_present);
+        assert!(matches!(recommend(&snapshot), RecoveryAction::ManualReview(_)));
+        assert!(!p.active.exists());
+    }
+
+    #[test]
+    fn e7_p2_recovery_controller_completed_requires_verification() {
+        let lab = Lab::new(); let p = lab.paths();
+        lab.db(&p.active);
+        write_restore_phase(&p.state, RestorePhase::Completed).unwrap();
+        let snapshot = inspect(&p).unwrap();
+        assert_eq!(recommend(&snapshot), RecoveryAction::CompletedNeedsVerification);
+        assert!(p.active.exists());
+    }
+}
