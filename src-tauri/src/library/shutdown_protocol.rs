@@ -28,6 +28,11 @@ pub(super) fn finish_worker_shutdown<T>(worker: T, ack: std::sync::mpsc::Sender<
     drop(worker);
     let _ = ack.send(());
 }
+/// Fail closed: no caller may proceed after a missing worker acknowledgment.
+/// This is not a production restore enablement switch.
+pub(super) fn shutdown_gate(ack: &Receiver<()>, timeout: Duration) -> Result<(), String> {
+    wait_for_ack(ack, timeout)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +198,26 @@ mod tests {
         if let Job::Shutdown(tx) = chosen { tx.send(()).unwrap(); }
         else { panic!("shutdown lost"); }
         wait_for_ack(&rx, Duration::from_millis(250)).unwrap();
+    }
+
+    #[test]
+    fn e7_gate_rejects_timeout() {
+        let (_tx, rx) = mpsc::channel::<()>();
+        assert!(shutdown_gate(&rx, Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
+    fn e7_gate_rejects_disconnected_worker() {
+        let (tx, rx) = mpsc::channel::<()>();
+        drop(tx);
+        assert!(shutdown_gate(&rx, Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn e7_gate_accepts_ack_after_thread_exit_signal() {
+        let (tx, rx) = mpsc::channel::<()>();
+        let worker = thread::spawn(move || { tx.send(()).unwrap(); });
+        shutdown_gate(&rx, Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
     }
 }
