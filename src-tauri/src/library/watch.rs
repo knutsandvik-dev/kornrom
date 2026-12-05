@@ -224,4 +224,43 @@ mod tests {
         assert_eq!(grouped.get(&2).map(Vec::len), Some(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn e7_monitor_stop_and_wait_joins_real_thread() {
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let (exited_tx, exited_rx) = std::sync::mpsc::channel::<()>();
+        let joined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let joined_worker = std::sync::Arc::clone(&joined);
+        let handle = std::thread::spawn(move || {
+            let _ = stop_rx.recv_timeout(Duration::from_secs(2));
+            joined_worker.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = exited_tx.send(());
+        });
+        let monitor = OnlineMonitor {
+            stop: stop_tx,
+            exited: std::sync::Mutex::new(exited_rx),
+            thread: std::sync::Mutex::new(Some(handle)),
+        };
+        monitor.stop_and_wait(Duration::from_secs(2)).unwrap();
+        assert!(joined.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(monitor.thread.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn e7_monitor_stop_and_wait_fails_on_missing_ack() {
+        let (stop_tx, _stop_rx) = std::sync::mpsc::channel::<()>();
+        let (exited_tx, exited_rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(exited_tx);
+        });
+        let monitor = OnlineMonitor {
+            stop: stop_tx,
+            exited: std::sync::Mutex::new(exited_rx),
+            thread: std::sync::Mutex::new(Some(handle)),
+        };
+        assert!(monitor.stop_and_wait(Duration::from_millis(5)).is_err());
+        // Test cleanup: never leave a detached worker behind.
+        monitor.thread.lock().unwrap().take().unwrap().join().unwrap();
+    }
 }
