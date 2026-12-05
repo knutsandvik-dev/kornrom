@@ -177,4 +177,4 @@ mod restore_recovery_lab;
 mod restore_e2e_tests;
 mod shutdown_protocol;
 
-mod shutdown_coordinator;
+pub(crate) mod shutdown_coordinator;

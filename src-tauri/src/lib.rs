@@ -118,10 +118,33 @@ pub fn run() {
             export::get_export_options,
             export::set_export_options,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(err) = result {
-        eprintln!("Kornrom kunne ikke starte: {err}");
-        std::process::exit(1);
+    match result {
+        Ok(app) => {
+            let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            app.run(move |app_handle, event| {
+                if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                    api.prevent_exit();
+                    if started.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
+                    let handle = app_handle.clone();
+                    std::thread::spawn(move || {
+                        let library = handle.state::<library::LibraryState>();
+                        let monitor = handle.state::<library::watch::OnlineMonitor>();
+                        let result = library::shutdown_coordinator::stop_background_workers(
+                            &library, &monitor, std::time::Duration::from_secs(15)
+                        );
+                        match result {
+                            Ok(()) => handle.exit(0),
+                            Err(e) => eprintln!("Kornrom shutdown feilet, ingen katalogutskifting: {e}"),
+                        }
+                    });
+                }
+            });
+        }
+        Err(err) => {
+            eprintln!("Kornrom kunne ikke starte: {err}");
+            std::process::exit(1);
+        }
     }
 }
