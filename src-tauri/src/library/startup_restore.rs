@@ -145,6 +145,22 @@ pub fn run_on_startup(data_dir: &Path) -> StartupDecision {
     decision
 }
 
+/// Read-only diagnostic after the existing startup preparation.
+/// This never authorizes or performs catalog replacement.
+pub fn diagnose_after_startup(data_dir: &Path) -> String {
+    use super::restore_execution_gate::{assess_prepared, ExecutionAssessment};
+    let paths = RestorePaths::in_dir(data_dir);
+    match startup_decision(&paths) {
+        StartupDecision::NoPending => "NoPending".to_string(),
+        StartupDecision::Queued(_) => "Queued: preparation pending or not completed".to_string(),
+        StartupDecision::ManualReview(reason) => format!("ManualReview: {reason}"),
+        StartupDecision::InspectPrepared => match assess_prepared(&paths) {
+            ExecutionAssessment::ReadyForIsolatedReview =>
+                "Prepared: isolated review only; replacement disabled".to_string(),
+            ExecutionAssessment::ManualReview(reason) => format!("ManualReview: {reason}"),
+        },
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +305,51 @@ mod tests {
         assert!(!paths.prepared.exists());
         assert!(!paths.active.exists());
         assert_eq!(read_id(&backup), 42);
+    }
+}
+#[cfg(test)]
+mod e7_p2_startup_diagnostic_tests {
+    use super::*;
+    use super::super::backup_restore::{prepare_catalog_swap, write_restore_phase};
+    use rusqlite::Connection;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Lab { dir: PathBuf }
+    impl Lab {
+        fn new() -> Self {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("kornrom-e7-p2-startup-diag-{}-{stamp}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self { dir }
+        }
+        fn db(&self, path: &Path) {
+            let conn = Connection::open(path).unwrap();
+            conn.execute_batch("CREATE TABLE test(id INTEGER); INSERT INTO test VALUES(1);").unwrap();
+        }
+    }
+    impl Drop for Lab { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
+
+    #[test]
+    fn e7_p2_startup_diagnostic_no_pending_is_read_only() {
+        let lab = Lab::new();
+        assert_eq!(diagnose_after_startup(&lab.dir), "NoPending");
+        assert_eq!(std::fs::read_dir(&lab.dir).unwrap().count(), 0);
+    }
+    #[test]
+    fn e7_p2_startup_diagnostic_prepared_is_not_execution_permission() {
+        let lab = Lab::new(); let p = RestorePaths::in_dir(&lab.dir);
+        let backup = lab.dir.join("backup.sqlite"); lab.db(&backup); lab.db(&p.active);
+        prepare_catalog_swap(&p.active, &backup, &p.original, &p.prepared).unwrap();
+        write_restore_phase(&p.state, RestorePhase::Prepared).unwrap();
+        let before = std::fs::read(&p.active).unwrap();
+        assert_eq!(diagnose_after_startup(&lab.dir), "Prepared: isolated review only; replacement disabled");
+        assert_eq!(std::fs::read(&p.active).unwrap(), before);
+    }
+    #[test]
+    fn e7_p2_startup_diagnostic_corrupt_state_requires_review() {
+        let lab = Lab::new(); let p = RestorePaths::in_dir(&lab.dir);
+        std::fs::write(&p.state, b"invalid state").unwrap();
+        assert!(diagnose_after_startup(&lab.dir).starts_with("ManualReview:"));
+        assert_eq!(std::fs::read(&p.state).unwrap(), b"invalid state");
     }
 }

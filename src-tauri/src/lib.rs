@@ -57,6 +57,7 @@ pub fn run() {
             // v4.7E-7-4: check and prepare queued restore before the catalog is opened.
             let restore_data_dir = app.path().app_data_dir()?;
             let _restore_decision = library::startup_restore::run_on_startup(&restore_data_dir);
+        eprintln!("[kornrom] E7 P2 restore diagnostic: {}", library::startup_restore::diagnose_after_startup(&restore_data_dir));
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
             // Backup runs after the catalog is initialized, without blocking startup.
