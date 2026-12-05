@@ -352,4 +352,29 @@ mod e7_p2_startup_diagnostic_tests {
         assert!(diagnose_after_startup(&lab.dir).starts_with("ManualReview:"));
         assert_eq!(std::fs::read(&p.state).unwrap(), b"invalid state");
     }
+
+    #[test]
+    fn e7_p2_startup_diagnostic_failed_requires_review() {
+        let lab = Lab::new(); let p = RestorePaths::in_dir(&lab.dir);
+        lab.db(&p.active);
+        write_restore_phase(&p.state, RestorePhase::Failed).unwrap();
+        let before = std::fs::read(&p.active).unwrap();
+        assert!(diagnose_after_startup(&lab.dir).starts_with("ManualReview:"));
+        assert_eq!(std::fs::read(&p.active).unwrap(), before);
+        assert_eq!(read_restore_phase(&p.state).unwrap(), RestorePhase::Failed);
+    }
+
+    #[test]
+    fn e7_p2_startup_diagnostic_prepared_sidecar_requires_review() {
+        let lab = Lab::new(); let p = RestorePaths::in_dir(&lab.dir);
+        let backup = lab.dir.join("backup.sqlite"); lab.db(&backup); lab.db(&p.active);
+        prepare_catalog_swap(&p.active, &backup, &p.original, &p.prepared).unwrap();
+        write_restore_phase(&p.state, RestorePhase::Prepared).unwrap();
+        let original = std::fs::read(&p.active).unwrap();
+        let sidecar = lab.dir.join("katalog.sqlite-wal");
+        std::fs::write(&sidecar, b"test marker").unwrap();
+        assert!(diagnose_after_startup(&lab.dir).starts_with("ManualReview:"));
+        assert_eq!(std::fs::read(&p.active).unwrap(), original);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"test marker");
+    }
 }
