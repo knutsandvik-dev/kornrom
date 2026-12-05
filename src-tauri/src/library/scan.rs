@@ -158,10 +158,18 @@ impl<R: Runtime> Worker<R> {
                 let shutdown = all.into_iter().find(|j| matches!(j, Job::Shutdown(_)));
                 match shutdown {
                     Some(shutdown) => shutdown,
-                    None => match rx.recv() {
-                        Ok(next) => next,
-                        Err(_) => break,
-                    },
+                    None => {
+                        // Shutdown was requested. Ignore any late Scan/Sync
+                        // messages until the explicit shutdown request arrives.
+                        // Channel closure also terminates the worker safely.
+                        loop {
+                            match rx.recv() {
+                                Ok(job @ Job::Shutdown(_)) => break job,
+                                Ok(Job::Scan(_) | Job::Sync { .. }) => continue,
+                                Err(_) => return,
+                            }
+                        }
+                    }
                 }
             } else {
                 job
