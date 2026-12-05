@@ -262,8 +262,16 @@ mod queue_tests {
 /// Preserve the current catalog before a restore.
 /// Uses SQLite Backup API to include committed WAL transactions.
 pub fn preserve_catalog(
-    source: &Path,
-    destination: &Path,
+ source: &Path,
+ destination: &Path,
+) -> Result<(), String> {
+    preserve_catalog_with_fault(source, destination, false)
+}
+
+fn preserve_catalog_with_fault(
+ source: &Path,
+ destination: &Path,
+ fail_after_reservation: bool,
 ) -> Result<(), String> {
     use rusqlite::backup::Backup;
     use std::time::Duration;
@@ -290,14 +298,20 @@ pub fn preserve_catalog(
 
     drop(reserved);
 
+ // Test-only injection: simulate failure after an output file has been created.
+ // Never enabled by the public preserve_catalog entry point.
+ if fail_after_reservation {
+     return Err(format!("Simulert kopieringsfeil; beholdt {} for manuell kontroll", destination.display()));
+ }
+
     let mut dst = match Connection::open_with_flags(
         destination,
         OpenFlags::SQLITE_OPEN_READ_WRITE,
     ) {
         Ok(conn) => conn,
         Err(error) => {
-            let _ = std::fs::remove_file(destination);
-            return Err(error.to_string());
+            // Retain failed output for manual review; never delete a possible catalog copy.
+            return Err(format!("Kunne ikke apne destinasjonen {}; beholdt for manuell kontroll: {error}", destination.display()));
         }
     };
 
@@ -329,11 +343,9 @@ pub fn preserve_catalog(
     drop(dst);
     drop(src);
 
-    if result.is_err() {
-        let _ = std::fs::remove_file(destination);
-    }
 
-    result
+
+    result.map_err(|e| format!("Kopiering feilet; beholdt {} for manuell kontroll: {e}", destination.display()))
 }
 
 
@@ -420,8 +432,8 @@ pub fn prepare_restored_catalog(
     preserve_catalog(backup_path, destination)?;
 
     if let Err(error) = validate_backup(destination) {
-        let _ = std::fs::remove_file(destination);
-        return Err(error);
+        // Retain invalid prepared output for manual review; do not delete.
+        return Err(format!("Klargjort kopi {} feilet validering; beholdt for manuell kontroll: {error}", destination.display()));
     }
 
     Ok(())
@@ -1151,3 +1163,30 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "backup_restore_e5_tests.rs"]
 mod e5_tests;
+
+#[cfg(test)]
+mod e7_p3_failed_copy_retention_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn e7_p3_failed_copy_retains_reserved_file_and_source() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("kornrom-e7-p3-fault-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.sqlite");
+        let destination = dir.join("failed-copy.sqlite");
+        {
+            let db = Connection::open(&source).unwrap();
+            db.execute_batch("CREATE TABLE evidence(id INTEGER); INSERT INTO evidence VALUES(99);").unwrap();
+        }
+        let before = std::fs::read(&source).unwrap();
+        let error = preserve_catalog_with_fault(&source, &destination, true).unwrap_err();
+        assert!(error.contains("Simulert kopieringsfeil"));
+        assert!(destination.exists(), "failed destination must be retained");
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+        assert!(preserve_catalog(&source, &destination).is_err(), "retry must not overwrite existing destination");
+        assert!(destination.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
