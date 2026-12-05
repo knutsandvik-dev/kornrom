@@ -243,6 +243,28 @@ impl<R: Runtime> Worker<R> {
         }
     }
 
+    /// E7 diagnostic hook. Only enabled with an explicit environment variable
+    /// and an E7 test identifier; never blocks indefinitely.
+    fn e7_active_scan_pause_point(&self) {
+        if std::env::var("KORNROM_E7_ACTIVE_SCAN_TEST").ok().as_deref() != Some("1") {
+            return;
+        }
+        if self.app.config().identifier != "no.kornrom.e7test" {
+            return;
+        }
+        use std::io::Write;
+        let log = std::env::temp_dir().join("kornrom-e7-active-scan.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(f, "pid={} active scan checkpoint entered", std::process::id());
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while std::time::Instant::now() < until && !self.cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(f, "pid={} checkpoint released; cancelled={}", std::process::id(), self.cancelled());
+        }
+    }
     fn cancelled(&self) -> bool {
         self.control.cancel.load(Ordering::Relaxed) || self.control.shutdown.load(Ordering::Relaxed)
     }
@@ -270,7 +292,9 @@ impl<R: Runtime> Worker<R> {
         }
 
         progress.phase = "scanning";
-        self.emit_progress(progress);
+        self.emit_progress(progress);        self.e7_active_scan_pause_point();
+        if self.cancelled() { return Ok(Outcome::Cancelled); }
+
         let mut seen = HashSet::new();
         let mut walk_errors = 0usize;
         if self.walk(&mut conn, &root, progress, &mut seen, &mut walk_errors)? == Outcome::Cancelled {
