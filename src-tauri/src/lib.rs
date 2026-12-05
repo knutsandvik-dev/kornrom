@@ -132,12 +132,18 @@ pub fn run() {
     match result {
         Ok(app) => {
             let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             app.run(move |app_handle, event| {
                 if let tauri::RunEvent::ExitRequested { api, .. } = event {
                     e7_shutdown_diagnostic("ExitRequested received");
+                if completed.load(std::sync::atomic::Ordering::SeqCst) {
+                    e7_shutdown_diagnostic("Shutdown completed; allowing exit");
+                    return;
+                }
                 api.prevent_exit();
                     if started.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
                     let handle = app_handle.clone();
+                let completed_worker = completed.clone();
                     e7_shutdown_diagnostic("shutdown worker spawned");
                     std::thread::spawn(move || {
                         e7_shutdown_diagnostic("shutdown worker entered");
@@ -149,6 +155,7 @@ pub fn run() {
                         match result {
                             Ok(()) => {
                                 e7_shutdown_diagnostic("background workers confirmed; requesting exit");
+                                completed_worker.store(true, std::sync::atomic::Ordering::SeqCst);
                                 handle.exit(0)
                             },
                             Err(e) => {
