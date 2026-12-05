@@ -376,6 +376,7 @@ impl<R: Runtime> Worker<R> {
         let mut changed = false;
 
         for path in &paths {
+            if self.cancelled() { return Ok(false); }
             let Ok(rel) = path.strip_prefix(&root.path) else { continue };
             let Some(rel_s) = to_slash(rel) else { continue };
             if rel_s.is_empty() || has_ignored_component(&rel_s) {

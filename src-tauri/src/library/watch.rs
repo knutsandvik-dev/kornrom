@@ -134,6 +134,7 @@ pub fn spawn_monitor<R: Runtime>(app: AppHandle<R>) {
             known.retain(|id, _| roots.iter().any(|r| r.id == *id));
 
             for root in &roots {
+                if state.scan_control.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
                 let online = root.path.is_dir();
                 let was = known.insert(root.id, online);
                 let changed = matches!(was, Some(w) if w != online);
