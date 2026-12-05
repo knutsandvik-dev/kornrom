@@ -40,6 +40,15 @@ fn app_info() -> AppInfo {
     }
 }
 
+// Diagnostic log is deliberately outside the app data directory.
+// This must never be interpreted as permission for catalog replacement.
+fn e7_shutdown_diagnostic(message: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("kornrom-e7-shutdown-diagnostic.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{:?} pid={} {}", std::time::SystemTime::now(), std::process::id(), message);
+    }
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
@@ -125,18 +134,27 @@ pub fn run() {
             let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             app.run(move |app_handle, event| {
                 if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                    api.prevent_exit();
+                    e7_shutdown_diagnostic("ExitRequested received");
+                api.prevent_exit();
                     if started.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
                     let handle = app_handle.clone();
+                    e7_shutdown_diagnostic("shutdown worker spawned");
                     std::thread::spawn(move || {
+                        e7_shutdown_diagnostic("shutdown worker entered");
                         let library = handle.state::<library::LibraryState>();
                         let monitor = handle.state::<library::watch::OnlineMonitor>();
                         let result = library::shutdown_coordinator::stop_background_workers(
                             &library, &monitor, std::time::Duration::from_secs(15)
                         );
                         match result {
-                            Ok(()) => handle.exit(0),
-                            Err(e) => eprintln!("Kornrom shutdown feilet, ingen katalogutskifting: {e}"),
+                            Ok(()) => {
+                                e7_shutdown_diagnostic("background workers confirmed; requesting exit");
+                                handle.exit(0)
+                            },
+                            Err(e) => {
+                                e7_shutdown_diagnostic(&format!("shutdown failed: {e}"));
+                                eprintln!("Kornrom shutdown feilet, ingen katalogutskifting: {e}");
+                            },
                         }
                     });
                 }
