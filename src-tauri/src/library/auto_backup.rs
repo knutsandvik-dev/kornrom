@@ -140,3 +140,35 @@ mod e7_backup_shutdown_tests {
         assert!(worker.wait_for_exit(Duration::from_secs(2)).is_err());
     }
 }
+#[cfg(test)]
+mod e7_backup_worker_integration_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn e7_backup_worker_real_sqlite_backup_completes_before_ack() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("kornrom-e7-backup-worker-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("disposable.sqlite");
+        let backup_dir = dir.join("backups");
+        {
+            let conn = Connection::open(&source).unwrap();
+            conn.execute_batch("CREATE TABLE evidence(id INTEGER); INSERT INTO evidence VALUES(42);").unwrap();
+        }
+        let worker = spawn(source.clone(), backup_dir.clone()).unwrap();
+        worker.wait_for_exit(Duration::from_secs(15)).unwrap();
+        let saved = copies(&backup_dir).unwrap();
+        assert_eq!(saved.len(), 1);
+        let conn = Connection::open_with_flags(&saved[0], OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let value: i64 = conn.query_row("SELECT id FROM evidence", [], |r| r.get(0)).unwrap();
+        let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(value, 42);
+        assert_eq!(integrity, "ok");
+        drop(conn);
+        let original = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(original.query_row("SELECT id FROM evidence", [], |r| r.get::<_, i64>(0)).unwrap(), 42);
+        drop(original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
