@@ -17,3 +17,10 @@
 .kr-filmstrip-marks button.picked { color:#e0b46c; }
 .kr-filmstrip-marks button.rejected { color:#df7777; }
 .kr-filmstrip-item.active { border-color:#f0bc63; box-shadow:0 0 0 1px #f0bc63; }
+
+/* UI2B: mindre støy i filmstripen. Bare Klar/Eksportert vises; redigerte bilder får en prikk. */
+.kr-filmstrip .kr-neg-status:not([data-state]),
+.kr-filmstrip .kr-neg-status[data-state='untreated'],
+.kr-filmstrip .kr-neg-status[data-state='unknown'] { display:none; }
+.kr-filmstrip .kr-neg-status { margin:0 4px 3px; padding:1px 4px; font-size:9px; }
+.kr-filmstrip-edited { position:absolute; top:4px; right:4px; width:7px; height:7px; border-radius:50%; background:#f0bc63; box-shadow:0 0 0 1px rgba(0,0,0,.6); pointer-events:none; }

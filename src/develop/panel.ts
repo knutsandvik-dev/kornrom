@@ -372,6 +372,16 @@ export class DevelopPanel {
     parts.input.value = String(value);
     parts.output.textContent = parts.def.format(value);
     parts.row.classList.toggle("changed", value !== DEFAULT_SETTINGS[parts.def.key]);
+    // UI2B: fyll sporet fra standardverdien (midten for toveis glidere) til gjeldende verdi.
+    {
+      const d = parts.def;
+      const span = d.max - d.min || 1;
+      const pct = (n: number): number => Math.min(100, Math.max(0, ((n - d.min) / span) * 100));
+      const a = pct(DEFAULT_SETTINGS[d.key]);
+      const b = pct(value);
+      parts.input.style.setProperty("--kr-lo", `${Math.min(a, b)}%`);
+      parts.input.style.setProperty("--kr-hi", `${Math.max(a, b)}%`);
+    }
   }
 }
 

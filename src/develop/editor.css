@@ -170,3 +170,34 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
 .lut-row { display: flex; gap: 6px; margin-bottom: 10px; }
 .lut-row select { flex: 1; min-width: 0; font-size: 12px; }
 .slider-row.inactive { opacity: 0.45; }
+
+/* UI2B: glidere fylles fra standardverdien, ikke fra venstre kant */
+.slider-row input[type="range"]:not(.tinted) {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  margin: 6px 0;
+  border-radius: 2px;
+  background: linear-gradient(to right,
+    #3a3a3a 0 var(--kr-lo, 0%),
+    var(--accent) var(--kr-lo, 0%) var(--kr-hi, 0%),
+    #3a3a3a var(--kr-hi, 0%) 100%);
+}
+.slider-row input[type="range"]:not(.tinted)::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e8e8e8;
+  border: 1px solid #555;
+  cursor: pointer;
+}
+.slider-row input[type="range"]:not(.tinted)::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e8e8e8;
+  border: 1px solid #555;
+}
+.slider-row input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }

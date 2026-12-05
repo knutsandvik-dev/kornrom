@@ -104,7 +104,7 @@ export class Filmstrip {
     const type = document.createElement('span'); type.className = 'kr-filmstrip-type';
     const ext = file.fileName.split('.').pop()?.toUpperCase() ?? '';
     type.textContent = ['CR2','CR3','NEF','RAF','ARW','DNG','ORF','RW2'].includes(ext) ? 'RAW' : ext === 'JPEG' ? 'JPG' : ext;
-    photo.append(img, type);
+    photo.append(img, type); if (file.hasEdit) { const dot = document.createElement('span'); dot.className = 'kr-filmstrip-edited'; dot.title = 'Redigert'; dot.setAttribute('aria-label', 'Redigert'); photo.append(dot); } // UI2B
     open.append(photo, name); open.addEventListener('click', () => this.host.open(file));
     const marks = document.createElement('div'); marks.className = 'kr-filmstrip-marks';
     const stars = document.createElement('button'); stars.type = 'button';
