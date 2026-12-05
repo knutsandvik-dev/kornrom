@@ -272,4 +272,45 @@ mod e7_p2_isolated_controller_tests {
         assert_eq!(Lab::read(&p.active), 11);
         assert_eq!(Lab::read(&p.prepared), 22);
     }
+
+    #[test]
+    fn e7_p2_integrated_startup_prepare_to_swap() {
+        let lab = Lab::new();
+        let p = RestorePaths::in_dir(&lab.dir);
+        let backup = lab.db("backup.sqlite", 22);
+        lab.db("katalog.sqlite", 11);
+        std::fs::write(&p.request, backup.to_string_lossy().as_bytes()).unwrap();
+        assert!(matches!(super::super::startup_restore::startup_decision(&p),
+            super::super::startup_restore::StartupDecision::Queued(_)));
+        super::super::startup_restore::prepare_queued(&p, &backup).unwrap();
+        assert_eq!(Lab::read(&p.active), 11);
+        assert!(!p.request.exists());
+        assert_eq!(assess_prepared(&p), ExecutionAssessment::ReadyForIsolatedReview);
+        assert_eq!(execute_lab(&p, Fault::None).unwrap(), SwapOutcome::Completed);
+        assert_eq!(Lab::read(&p.active), 22);
+        assert_eq!(Lab::read(&p.original), 11);
+        assert_eq!(Lab::read(&p.active.with_file_name("katalog-restore-moved.sqlite")), 11);
+        assert_eq!(read_restore_phase(&p.state).unwrap(), RestorePhase::Completed);
+    }
+
+    #[test]
+    fn e7_p2_integrated_startup_interruption_recovery_requires_review() {
+        let lab = Lab::new();
+        let p = RestorePaths::in_dir(&lab.dir);
+        let backup = lab.db("backup.sqlite", 22);
+        lab.db("katalog.sqlite", 11);
+        std::fs::write(&p.request, backup.to_string_lossy().as_bytes()).unwrap();
+        super::super::startup_restore::prepare_queued(&p, &backup).unwrap();
+        assert!(execute_lab(&p, Fault::AfterMove).is_err());
+        assert!(!p.active.exists());
+        let moved = p.active.with_file_name("katalog-restore-moved.sqlite");
+        recover_interrupted(&p.state, &p.active, &moved, &p.original).unwrap();
+        assert_eq!(Lab::read(&p.active), 11);
+        assert_eq!(Lab::read(&p.original), 11);
+        assert_eq!(Lab::read(&moved), 11);
+        assert_eq!(Lab::read(&p.prepared), 22);
+        assert_eq!(read_restore_phase(&p.state).unwrap(), RestorePhase::Failed);
+        assert!(matches!(super::super::startup_restore::startup_decision(&p),
+            super::super::startup_restore::StartupDecision::ManualReview(_)));
+    }
 }
