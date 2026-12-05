@@ -55,7 +55,7 @@ pub fn run() {
             let backups = app.path().document_dir()?.join("Kornrom-backup").join("automatisk");
             library::auto_backup::spawn(source, backups);
             app.manage(develop::loader::PreviewLoader::default());
-            library::watch::spawn_monitor(app.handle().clone());
+            app.manage(library::watch::spawn_monitor(app.handle().clone())?);
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {

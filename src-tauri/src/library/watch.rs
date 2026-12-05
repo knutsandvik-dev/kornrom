@@ -121,11 +121,35 @@ fn is_relevant(root: &Path, path: &Path) -> bool {
 }
 
 /// Tråd som oppdager når rotmapper (eksterne disker, NAS) kobles fra eller til.
-pub fn spawn_monitor<R: Runtime>(app: AppHandle<R>) {
+/// Owns the online monitor thread and allows bounded shutdown confirmation.
+/// This does not close LibraryState's main SQLite connection.
+pub struct OnlineMonitor {
+    stop: std::sync::mpsc::Sender<()>,
+    exited: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl OnlineMonitor {
+    pub fn stop_and_wait(&self, timeout: Duration) -> Result<(), String> {
+        let _ = self.stop.send(());
+        self.exited.lock().map_err(|e| e.to_string())?
+            .recv_timeout(timeout).map_err(|e| format!("Online monitor did not stop: {e}"))?;
+        if let Some(handle) = self.thread.lock().map_err(|e| e.to_string())?.take() {
+            handle.join().map_err(|_| "Online monitor panicked".to_string())?;
+        }
+        Ok(())
+    }
+}
+pub fn spawn_monitor<R: Runtime>(app: AppHandle<R>) -> std::io::Result<OnlineMonitor> {
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let (exited_tx, exited_rx) = std::sync::mpsc::channel::<()>();
     let spawned = std::thread::Builder::new().name("kornrom-online".into()).spawn(move || {
         let mut known: HashMap<i64, bool> = HashMap::new();
         loop {
-            std::thread::sleep(MONITOR_INTERVAL);
+            match stop_rx.recv_timeout(MONITOR_INTERVAL) {
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
             let Some(state) = app.try_state::<LibraryState>() else { continue };
             if state.scan_control.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
             let roots = {
@@ -160,12 +184,15 @@ pub fn spawn_monitor<R: Runtime>(app: AppHandle<R>) {
                     state.unwatch_root(root.id);
                 }
                 let _ = app.emit(EVENT_CHANGED, LibraryChanged { root_id: root.id });
-            }
         }
-    });
-    if let Err(e) = spawned {
-        eprintln!("Kunne ikke starte overvåking av frakoblede mapper: {e}");
     }
+    let _ = exited_tx.send(());
+    })?;
+    Ok(OnlineMonitor {
+        stop: stop_tx,
+        exited: std::sync::Mutex::new(exited_rx),
+        thread: std::sync::Mutex::new(Some(spawned)),
+    })
 }
 
 #[cfg(test)]
