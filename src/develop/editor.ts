@@ -1,4 +1,4 @@
-﻿// Redigeringsvisningen: laster forhåndsvisning, styrer zoom/panorering, glidere og før/etter.
+// Redigeringsvisningen: laster forhåndsvisning, styrer zoom/panorering, glidere og før/etter.
 import "./editor.css";
 
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -1041,7 +1041,7 @@ export class Editor {
     this.bypass = on;
     this.el.before.setAttribute("aria-pressed", String(on));
     this.el.before.classList.toggle("active", on);
-    this.el.before.textContent = on ? "Viser FØR (\\)" : "Før/etter (\\)";
+    this.el.before.textContent = on ? "Viser FØR (\\)" : "Vis før (\\)";
   }
 
   private showError(message: string | null): void {

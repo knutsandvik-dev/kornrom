@@ -209,7 +209,7 @@ export class VirtualGrid {
     const bar = document.createElement('div');
     bar.className = 'kr31d-help';
     const caption = document.createElement('span');
-    caption.textContent = 'Tips: Ctrl+klikk for flervalg · Shift+klikk for område · Enter for å redigere';
+    caption.textContent = 'Ctrl/Shift+klikk: velg flere · Enter: rediger';
     const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Snarveier ?';
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-label', 'Tastatursnarveier i biblioteket');

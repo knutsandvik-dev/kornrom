@@ -1,0 +1,40 @@
+/* UI2: menyer i bibliotekets verktøylinje */
+.kr-tb-group { position: relative; display: inline-flex; }
+.kr-tb-toggle::after { content: " ▾"; color: var(--muted, #999); }
+.kr-tb-toggle[aria-expanded="true"] { border-color: var(--accent, #c9a26b); }
+.kr-tb-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: #232323;
+  border: 1px solid var(--panel-border, #3a3a3a);
+  border-radius: 6px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+.kr-tb-menu[hidden] { display: none; }
+.kr-tb-menu > button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: nowrap;
+  border-color: transparent;
+  background: transparent;
+}
+.kr-tb-menu > button:hover:not(:disabled),
+.kr-tb-menu > button:focus-visible { background: var(--hover, #333); outline: none; }
+.kr-tb-primary {
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  color: #1a1a1a;
+  font-weight: 600;
+}
+.kr-status-backup { margin-left: auto; } /* UI2-FIX */
+/* UI2-FIX: sterkere regler enn appens egen knappestil */
+#library-view .toolbar button.kr-tb-primary:not(:disabled) { background: var(--accent, #c9a26b); border-color: var(--accent, #c9a26b); color: #1a1a1a; font-weight: 600; }
+#library-view .toolbar button.kr-tb-primary:disabled { background: transparent; color: var(--muted, #999); font-weight: 600; }

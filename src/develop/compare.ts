@@ -42,7 +42,7 @@ export class CompareSplit {
     this.button = document.createElement("button");
     this.button.type = "button";
     this.button.className = "small";
-    this.button.textContent = "Før | etter (Y)";
+    this.button.textContent = "Delt visning (Y)";
     this.button.title = "Delt visning: før til venstre, etter til høyre (Y)";
     this.button.setAttribute("aria-pressed", "false");
     this.button.addEventListener("click", () => this.toggle());
