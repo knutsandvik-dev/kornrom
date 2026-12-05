@@ -8,6 +8,7 @@ pub mod restore_status_command;
 pub mod restore_preview_command;
 pub mod restore_workflow_command;
 pub mod startup_restore;
+mod restore_execution_gate;
 pub mod commands;
 pub mod db;
 pub mod scan;
