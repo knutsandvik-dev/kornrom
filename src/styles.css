@@ -270,3 +270,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .panel.right textarea,
 .panel.right button { max-width: 100%; min-width: 0; }
 .panel.right input[type="text"], .panel.right input:not([type]) { width: 100%; }
+/* UI4-GEOMETRY: consistent pointer, focus and pressed feedback. */
+button:not(:disabled):active { transform: translateY(1px); filter: brightness(.88); }
+button:not(:disabled):hover { filter: brightness(1.12); }
+button:disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { button { transition: none !important; } }

@@ -337,7 +337,13 @@ export class Editor {
     const t = ev.target;
     if (t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
     if (t instanceof HTMLInputElement && t.type !== "range" && t.type !== "checkbox") return;
-    if (ev.ctrlKey || ev.metaKey) return;
+      // UI4-GEOMETRY: handle modifiers before the existing single-key shortcuts.
+      if (ev.ctrlKey || ev.metaKey) {
+        if (this._active && !this.editsLocked && !this.grainTest && !document.querySelector("dialog[open]")) {
+          this.crop.handleGeometryShortcut(ev);
+        }
+        return;
+      }
 
     const onSlider = t instanceof HTMLInputElement && t.type === "range";
     switch (ev.key) {

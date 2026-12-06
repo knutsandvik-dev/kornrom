@@ -155,13 +155,17 @@ export class CropTool {
 
     const turnRow = document.createElement("div");
     turnRow.className = "crop-buttons";
-    const ccw = button("⟲ 90°", "Roter 90° mot klokka");
-    const cw = button("⟳ 90°", "Roter 90° med klokka");
-    this.flipBtn = button("⇋ Speilvend", "Speilvend vannrett");
+    const ccw = button("⟲ 90°", "Roter 90° mot klokka (Ctrl+Alt+J)");
+    const cw = button("⟳ 90°", "Roter 90° med klokka (Ctrl+Alt+L)");
+    this.flipBtn = button("⇋ Speilvend", "Speilvend vannrett (Ctrl+Shift+H)");
     ccw.addEventListener("click", () => this.rotate(-1));
     cw.addEventListener("click", () => this.rotate(1));
     this.flipBtn.addEventListener("click", () => this.mirror());
-    turnRow.append(ccw, cw, this.flipBtn);
+    // UI4-GEOMETRY: advertise shortcuts and reuse the exact button actions.
+ccw.setAttribute("aria-keyshortcuts", "Control+Alt+J");
+cw.setAttribute("aria-keyshortcuts", "Control+Alt+L");
+this.flipBtn.setAttribute("aria-keyshortcuts", "Control+Shift+H");
+turnRow.append(ccw, cw, this.flipBtn);
 
     const aspectRow = document.createElement("div");
     aspectRow.className = "crop-buttons";
@@ -190,6 +194,19 @@ export class CropTool {
     this.sync();
   }
 
+    // UI4-GEOMETRY: no duplicated geometry logic; buttons and keys share these methods.
+    handleGeometryShortcut(ev: KeyboardEvent): boolean {
+      if (ev.defaultPrevented || ev.repeat || !ev.ctrlKey || ev.metaKey || !this.ready()) return false;
+      const target = ev.target;
+      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return false;
+      if (ev.altKey && !ev.shiftKey && ev.code === "KeyJ") this.rotate(-1);
+      else if (ev.altKey && !ev.shiftKey && ev.code === "KeyL") this.rotate(1);
+      else if (!ev.altKey && ev.shiftKey && ev.code === "KeyH") this.mirror();
+      else return false;
+      ev.preventDefault();
+      ev.stopPropagation();
+      return true;
+    }
   get active(): boolean {
     return this._active;
   }
