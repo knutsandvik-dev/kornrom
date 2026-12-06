@@ -155,7 +155,8 @@ export class Editor {
     this.panel = new DevelopPanel(el.panel, {
       onChange: (key, value) => {
         this.hoverSettings = null;
-        this.settings[key] = value;
+        if (this.settings[key] === value) return;
+      this.settings[key] = value;
         this.commit();
           if (key === "rawHighlight" || key === "rawWhiteBalance") this.queueRawPreview();
       },
