@@ -416,6 +416,9 @@ export class VirtualGrid {
       case "ArrowUp": next = current - this.cols; break;
       case "Home": next = 0; break;
       case "End": next = last; break;
+      // UI5-SHORTCUTS: en synlig side om gangen.
+      case "PageDown": next = current < 0 ? 0 : current + Math.max(1, Math.floor(this.viewport.clientHeight / this.cellH)) * this.cols; break;
+      case "PageUp": next = current - Math.max(1, Math.floor(this.viewport.clientHeight / this.cellH)) * this.cols; break;
       case "Enter": {
         const file = this.files[current];
         if (file) this.cb.onOpen(file);

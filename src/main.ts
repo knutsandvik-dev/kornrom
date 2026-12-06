@@ -1,3 +1,4 @@
+import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import { BackupPanel } from "./ui/backupPanel";
 import "./ui/backupPanel.css";
