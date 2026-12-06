@@ -1809,6 +1809,27 @@ function updateCount(): void {
 
 
 
+// UI6B-GRID-PAIRING: UI toggle affects only the grid; state.files remains untouched.
+let groupRawJpeg = false;
+function canGroupRawJpeg(): boolean {
+  return groupRawJpeg && !filterBar.scopeAll && collections.activeId === null &&
+    state.selection !== null && !filterBar.isActive();
+}
+const pairToggle = document.createElement("button");
+pairToggle.type = "button";
+pairToggle.className = "small kr-pair-toggle";
+pairToggle.textContent = "Grupper RAW+JPG: av";
+pairToggle.title = "Vis sikre RAW+JPG-par som én rute (bare i én bibliotekrot uten filtre).";
+pairToggle.setAttribute("aria-pressed", "false");
+pairToggle.addEventListener("click", () => {
+  groupRawJpeg = !groupRawJpeg;
+  pairToggle.textContent = `Grupper RAW+JPG: ${groupRawJpeg ? "på" : "av"}`;
+  pairToggle.setAttribute("aria-pressed", String(groupRawJpeg));
+  grid.setPairingAllowed(canGroupRawJpeg());
+  grid.setFiles(state.files, false);
+});
+el("library-view").querySelector(".toolbar")?.append(pairToggle);
+
 function applyFilter(resetScroll: boolean): void {
 
 
@@ -1822,6 +1843,7 @@ function applyFilter(resetScroll: boolean): void {
 
 
   state.files = filterBar.apply(state.allFiles);
+  grid.setPairingAllowed(canGroupRawJpeg()); // UI6B-GRID-PAIRING
 
 
 
@@ -2030,6 +2052,7 @@ function onMarked(file: FileEntry): void {
 
 
   state.files = filterBar.apply(state.allFiles);
+  grid.setPairingAllowed(canGroupRawJpeg()); // UI6B-GRID-PAIRING
 
 
 
@@ -2538,6 +2561,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
 
     state.files = filterBar.apply(files);
+    grid.setPairingAllowed(canGroupRawJpeg()); // UI6B-GRID-PAIRING
 
 
 

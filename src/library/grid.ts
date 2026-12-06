@@ -11,6 +11,7 @@ import "./grid31d.css"; // TRINN31D
 
 import { thumbUrl, type FileEntry } from "../api";
 import { renderCellMarks } from "./marks";
+import { detectRawJpegPairs } from "./rawJpegPairs"; // UI6B-GRID-PAIRING
 
 const TARGET_CELL = 180; // TRINN31C_GRID // ønsket cellebredde i px
 const LABEL_HEIGHT = 22;
@@ -32,6 +33,16 @@ interface CellParts {
 
 export class VirtualGrid {
   private files: FileEntry[] = [];
+  private originalFiles: FileEntry[] = [];
+  private pairingAllowed = false;
+  private readonly pairedRawIds = new Set<number>();
+
+  /** Only enabled by main.ts for a single root with no active filters/collections. */
+  setPairingAllowed(allowed: boolean): void {
+    if (this.pairingAllowed === allowed) return;
+    this.pairingAllowed = allowed;
+    this.setFiles(this.originalFiles, false);
+  }
   private cols = 1;
   private targetCell = this.readCellSize();
   private cellW = TARGET_CELL;
@@ -82,7 +93,17 @@ export class VirtualGrid {
 
   /** Bytter innhold. `resetScroll` = gå til toppen (ny mappe/sortering). Valg som finnes, beholdes. */
   setFiles(files: FileEntry[], resetScroll: boolean): void {
-    this.files = files;
+    // UI6B-GRID-PAIRING: keep the full filtered originals; change presentation only.
+    this.originalFiles = files;
+    this.pairedRawIds.clear();
+    if (this.pairingAllowed) {
+      const result = detectRawJpegPairs(files);
+      const hiddenJpeg = new Set(result.pairs.map((p) => p.jpeg.id));
+      for (const pair of result.pairs) this.pairedRawIds.add(pair.raw.id);
+      this.files = files.filter((f) => !hiddenJpeg.has(f.id));
+    } else {
+      this.files = files;
+    }
     if (resetScroll) this.viewport.scrollTop = 0;
     if (this.selection.size > 0) {
       const present = new Set(files.map((f) => f.id));
@@ -340,7 +361,7 @@ export class VirtualGrid {
     const badge = document.createElement("span");
     badge.className = "badge";
     badge.title = "Har redigeringer";
-    thumb.append(img);
+    const pairLabel = document.createElement("span"); pairLabel.className = "kr-pair-label"; pairLabel.textContent = "RAW+JPG"; pairLabel.hidden = true; thumb.append(img, pairLabel);
     cell.append(thumb, name, badge);
     this.parts.set(cell, { img, name, badge });
     this.viewport.append(cell);
@@ -372,6 +393,9 @@ export class VirtualGrid {
       cell.title = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     }
     parts.badge.hidden = !file.hasEdit;
+    // UI6B-GRID-PAIRING: badge is independent of edit status and survives cell reuse.
+    cell.dataset.rawJpegPair = this.pairedRawIds.has(file.id) ? "true" : "false";
+    const pairLabel = cell.querySelector<HTMLElement>('.kr-pair-label'); if (pairLabel) pairLabel.hidden = !this.pairedRawIds.has(file.id);
     cell.dataset.filetype = file.fileName.split('.').pop()?.toUpperCase() ?? '';
     cell.title = `${file.fileName} · ${file.rating ?? 0} stjerner${file.flag === 1 ? ' · Valgt' : file.flag === -1 ? ' · Forkastet' : ''}`;
     renderCellMarks(cell, file);

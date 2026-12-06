@@ -3,3 +3,37 @@
 .cell.selected .thumb { background: #1f1b16; }
 .cell.primary .thumb { outline-width: 3px; outline-offset: -3px; }
 .cell.selected:not(.primary) .thumb { outline-color: rgba(201, 162, 107, 0.7); }
+
+/* UI6B-GRID-PAIRING: separate label, not the existing edit badge. */
+.cell[data-raw-jpeg-pair="true"]::after {
+  content: "RAW+JPG";
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 2px 5px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  border-radius: 3px;
+  color: #1b1b1b;
+  background: #e0b77b;
+  pointer-events: none;
+}
+.kr-pair-toggle[aria-pressed="true"] { border-color: #e0b77b; }
+/* UI6B-LABEL-FIX */
+.cell .thumb { position: relative; }
+.cell[data-raw-jpeg-pair="true"]::after { display: none; }
+.cell .kr-pair-label {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    z-index: 10;
+    padding: 2px 5px;
+    border-radius: 3px;
+    background: #e0b77b;
+    color: #1b1b1b;
+    font-size: 9px;
+    font-weight: 700;
+    pointer-events: none;
+}
+.cell .kr-pair-label[hidden] { display: none; }
