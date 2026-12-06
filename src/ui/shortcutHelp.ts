@@ -15,6 +15,8 @@ const SECTIONS: Section[] = [
       ["Esc", "Tilbake til ett bilde"],
       ["Enter", "Åpne i redigering"],
       ["Ctrl + klikk / Shift + klikk", "Legg til / velg område"],
+      ["Ctrl + Shift + C / V", "Kopier / lim inn innstillinger"],
+      ["Ctrl + Shift + Z", "Angre siste innliming"],
     ],
   },
   {

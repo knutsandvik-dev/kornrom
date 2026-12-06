@@ -11,3 +11,75 @@
 @media (max-width: 420px) {
   .copy-groups { grid-template-columns: 1fr; }
 }
+
+/* UI8-BATCH-EDIT: forhåndsvisning, fremdrift, resultat og angring */
+.kr-batch-dialog [hidden] { display: none !important; }
+.kr-batch-dialog progress { display: block; width: 100%; height: 8px; margin: 10px 0 4px; accent-color: var(--accent, #c9a26b); }
+.kr-batch-info p { margin: 4px 0; }
+.kr-batch-warn { color: #e0b77b; }
+.kr-batch-errors { max-height: 160px; overflow: auto; margin: 6px 0; padding-left: 18px; font-size: 12px; color: #e07a6a; }
+.kr-batch-dialog .export-actions { flex-wrap: wrap; }
+/* UI8D-RESET-DIALOG: keep the result readable without covering actions. */
+.kr-batch-dialog {
+  width: min(650px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: min(85vh, 760px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 22px;
+}
+.kr-batch-dialog .kr-batch-info,
+.kr-batch-dialog .muted,
+.kr-batch-dialog .kr-batch-errors,
+.kr-batch-dialog p { overflow-wrap: anywhere; white-space: normal; line-height: 1.5; }
+.kr-batch-dialog .export-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+.kr-batch-dialog .export-actions button { flex: 0 0 auto; min-height: 34px; }
+@media (max-width: 480px) { .kr-batch-dialog { padding: 14px; } }
+/* UI8E-BATCH-UX: larger, responsive single result dialog. */
+.kr-batch-dialog {
+  width: min(800px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: 88vh;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 22px 26px;
+}
+.kr-batch-dialog .kr-batch-info, .kr-batch-dialog .kr-batch-errors,
+.kr-batch-dialog p { white-space: normal; overflow-wrap: anywhere; }
+.kr-batch-dialog .export-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 520px) { .kr-batch-dialog { padding: 14px; } }
+/* UI8F-DIALOG-WIDTH */
+dialog.export-dialog.kr-batch-dialog {
+    width: min(800px, calc(100vw - 32px));
+    min-width: min(600px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    max-height: 88vh;
+    box-sizing: border-box;
+    padding: 24px 28px;
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+dialog.export-dialog.kr-batch-dialog .muted {
+    word-break: normal;
+    overflow-wrap: break-word;
+    line-height: 1.6;
+    margin: 8px 0;
+}
+
+dialog.export-dialog.kr-batch-dialog .export-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 20px;
+}
+
+@media (max-width: 640px) {
+    dialog.export-dialog.kr-batch-dialog {
+        min-width: 0;
+        padding: 16px;
+    }
+}
