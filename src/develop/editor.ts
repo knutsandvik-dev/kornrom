@@ -569,9 +569,9 @@ export class Editor {
     const pipeline = this.pipeline;
     if (!file || !pipeline || !this.sourceIsRaw || this.grainTest || this.editsLocked) return;
     if (this.preview && Math.max(this.preview.width, this.preview.height) >= 4096) return;
-    const token = ++this.loadToken;
     const maxSize = Math.min(4096, pipeline.maxTextureSize);
     if (maxSize <= 2048) return;
+    const token = ++this.loadToken;
     this.rawDetailInFlight = true;
     this.cb.onStatus("Laster detaljvisning for RAW …");
     try {
@@ -608,6 +608,9 @@ export class Editor {
 
   /** Lager forhåndsvisning av nabobildene i bakgrunnen, så ← / → går raskt. */
   private async prefetchNeighbors(file: FileEntry, maxSize: number, token: number): Promise<void> {
+    // UI9B: Unngå forhåndslasting under rask navigering.
+    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    if (token !== this.loadToken) return;
     const neighbors = this.neighborProvider?.(file) ?? [];
     for (const next of neighbors) {
       if (token !== this.loadToken) return;
