@@ -130,11 +130,22 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
     b.addEventListener('click', () => { action(); schedule(); }); geomControls.append(b); return b;
   };
-  geoButton('↶ Roter venstre', () => { geometry.quarterTurns = (geometry.quarterTurns + 3) % 4; });
-  geoButton('↷ Roter høyre', () => { geometry.quarterTurns = (geometry.quarterTurns + 1) % 4; });
-  geoButton('⇆ Speil vannrett', () => { geometry.mirrorX = !geometry.mirrorX; });
-  geoButton('⇅ Speil loddrett', () => { geometry.mirrorY = !geometry.mirrorY; });
-  const straighten = document.createElement('input'); straighten.type = 'range';
+// UI3D-NEGATIVE-KEYS: same button actions for pointer and keyboard.
+const rotateLeft = geoButton('↶ Roter venstre', () => { geometry.quarterTurns = (geometry.quarterTurns + 3) % 4; });
+const rotateRight = geoButton('↷ Roter høyre', () => { geometry.quarterTurns = (geometry.quarterTurns + 1) % 4; });
+const flipHorizontal = geoButton('⇆ Speil vannrett', () => { geometry.mirrorX = !geometry.mirrorX; });
+const flipVertical = geoButton('⇅ Speil loddrett', () => { geometry.mirrorY = !geometry.mirrorY; });
+const shortcuts: Array<[HTMLButtonElement, string, string]> = [
+  [rotateLeft, 'Ctrl+Alt+J', 'Control+Alt+J'],
+  [rotateRight, 'Ctrl+Alt+L', 'Control+Alt+L'],
+  [flipHorizontal, 'Ctrl+Shift+H', 'Control+Shift+H'],
+  [flipVertical, 'Ctrl+Shift+V', 'Control+Shift+V'],
+];
+for (const [button, label, aria] of shortcuts) {
+  button.title = `${button.textContent} (${label})`;
+  button.setAttribute('aria-keyshortcuts', aria);
+}
+const straighten = document.createElement('input'); straighten.type = 'range';
   straighten.min = '-8'; straighten.max = '8'; straighten.step = '0.1'; straighten.value = '0';
   straighten.setAttribute('aria-label', 'Rett opp skjevt bilde i grader');
   const straightenOut = document.createElement('output'); straightenOut.textContent = '0°';
@@ -254,12 +265,24 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const endDraw = () => { drawing = false; };
   overlay.addEventListener('pointerup', endDraw);
   overlay.addEventListener('pointercancel', endDraw);
-  dialog.addEventListener('keydown', ev => {
-    if (!cropEditing || ev.target instanceof HTMLInputElement) return;
+dialog.addEventListener('keydown', ev => {
+  if (ev.defaultPrevented || ev.repeat) return;
+  const target = ev.target;
+  if (target instanceof HTMLElement && (target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+  if (cropEditing) {
     if (ev.key === 'Enter') { ev.preventDefault(); confirmVisual(); }
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelVisual(); }
-  });
-  const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
+    return;
+  }
+  if (!ev.ctrlKey || ev.metaKey) return;
+  let button: HTMLButtonElement | undefined;
+  if (!ev.shiftKey && ev.altKey && ev.code === 'KeyJ') button = rotateLeft;
+  else if (!ev.shiftKey && ev.altKey && ev.code === 'KeyL') button = rotateRight;
+  else if (ev.shiftKey && !ev.altKey && ev.code === 'KeyH') button = flipHorizontal;
+  else if (ev.shiftKey && !ev.altKey && ev.code === 'KeyV') button = flipVertical;
+  if (button && !button.disabled) { ev.preventDefault(); ev.stopPropagation(); button.click(); }
+});
+const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = 'Nøytral filmbase';
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = true;
   const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk'; close.addEventListener('click', () => dialog.close());
@@ -463,11 +486,45 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       if (!ctx) throw new Error('Canvas er ikke tilgjengelig');
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
       source = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    updateDropHint();
       base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral. Klikk på filmkanten.';
       exportButton.disabled = false; render();
     } catch (err) { status.textContent = `Kunne ikke lese bildet: ${String(err)}`; }
   });
-  canvas.addEventListener('click', ev => {
+    // UI3-NEGATIVE-DROP: empty state and drag/drop reuse existing file input handler.
+  const dropHint = document.createElement('button');
+  dropHint.type = 'button';
+  dropHint.className = 'kr-negative-drop-hint';
+  dropHint.textContent = 'Dra JPEG, PNG eller WebP hit, eller velg fil';
+  dropHint.setAttribute('aria-label', 'Velg negativbilde');
+  dropHint.addEventListener('click', () => input.click());
+  cropWrap.prepend(dropHint);
+  const updateDropHint = () => { dropHint.hidden = Boolean(source) || Boolean(raw); };
+  updateDropHint();
+  cropWrap.addEventListener('dragover', (event) => {
+    if (raw || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    cropWrap.classList.add('kr-negative-dragging');
+  });
+  cropWrap.addEventListener('dragleave', (event) => {
+    if (!cropWrap.contains(event.relatedTarget as Node | null)) cropWrap.classList.remove('kr-negative-dragging');
+  });
+  cropWrap.addEventListener('drop', (event) => {
+    if (raw) return;
+    event.preventDefault();
+    cropWrap.classList.remove('kr-negative-dragging');
+    const files = event.dataTransfer?.files;
+    if (!files || files.length !== 1 || !['image/jpeg', 'image/png', 'image/webp'].includes(files[0].type)) {
+      status.textContent = 'Velg én JPEG-, PNG- eller WebP-fil.';
+      return;
+    }
+    const transfer = new DataTransfer();
+    transfer.items.add(files[0]);
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+canvas.addEventListener('click', ev => {
     if (!source || cropEditing) return;
     const rect = canvas.getBoundingClientRect();
     const px = (ev.clientX - rect.left) * canvas.width / rect.width;
@@ -480,16 +537,34 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`; render();
   });
   reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral'; render(); });
-  exportButton.addEventListener('click', () => {
-    if (!source) return;
-    canvas.toBlob(blob => {
-      if (!blob) { status.textContent = 'Eksport feilet'; return; }
-      const url = URL.createObjectURL(blob); const a = document.createElement('a');
-      a.href = url; a.download = (input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
-      a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-    }, 'image/png');
-  });
-  saveCopy.addEventListener('click', async () => {
+  // UI3B-BUTTON-FEEDBACK: report download initiation, not disk-write confirmation.
+exportButton.addEventListener('click', () => {
+if (!source || exportButton.disabled) return;
+exportButton.disabled = true;
+exportButton.textContent = 'Forbereder PNG …';
+status.textContent = 'Forbereder PNG …';
+try {
+canvas.toBlob(blob => {
+try {
+if (!blob) throw new Error('PNG-koding feilet');
+const url = URL.createObjectURL(blob); const a = document.createElement('a');
+a.href = url; a.download = (input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
+a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+status.textContent = 'PNG er klargjort for nedlasting. Kontroller at filen ble lagret.';
+exportButton.textContent = 'Nedlasting startet ✓';
+} catch (err) {
+status.textContent = `Kunne ikke starte PNG-nedlasting: ${String(err)}`;
+exportButton.textContent = 'Eksport feilet';
+} finally {
+window.setTimeout(() => { exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = !source; }, 1500);
+}
+}, 'image/png');
+} catch (err) {
+status.textContent = `PNG-eksport feilet: ${String(err)}`;
+exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = !source;
+}
+});
+saveCopy.addEventListener('click', async () => {
     if (!source || raw?.fileId == null) {
       status.textContent = 'Velg først et bilde fra Kornrom-biblioteket.';
       return;

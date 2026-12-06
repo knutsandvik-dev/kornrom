@@ -28,3 +28,77 @@
 .kr-negative-lab-group > summary::after { content: "⌄"; color: #9b9a97; transition: transform 0.15s; }
 .kr-negative-lab-group:not([open]) > summary::after { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) { .kr-negative-lab-group > summary::after { transition: none; } }
+/* UI3C-STABLE-LAYOUT: tools left, fixed-size workspace right. */
+#kr-negative-dialog.kr-negative-lab {
+  width: min(1220px, 96vw);
+  max-width: none;
+  max-height: 94vh;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(320px, 1fr) auto auto;
+  gap: 8px 16px;
+  overflow: hidden;
+}
+#kr-negative-dialog.kr-negative-lab:not([open]) { display: none; }
+#kr-negative-dialog.kr-negative-lab > :not(.kr-negative-lab-work):not(.kr-negative-lab-tools):not(.kr-negative-lab-actions) {
+  grid-column: 1 / -1;
+}
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-tools {
+  grid-column: 1;
+  grid-row: 3;
+  display: block;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 6px 8px 0;
+}
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-work {
+  grid-column: 2;
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  background: #191919;
+  border: 1px solid #383838;
+  border-radius: 8px;
+}
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-work .kr-visual-crop-wrap {
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+}
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-work canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(60vh, 620px);
+  margin: 0 auto;
+  object-fit: contain;
+}
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-group label { min-width: 0; }
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions {
+  grid-column: 1 / -1;
+  grid-row: 5;
+  position: relative;
+  bottom: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 4px;
+}
+@media (max-width: 780px) {
+  #kr-negative-dialog.kr-negative-lab { display: block; overflow-y: auto; }
+  #kr-negative-dialog.kr-negative-lab .kr-negative-lab-tools { width: 100%; max-height: 42vh; margin: 0 0 10px; }
+  #kr-negative-dialog.kr-negative-lab .kr-negative-lab-work { height: min(48vh, 440px); min-height: 200px; }
+  #kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions { position: sticky; bottom: 0; }
+}
