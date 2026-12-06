@@ -624,6 +624,7 @@ export class Editor {
 
   private showImage(img: PreviewImage, pipeline: Pipeline): void {
     this.sourceIsRaw = img.sourceIsRaw;
+    this.histo?.invalidate();
     pipeline.setImage(img.width, img.height, img.data);
     this.viewport.setImage(img.width, img.height);
     this.geomKey = "";
