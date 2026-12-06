@@ -88,7 +88,7 @@ export class ExportDialog {
     this.cancel.addEventListener("click", () => {
       if (this.busy) {
         this.cancelled = true;
-        this.progressText.textContent = "Avbryter …";
+          this.progressText.textContent = "Avbryter etter gjeldende operasjon …";
       } else {
         this.dialog.close();
       }
@@ -225,7 +225,9 @@ export class ExportDialog {
 
   private showProgress(text: string, fraction: number): void {
     this.progress.hidden = false;
-    this.progressText.textContent = text;
+    // UI7A-EXPORT-STATUS: percentage is visible even without interpreting bar length.
+    const pct = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+    this.progressText.textContent = `${text} (${pct} %)`;
     this.bar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
   }
 
@@ -293,7 +295,10 @@ export class ExportDialog {
     const t0 = performance.now();
     const n = files.length;
 
-    const r = await exportFiles(
+    // UI7A-EXPORT-STATUS: catch unexpected failures so controls never remain locked.
+    let r: Awaited<ReturnType<typeof exportFiles>>;
+    try {
+      r = await exportFiles(
       files,
       this.options,
       (i, text, fraction) => {
@@ -302,6 +307,13 @@ export class ExportDialog {
       },
       () => this.cancelled,
     );
+    } catch (err) {
+      this.setBusy(false);
+      this.progress.hidden = true;
+      this.showError(`Uventet feil under serieeksport:\n${errorText(err)}`);
+      this.setStatus(`Serieeksporten stoppet uventet: ${errorText(err)}`, true);
+      return;
+    }
 
     this.setBusy(false);
     const seconds = Math.round((performance.now() - t0) / 1000);
