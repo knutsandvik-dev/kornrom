@@ -65,7 +65,21 @@ export class Histogram {
   private pixels = new Uint8Array(0);
   private timer = 0;
   private last = 0;
-  private pending: { input: RenderInput; bypass: boolean } | null = null;
+  private pending: { input: RenderInput; bypass: boolean; key: string } | null = null;
+
+  // UI10A: Sist beregnede bildeinnhold.
+  private lastContentKey: string | null = null;
+
+  /** Nullstill når et nytt bilde lastes. */
+  invalidate(): void {
+    this.lastContentKey = null;
+    this.pending = null;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = 0;
+    }
+    this.clear();
+  }
 
   constructor(
     host: HTMLElement,
@@ -98,20 +112,31 @@ export class Histogram {
   }
 
   /** Be om ny beregning (kalles etter hver tegning av bildet). */
+  /** UI10A-CONTENT-CACHE: viewport zoom/pan er ikke med i nokkelen. */
   schedule(input: RenderInput, bypass: boolean): void {
     if (!input.geometry) {
-      this.clear();
+      this.invalidate();
       return;
     }
-    this.pending = { input, bypass };
+    const key = JSON.stringify([
+      input.settings, input.sourceIsRaw, input.grainSeed,
+      input.grainCoordScale, input.pixelScale, input.geometry, bypass,
+    ]);
+    if (key === this.lastContentKey) {
+      this.pending = null;
+      return;
+    }
+    this.pending = { input, bypass, key };
     if (this.timer) return;
     const wait = Math.max(0, this.last + THROTTLE_MS - performance.now());
     this.timer = window.setTimeout(() => {
       this.timer = 0;
-      this.last = performance.now();
       const p = this.pending;
       this.pending = null;
-      if (p) this.compute(p.input, p.bypass);
+      if (!p || p.key === this.lastContentKey) return;
+      this.last = performance.now();
+      this.compute(p.input, p.bypass);
+      this.lastContentKey = p.key;
     }, wait);
   }
 
