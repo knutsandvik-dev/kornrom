@@ -51,6 +51,8 @@ export class ExportDialog {
   private readonly progress = el("export-progress");
   private readonly bar = el("export-bar");
   private readonly progressText = el("export-progress-text");
+  // UI7B-EXPORT-REPORT: summary is kept in the dialog until the next export.
+  private readonly resultReport = document.createElement("div");
   private readonly error = el("export-error");
   private readonly cancel = el<HTMLButtonElement>("export-cancel");
   private readonly go = el<HTMLButtonElement>("export-go");
@@ -70,6 +72,11 @@ export class ExportDialog {
     private readonly setStatus: (text: string, isError?: boolean) => void,
   ) {
     // «Hopp over forkastede» – bare ved eksport av flere bilder.
+    this.resultReport.className = "kr-export-result";
+    this.resultReport.setAttribute("role", "status");
+    this.resultReport.setAttribute("aria-live", "polite");
+    this.resultReport.hidden = true;
+    this.progress.insertAdjacentElement("afterend", this.resultReport);
     this.skipRow = document.createElement("div");
     this.skipRow.className = "export-field";
     const skipLabel = document.createElement("label");
@@ -140,6 +147,7 @@ export class ExportDialog {
       this.loaded = true;
     }
     this.describe();
+    this.resultReport.hidden = true;
     this.format.value = this.options.format;
     this.quality.value = String(this.options.quality);
     this.size.value = String(this.options.maxSize);
@@ -318,12 +326,16 @@ export class ExportDialog {
     this.setBusy(false);
     const seconds = Math.round((performance.now() - t0) / 1000);
     const summary = [`Eksportert ${fmt(r.exported)} av ${fmt(n)} bilder til ${this.options.dir}`, `${mb(r.bytes)} MB`, `${seconds} s`];
+    const remaining = Math.max(0, n - r.exported - r.failed.length);
+    this.resultReport.hidden = false;
+    this.resultReport.textContent = `Resultat: ${fmt(r.exported)} eksportert · ${fmt(r.failed.length)} feil · ${fmt(remaining)} ikke fullført · ${seconds} s · ${mb(r.bytes)} MB · Mappe: ${this.options.dir}`;
     if (r.downgraded > 0) summary.push(`${fmt(r.downgraded)} lagret som 8 bit (GPU-en støtter ikke 16 bit)`);
     if (r.cancelled) summary.push("avbrutt");
 
     if (r.failed.length === 0) {
       this.setStatus(summary.join(" · "), r.cancelled);
-      if (!r.cancelled) this.dialog.close();
+      // UI7B-EXPORT-REPORT: keep successful result visible until user closes dialog.
+      if (!r.cancelled) this.progress.hidden = true;
       else this.progress.hidden = true;
       return;
     }
