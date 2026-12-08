@@ -3150,7 +3150,7 @@ negativeButton.textContent = 'Negativ…';
 negativeButton.title = 'Konverter skannet negativ til positiv (beta)';
 negativeButton.addEventListener('click', () => {
   const file = selectedFiles()[0] ?? state.selectedFile;
-  if (file && /\.arw$/i.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
+  if (file && /\.(arw|cr2|cr3|raf|dng)$/i.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
   else openNegativeConverter();
 });
 el('library-view').querySelector('.toolbar')?.append(negativeButton);

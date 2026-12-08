@@ -2,13 +2,16 @@ import { installNegativeRoll } from './negativeRoll';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
-import { balancePositive, drawGeometry, estimateStraighten, type Geometry } from './negativeV2';
+import { balancePositive, drawGeometry, estimateBalance, estimateStraighten, type Geometry } from './negativeV2';
 import './negativeV2.css';
 import './negativeCrop.css';
 import './negativeCrop31.css';
 import { installNegativeLabLayout } from './negativeLabLayout';
 import { invoke } from '@tauri-apps/api/core';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
+import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
+import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
+import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
@@ -95,6 +98,12 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   input.setAttribute('aria-label', 'Velg negativbilde');
   const canvas = document.createElement('canvas'); canvas.title = 'Klikk på ubelyst filmkant for å måle filmbasen';
   const status = document.createElement('p'); status.setAttribute('aria-live', 'polite'); status.className = 'kr-negative-status';
+// NEG-DIAGNOSTIC-BALANCE: visible value used in the last completed render.
+const balanceDiagnostic = document.createElement('output');
+balanceDiagnostic.className = 'kr-negative-balance-diagnostic';
+balanceDiagnostic.setAttribute('role', 'status');
+balanceDiagnostic.style.cssText = 'display:block;padding:6px 10px;margin:5px 0;border:1px solid #777;border-radius:4px;font:12px system-ui;color:inherit;';
+balanceDiagnostic.textContent = 'Fargebalanse: venter på rendering';
   const baseText = document.createElement('output'); baseText.textContent = 'Filmbase: ikke målt (nøytral)';
   const controls = document.createElement('div'); controls.className = 'kr-negative-controls';
   const slider = (name: string, min: string, max: string, step: string, value: string) => {
@@ -107,6 +116,43 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const exposure = slider('Eksponering (EV)', '-3', '3', '0.1', '0');
   const gamma = slider('Gamma', '0.4', '2.5', '0.05', '1');
   const balanceStrength = slider('Automatisk fargebalanse', '0', '100', '5', '35');
+const modeLabel = document.createElement('label'); modeLabel.textContent = 'Fargebehandling ';
+const colorMode = document.createElement('select');
+for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig (test)'], ['density', 'Tetthet (test)']]) {
+  const option = document.createElement('option'); option.value = value; option.textContent = name;
+  colorMode.append(option);
+}
+colorMode.value = 'classic';
+colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
+colorMode.addEventListener('change', () => schedule());
+modeLabel.append(colorMode); controls.append(modeLabel);
+// NEGATIVLAB6C-CONTROLS: only enabled in experimental density mode.
+const densityControls = document.createElement('div');
+const densityStrength = slider('Tetthetsstyrke (%)', '0', '100', '5', '100');
+const densityHighlights = slider('Høylysbeskyttelse (%)', '0', '100', '5', '100');
+const densityColor = slider('Demp grønt/cyan (%)', '0', '100', '5', '0'); // NEGATIVLAB6D-COLOR
+densityControls.append(densityStrength.parentElement!, densityHighlights.parentElement!, densityColor.parentElement!);
+controls.append(densityControls);
+const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; };
+colorMode.addEventListener('change', updateDensityControls);
+updateDensityControls();
+controls.append(balanceDiagnostic);
+  // NEGATIVLAB5-RESET-BALANCE: optional analysis exclusion, no change to film-base sampling.
+  const excludeTop = document.createElement('label');
+  const excludeTopBox = document.createElement('input'); excludeTopBox.type = 'checkbox';
+  excludeTopBox.checked = false;
+  excludeTop.append(excludeTopBox, document.createTextNode(' Utelat øverste 12 % fra automatisk fargeanalyse'));
+  excludeTop.title = 'Utelater filmkant øverst fra automatisk RGB-balanse. Av bruker tidligere metode.';
+  excludeTopBox.addEventListener('change', () => schedule());
+  controls.append(excludeTop);
+  // NEGATIVLAB5B-ROI: compare original balancing with motif-only analysis.
+  const useMotif = document.createElement('label');
+  const useMotifBox = document.createElement('input'); useMotifBox.type = 'checkbox';
+  useMotifBox.checked = false;
+  useMotif.append(useMotifBox, document.createTextNode(' Analyser bare markert filmrute'));
+  useMotif.title = 'Krever bekreftet visuell beskjæring. Av bruker den tidligere metoden.';
+  useMotifBox.addEventListener('change', () => schedule());
+  controls.append(useMotif);
   const rgbShifts: RGBShift = [0, 0, 0];
   const rgbGroup = document.createElement('fieldset');
   rgbGroup.className = 'kr-negative-rgb';
@@ -297,7 +343,12 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   sidecarStatus.textContent = 'Innstillinger: ikke lagret';
   const copyAll = document.createElement('button'); copyAll.type = 'button';
   copyAll.textContent = 'Kopier negativinnstillinger';
-  actions.append(reset, exportButton, saveCopy, copyAll, sidecarStatus, close);
+  const resetAll = document.createElement('button'); resetAll.type = 'button';
+  resetAll.textContent = 'Nullstill alle justeringer';
+  resetAll.title = 'Nullstill eksponering, gamma, RGB, filmbase, geometri og beskjæring. Kan angres.';
+  const undoReset = document.createElement('button'); undoReset.type = 'button';
+  undoReset.textContent = 'Angre nullstilling'; undoReset.disabled = true;
+  actions.append(reset, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
@@ -354,8 +405,63 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
     if (!source) return;
     const ctx = canvas.getContext('2d'); if (!ctx) return;
     try {
-      const converted = convertNegative(source, base, Number(exposure.value), Number(gamma.value));
-      const balanced = adjustRgbMidtones(balancePositive(converted, Number(balanceStrength.value) / 100), rgbShifts);
+      // NEGATIVLAB6C-CONTROLS: blend two conversions before existing color balance.
+const classicConverted = convertNegative(source, base, Number(exposure.value), Number(gamma.value));
+let converted = classicConverted;
+if (colorMode.value === 'density') {
+  const densityConverted = convertDensityNegative(source, base, Number(exposure.value), Number(gamma.value), Number(densityHighlights.value) / 100);
+  const mix = Number(densityStrength.value) / 100;
+  if (mix >= 1) converted = densityConverted;
+  else if (mix > 0) {
+    const pixels = new Uint8ClampedArray(classicConverted.data);
+    for (let i = 0; i < pixels.length; i += 4) {
+      for (let c = 0; c < 3; c++) pixels[i + c] = Math.round(classicConverted.data[i + c] * (1 - mix) + densityConverted.data[i + c] * mix);
+    }
+    converted = new ImageData(pixels, source.width, source.height);
+  }
+}
+      // NEGATIVLAB5B-ROI: sample the *rotated* motif, then apply its RGB balance to all pixels.
+      // Crop coordinates belong to the full rotated image, not the original RAW axes.
+      let motifSample: ImageData | undefined;
+      if (useMotifBox.checked && visualRect && visualRect.w >= .02 && visualRect.h >= .02 /* NEGATIVLAB5D-ROI: analysis selection independent of export crop */) {
+        const analysisCanvas = document.createElement('canvas');
+        const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
+        if (!analysisCtx) throw new Error('Analyse-canvas er ikke tilgjengelig');
+        const inputCanvas = document.createElement('canvas');
+        inputCanvas.width = converted.width; inputCanvas.height = converted.height;
+        const inputCtx = inputCanvas.getContext('2d');
+        if (!inputCtx) throw new Error('Analyse-canvas er ikke tilgjengelig');
+        inputCtx.putImageData(converted, 0, 0);
+        drawGeometry(analysisCtx, inputCanvas, geometry);
+        const x = Math.max(0, Math.floor(visualRect.x * analysisCanvas.width));
+        const y = Math.max(0, Math.floor(visualRect.y * analysisCanvas.height));
+        const w = Math.max(1, Math.min(analysisCanvas.width - x, Math.floor(visualRect.w * analysisCanvas.width)));
+        const h = Math.max(1, Math.min(analysisCanvas.height - y, Math.floor(visualRect.h * analysisCanvas.height)));
+        motifSample = analysisCtx.getImageData(x, y, w, h);
+      }
+      const usedBalance = Number(balanceStrength.value) / 100;
+const autoBalanced = balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
+const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
+const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
+const balanced = adjustRgbMidtones(colorTuned, rgbShifts);
+// Sample channel differences before RGB midtone controls, without modifying image pixels.
+let changedChannels = 0;
+let maxDelta = 0;
+const stride = Math.max(4, Math.floor(converted.data.length / 40000 / 4) * 4);
+for (let k = 0; k < converted.data.length; k += stride) {
+  for (let c = 0; c < 3; c++) {
+    const delta = Math.abs(autoBalanced.data[k + c] - converted.data[k + c]);
+    if (delta > 0) changedChannels++;
+    if (delta > maxDelta) maxDelta = delta;
+  }
+}
+// NEGATIVLAB5C-RGB-DIAG: report the actual histogram endpoints and ROI state.
+const analysisImage = motifSample ?? converted;
+const bounds = estimateBalance(analysisImage.data, analysisImage.width, analysisImage.height, 0.01, 0.99, motifSample ? 0.03 : excludeTopBox.checked ? 0.12 : 0.03);
+const roiState = useMotifBox.checked
+  ? (motifSample ? 'markert filmrute' : `ikke aktiv (cropMode=${cropMode}, markering=${visualRect ? 'ja' : 'nei'})`)
+  : 'av';
+const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % · Analyse: ${motifSample ? 'markert filmrute' : excludeTopBox.checked ? 'uten øverste 12 %' : 'hele bildet'} · Motivvalg: ${roiState} · Skygge RGB: ${bounds.shadows.join('/')} · Høylys RGB: ${bounds.highlights.join('/')} · Endrede kanaler i prøve: ${changedChannels} · Maks endring: ${maxDelta}`;
       scratch.width = source.width; scratch.height = source.height;
       const scratchCtx = scratch.getContext('2d');
       if (!scratchCtx) throw new Error('Canvas er ikke tilgjengelig');
@@ -387,6 +493,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
       } else if (cropMode === 'none') cropInfo.textContent = 'Beskjæring av';
       showSelection();
       status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
+balanceDiagnostic.textContent = diagnosticText;
     } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
   };
   // Serialize writes so an older autosave cannot overwrite a newer snapshot.
@@ -535,6 +642,33 @@ canvas.addEventListener('click', ev => {
     // Sample from ORIGINAL, not the already-converted canvas.
     base = sampleBase(source.data, source.width, source.height, x, y);
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`; render();
+  });
+  // NEGATIVLAB5-RESET-BALANCE: reset only in-memory adjustments, never original pixels.
+  let beforeReset: NegativeSettings | null = null;
+  let beforeExcludeTop = false;
+  resetAll.addEventListener('click', () => {
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
+    if (!window.confirm('Nullstille alle justeringer for dette negativet? Du kan angre i denne økten.')) return;
+    beforeReset = snapshot();
+    beforeExcludeTop = excludeTopBox.checked;
+    applySettings({ filmBase: [255, 255, 255], exposure: 0, gamma: 1,
+      autoBalance: 35, rgbMidtones: [0, 0, 0], quarterTurns: 0,
+      mirrorX: false, mirrorY: false, straighten: 0, crop: null });
+    excludeTopBox.checked = false;
+    undoReset.disabled = false;
+    baseText.textContent = 'Filmbase: nøytral';
+    cropInfo.textContent = 'Beskjæring av';
+    status.textContent = 'Alle justeringer nullstilt. Originalfilen er urørt.';
+    schedule();
+  });
+  undoReset.addEventListener('click', () => {
+    if (!beforeReset) return;
+    applySettings(beforeReset);
+    excludeTopBox.checked = beforeExcludeTop;
+    beforeReset = null;
+    undoReset.disabled = true;
+    status.textContent = 'Nullstillingen er angret.';
+    schedule();
   });
   reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral'; render(); });
   // UI3B-BUTTON-FEEDBACK: report download initiation, not disk-write confirmation.
