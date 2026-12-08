@@ -12,6 +12,7 @@ import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
+import { convertLinearNegative, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
@@ -118,11 +119,18 @@ balanceDiagnostic.textContent = 'Fargebalanse: venter på rendering';
   const balanceStrength = slider('Automatisk fargebalanse', '0', '100', '5', '35');
 const modeLabel = document.createElement('label'); modeLabel.textContent = 'Fargebehandling ';
 const colorMode = document.createElement('select');
-for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig (test)'], ['density', 'Tetthet (test)']]) {
+for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig (test)'], ['density', 'Tetthet (test)'], ['rawlinear', 'RAW lineær (test)']]) {
   const option = document.createElement('option'); option.value = value; option.textContent = name;
   colorMode.append(option);
 }
 colorMode.value = 'classic';
+// NEGATIVLAB7C-ROI: off preserves original 7B output exactly.
+const rawRoiLabel = document.createElement('label');
+const rawRoiCheck = document.createElement('input'); rawRoiCheck.type = 'checkbox';
+rawRoiLabel.append(rawRoiCheck, document.createTextNode(' RAW lineær: normaliser fra markert filmrute (test)'));
+rawRoiCheck.checked = false;
+rawRoiCheck.addEventListener('change', () => schedule());
+controls.append(rawRoiLabel);
 colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
 colorMode.addEventListener('change', () => schedule());
 modeLabel.append(colorMode); controls.append(modeLabel);
@@ -357,6 +365,8 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   document.body.append(dialog);
   installNegativeRoll(dialog, raw?.fileId, flushNegativeSidecarBeforeNavigate);
   let source: ImageData | null = null;
+  let rawLinear: LinearRgb | null = null; // NEGATIVLAB7B-LINEAR: uklippet lineær RAW-kopi
+  let linearInfo = '';
   let base: RGB = [255, 255, 255];
   const snapshot = (): NegativeSettings => ({
     filmBase: [...base] as RGB,
@@ -406,7 +416,27 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
     const ctx = canvas.getContext('2d'); if (!ctx) return;
     try {
       // NEGATIVLAB6C-CONTROLS: blend two conversions before existing color balance.
-const classicConverted = convertNegative(source, base, Number(exposure.value), Number(gamma.value));
+// NEGATIVLAB7B-LINEAR
+let linearResult: { image: ImageData; info: string } | null = null;
+if (colorMode.value === 'rawlinear') {
+  linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
+    ? convertLinearNegative(rawLinear, base, Number(exposure.value), Number(gamma.value),
+        rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+          ? (() => {
+              const scratchRoi = document.createElement('canvas');
+              scratchRoi.width = rawLinear.width; scratchRoi.height = rawLinear.height;
+              const transformed = document.createElement('canvas');
+              const roiCtx = transformed.getContext('2d');
+              if (!roiCtx) return undefined;
+              const matrix = drawGeometry(roiCtx, scratchRoi, geometry);
+              return { rect: { ...visualRect }, matrix,
+                outputWidth: transformed.width, outputHeight: transformed.height };
+            })()
+          : undefined)
+    : null;
+  linearInfo = linearResult ? linearResult.info : ' · RAW lineær: ikke tilgjengelig for dette bildet – viser Klassisk';
+} else linearInfo = '';
+const classicConverted = linearResult ? linearResult.image : convertNegative(source, base, Number(exposure.value), Number(gamma.value));
 let converted = classicConverted;
 if (colorMode.value === 'density') {
   const densityConverted = convertDensityNegative(source, base, Number(exposure.value), Number(gamma.value), Number(densityHighlights.value) / 100);
@@ -493,7 +523,7 @@ const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % �
       } else if (cropMode === 'none') cropInfo.textContent = 'Beskjæring av';
       showSelection();
       status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
-balanceDiagnostic.textContent = diagnosticText;
+balanceDiagnostic.textContent = diagnosticText + linearInfo;
     } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
   };
   // Serialize writes so an older autosave cannot overwrite a newer snapshot.
@@ -547,6 +577,16 @@ balanceDiagnostic.textContent = diagnosticText;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error('Ugyldig bildestørrelse');
         // The existing preview is linear RGBA16F decoded by parsePreview.
         const pixels = decoded.data;
+        { // NEGATIVLAB7B-LINEAR: behold lineære verdier før 8-bits konvertering
+          const lin = new Float32Array(width * height * 3);
+          for (let i = 0; i < width * height; i++) {
+            for (let c = 0; c < 3; c++) {
+              const v = float16ToNumber(pixels[i * 4 + c]);
+              lin[i * 3 + c] = Number.isFinite(v) && v > 0 ? v : 0;
+            }
+          }
+          rawLinear = { width, height, data: lin };
+        }
         const bytes = new Uint8ClampedArray(width * height * 4);
         for (let i = 0; i < width * height; i++) {
           for (let c = 0; c < 3; c++) {
@@ -593,6 +633,7 @@ balanceDiagnostic.textContent = diagnosticText;
       if (!ctx) throw new Error('Canvas er ikke tilgjengelig');
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
       source = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
     updateDropHint();
       base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral. Klikk på filmkanten.';
       exportButton.disabled = false; render();
