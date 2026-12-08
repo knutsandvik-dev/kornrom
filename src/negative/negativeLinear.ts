@@ -26,7 +26,7 @@ function density(value: number, base: number): number {
 
 /** base is the measured film base in 0..255 sRGB (as shown in the UI). */
 export function convertLinearNegative(
-  src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion,
+  src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion, toneStrength = 0,
 ): { image: ImageData; info: string } {
   const { width, height, data } = src;
   const n = width * height;
@@ -60,6 +60,11 @@ export function convertLinearNegative(
   if (count < 128) throw new Error('For lite motivområde for RAW-normalisering. Utvid markeringen eller slå av valget.');
   const lo = pct(region ? 0.01 : 0.005);
   const hi = Math.max(lo + 0.05, pct(region ? 0.99 : 0.995));
+  // NEGATIVLAB7D-TONE: auto midtone from the analysed area (median density -> ~18 % grey).
+  const mid = Math.min(0.95, Math.max(0.05, (pct(0.5) - lo) / (hi - lo)));
+  const strength = Math.max(0, Math.min(1, Number.isFinite(toneStrength) ? toneStrength : 0));
+const fullToneP = Math.max(0.45, Math.min(1.6, Math.log(0.46) / Math.log(mid)));
+const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
   const gain = Math.pow(2, Math.max(-3, Math.min(3, Number.isFinite(ev) ? ev : 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, Number.isFinite(gamma) ? gamma : 1));
   // Pass 2: density -> print value, soft shoulder instead of hard clipping.
@@ -69,11 +74,28 @@ export function convertLinearNegative(
     for (let c = 0; c < 3; c++) {
       let x = ((density(data[i * 3 + c], baseLin[c]) - lo) / (hi - lo)) * gain;
       x = Math.max(0, x);
-      if (x > 0.8) { x = 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2)); shouldered++; }
+      if (strength > 0) {
+        x = Math.pow(x, toneP);
+        if (x > 0.7) {
+          const naturalShoulder = 0.7 + 0.3 * (1 - Math.exp(-(x - 0.7) / 0.3));
+          const oldShoulder = x <= 0.8 ? x : 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2));
+          x = oldShoulder * (1 - strength) + naturalShoulder * strength;
+          shouldered++;
+        }
+      } else if (x > 0.8) { x = 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2)); shouldered++; }
       out[i * 4 + c] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
     }
     out[i * 4 + 3] = 255;
   }
   const info = ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
-  return { image: new ImageData(out, width, height), info };
+  return {
+    image: new ImageData(out, width, height),
+    info: strength > 0 ? `${info} · naturlig tone ${Math.round(strength * 100)} % (mellomtone ${mid.toFixed(2)}, p ${toneP.toFixed(2)})` : info,
+  };
+}
+// NEGATIVLAB7D-TONE: lets the caller choose the tone curve without changing the 7B/7C call.
+export function convertLinearNegativeTone(
+  strength: number, src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion,
+): { image: ImageData; info: string } {
+  return convertLinearNegative(src, base, ev, gamma, region, strength);
 }

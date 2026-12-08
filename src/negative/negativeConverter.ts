@@ -12,7 +12,7 @@ import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
-import { convertLinearNegative, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR
+import { convertLinearNegativeTone, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
@@ -131,6 +131,17 @@ rawRoiLabel.append(rawRoiCheck, document.createTextNode(' RAW lineær: normalise
 rawRoiCheck.checked = false;
 rawRoiCheck.addEventListener('change', () => schedule());
 controls.append(rawRoiLabel);
+// NEGATIVLAB7D-TONE: av = samme resultat som 7C.
+const rawToneLabel = document.createElement('label');
+const rawToneCheck = document.createElement('input'); rawToneCheck.type = 'checkbox';
+rawToneCheck.checked = false;
+rawToneLabel.append(rawToneCheck, document.createTextNode(' RAW lineær: naturlig tonekurve (test)'));
+rawToneLabel.title = 'Løfter mellomtonene automatisk ut fra motivet og gir mykere høylys. Gjelder bare RAW lineær.';
+rawToneCheck.addEventListener('change', () => schedule());
+controls.append(rawToneLabel);
+// NEGATIVLAB7E-TONESTRENGTH: 0% = 7C, 100% = 7D. Default 50%.
+const rawToneStrength = slider('Styrke naturlig tonekurve (%)', '0', '100', '5', '50');
+rawToneStrength.parentElement!.hidden = false;
 colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
 colorMode.addEventListener('change', () => schedule());
 modeLabel.append(colorMode); controls.append(modeLabel);
@@ -420,7 +431,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
 let linearResult: { image: ImageData; info: string } | null = null;
 if (colorMode.value === 'rawlinear') {
   linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
-    ? convertLinearNegative(rawLinear, base, Number(exposure.value), Number(gamma.value),
+    ? convertLinearNegativeTone(rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
         rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
           ? (() => {
               const scratchRoi = document.createElement('canvas');
