@@ -26,13 +26,15 @@ function density(value: number, base: number): number {
 
 /** base is the measured film base in 0..255 sRGB (as shown in the UI). */
 export function convertLinearNegative(
-  src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion, toneStrength = 0,
+  src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion, toneStrength = 0, channelBalance = 0,
 ): { image: ImageData; info: string } {
   const { width, height, data } = src;
   const n = width * height;
   const baseLin = [0, 1, 2].map((c) => Math.max(1e-4, srgbToLinear((Number(base[c]) || 255) / 255)));
   // Pass 1: percentiles of mean density on a subsample (no large temporary arrays).
   const hist = new Uint32Array(BINS);
+  // NEGATIVLAB7F-CHANNEL: one density histogram per channel as well.
+  const chHist = [new Uint32Array(BINS), new Uint32Array(BINS), new Uint32Array(BINS)];
   const step = Math.max(1, Math.floor(Math.sqrt(n / 250000)));
   let count = 0;
   for (let y = 0; y < height; y += step) {
@@ -47,6 +49,10 @@ export function convertLinearNegative(
       const k = (y * width + x) * 3;
       const d = (density(data[k], baseLin[0]) + density(data[k + 1], baseLin[1]) + density(data[k + 2], baseLin[2])) / 3;
       hist[Math.min(BINS - 1, Math.floor((d / D_MAX) * BINS))]++;
+      for (let ch = 0; ch < 3; ch++) {
+        const dc = density(data[k + ch], baseLin[ch]);
+        chHist[ch][Math.min(BINS - 1, Math.floor((dc / D_MAX) * BINS))]++;
+      }
       count++;
     }
   }
@@ -60,6 +66,17 @@ export function convertLinearNegative(
   if (count < 128) throw new Error('For lite motivområde for RAW-normalisering. Utvid markeringen eller slå av valget.');
   const lo = pct(region ? 0.01 : 0.005);
   const hi = Math.max(lo + 0.05, pct(region ? 0.99 : 0.995));
+  // NEGATIVLAB7F-CHANNEL: per-channel black/white point in density space, before the tone curve.
+  // 0 = common points (7E, unchanged), 1 = fully per channel.
+  const pctOf = (h: Uint32Array, p: number): number => {
+    const target = Math.max(1, Math.ceil(count * p));
+    let sum = 0;
+    for (let i = 0; i < BINS; i++) { sum += h[i]; if (sum >= target) return (i / BINS) * D_MAX; }
+    return D_MAX;
+  };
+  const bal = Math.max(0, Math.min(1, Number.isFinite(channelBalance) ? channelBalance : 0));
+  const loC = [0, 1, 2].map((c) => lo + bal * (pctOf(chHist[c], region ? 0.01 : 0.005) - lo));
+  const hiC = [0, 1, 2].map((c) => Math.max(loC[c] + 0.05, hi + bal * (pctOf(chHist[c], region ? 0.99 : 0.995) - hi)));
   // NEGATIVLAB7D-TONE: auto midtone from the analysed area (median density -> ~18 % grey).
   const mid = Math.min(0.95, Math.max(0.05, (pct(0.5) - lo) / (hi - lo)));
   const strength = Math.max(0, Math.min(1, Number.isFinite(toneStrength) ? toneStrength : 0));
@@ -72,7 +89,7 @@ const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
   let shouldered = 0;
   for (let i = 0; i < n; i++) {
     for (let c = 0; c < 3; c++) {
-      let x = ((density(data[i * 3 + c], baseLin[c]) - lo) / (hi - lo)) * gain;
+      let x = ((density(data[i * 3 + c], baseLin[c]) - loC[c]) / (hiC[c] - loC[c])) * gain;
       x = Math.max(0, x);
       if (strength > 0) {
         x = Math.pow(x, toneP);
@@ -87,7 +104,10 @@ const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
     }
     out[i * 4 + 3] = 255;
   }
-  const info = ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
+  const balanceInfo = bal > 0
+    ? ` \u00b7 kanalbalanse ${Math.round(bal * 100)} % (R ${loC[0].toFixed(2)}-${hiC[0].toFixed(2)}, G ${loC[1].toFixed(2)}-${hiC[1].toFixed(2)}, B ${loC[2].toFixed(2)}-${hiC[2].toFixed(2)})`
+    : '';
+  const info = balanceInfo + ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
   return {
     image: new ImageData(out, width, height),
     info: strength > 0 ? `${info} · naturlig tone ${Math.round(strength * 100)} % (mellomtone ${mid.toFixed(2)}, p ${toneP.toFixed(2)})` : info,
@@ -98,4 +118,10 @@ export function convertLinearNegativeTone(
   strength: number, src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion,
 ): { image: ImageData; info: string } {
   return convertLinearNegative(src, base, ev, gamma, region, strength);
+}
+// NEGATIVLAB7F-CHANNEL: balance first, so the existing call site only gains one leading argument.
+export function convertLinearNegativeToneBalanced(
+  balance: number, strength: number, src: LinearRgb, base: readonly number[], ev: number, gamma: number, region?: LinearAnalysisRegion,
+): { image: ImageData; info: string } {
+  return convertLinearNegative(src, base, ev, gamma, region, strength, balance);
 }
