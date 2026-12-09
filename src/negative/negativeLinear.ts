@@ -79,9 +79,12 @@ export function convertLinearNegative(
   const hiC = [0, 1, 2].map((c) => Math.max(loC[c] + 0.05, hi + bal * (pctOf(chHist[c], region ? 0.99 : 0.995) - hi)));
   // NEGATIVLAB7G-REFERENCE: learn per-channel density -> output curves from a reference positive.
   if (pendingReference) {
-    learnedProfile = buildReferenceProfile(chHist, count, pendingReference);
+    // NEGATIVLAB7H-MULTI: add this pair to the roll profile instead of replacing it.
+    pairProfiles.push({ lut: buildReferenceProfile(chHist, count, pendingReference), range: coverageOf(chHist, count) });
+    learnedProfile = combinePairs(pairProfiles);
     pendingReference = null;
     profileEnabled = true;
+    saveProfile();
     const done = onProfileLearned;
     onProfileLearned = null;
     done?.();
@@ -131,7 +134,7 @@ const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
   const balanceInfo = bal > 0
     ? ` \u00b7 kanalbalanse ${Math.round(bal * 100)} % (R ${loC[0].toFixed(2)}-${hiC[0].toFixed(2)}, G ${loC[1].toFixed(2)}-${hiC[1].toFixed(2)}, B ${loC[2].toFixed(2)}-${hiC[2].toFixed(2)})`
     : '';
-  const info = (profile ? ' \u00b7 referanseprofil (tonekurve og kanalbalanse ignoreres)' : '') + balanceInfo + ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
+  const info = (profile ? ` \u00b7 referanseprofil (${pairProfiles.length} bilde${pairProfiles.length === 1 ? '' : 'r'}; tonekurve og kanalbalanse ignoreres)` : '') + balanceInfo + ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
   return {
     image: new ImageData(out, width, height),
     info: strength > 0 ? `${info} · naturlig tone ${Math.round(strength * 100)} % (mellomtone ${mid.toFixed(2)}, p ${toneP.toFixed(2)})` : info,
@@ -213,6 +216,87 @@ export function requestReferenceLearning(img: ImageData, onLearned?: () => void)
   pendingReference = referenceHistogram(img);
   onProfileLearned = onLearned ?? null;
 }
-export function setReferenceProfileEnabled(on: boolean): void { profileEnabled = on && learnedProfile !== null; }
+export function setReferenceProfileEnabled(on: boolean): void { profileEnabled = on && learnedProfile !== null; saveProfile(); }
 export function isReferenceProfileEnabled(): boolean { return profileEnabled; }
 export function hasReferenceProfile(): boolean { return learnedProfile !== null; }
+// NEGATIVLAB7H-MULTI: several reference pairs with equal weight, kept between sessions.
+interface PairProfile { lut: Float32Array[]; range: [number, number][] }
+const pairProfiles: PairProfile[] = [];
+const PROFILE_KEY = 'kornrom.negative.referenceProfile.v1';
+
+/** Density bins actually present in the analysed area (0.2-99.8 %) for each channel. */
+function coverageOf(ch: Uint32Array[], count: number): [number, number][] {
+  return [0, 1, 2].map((c) => {
+    let sum = 0, lo = 0, hi = 0, haveLo = false;
+    for (let i = 0; i < BINS; i++) {
+      sum += ch[c][i];
+      const q = sum / Math.max(1, count);
+      if (!haveLo && q >= 0.002) { lo = i; haveLo = true; }
+      if (q <= 0.998) hi = i;
+    }
+    return [lo, Math.max(lo, hi)] as [number, number];
+  });
+}
+
+/** Average pair curves where each pair has data; outside, use the nearest covered value. */
+function combinePairs(list: PairProfile[]): Float32Array[] | null {
+  if (list.length === 0) return null;
+  return [0, 1, 2].map((c) => {
+    const raw = new Float32Array(BINS);
+    for (let i = 0; i < BINS; i++) {
+      let s = 0, w = 0, nearest = 0, nd = Infinity;
+      for (const p of list) {
+        const [a, b] = p.range[c];
+        if (i >= a && i <= b) { s += p.lut[c][i]; w++; continue; }
+        const k = i < a ? a : b;
+        if (Math.abs(k - i) < nd) { nd = Math.abs(k - i); nearest = p.lut[c][k]; }
+      }
+      raw[i] = w > 0 ? s / w : nearest;
+    }
+    const out = new Float32Array(BINS);
+    const r = 24;
+    for (let i = 0; i < BINS; i++) {
+      let s = 0, n = 0;
+      for (let k = Math.max(0, i - r); k <= Math.min(BINS - 1, i + r); k++) { s += raw[k]; n++; }
+      out[i] = s / n;
+    }
+    for (let i = 1; i < BINS; i++) if (out[i] < out[i - 1]) out[i] = out[i - 1];
+    return out;
+  });
+}
+
+function saveProfile(): void {
+  try {
+    if (pairProfiles.length === 0) { localStorage.removeItem(PROFILE_KEY); return; }
+    localStorage.setItem(PROFILE_KEY, JSON.stringify({
+      enabled: profileEnabled,
+      pairs: pairProfiles.map((p) => ({ range: p.range, lut: p.lut.map((l) => Array.from(l, (v) => Math.round(v * 10000))) })),
+    }));
+  } catch { /* lagring er bare en bekvemmelighet */ }
+}
+
+function loadProfile(): void {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null');
+    if (!data || typeof data !== 'object') return;
+    const d = data as { enabled?: unknown; pairs?: unknown };
+    if (!Array.isArray(d.pairs)) return;
+    for (const p of d.pairs as { range?: unknown; lut?: unknown }[]) {
+      if (!Array.isArray(p.range) || p.range.length !== 3 || !Array.isArray(p.lut) || p.lut.length !== 3) continue;
+      const lut = (p.lut as unknown[]).map((l) => Float32Array.from(Array.isArray(l) ? (l as number[]) : [], (v) => Number(v) / 10000));
+      if (lut.some((l) => l.length !== BINS)) continue;
+      pairProfiles.push({ lut, range: p.range as [number, number][] });
+    }
+    learnedProfile = combinePairs(pairProfiles);
+    profileEnabled = d.enabled === true && learnedProfile !== null;
+  } catch { /* ugyldig lagret profil ignoreres */ }
+}
+loadProfile();
+
+export function referenceProfileCount(): number { return pairProfiles.length; }
+export function clearReferenceProfile(): void {
+  pairProfiles.length = 0;
+  learnedProfile = null;
+  profileEnabled = false;
+  saveProfile();
+}

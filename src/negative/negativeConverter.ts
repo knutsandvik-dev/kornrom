@@ -12,7 +12,7 @@ import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
-import { convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
+import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
@@ -147,7 +147,7 @@ const refRow = document.createElement('div'); refRow.className = 'kr-negative-re
 const refInput = document.createElement('input');
 refInput.type = 'file'; refInput.accept = 'image/jpeg,image/png,image/webp'; refInput.hidden = true;
 const refButton = document.createElement('button'); refButton.type = 'button';
-refButton.textContent = 'L\u00e6r profil fra referansebilde (test)\u2026';
+refButton.textContent = 'Legg til referansebilde i profil (test)\u2026'; // NEGATIVLAB7H-MULTI
 refButton.title = 'Velg en ferdig positiv av samme bilde (f.eks. Negative Lab Pro-eksport). Kurvene kan brukes p\u00e5 resten av rullen.';
 const refLabel = document.createElement('label');
 const refCheck = document.createElement('input'); refCheck.type = 'checkbox';
@@ -157,6 +157,11 @@ refButton.addEventListener('click', () => refInput.click());
 refInput.addEventListener('change', async () => {
   const file = refInput.files?.[0];
   refInput.value = '';
+  if (file && raw) {
+    const stem = raw.fileName.replace(/\.[^.]+$/, '').toLowerCase();
+    if (!file.name.toLowerCase().startsWith(stem)
+      && !window.confirm(`${file.name} ser ikke ut til \u00e5 h\u00f8re til ${raw.fileName}. Legge den til i profilen likevel?`)) return;
+  }
   if (!file) return;
   try {
     const bmp = await createImageBitmap(file);
@@ -171,6 +176,8 @@ refInput.addEventListener('change', async () => {
     requestReferenceLearning(refCtx.getImageData(0, 0, refCanvas.width, refCanvas.height), () => {
       refCheck.disabled = false;
       refCheck.checked = true;
+      const count = referenceProfileCount();
+      status.textContent = `Referanseprofil oppdatert: ${count} bilde${count === 1 ? '' : 'r'}.`;
     });
     if (colorMode.value !== 'rawlinear') {
       colorMode.value = 'rawlinear';
@@ -183,7 +190,17 @@ refInput.addEventListener('change', async () => {
   }
 });
 refCheck.addEventListener('change', () => { setReferenceProfileEnabled(refCheck.checked); schedule(); });
-refRow.append(refButton, refLabel, refInput);
+const refReset = document.createElement('button'); refReset.type = 'button';
+refReset.textContent = 'Nullstill profil';
+refReset.addEventListener('click', () => {
+  if (!hasReferenceProfile()) return;
+  if (!window.confirm(`Fjerne referanseprofilen (${referenceProfileCount()} bilder)?`)) return;
+  clearReferenceProfile();
+  refCheck.checked = false; refCheck.disabled = true;
+  status.textContent = 'Referanseprofilen er fjernet.';
+  schedule();
+});
+refRow.append(refButton, refReset, refLabel, refInput);
 controls.append(refRow);
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
