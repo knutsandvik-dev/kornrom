@@ -12,7 +12,7 @@ import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
-import { convertLinearNegativeToneBalanced, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
+import { convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 
@@ -142,6 +142,49 @@ controls.append(rawToneLabel);
 // NEGATIVLAB7E-TONESTRENGTH: 0% = 7C, 100% = 7D. Default 50%.
 const rawToneStrength = slider('Styrke naturlig tonekurve (%)', '0', '100', '5', '50');
 const rawChannelBalance = slider('RAW line\u00e6r: kanalbalanse i tetthet (%)', '0', '100', '5', '0'); // NEGATIVLAB7F-CHANNEL
+// NEGATIVLAB7G-REFERENCE: learn per-channel curves from a reference positive (e.g. an NLP export).
+const refRow = document.createElement('div'); refRow.className = 'kr-negative-reference';
+const refInput = document.createElement('input');
+refInput.type = 'file'; refInput.accept = 'image/jpeg,image/png,image/webp'; refInput.hidden = true;
+const refButton = document.createElement('button'); refButton.type = 'button';
+refButton.textContent = 'L\u00e6r profil fra referansebilde (test)\u2026';
+refButton.title = 'Velg en ferdig positiv av samme bilde (f.eks. Negative Lab Pro-eksport). Kurvene kan brukes p\u00e5 resten av rullen.';
+const refLabel = document.createElement('label');
+const refCheck = document.createElement('input'); refCheck.type = 'checkbox';
+refCheck.checked = isReferenceProfileEnabled(); refCheck.disabled = !hasReferenceProfile();
+refLabel.append(refCheck, document.createTextNode(' RAW line\u00e6r: bruk l\u00e6rt referanseprofil (test)'));
+refButton.addEventListener('click', () => refInput.click());
+refInput.addEventListener('change', async () => {
+  const file = refInput.files?.[0];
+  refInput.value = '';
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const refCanvas = document.createElement('canvas');
+    refCanvas.width = Math.max(1, Math.round(bmp.width * scale));
+    refCanvas.height = Math.max(1, Math.round(bmp.height * scale));
+    const refCtx = refCanvas.getContext('2d');
+    if (!refCtx) throw new Error('Canvas er ikke tilgjengelig');
+    refCtx.drawImage(bmp, 0, 0, refCanvas.width, refCanvas.height);
+    bmp.close();
+    requestReferenceLearning(refCtx.getImageData(0, 0, refCanvas.width, refCanvas.height), () => {
+      refCheck.disabled = false;
+      refCheck.checked = true;
+    });
+    if (colorMode.value !== 'rawlinear') {
+      colorMode.value = 'rawlinear';
+      colorMode.dispatchEvent(new Event('change'));
+    }
+    status.textContent = `L\u00e6rer profil fra ${file.name} \u2026`;
+    schedule();
+  } catch (err) {
+    status.textContent = `Kunne ikke lese referansebildet: ${String(err)}`;
+  }
+});
+refCheck.addEventListener('change', () => { setReferenceProfileEnabled(refCheck.checked); schedule(); });
+refRow.append(refButton, refLabel, refInput);
+controls.append(refRow);
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
 colorMode.addEventListener('change', () => schedule());

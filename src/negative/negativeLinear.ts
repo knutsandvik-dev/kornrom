@@ -77,6 +77,16 @@ export function convertLinearNegative(
   const bal = Math.max(0, Math.min(1, Number.isFinite(channelBalance) ? channelBalance : 0));
   const loC = [0, 1, 2].map((c) => lo + bal * (pctOf(chHist[c], region ? 0.01 : 0.005) - lo));
   const hiC = [0, 1, 2].map((c) => Math.max(loC[c] + 0.05, hi + bal * (pctOf(chHist[c], region ? 0.99 : 0.995) - hi)));
+  // NEGATIVLAB7G-REFERENCE: learn per-channel density -> output curves from a reference positive.
+  if (pendingReference) {
+    learnedProfile = buildReferenceProfile(chHist, count, pendingReference);
+    pendingReference = null;
+    profileEnabled = true;
+    const done = onProfileLearned;
+    onProfileLearned = null;
+    done?.();
+  }
+  const profile = profileEnabled ? learnedProfile : null;
   // NEGATIVLAB7D-TONE: auto midtone from the analysed area (median density -> ~18 % grey).
   const mid = Math.min(0.95, Math.max(0.05, (pct(0.5) - lo) / (hi - lo)));
   const strength = Math.max(0, Math.min(1, Number.isFinite(toneStrength) ? toneStrength : 0));
@@ -86,9 +96,23 @@ const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, Number.isFinite(gamma) ? gamma : 1));
   // Pass 2: density -> print value, soft shoulder instead of hard clipping.
   const out = new Uint8ClampedArray(n * 4);
+  // NEGATIVLAB7G-REFERENCE: fold exposure and gamma into the learned curves once per render.
+  const profileOut = profile
+    ? profile.map((lut) => Float32Array.from(lut, (y) =>
+        Math.pow(Math.min(1, linearToSrgb(Math.min(1, srgbToLinear(y) * gain))), invGamma)))
+    : null;
   let shouldered = 0;
   for (let i = 0; i < n; i++) {
     for (let c = 0; c < 3; c++) {
+      if (profileOut) {
+        const pos = Math.max(0, Math.min(BINS - 1, (density(data[i * 3 + c], baseLin[c]) / D_MAX) * BINS - 0.5));
+        const j = Math.floor(pos);
+        const t = pos - j;
+        const lut = profileOut[c];
+        const y = j >= BINS - 1 ? lut[BINS - 1] : lut[j] * (1 - t) + lut[j + 1] * t;
+        out[i * 4 + c] = Math.round(255 * y);
+        continue;
+      }
       let x = ((density(data[i * 3 + c], baseLin[c]) - loC[c]) / (hiC[c] - loC[c])) * gain;
       x = Math.max(0, x);
       if (strength > 0) {
@@ -107,7 +131,7 @@ const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
   const balanceInfo = bal > 0
     ? ` \u00b7 kanalbalanse ${Math.round(bal * 100)} % (R ${loC[0].toFixed(2)}-${hiC[0].toFixed(2)}, G ${loC[1].toFixed(2)}-${hiC[1].toFixed(2)}, B ${loC[2].toFixed(2)}-${hiC[2].toFixed(2)})`
     : '';
-  const info = balanceInfo + ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
+  const info = (profile ? ' \u00b7 referanseprofil (tonekurve og kanalbalanse ignoreres)' : '') + balanceInfo + ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
   return {
     image: new ImageData(out, width, height),
     info: strength > 0 ? `${info} · naturlig tone ${Math.round(strength * 100)} % (mellomtone ${mid.toFixed(2)}, p ${toneP.toFixed(2)})` : info,
@@ -125,3 +149,70 @@ export function convertLinearNegativeToneBalanced(
 ): { image: ImageData; info: string } {
   return convertLinearNegative(src, base, ev, gamma, region, strength, balance);
 }
+// NEGATIVLAB7G-REFERENCE: session state. Kept at module level so the learned profile survives
+// switching between negatives on the roll (the dialog is recreated for each negative).
+let pendingReference: Uint32Array[] | null = null;
+let learnedProfile: Float32Array[] | null = null;
+let profileEnabled = false;
+let onProfileLearned: (() => void) | null = null;
+
+function linearToSrgb(v: number): number {
+  const x = Math.max(0, Math.min(1, v));
+  return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+}
+
+/** Histogram matching: each channel's density CDF (analysed area) is mapped onto the
+ * reference image's CDF for the same channel. The curve is stored over absolute density
+ * relative to the film base, so it can be reused on other frames of the same roll. */
+function buildReferenceProfile(ch: Uint32Array[], count: number, ref: Uint32Array[]): Float32Array[] {
+  return [0, 1, 2].map((c) => {
+    let refTotal = 0;
+    for (let i = 0; i < 256; i++) refTotal += ref[c][i];
+    const refCdf = new Float64Array(256);
+    let s = 0;
+    for (let i = 0; i < 256; i++) { s += ref[c][i]; refCdf[i] = s / Math.max(1, refTotal); }
+    const raw = new Float32Array(BINS);
+    let acc = 0;
+    let j = 0;
+    for (let i = 0; i < BINS; i++) {
+      const before = acc;
+      acc += ch[c][i];
+      const q = (before + acc) / 2 / Math.max(1, count);
+      while (j < 255 && refCdf[j] < q) j++;
+      const lo = j > 0 ? refCdf[j - 1] : 0;
+      const hi = refCdf[j];
+      const f = hi > lo ? (q - lo) / (hi - lo) : 0.5;
+      raw[i] = Math.max(0, Math.min(1, (j - 0.5 + f) / 255));
+    }
+    // Light smoothing, then enforce a monotone curve.
+    const lut = new Float32Array(BINS);
+    const r = 16;
+    for (let i = 0; i < BINS; i++) {
+      let sum = 0, nn = 0;
+      for (let k = Math.max(0, i - r); k <= Math.min(BINS - 1, i + r); k++) { sum += raw[k]; nn++; }
+      lut[i] = sum / nn;
+    }
+    for (let i = 1; i < BINS; i++) if (lut[i] < lut[i - 1]) lut[i] = lut[i - 1];
+    return lut;
+  });
+}
+
+/** Per-channel 256-bin histogram of a reference positive (e.g. a Negative Lab Pro export). */
+export function referenceHistogram(img: ImageData): Uint32Array[] {
+  const h = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  const d = img.data;
+  for (let k = 0; k < d.length; k += 4) {
+    if (d[k + 3] < 128) continue;
+    h[0][d[k]]++; h[1][d[k + 1]]++; h[2][d[k + 2]]++;
+  }
+  return h;
+}
+
+/** The next RAW lineaer render learns the profile from this reference. */
+export function requestReferenceLearning(img: ImageData, onLearned?: () => void): void {
+  pendingReference = referenceHistogram(img);
+  onProfileLearned = onLearned ?? null;
+}
+export function setReferenceProfileEnabled(on: boolean): void { profileEnabled = on && learnedProfile !== null; }
+export function isReferenceProfileEnabled(): boolean { return profileEnabled; }
+export function hasReferenceProfile(): boolean { return learnedProfile !== null; }
