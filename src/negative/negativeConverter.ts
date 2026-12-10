@@ -210,7 +210,9 @@ rollLabel.append(rollCheck, document.createTextNode(' RAW line\u00e6r: UltraMax-
 rollLabel.title = 'Bruk sammen med: normaliser fra markert filmrute p\u00e5, tonekurve av, kanalbalanse 0, auto-fargebalanse 0, referanseprofil av.';
 // NEGATIVLAB8F-PRESET: unchecking the roll profile also forgets the preset for the next negatives.
 rollCheck.addEventListener('change', () => {
-  if (!rollCheck.checked) { try { localStorage.removeItem('kornrom.negative.ultramaxPreset'); } catch { /* ignore */ } }
+  // NEGATIVLAB8G-RESET: the checkbox and the button are now the same action.
+    if (rollCheck.checked) { applyUltramaxPreset(); return; }
+    try { localStorage.removeItem('kornrom.negative.ultramaxPreset'); } catch { /* ignore */ }
   schedule();
 });
 controls.append(rollLabel);
@@ -461,7 +463,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   copyAll.textContent = 'Kopier negativinnstillinger';
   const resetAll = document.createElement('button'); resetAll.type = 'button';
   resetAll.textContent = 'Nullstill alle justeringer';
-  resetAll.title = 'Nullstill eksponering, gamma, RGB, filmbase, geometri og beskjæring. Kan angres.';
+  resetAll.title = 'Nullstill alt: fargebehandling, RAW-valg, referanseprofil, UltraMax-oppsett, eksponering, gamma, RGB, filmbase, geometri og beskjæring. Kan angres.';
   const undoReset = document.createElement('button'); undoReset.type = 'button';
   undoReset.textContent = 'Angre nullstilling'; undoReset.disabled = true;
   actions.append(reset, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
@@ -740,6 +742,8 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
               ? sanitizeNegativeSettings((JSON.parse(sidecar) as { settings: unknown }).settings)
               : getNegativeSettings(raw.fileId);
             if (stored) applySettings(stored);
+              // NEGATIVLAB8G-RESET: stored EV/gamma must not override a remembered UltraMax preset.
+              try { if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') applyUltramaxPreset(); } catch { /* ignore */ }
             sidecarStatus.textContent = sidecar ? 'Innstillinger: lastet' : 'Innstillinger: klar (lokale innstillinger beholdt)';
             sidecarEnabled = true;
           } catch (err) {
@@ -818,16 +822,46 @@ canvas.addEventListener('click', ev => {
   // NEGATIVLAB5-RESET-BALANCE: reset only in-memory adjustments, never original pixels.
   let beforeReset: NegativeSettings | null = null;
   let beforeExcludeTop = false;
+    // NEGATIVLAB8G-RESET: everything outside NegativeSettings, so "Nullstill alle" really resets all.
+    interface ExtraUi { mode: string; ranges: string[]; checks: boolean[]; ref: boolean; preset: boolean }
+    const extraRanges = [rawToneStrength, rawChannelBalance, densityStrength, densityHighlights, densityColor];
+    const extraChecks = [rawRoiCheck, rawToneCheck, rollCheck, useMotifBox, excludeTopBox];
+    const PRESET_KEY = 'kornrom.negative.ultramaxPreset';
+    const DEFAULT_UI: ExtraUi = { mode: 'classic', ranges: ['50', '0', '100', '100', '0'], checks: [false, false, false, false, false], ref: false, preset: false };
+    const readPreset = (): boolean => { try { return localStorage.getItem(PRESET_KEY) === '1'; } catch { return false; } };
+    const uiState = (): ExtraUi => ({
+      mode: colorMode.value,
+      ranges: extraRanges.map((r) => r.value),
+      checks: extraChecks.map((c) => c.checked),
+      ref: isReferenceProfileEnabled(),
+      preset: readPreset(),
+    });
+    const restoreUi = (s: ExtraUi): void => {
+      extraRanges.forEach((r, i) => {
+        r.value = s.ranges[i] ?? r.value;
+        const out = r.nextElementSibling;
+        if (out) out.textContent = r.value;
+      });
+      extraChecks.forEach((c, i) => { c.checked = s.checks[i] ?? false; });
+      setReferenceProfileEnabled(s.ref);
+      refCheck.checked = isReferenceProfileEnabled();
+      try { if (s.preset) localStorage.setItem(PRESET_KEY, '1'); else localStorage.removeItem(PRESET_KEY); } catch { /* ignore */ }
+      colorMode.value = s.mode;
+      updateDensityControls();
+    };
+    let beforeUi: ExtraUi | null = null;
   resetAll.addEventListener('click', () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     if (!window.confirm('Nullstille alle justeringer for dette negativet? Du kan angre i denne økten.')) return;
     beforeReset = snapshot();
     beforeExcludeTop = excludeTopBox.checked;
+      beforeUi = uiState();
     applySettings({ filmBase: [255, 255, 255], exposure: 0, gamma: 1,
       autoBalance: 35, rgbMidtones: [0, 0, 0], quarterTurns: 0,
       mirrorX: false, mirrorY: false, straighten: 0, crop: null });
     excludeTopBox.checked = false;
-    undoReset.disabled = false;
+    restoreUi(DEFAULT_UI); // NEGATIVLAB8G-RESET
+      undoReset.disabled = false;
     baseText.textContent = 'Filmbase: nøytral';
     cropInfo.textContent = 'Beskjæring av';
     status.textContent = 'Alle justeringer nullstilt. Originalfilen er urørt.';
@@ -837,6 +871,8 @@ canvas.addEventListener('click', ev => {
     if (!beforeReset) return;
     applySettings(beforeReset);
     excludeTopBox.checked = beforeExcludeTop;
+      if (beforeUi) restoreUi(beforeUi); // NEGATIVLAB8G-RESET
+      beforeUi = null;
     beforeReset = null;
     undoReset.disabled = true;
     status.textContent = 'Nullstillingen er angret.';
