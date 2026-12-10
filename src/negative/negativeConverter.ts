@@ -363,6 +363,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropWrap.append(canvas, overlay);
   let drawing = false;
   let dragMode: 'draw' | 'move' | 'resize' = 'draw';
+    let dragHandle = ''; // NEGATIVLAB8H-CROP: nw n ne e se s sw w
   let dragStart = { x: 0, y: 0 };
   let dragRect: CropRect = { x: 0, y: 0, w: 0, h: 0 };
   let visualRect: CropRect | null = null;
@@ -370,7 +371,16 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   const selection = document.createElement('div'); selection.className = 'kr-visual-crop-selection';
   const handle = document.createElement('span'); handle.className = 'kr-visual-crop-handle';
   handle.setAttribute('aria-label', 'Dra hjørnet for å endre utsnitt');
-  selection.append(handle); overlay.append(selection);
+  // NEGATIVLAB8H-CROP: four corner handles and four draggable edges.
+    handle.classList.add('kr-crop-h'); handle.dataset.h = 'se';
+    const cropHandles: HTMLElement[] = [handle];
+    for (const h of ['nw', 'n', 'ne', 'e', 's', 'sw', 'w']) {
+      const el = document.createElement('span');
+      el.className = 'kr-visual-crop-handle kr-crop-h'; el.dataset.h = h;
+      el.setAttribute('aria-hidden', 'true');
+      cropHandles.push(el);
+    }
+    selection.append(...cropHandles); overlay.append(selection);
   const clampN = (v: number) => Math.max(0, Math.min(1, v));
   const pointer = (ev: PointerEvent) => {
     const r = overlay.getBoundingClientRect();
@@ -397,6 +407,26 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     cropEditing = false; cropMode = 'visual'; overlay.hidden = true; schedule();
   };
   cropButton('Bruk utsnitt', confirmVisual);
+    // NEGATIVLAB8H-BASE: show the whole negative while measuring the film base, then restore the crop.
+    let measuringBase = false;
+    let modeBeforeMeasure: 'none' | 'auto' | 'manual' | 'visual' = 'none';
+    const measureBaseButton = document.createElement('button'); measureBaseButton.type = 'button';
+    measureBaseButton.textContent = 'M\u00e5l filmbase';
+    measureBaseButton.title = 'Viser hele negativet. Klikk deretter p\u00e5 den oransje, ueksponerte filmkanten. Utsnittet beholdes.';
+    const endMeasure = (): void => {
+      if (!measuringBase) return;
+      measuringBase = false; cropMode = modeBeforeMeasure;
+      canvas.style.cursor = ''; measureBaseButton.textContent = 'M\u00e5l filmbase';
+    };
+    measureBaseButton.addEventListener('click', () => {
+      if (!source) return;
+      if (measuringBase) { endMeasure(); status.textContent = 'M\u00e5ling avbrutt.'; render(); return; }
+      if (cropEditing) { if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) confirmVisual(); else cancelVisual(); }
+      modeBeforeMeasure = cropMode; cropMode = 'none'; measuringBase = true;
+      canvas.style.cursor = 'crosshair'; measureBaseButton.textContent = 'Avbryt m\u00e5ling';
+      status.textContent = 'Klikk p\u00e5 den oransje, ueksponerte filmkanten.';
+      render();
+    });
   const cancelVisual = () => {
     if (!cropEditing) return;
     cropEditing = false; overlay.hidden = true; visualRect = null;
@@ -407,7 +437,9 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     ev.preventDefault(); ev.stopPropagation();
     const p = pointer(ev);
     dragStart = p; dragRect = { ...(visualRect ?? { x: 0, y: 0, w: 0, h: 0 }) };
-    dragMode = ev.target === handle ? 'resize' : ev.target === selection ? 'move' : 'draw';
+    const handleEl = (ev.target as HTMLElement).closest<HTMLElement>('[data-h]');
+      dragHandle = handleEl?.dataset.h ?? '';
+      dragMode = dragHandle ? 'resize' : ev.target === selection ? 'move' : 'draw';
     if (dragMode === 'draw') visualRect = { x: p.x, y: p.y, w: .001, h: .001 };
     drawing = true; overlay.setPointerCapture(ev.pointerId); showSelection();
   });
@@ -421,8 +453,15 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       visualRect.x = Math.max(0, Math.min(1 - dragRect.w, dragRect.x + p.x - dragStart.x));
       visualRect.y = Math.max(0, Math.min(1 - dragRect.h, dragRect.y + p.y - dragStart.y));
     } else {
-      visualRect.w = Math.max(.02, Math.min(1 - dragRect.x, dragRect.w + p.x - dragStart.x));
-      visualRect.h = Math.max(.02, Math.min(1 - dragRect.y, dragRect.h + p.y - dragStart.y));
+      // NEGATIVLAB8H-CROP: resize from whichever corner or edge was grabbed.
+        const ddx = p.x - dragStart.x, ddy = p.y - dragStart.y, MIN = .02;
+        let x0 = dragRect.x, y0 = dragRect.y, x1 = dragRect.x + dragRect.w, y1 = dragRect.y + dragRect.h;
+        if (dragHandle.includes('w')) x0 = Math.max(0, Math.min(x1 - MIN, x0 + ddx));
+        if (dragHandle.includes('e')) x1 = Math.min(1, Math.max(x0 + MIN, x1 + ddx));
+        if (dragHandle.includes('n')) y0 = Math.max(0, Math.min(y1 - MIN, y0 + ddy));
+        if (dragHandle.includes('s')) y1 = Math.min(1, Math.max(y0 + MIN, y1 + ddy));
+        visualRect.x = x0; visualRect.y = y0; visualRect.w = x1 - x0; visualRect.h = y1 - y0;
+      // (8H: height handled above)
     }
     showSelection();
   });
@@ -466,7 +505,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   resetAll.title = 'Nullstill alt: fargebehandling, RAW-valg, referanseprofil, UltraMax-oppsett, eksponering, gamma, RGB, filmbase, geometri og beskjæring. Kan angres.';
   const undoReset = document.createElement('button'); undoReset.type = 'button';
   undoReset.textContent = 'Angre nullstilling'; undoReset.disabled = true;
-  actions.append(reset, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
+  actions.append(measureBaseButton, reset, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
@@ -485,7 +524,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
     rgbMidtones: [...rgbShifts] as RGBShift,
     quarterTurns: geometry.quarterTurns, mirrorX: geometry.mirrorX,
     mirrorY: geometry.mirrorY, straighten: geometry.straighten,
-    crop: cropMode === 'visual' && visualRect ? { ...visualRect } : null,
+    crop: (cropMode === 'visual' || (measuringBase && modeBeforeMeasure === 'visual')) && visualRect ? { ...visualRect } : null, // 8H
   });
   copyAll.addEventListener('click', () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
@@ -817,7 +856,9 @@ canvas.addEventListener('click', ev => {
     const y = Math.max(0, Math.min(source.height - 1, Math.floor(original.y + source.height / 2)));
     // Sample from ORIGINAL, not the already-converted canvas.
     base = sampleBase(source.data, source.width, source.height, x, y);
-    baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`; render();
+    baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`;
+      if (measuringBase) { endMeasure(); status.textContent = 'Filmbase m\u00e5lt.'; } // NEGATIVLAB8H-BASE
+      render();
   });
   // NEGATIVLAB5-RESET-BALANCE: reset only in-memory adjustments, never original pixels.
   let beforeReset: NegativeSettings | null = null;
