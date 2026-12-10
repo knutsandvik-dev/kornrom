@@ -2,6 +2,7 @@ import { installNegativeRoll } from './negativeRoll';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
+import './negativeNumericInputs'; // NEGATIVLAB8M-NUMERIC
 import { balancePositive, drawGeometry, estimateBalance, estimateStraighten, type Geometry } from './negativeV2';
 import './negativeV2.css';
 import './negativeCrop.css';
