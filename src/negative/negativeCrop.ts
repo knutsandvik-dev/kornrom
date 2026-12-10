@@ -1,3 +1,4 @@
+import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 /** Negativ v3: konservativ rammedeteksjon og tapsfri (innen 8-bit canvas) beskjæring. */
 export interface CropRect { x: number; y: number; w: number; h: number }
 export function insetRect(w: number, h: number, inset: number): CropRect {
@@ -9,6 +10,11 @@ export function insetRect(w: number, h: number, inset: number): CropRect {
  * Returns null when no convincing frame is found; never guesses an aggressive crop.
  */
 export function detectFrame(image: ImageData): CropRect | null {
+  const result = analyzeFilmFrame(image); // NEGATIVLAB8L-V4
+  if (result) return { x: result.x, y: result.y, w: result.w, h: result.h };
+  return null;
+}
+export function detectFrameLegacy(image: ImageData): CropRect | null {
   const { width: w, height: h, data: d } = image;
   if (w < 120 || h < 120) return null;
   const lum = (x: number, y: number): number => {

@@ -16,6 +16,7 @@ import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
 import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
+import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -321,7 +322,10 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   });
   const auto = geoButton('Auto rett opp', () => {
     if (!source) return;
-    const estimate = estimateStraighten(source);
+    const frame = analyzeFilmFrame(source); // NEGATIVLAB8L-V4
+      const estimate = frame && frame.confidence >= 0.3
+        ? { angle: Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10, confidence: frame.confidence }
+        : estimateStraighten(source);
     if (estimate.confidence < 0.24) {
       status.textContent = 'Fant ingen tydelig filmkant. Bruk manuell retting.';
       return;
@@ -331,7 +335,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     straightenOut.textContent = `${estimate.angle.toFixed(1)}°`;
     status.textContent = `Foreslått oppretting ${estimate.angle.toFixed(1)}° (kontroller resultatet).`;
   });
-  auto.title = 'Estimer skjevhet fra tydelige kanter. Kontroller resultatet manuelt.';
+  auto.title = 'Finner filmruta og estimerer skjevhet fra kantene. Kontroller resultatet manuelt.'; // NEGATIVLAB8L-V4
   geoButton('Nullstill geometri', () => {
     geometry.quarterTurns = 0; geometry.mirrorX = geometry.mirrorY = false;
     geometry.straighten = 0; straighten.value = '0'; straightenOut.textContent = '0°';
@@ -680,7 +684,12 @@ const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % �
         autoCrop = detectFrame(fullCtx.getImageData(0, 0, full.width, full.height));
         if (!autoCrop) {
           cropInfo.textContent = 'Ingen sikker filmramme funnet. Bruk Manuell kant.';
-        } else activeCrop = autoCrop;
+        } else {
+            activeCrop = autoCrop;
+            visualRect = { x: autoCrop.x / full.width, y: autoCrop.y / full.height,
+              w: autoCrop.w / full.width, h: autoCrop.h / full.height };
+            cropMode = 'visual'; // NEGATIVLAB8L-V4: editable crop
+          }
       } else if (cropMode === 'manual') activeCrop = insetRect(full.width, full.height, Number(inset.value) / 100);
       else if (cropMode === 'visual' && visualRect) {
         const x = Math.floor(visualRect.x * full.width), y = Math.floor(visualRect.y * full.height);
