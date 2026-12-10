@@ -57,7 +57,8 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   dialog.append(bar);
   // NEGATIVLAB8J-PREFETCH: decode next, then previous negative in the background, after the
   // current one has had a head start. Same size (2800) as Negativlab, so the Rust cache key matches.
-  const neighbours = [index + 1, index - 1].filter((i) => i >= 0 && i < roll.length).map((i) => roll[i].id);
+  // NEGATIVLAB8K-PREFETCH2: two ahead first, then two back (serial, one decode at a time).
+  const neighbours = [index + 1, index + 2, index - 1, index - 2].filter((i) => i >= 0 && i < roll.length).map((i) => roll[i].id);
   window.setTimeout(async () => {
     for (const fileId of neighbours) {
       if (!dialog.open) return;
