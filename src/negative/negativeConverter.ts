@@ -208,8 +208,36 @@ const rollLabel = document.createElement('label');
 const rollCheck = document.createElement('input'); rollCheck.type = 'checkbox'; rollCheck.checked = false;
 rollLabel.append(rollCheck, document.createTextNode(' RAW line\u00e6r: UltraMax-rullprofil (test)'));
 rollLabel.title = 'Bruk sammen med: normaliser fra markert filmrute p\u00e5, tonekurve av, kanalbalanse 0, auto-fargebalanse 0, referanseprofil av.';
-rollCheck.addEventListener('change', () => schedule());
+// NEGATIVLAB8F-PRESET: unchecking the roll profile also forgets the preset for the next negatives.
+rollCheck.addEventListener('change', () => {
+  if (!rollCheck.checked) { try { localStorage.removeItem('kornrom.negative.ultramaxPreset'); } catch { /* ignore */ } }
+  schedule();
+});
 controls.append(rollLabel);
+// NEGATIVLAB8F-PRESET: one click sets every option the roll profile was learned with.
+const applyUltramaxPreset = (): void => {
+  const setRange = (r: HTMLInputElement, v: string): void => { r.value = v; r.dispatchEvent(new Event('input')); };
+  const setCheck = (c: HTMLInputElement, v: boolean): void => {
+    if (c.checked !== v && !c.disabled) { c.checked = v; c.dispatchEvent(new Event('change')); }
+  };
+  if (colorMode.value !== 'rawlinear') { colorMode.value = 'rawlinear'; colorMode.dispatchEvent(new Event('change')); }
+  setRange(exposure, '0'); setRange(gamma, '1'); setRange(balanceStrength, '0'); setRange(rawChannelBalance, '0');
+  setCheck(rawRoiCheck, true); setCheck(useMotifBox, true); setCheck(rawToneCheck, false); setCheck(refCheck, false);
+  rollCheck.checked = true;
+  try { localStorage.setItem('kornrom.negative.ultramaxPreset', '1'); } catch { /* ignore */ }
+  status.textContent = visualRect
+    ? 'UltraMax-oppsett brukt.'
+    : 'UltraMax-oppsett brukt. M\u00e5l filmbasen og marker filmruta.';
+  schedule();
+};
+const rollPreset = document.createElement('button'); rollPreset.type = 'button';
+rollPreset.textContent = 'UltraMax-oppsett';
+rollPreset.title = 'Setter RAW line\u00e6r, EV 0, gamma 1, auto-fargebalanse 0, kanalbalanse 0, normalisering fra filmrute p\u00e5, tonekurve og referanseprofil av, rullprofil p\u00e5. Huskes for neste negativ.';
+rollPreset.addEventListener('click', applyUltramaxPreset);
+controls.append(rollPreset);
+try {
+  if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') queueMicrotask(applyUltramaxPreset);
+} catch { /* ignore */ }
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
 colorMode.addEventListener('change', () => schedule());
@@ -549,7 +577,8 @@ if (colorMode.value === 'density') {
         const h = Math.max(1, Math.min(analysisCanvas.height - y, Math.floor(visualRect.h * analysisCanvas.height)));
         motifSample = analysisCtx.getImageData(x, y, w, h);
       }
-      const usedBalance = Number(balanceStrength.value) / 100;
+      // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
+const usedBalance = (rollCheck.checked && colorMode.value === 'rawlinear') ? 0 : Number(balanceStrength.value) / 100;
 const autoBalanced = balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
 const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
