@@ -12,6 +12,7 @@ import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
+import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
 import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
@@ -202,6 +203,13 @@ refReset.addEventListener('click', () => {
 });
 refRow.append(refButton, refReset, refLabel, refInput);
 controls.append(refRow);
+// NEGATIVLAB8E-ROLL: fixed UltraMax roll curve with per-frame balance (RAW lineaer only).
+const rollLabel = document.createElement('label');
+const rollCheck = document.createElement('input'); rollCheck.type = 'checkbox'; rollCheck.checked = false;
+rollLabel.append(rollCheck, document.createTextNode(' RAW line\u00e6r: UltraMax-rullprofil (test)'));
+rollLabel.title = 'Bruk sammen med: normaliser fra markert filmrute p\u00e5, tonekurve av, kanalbalanse 0, auto-fargebalanse 0, referanseprofil av.';
+rollCheck.addEventListener('change', () => schedule());
+controls.append(rollLabel);
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
 colorMode.addEventListener('change', () => schedule());
@@ -545,7 +553,29 @@ if (colorMode.value === 'density') {
 const autoBalanced = balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
 const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
-const balanced = adjustRgbMidtones(colorTuned, rgbShifts);
+// NEGATIVLAB8E-ROLL: statistics from the marked frame, applied before RGB midtones.
+let rollInput = colorTuned;
+if (rollCheck.checked && colorMode.value === 'rawlinear' && linearResult) {
+  if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) {
+    const rollSrc = document.createElement('canvas');
+    rollSrc.width = colorTuned.width; rollSrc.height = colorTuned.height;
+    const rollSrcCtx = rollSrc.getContext('2d');
+    const rollGeo = document.createElement('canvas');
+    const rollGeoCtx = rollGeo.getContext('2d', { willReadFrequently: true });
+    if (rollSrcCtx && rollGeoCtx) {
+      rollSrcCtx.putImageData(colorTuned, 0, 0);
+      drawGeometry(rollGeoCtx, rollSrc, geometry);
+      const rx = Math.max(0, Math.floor(visualRect.x * rollGeo.width));
+      const ry = Math.max(0, Math.floor(visualRect.y * rollGeo.height));
+      const rw = Math.max(1, Math.min(rollGeo.width - rx, Math.floor(visualRect.w * rollGeo.width)));
+      const rh = Math.max(1, Math.min(rollGeo.height - ry, Math.floor(visualRect.h * rollGeo.height)));
+      const rolled = applyRollProfile(colorTuned, rollGeoCtx.getImageData(rx, ry, rw, rh));
+      rollInput = rolled.image;
+      linearInfo += rolled.info;
+    }
+  } else linearInfo += ' \u00b7 rullprofil: marker filmruta f\u00f8rst';
+}
+const balanced = adjustRgbMidtones(rollInput, rgbShifts);
 // Sample channel differences before RGB midtone controls, without modifying image pixels.
 let changedChannels = 0;
 let maxDelta = 0;
@@ -795,7 +825,7 @@ canvas.toBlob(blob => {
 try {
 if (!blob) throw new Error('PNG-koding feilet');
 const url = URL.createObjectURL(blob); const a = document.createElement('a');
-a.href = url; a.download = (input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
+a.href = url; a.download = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ') /* NEGATIVLAB8E-FILENAME */.replace(/\.[^.]+$/, '') + '-positiv.png';
 a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 status.textContent = 'PNG er klargjort for nedlasting. Kontroller at filen ble lagret.';
 exportButton.textContent = 'Nedlasting startet ✓';
