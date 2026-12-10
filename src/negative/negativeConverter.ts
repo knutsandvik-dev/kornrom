@@ -744,7 +744,8 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
     status.textContent = `Dekoder ${raw.fileName} med LibRaw …`;
     void (async () => {
       try {
-        const decoded = parsePreview(await api.loadPreview(raw.fileId, 3000));
+        // NEGATIVLAB8I-FAST: 2800 lets LibRaw use half-size decoding for 5D Mark II CR2 (5634 px -> 2817).
+          const decoded = parsePreview(await api.loadPreview(raw.fileId, 2800));
         const width = decoded.width, height = decoded.height;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error('Ugyldig bildestørrelse');
         // The existing preview is linear RGBA16F decoded by parsePreview.
