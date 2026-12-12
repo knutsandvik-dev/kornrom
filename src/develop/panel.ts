@@ -1,3 +1,4 @@
+import { installLutAdmin } from "./lutAdmin";
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
 import { applyWorkflowLayout } from "./workflowLayout";
@@ -19,6 +20,7 @@ export interface PanelHandlers {
   onCurveReset(): void;
   onLutSelect(id: string): void;
   onLutImport(): void;
+  onFilmSelect(id: string): void;
   onPresetApply(preset: Preset): void;
   /** Midlertidig forhåndsvisning ved hover (`null` = avslutt). */
   onPresetHover(preset: Preset | null): void;
@@ -43,6 +45,7 @@ export class DevelopPanel {
   private readonly presetName: HTMLInputElement;
   private readonly presetSaveButton: HTMLButtonElement;
   private readonly lutSelect: HTMLSelectElement;
+  private readonly filmSelect: HTMLSelectElement;
   private readonly lutImport: HTMLButtonElement;
   private readonly curvePath: SVGPolylineElement;
   private readonly curveInfo: HTMLSpanElement;
@@ -139,12 +142,17 @@ export class DevelopPanel {
     this.curveReset = button("Nullstill kurve", "small");
     this.curveReset.addEventListener("click", () => this.h.onCurveReset());
 
+    this.filmSelect = document.createElement("select");
+    this.filmSelect.setAttribute("aria-label", "Filmsimulering");
+    for (const [id, label] of [["", "Ingen"], ["portra400", "Kodak Portra 400"], ["gold200", "Kodak Gold 200"], ["ektar100", "Kodak Ektar 100"]]) this.filmSelect.append(option(id, label));
+    this.filmSelect.addEventListener("change", () => this.h.onFilmSelect(this.filmSelect.value));
     this.lutSelect = document.createElement("select");
     this.lutSelect.id = "lut-select";
     this.lutSelect.setAttribute("aria-label", "Fargeprofil (LUT)");
     this.lutSelect.addEventListener("change", () => this.h.onLutSelect(this.lutSelect.value));
     this.lutImport = button("Importer .cube…", "small");
     this.lutImport.addEventListener("click", () => this.h.onLutImport());
+    
 
     for (const group of SLIDER_GROUPS) {
       const s = section(group.title);
@@ -157,10 +165,13 @@ export class DevelopPanel {
         this.curveHost.append(svg);
         row.append(this.curveHost, side);
         s.append(row);
+      } else if (group.extra === "film") {
+        const row = document.createElement("div"); row.className = "lut-row"; row.append(this.filmSelect); s.append(row);
       } else if (group.extra === "lut") {
         const row = document.createElement("div");
         row.className = "lut-row";
         row.append(this.lutSelect, this.lutImport);
+      installLutAdmin(this.lutSelect, this.lutImport);
         s.append(row);
       } else if (group.extra === "crop") {
         s.append(this.cropSlot);
@@ -209,7 +220,7 @@ export class DevelopPanel {
     frag.append(actions, help);
     container.replaceChildren(frag);
     applyWorkflowLayout(container);
-    this.controls.push(this.presetSaveButton, this.lutSelect, this.lutImport, this.curveReset, reset);
+    this.controls.push(this.presetSaveButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
     this.renderLuts();
   }
 
@@ -217,6 +228,7 @@ export class DevelopPanel {
 
   setValues(settings: DevelopSettings): void {
     this.current = settings;
+    this.filmSelect.value = settings.filmStock;
     for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
     this.renderCurve(settings);
     this.curveSync?.(settings.curve);

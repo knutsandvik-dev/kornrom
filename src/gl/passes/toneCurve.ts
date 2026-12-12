@@ -32,6 +32,10 @@ export const toneCurvePass: PixelPass = {
   glsl: /* glsl */ `
 uniform float uShoulder;   // 1 = RAW (myk skulder), 0 = av
 uniform float uCurveExp;
+uniform highp sampler3D uFilmTex;
+uniform float uFilmOn;
+uniform float uFilmStrength;
+uniform float uFilmExposure;
 const float TC_KNEE = ${KNEE.toFixed(4)};
 const float TC_PIVOT = ${PIVOT.toFixed(4)};
 
@@ -42,7 +46,24 @@ vec3 softShoulder(vec3 c) {
 }
 
 vec3 pass_tone_curve(vec3 c) {
-  c = max(c, 0.0);
+ c = max(c, 0.0);
+ if (uFilmOn > 0.5) {
+   const float black = 0.0107977516;
+   vec3 density = c * uFilmExposure * (1.0 - black) + black;
+   vec3 code = clamp((685.0 + 300.0 * log2(density) / log2(10.0)) / 1023.0, 0.0, 1.0);
+   vec3 film = clamp(texture(uFilmTex, code * (32.0 / 33.0) + 0.5 / 33.0).rgb, 0.0, 1.0);
+   if (uFilmStrength >= 0.9999) return film;
+   vec3 normal = c;
+   if (uShoulder > 0.5) normal = softShoulder(normal);
+   normal = srgbEncode(normal);
+   if (uCurveExp < 1.0) normal = clamp(TC_PIVOT + (normal - TC_PIVOT) * uCurveExp, 0.0, 1.0);
+   else {
+     vec3 lo = TC_PIVOT * pow(normal / TC_PIVOT, vec3(uCurveExp));
+     vec3 hi = 1.0 - (1.0 - TC_PIVOT) * pow(max((1.0 - normal) / (1.0 - TC_PIVOT), 0.0), vec3(uCurveExp));
+     normal = mix(hi, lo, vec3(lessThanEqual(normal, vec3(TC_PIVOT))));
+   }
+   return mix(normal, film, uFilmStrength);
+ }
   if (uShoulder > 0.5) c = softShoulder(c);
   vec3 t = srgbEncode(c);
   if (uCurveExp < 1.0) {

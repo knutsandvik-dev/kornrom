@@ -26,6 +26,9 @@ export interface DevelopSettings extends HslSettings {
   /** 3D-LUT: "" = ingen, "builtin:<navn>" eller filnavn på importert .cube. */
   lut: string;
   lutStrength: number;
+  filmStock: string;
+  filmStrength: number;
+  filmExposure: number;
   /** Halation: rødoransje glød rundt sterke lyskilder. */
   halationAmount: number;
   halationRadius: number;
@@ -90,6 +93,9 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   splitHighlightSat: 0,
   lut: "",
   lutStrength: 100,
+  filmStock: "",
+  filmStrength: 100,
+  filmExposure: 0,
   halationAmount: 0,
   halationRadius: 30,
   halationThreshold: 60,
@@ -158,7 +164,7 @@ export interface SliderDef {
   track?: string;
 }
 
-export type GroupExtra = "curve" | "lut" | "crop" | "hsl" | "local";
+export type GroupExtra = "curve" | "lut" | "film" | "crop" | "hsl" | "local";
 
 export interface SliderGroup {
   title: string;
@@ -233,6 +239,10 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: "splitHighlightSat", label: "Høylys – styrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
     ],
   },
+  { title: "Filmsimulering", extra: "film", sliders: [
+    { key: "filmStrength", label: "Styrke", min: 0, max: 100, step: 1, format: (v) => `${Math.round(v)} %` },
+    { key: "filmExposure", label: "Filmeksponering", min: -3, max: 3, step: 0.05, format: (v) => `${v.toFixed(2)} EV` },
+  ] },
   {
     title: "Fargeprofil (LUT)",
     extra: "lut",
@@ -382,6 +392,7 @@ export function fromSidecar(json: string): DevelopSettings {
   }
   if (src.curve !== undefined) result.curve = normalizeCurve(src.curve);
   if (src.lut !== undefined) result.lut = sanitizeLutId(src.lut);
+  if (["portra400", "gold200", "ektar100"].includes(String(src.filmStock))) result.filmStock = String(src.filmStock);
   result.masks = sanitizeMasks(src.masks);
   sanitizeGeometry(result);
   return result;

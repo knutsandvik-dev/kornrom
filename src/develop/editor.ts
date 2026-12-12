@@ -7,6 +7,7 @@ import { api, thumbUrl, type FileEntry } from "../api";
 import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
+import { loadFilmTable } from "../filmsim/filmTable";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
 import { lensCorrectionPass } from "../gl/passes/lensCorrection";
@@ -174,6 +175,7 @@ export class Editor {
         this.commit(true);
       },
       onLutImport: () => void this.importLut(),
+      onFilmSelect: (id) => { this.hoverSettings = null; this.settings.filmStock = id; void this.ensureFilm(id); this.commit(true); },
       onPresetApply: (preset) => {
         this.hoverSettings = null;
         this.settings = applyLook(this.settings, preset.look);
@@ -674,6 +676,7 @@ export class Editor {
     }
     this.panel.setValues(this.settings);
     this.ensureLut(this.settings.lut);
+    void this.ensureFilm(this.settings.filmStock);
     this.history.reset(this.settings);
     this.crop?.sync();
     this.local?.sync();
@@ -730,13 +733,18 @@ export class Editor {
       });
   }
 
+  private async ensureFilm(id: string): Promise<void> {
+    if (!id || !this.pipeline || this.pipeline.hasFilmTable(id)) return;
+    try { this.pipeline.setFilmTable(id, await loadFilmTable(id)); this.requestRender(); }
+    catch (err) { this.cb.onStatus(`Filmsimulering kunne ikke lastes: ${errorText(err)}`, true); }
+  }
   private async importLut(): Promise<void> {
     try {
       const picked = await openDialog({
         multiple: false,
         directory: false,
-        title: "Importer 3D-LUT (.cube)",
-        filters: [{ name: "3D-LUT", extensions: ["cube", "CUBE"] }],
+        title: "Importer 3D-LUT (.cube eller HaldCLUT .png)",
+        filters: [{ name: "3D-LUT / HaldCLUT", extensions: ["cube", "png"] }],
       });
       if (typeof picked !== "string") return;
       const info = await api.importLut(picked);
@@ -1027,6 +1035,7 @@ export class Editor {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.syncGeometryView();
+      if (this.settings.filmStock && !this.pipeline?.hasFilmTable(this.settings.filmStock)) void this.ensureFilm(this.settings.filmStock);
       const input: RenderInput = {
         settings: this.hoverSettings ?? this.settings,
         sourceIsRaw: this.sourceIsRaw,

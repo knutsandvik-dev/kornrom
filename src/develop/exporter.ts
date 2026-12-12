@@ -7,6 +7,7 @@
 import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
 import type { LutData } from "./lut";
+import { loadFilmTable } from "../filmsim/filmTable";
 import type { PreviewImage } from "./previewData";
 
 /** Største lengste side vi ber backend om (begrenses i tillegg av GPU-ens teksturgrense). */
@@ -115,6 +116,7 @@ export async function renderToBody(
   const gl = pipeline.gl;
   try {
     pipeline.setImage(img.width, img.height, img.data);
+    if (input.settings.filmStock && input.sourceIsRaw) pipeline.setFilmTable(input.settings.filmStock, await loadFilmTable(input.settings.filmStock));
     if (opts.lut) pipeline.setLut(opts.lut.id, opts.lut.data);
 
     const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;

@@ -2,6 +2,7 @@
 // direkte til lerretet, med zoom/panorering. Gjengis kun ved behov (ingen animasjonsløkke).
 import { CURVE_SAMPLES, isIdentityCurve, sampleCurve } from "../develop/curve";
 import type { LutData } from "../develop/lut";
+import type { FilmTable } from "../filmsim/filmTable";
 import { HalationRenderer } from "./halation";
 import type { PassContext, PassStages, PixelPass, RenderInput } from "./pass";
 import { SRGB_GLSL } from "./passes/outputSrgb";
@@ -145,6 +146,9 @@ export class Pipeline {
   /** LUT-data beholdes på CPU, slik at teksturene kan gjenskapes etter tapt grafikkontekst. */
   private readonly lutData = new Map<string, LutData>();
   private lutTextures = new Map<string, WebGLTexture>();
+  private readonly filmData = new Map<string, FilmTable>();
+  private filmTextures = new Map<string, WebGLTexture>();
+  private emptyFilm!: WebGLTexture;
   readonly maxTextureSize: number;
 
   constructor(
@@ -196,6 +200,8 @@ export class Pipeline {
     this.curveKey = "";
     this.emptyLut = this.createLutTexture({ size: 2, data: identityLut(2) });
     this.lutTextures = new Map();
+    this.filmTextures = new Map();
+    this.emptyFilm = this.createLutTexture({ size: 2, data: identityLut(2) });
     if (this.image) this.upload(this.image);
   }
 
@@ -232,6 +238,8 @@ export class Pipeline {
     this.lutTextures.delete(id);
   }
 
+  hasFilmTable(id: string): boolean { return this.filmData.has(id); }
+  setFilmTable(id: string, film: FilmTable): void { this.filmData.set(id, film); const t = this.filmTextures.get(id); if (t) this.gl.deleteTexture(t); this.filmTextures.delete(id); }
   private upload(img: { width: number; height: number; data: Uint16Array }): void {
     const gl = this.gl;
     if (!this.texture) this.texture = gl.createTexture();
@@ -316,6 +324,12 @@ export class Pipeline {
     return data ? data.size : 0;
   }
 
+  private bindFilm(input: RenderInput): boolean {
+    const id = input.settings.filmStock; const data = id ? this.filmData.get(id) : undefined;
+    let tex = this.emptyFilm;
+    if (id && data) { let t = this.filmTextures.get(id); if (!t) { t = this.createLutTexture({ size: 33, data: data.values }); this.filmTextures.set(id, t); } tex = t; }
+    this.gl.activeTexture(this.gl.TEXTURE0 + 5); this.gl.bindTexture(this.gl.TEXTURE_3D, tex); return !!data;
+  }
   private loc = (name: string): WebGLUniformLocation | null => {
     if (!this.uniforms.has(name)) this.uniforms.set(name, this.gl.getUniformLocation(this.program, name));
     return this.uniforms.get(name) ?? null;
@@ -351,6 +365,7 @@ export class Pipeline {
     gl.bindTexture(gl.TEXTURE_2D, halationActive ? this.halation.texture : this.halation.empty);
     const curveActive = this.bindCurve(input);
     const lutSize = this.bindLut(input);
+    const filmActive = this.bindFilm(input);
 
     const ctx: PassContext = {
       ...input,
@@ -361,6 +376,10 @@ export class Pipeline {
       halationScale: this.halation.scale,
     };
 
+    gl.uniform1i(this.loc("uFilmTex"), 5);
+    gl.uniform1f(this.loc("uFilmOn"), filmActive && input.sourceIsRaw && input.settings.filmStrength > 0 ? 1 : 0);
+    gl.uniform1f(this.loc("uFilmStrength"), input.settings.filmStrength / 100);
+    gl.uniform1f(this.loc("uFilmExposure"), Math.pow(2, input.settings.filmExposure));
     gl.uniform1i(this.loc("uImage"), UNIT_IMAGE);
     gl.uniform2f(this.loc("uTexSize"), this.image.width, this.image.height);
     const geo = input.geometry;
