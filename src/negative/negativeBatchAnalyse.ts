@@ -1,0 +1,33 @@
+// KR-BATCH-ANALYSE-V1: Read-only preview of per-image frame detection.
+import { api } from '../api';
+import { parsePreview } from '../develop/previewData';
+import { analyzeFilmFrame } from './negativeFrame';
+function half(v: number): number {
+  const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023;
+  return e === 0 ? s * Math.pow(2,-14) * (m / 1024) : e === 31 ? 0 : s * Math.pow(2,e-15) * (1+m/1024);
+}
+export async function inspectNegativeFrames(ids: readonly number[], onProgress?: (done:number,total:number)=>void): Promise<string[]> {
+  const unique = [...new Set(ids.filter(v=>Number.isSafeInteger(v) && v>0))];
+  if (!unique.length || unique.length > 10) throw new Error('Velg 1–10 RAW-bilder for første test.');
+  const lines: string[] = [];
+  for (const [index,id] of unique.entries()) {
+    try {
+      const decoded = parsePreview(await api.loadPreview(id, 2800));
+      const {width:w,height:h,data} = decoded;
+      if (w<120 || h<120 || w*h>12000000) throw new Error('Ugyldig bildestørrelse');
+      const bytes = new Uint8ClampedArray(w*h*4);
+      for (let i=0;i<w*h;i++) {
+        for(let c=0;c<3;c++) {
+          const x=Math.max(0,Math.min(1,half(data[i*4+c])));
+          const srgb=x<=0.0031308 ? 12.92*x : 1.055*Math.pow(x,1/2.4)-0.055;
+          bytes[i*4+c]=Math.round(srgb*255);
+        }
+        bytes[i*4+3]=255;
+      }
+      const f=analyzeFilmFrame(new ImageData(bytes,w,h));
+      lines.push(f ? `ID ${id}: sikkerhet ${f.confidence.toFixed(2)}, vinkel ${f.angle.toFixed(1)}°, ramme ${f.w} × ${f.h}` : `ID ${id}: ingen filmramme funnet`);
+    } catch(e) { lines.push(`ID ${id}: feil ${String(e)}`); }
+    onProgress?.(index+1,unique.length);
+  }
+  return lines;
+}

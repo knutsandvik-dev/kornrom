@@ -1,64 +1,79 @@
-// NEGATIVLAB8M-NUMERIC: editable values for all range controls in Negative Lab.
-// Event delegation and polling keep fields in sync with programmatic resets / saved settings.
-const installed = new WeakSet<HTMLInputElement>();
-function attach(slider: HTMLInputElement): void {
-  if (installed.has(slider) || slider.closest('.kr-num-control')) return;
-  const dialog = slider.closest('dialog');
-  if (!dialog) return;
-  installed.add(slider);
-  const wrap = document.createElement('span');
-  wrap.className = 'kr-num-control';
-  wrap.style.cssText = 'display:inline-flex;align-items:center;gap:4px;vertical-align:middle;margin-left:6px';
-  const field = document.createElement('input');
-  field.type = 'text'; field.inputMode = 'decimal';
-  field.className = 'kr-numeric-value';
-  field.style.cssText = 'width:72px;min-width:60px;box-sizing:border-box;padding:4px 6px;border:1px solid #888;border-radius:4px;background:Canvas;color:CanvasText';
-  field.setAttribute('aria-label', `${slider.getAttribute('aria-label') || slider.id || 'Glidebryter'}: skriv verdi`);
-  const format = (v: string): string => v.replace('.', ',');
-  const sync = (): void => { if (document.activeElement !== field) field.value = format(slider.value); };
-  const commit = (): void => {
-    const raw = field.value.trim().replace(',', '.');
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) { sync(); return; }
-    let v = Number(raw);
-    if (!Number.isFinite(v)) { sync(); return; }
-    const min = slider.min === '' ? 0 : Number(slider.min);
-    const max = slider.max === '' ? 100 : Number(slider.max);
-    const step = slider.step === '' || slider.step === 'any' ? 0 : Number(slider.step);
-    if (Number.isFinite(min)) v = Math.max(min, v);
-    if (Number.isFinite(max)) v = Math.min(max, v);
-    if (step > 0 && Number.isFinite(step)) {
-      const base = Number.isFinite(min) ? min : 0;
-      v = base + Math.round((v - base) / step) * step;
-    }
-    slider.value = String(Number(v.toFixed(8)));
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
-    slider.dispatchEvent(new Event('change', { bubbles: true }));
-    field.blur(); sync();
-  };
-  field.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); commit(); }
-    if (e.key === 'Escape') { e.preventDefault(); field.blur(); sync(); }
-  });
-  field.addEventListener('blur', commit);
-  slider.addEventListener('input', sync);
-  slider.addEventListener('change', sync);
-  wrap.append(field);
-  slider.insertAdjacentElement('afterend', wrap);
-  sync();
+// NEGATIVLAB8N-STABLE: persistent editable numeric inputs for Negative Lab sliders.
+// The dialog may replace its control markup after image loading. Reattach as needed.
+type Pair = { wrapper: HTMLSpanElement; field: HTMLInputElement };
+const pairs = new WeakMap<HTMLInputElement, Pair>();
+function attachNumber(slider: HTMLInputElement): void {
+  if (!slider.isConnected || !slider.closest('dialog')) return;
+  let pair = pairs.get(slider);
+  if (!pair) {
+    const wrapper = document.createElement('span');
+    wrapper.className = 'kr-num-control';
+    wrapper.style.setProperty('display', 'inline-flex', 'important');
+    wrapper.style.setProperty('align-items', 'center');
+    wrapper.style.setProperty('flex', '0 0 auto');
+    wrapper.style.setProperty('margin', '2px 6px');
+    const field = document.createElement('input');
+    field.type = 'text'; field.inputMode = 'decimal';
+    field.className = 'kr-numeric-value';
+    field.setAttribute('aria-label', `${slider.getAttribute('aria-label') || slider.id || 'Glidebryter'}: skriv verdi`);
+    field.style.setProperty('display', 'inline-block', 'important');
+    field.style.setProperty('visibility', 'visible', 'important');
+    field.style.setProperty('opacity', '1', 'important');
+    field.style.setProperty('width', '70px', 'important');
+    field.style.setProperty('min-width', '70px', 'important');
+    field.style.setProperty('height', '28px', 'important');
+    field.style.setProperty('position', 'static', 'important');
+    field.style.setProperty('pointer-events', 'auto', 'important');
+    field.style.cssText += ';box-sizing:border-box;padding:4px 6px;border:1px solid #999;border-radius:4px;background:#242424;color:#fff;';
+    const sync = () => { if (document.activeElement !== field) field.value = slider.value.replace('.', ','); };
+    let skipBlur = false;
+    const commit = () => {
+      if (skipBlur) { skipBlur = false; sync(); return; }
+      const input = field.value.trim().replace(',', '.');
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input)) { sync(); return; }
+      let v = Number(input);
+      if (!Number.isFinite(v)) { sync(); return; }
+      const min = slider.min === '' ? 0 : Number(slider.min);
+      const max = slider.max === '' ? 100 : Number(slider.max);
+      const step = slider.step === 'any' || slider.step === '' ? 0 : Number(slider.step);
+      if (Number.isFinite(min)) v = Math.max(min, v);
+      if (Number.isFinite(max)) v = Math.min(max, v);
+      if (step > 0 && Number.isFinite(step)) {
+        const base = Number.isFinite(min) ? min : 0;
+        v = base + Math.round((v - base) / step) * step;
+      }
+      slider.value = String(Number(v.toFixed(8)));
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+      sync();
+    };
+    field.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); field.blur(); }
+      if (e.key === 'Escape') { e.preventDefault(); skipBlur = true; field.blur(); sync(); }
+    });
+    field.addEventListener('blur', commit);
+    slider.addEventListener('input', sync);
+    slider.addEventListener('change', sync);
+    wrapper.append(field);
+    pair = { wrapper, field };
+    pairs.set(slider, pair);
+  }
+  // Reinsert if image loading / layout has removed or moved the field.
+  if (pair.wrapper.previousElementSibling !== slider || pair.wrapper.parentElement !== slider.parentElement) {
+    slider.insertAdjacentElement('afterend', pair.wrapper);
+  }
+  if (document.activeElement !== pair.field) pair.field.value = slider.value.replace('.', ',');
 }
-function scan(): void {
-  document.querySelectorAll<HTMLInputElement>('dialog input[type="range"]').forEach(attach);
+function scanNumeric(): void {
+  document.querySelectorAll<HTMLInputElement>('dialog input[type="range"]').forEach(attachNumber);
 }
 if (typeof document !== 'undefined') {
-  const observer = new MutationObserver(scan);
-  const start = (): void => { observer.observe(document.body, { childList: true, subtree: true }); scan(); };
+  const start = () => {
+    scanNumeric();
+    // Polling is intentional: programmatic value updates do not emit events.
+    // Also repairs controls after asynchronous image loading without a mutation loop.
+    window.setInterval(scanNumeric, 300);
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
-  // Values set in code during reset, preset, or navigation do not emit input events.
-  window.setInterval(() => {
-    document.querySelectorAll<HTMLInputElement>('dialog input[type="range"]').forEach((s) => {
-      const field = s.nextElementSibling?.querySelector<HTMLInputElement>('.kr-numeric-value');
-      if (field && document.activeElement !== field) field.value = s.value.replace('.', ',');
-    });
-  }, 250);
 }

@@ -1,3 +1,4 @@
+import { inspectNegativeFrames } from './negative/negativeBatchAnalyse';
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import { BackupPanel } from "./ui/backupPanel";
@@ -7,6 +8,7 @@ import { setNegativeRoll } from './negative/negativeRoll';
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
 import { openNegativeBatchExport } from './negative/negativeBatchExport';
 import { openNegativeConverter } from "./negative/negativeConverter";
+import { getRollFilmBase, pasteRollFilmBase } from './negative/negativeRollFilmBase';
 import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
 import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
@@ -1851,7 +1853,7 @@ function applyFilter(resetScroll: boolean): void {
 
 
 
-  if (selectedId !== null) grid.selectById(selectedId);
+  if (selectedId !== null && grid.selectionCount <= 1) grid.selectById(selectedId);
 
 
 
@@ -3182,6 +3184,38 @@ pasteAllNegativeButton.addEventListener('click', async () => {
   } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
 });
 el('library-view').querySelector('.toolbar')?.append(pasteNegativeButton, pasteAllNegativeButton);
+// KR-ROLL-BASE-V1: Paste ONLY film base, preserving per-image geometry and tone settings.
+const pasteBaseButton = document.createElement('button');
+pasteBaseButton.type = 'button'; pasteBaseButton.className = 'small';
+pasteBaseButton.textContent = 'Lim inn bare filmbase';
+pasteBaseButton.addEventListener('click', async () => {
+  const selected = selectedFiles().filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  const base = getRollFilmBase();
+  if (!base) { setStatus('Mål filmbase og klikk Kopier filmbase for filmrull først.', true); return; }
+  if (!selected.length) { setStatus('Velg RAW-bilder i biblioteket først.', true); return; }
+  if (!window.confirm(`Kopiere bare filmbase RGB ${base.join(' / ')} til ${selected.length} valgte RAW-bilder? Eksisterende sidecar-filer oppdateres.`)) return;
+  const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(`Filmbase ${done}/${total}`));
+  setStatus(`${result.saved} oppdatert, ${result.failed} feil. ${result.errors.slice(0,2).join(' | ')}`, result.failed > 0);
+});
+el('library-view').querySelector('.toolbar')?.append(pasteBaseButton);
+
+// KR-BATCH-ANALYSE-V1: Preview only, never writes sidecars.
+const inspectBatchButton = document.createElement('button');
+inspectBatchButton.type = 'button'; inspectBatchButton.className = 'small';
+inspectBatchButton.textContent = 'Smart analyse valgte (forhåndsvisning)';
+inspectBatchButton.addEventListener('click', async () => {
+  const files = selectedFiles().filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  if (!files.length) { setStatus('Velg RAW-bilder først.', true); return; }
+  if (files.length > 10) { setStatus('Velg maksimalt 10 bilder i denne testen.', true); return; }
+  inspectBatchButton.disabled = true;
+  try {
+    const lines = await inspectNegativeFrames(files.map(f=>f.id), (n,total)=>setStatus(`Analyserer ${n}/${total}`));
+    window.alert(lines.join('\n'));
+    setStatus('Batchanalyse fullført. Ingen innstillinger endret.');
+  } catch(e) { setStatus(`Batchanalyse feilet: ${errorText(e)}`, true); }
+  finally { inspectBatchButton.disabled = false; }
+});
+el('library-view').querySelector('.toolbar')?.append(inspectBatchButton);
 const batchNegativeButton = document.createElement('button');
 batchNegativeButton.type = 'button'; batchNegativeButton.className = 'small';
 batchNegativeButton.textContent = 'Lagre konverterte negativer…';
