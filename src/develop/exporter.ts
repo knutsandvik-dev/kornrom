@@ -14,7 +14,7 @@ import type { PreviewImage } from "./previewData";
 export const MAX_EXPORT_SIZE = 16384;
 const TILE = 2048;
 
-export type ExportFormat = "jpeg" | "tiff" | "png";
+export type ExportFormat = "jpeg" | "tiff" | "png" | "webp";
 
 export interface ExportOptions {
   dir: string;

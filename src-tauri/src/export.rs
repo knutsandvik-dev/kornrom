@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use exif::{Field, In, Rational, Tag, Value};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
+use image::codecs::webp::WebPEncoder;
 use image::ImageEncoder;
 use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,7 @@ pub enum ExportFormat {
     Jpeg,
     Tiff,
  Png,
+ Webp,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,7 +93,10 @@ fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
         16 => 2,
         b => return Err(format!("{b} bit støttes ikke")),
     };
-    if meta.format == ExportFormat::Jpeg {
+    if meta.format == ExportFormat::Webp && meta.bits != 8 {
+  return Err("WebP krever 8-bit RGB".into());
+ }
+ if meta.format == ExportFormat::Jpeg {
         if meta.bits != 8 {
             return Err("JPEG må være 8 bit".into());
         }
@@ -337,6 +342,16 @@ fn write_png(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String
  let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
  file.sync_all().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))
 }
+fn write_webp(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
+ let file = File::create(path).map_err(|e| format!("Kunne ikke opprette WebP: {e}"))?;
+ let mut writer = BufWriter::new(file);
+ WebPEncoder::new_lossless(&mut writer)
+  .write_image(pixels, meta.width, meta.height, ExtendedColorType::Rgb8)
+  .map_err(|e| format!("WebP-koding feilet: {e}"))?;
+ writer.flush().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
+ let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
+ file.sync_all().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))
+}
 fn tiff_err(e: tiff::TiffError) -> String {
     format!("TIFF-koding feilet: {e}")
 }
@@ -401,6 +416,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
         ExportFormat::Jpeg => "jpg",
         ExportFormat::Tiff => "tif",
  ExportFormat::Png => "png",
+ ExportFormat::Webp => "webp",
     };
     let photo = source_meta(source, kind);
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
@@ -416,6 +432,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
         }),
         ExportFormat::Tiff => write_tiff(&tmp, meta, pixels, &photo).map(|()| true),
  ExportFormat::Png => write_png(&tmp, meta, pixels).map(|()| false),
+ ExportFormat::Webp => write_webp(&tmp, meta, pixels).map(|()| false),
     };
     let exif = match written {
         Ok(v) => v,
