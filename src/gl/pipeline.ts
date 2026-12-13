@@ -135,6 +135,8 @@ export class Pipeline {
   private program!: WebGLProgram;
   private vao!: WebGLVertexArrayObject;
   private texture: WebGLTexture | null = null;
+ private textureWidth = 0;
+ private textureHeight = 0;
   private uniforms = new Map<string, WebGLUniformLocation | null>();
   private image: { width: number; height: number; data: Uint16Array } | null = null;
   /** Økes ved hvert nytt bilde – brukes som nøkkel for halation-cachen. */
@@ -195,6 +197,8 @@ export class Pipeline {
     this.vao = vao;
     this.uniforms.clear();
     this.texture = null;
+ this.textureWidth = 0;
+ this.textureHeight = 0;
     this.halation = new HalationRenderer(gl);
     this.curveTex = this.createCurveTexture();
     this.curveKey = "";
@@ -221,6 +225,8 @@ export class Pipeline {
     this.image = null;
     if (this.texture) this.gl.deleteTexture(this.texture);
     this.texture = null;
+ this.textureWidth = 0;
+ this.textureHeight = 0;
     this.halation.invalidate();
   }
 
@@ -247,7 +253,13 @@ export class Pipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, img.width, img.height, 0, gl.RGBA, gl.HALF_FLOAT, img.data);
+    if (this.textureWidth === img.width && this.textureHeight === img.height) {
+     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, img.width, img.height, gl.RGBA, gl.HALF_FLOAT, img.data);
+    } else {
+     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, img.width, img.height, 0, gl.RGBA, gl.HALF_FLOAT, img.data);
+     this.textureWidth = img.width;
+     this.textureHeight = img.height;
+    }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
