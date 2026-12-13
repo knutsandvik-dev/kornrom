@@ -2,11 +2,18 @@
 import { api } from '../api';
 import { parsePreview } from '../develop/previewData';
 import { analyzeFilmFrame } from './negativeFrame';
+/** Read-only per-frame result. Coordinates are in decoded preview pixels. */
+export type FilmrollAnalysis = {
+ id: number;
+ status: 'review' | 'uncertain' | 'no-frame' | 'error';
+ frame: { x: number; y: number; w: number; h: number; angle: number; confidence: number } | null;
+ width?: number; height?: number; error?: string;
+};
 function half(v: number): number {
   const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023;
   return e === 0 ? s * Math.pow(2,-14) * (m / 1024) : e === 31 ? 0 : s * Math.pow(2,e-15) * (1+m/1024);
 }
-export async function inspectNegativeFrames(ids: readonly number[], onProgress?: (done:number,total:number)=>void): Promise<string[]> {
+export async function inspectNegativeFrames(ids: readonly number[], onProgress?: (done:number,total:number)=>void, onResult?: (result: FilmrollAnalysis) => void): Promise<string[]> {
   const unique = [...new Set(ids.filter(v=>Number.isSafeInteger(v) && v>0))];
   if (!unique.length || unique.length > 10) throw new Error('Velg 1–10 RAW-bilder for første test.');
   const lines: string[] = [];
@@ -25,8 +32,11 @@ export async function inspectNegativeFrames(ids: readonly number[], onProgress?:
         bytes[i*4+3]=255;
       }
       const f=analyzeFilmFrame(new ImageData(bytes,w,h));
+ // KR_ROLL_ANALYSIS_V2: report actual crop coordinates without writing sidecars.
+ onResult?.(f ? { id, status: f.confidence >= 0.8 ? 'review' : 'uncertain', frame: { ...f }, width: w, height: h }
+              : { id, status: 'no-frame', frame: null, width: w, height: h });
       lines.push(f ? `ID ${id}: sikkerhet ${f.confidence.toFixed(2)}, vinkel ${f.angle.toFixed(1)}°, ramme ${f.w} × ${f.h}` : `ID ${id}: ingen filmramme funnet`);
-    } catch(e) { lines.push(`ID ${id}: feil ${String(e)}`); }
+    } catch(e) { onResult?.({ id, status: 'error', frame: null, error: String(e) }); lines.push(`ID ${id}: feil ${String(e)}`); }
     onProgress?.(index+1,unique.length);
   }
   return lines;

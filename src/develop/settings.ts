@@ -392,7 +392,7 @@ export function fromSidecar(json: string): DevelopSettings {
   }
   if (src.curve !== undefined) result.curve = normalizeCurve(src.curve);
   if (src.lut !== undefined) result.lut = sanitizeLutId(src.lut);
-  if (["portra400", "gold200", "ektar100"].includes(String(src.filmStock))) result.filmStock = String(src.filmStock);
+  if (["portra160", "portra400", "portra800", "gold200", "ektar100", "kodachrome64", "pro400h", "velvia100", "provia100f"].includes(String(src.filmStock))) result.filmStock = String(src.filmStock);
   result.masks = sanitizeMasks(src.masks);
   sanitizeGeometry(result);
   return result;

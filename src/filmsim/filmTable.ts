@@ -2,7 +2,7 @@
 export interface FilmTable { values: Float32Array }
 const cache = new Map<string, Promise<FilmTable>>();
 export function loadFilmTable(id: string): Promise<FilmTable> {
- if (!["portra400", "gold200", "ektar100"].includes(id)) return Promise.reject(new Error("Ukjent film"));
+ if (!["portra160", "portra400", "portra800", "gold200", "ektar100", "kodachrome64", "pro400h", "velvia100", "provia100f"].includes(id)) return Promise.reject(new Error("Ukjent film"));
  const found = cache.get(id); if (found) return found;
  const promise = fetch(`/filmsim/${id}.tab`).then(async r => {
    if (!r.ok) throw new Error(`HTTP ${r.status}: ${id}`);

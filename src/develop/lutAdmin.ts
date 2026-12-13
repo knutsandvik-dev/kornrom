@@ -46,12 +46,28 @@ export function installLutAdmin(select: HTMLSelectElement, importButton: HTMLEle
     const desc = document.createElement("p"); desc.textContent = "Fjern haken for å skjule en importert profil. Ingen filer slettes. Innebygde profiler kan ikke skjules.";
     const search = document.createElement("input"); search.type = "search"; search.placeholder = "Søk etter LUT";
     search.setAttribute("aria-label", "Søk etter LUT"); search.style.cssText = "width:100%;padding:8px;margin-bottom:12px";
+    // KR_LUT_CATEGORY_V1: filter only; original LUT files are untouched.
+    const category = document.createElement("select");
+    category.setAttribute("aria-label", "Filtrer LUT-kategori");
+    category.style.cssText = "width:100%;padding:8px;margin-bottom:12px";
+    const categories = ["Alle", "Kodak", "Fujifilm", "Agfa", "Polaroid", "Svart-hvitt", "Andre"];
+    for (const name of categories) { const opt = document.createElement("option"); opt.value = name; opt.textContent = name; category.append(opt); }
+    const lutCategory = (name: string): string => {
+      const n = name.toLowerCase();
+      if (/kodak|portra|ektar|ektachrome|kodachrome|t.max|tri.x/.test(n)) return "Kodak";
+      if (/fuji|velvia|provia|superia/.test(n)) return "Fujifilm";
+      if (/agfa/.test(n)) return "Agfa";
+      if (/polaroid|px.70|px.100/.test(n)) return "Polaroid";
+      if (/bw[0-9]|black.?white|mono|ilford|delta|hp5/.test(n)) return "Svart-hvitt";
+      return "Andre";
+    };
     const list = document.createElement("div"); list.style.cssText = "max-height:45vh;overflow:auto;display:grid;gap:8px";
     const close = document.createElement("button"); close.type = "button"; close.textContent = "Ferdig";
     const redraw = () => {
       list.replaceChildren();
       for (const [id, item] of [...known].sort((a,b)=>a[1].text.localeCompare(b[1].text))) {
         if (!item.text.toLocaleLowerCase().includes(search.value.toLocaleLowerCase())) continue;
+        if (category.value !== "Alle" && lutCategory(item.text) !== category.value) continue;
         const row = document.createElement("label"); row.style.cssText = "display:flex;align-items:center;gap:10px";
         const check = document.createElement("input"); check.type = "checkbox";
         check.checked = !hidden.has(id); check.disabled = item.builtin;
@@ -73,8 +89,9 @@ export function installLutAdmin(select: HTMLSelectElement, importButton: HTMLEle
       }
     };
     search.addEventListener("input", redraw);
+    category.addEventListener("change", redraw);
     close.addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => dialog.remove());
-    dialog.append(title, desc, search, list, close); document.body.append(dialog); redraw(); dialog.showModal();
+    dialog.append(title, desc, search, category, list, close); document.body.append(dialog); redraw(); dialog.showModal();
   });
 }

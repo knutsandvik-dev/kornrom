@@ -144,7 +144,7 @@ export class DevelopPanel {
 
     this.filmSelect = document.createElement("select");
     this.filmSelect.setAttribute("aria-label", "Filmsimulering");
-    for (const [id, label] of [["", "Ingen"], ["portra400", "Kodak Portra 400"], ["gold200", "Kodak Gold 200"], ["ektar100", "Kodak Ektar 100"]]) this.filmSelect.append(option(id, label));
+    for (const [id, label] of [["", "Ingen"], ["portra160", "Kodak Portra 160"], ["portra400", "Kodak Portra 400"], ["portra800", "Kodak Portra 800"], ["gold200", "Kodak Gold 200"], ["ektar100", "Kodak Ektar 100"], ["kodachrome64", "Kodak Kodachrome 64"], ["pro400h", "Fujifilm Pro 400H"], ["velvia100", "Fujifilm Velvia 100"], ["provia100f", "Fujifilm Provia 100F"]]) this.filmSelect.append(option(id, label));
     this.filmSelect.addEventListener("change", () => this.h.onFilmSelect(this.filmSelect.value));
     this.lutSelect = document.createElement("select");
     this.lutSelect.id = "lut-select";
