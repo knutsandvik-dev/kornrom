@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use exif::{Field, In, Rational, Tag, Value};
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::ImageEncoder;
 use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request};
@@ -32,6 +34,7 @@ const MAX_JPEG_SIDE: u32 = 65_535;
 pub enum ExportFormat {
     Jpeg,
     Tiff,
+ Png,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -324,6 +327,16 @@ fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(V
     }
 }
 
+fn write_png(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
+ let file = File::create(path).map_err(|e| format!("Kunne ikke opprette PNG: {e}"))?;
+ let mut writer = BufWriter::new(file);
+ PngEncoder::new(&mut writer).write_image(pixels, meta.width, meta.height,
+  if meta.bits == 16 { ExtendedColorType::Rgb16 } else { ExtendedColorType::Rgb8 })
+  .map_err(|e| format!("PNG-koding feilet: {e}"))?;
+ writer.flush().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
+ let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
+ file.sync_all().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))
+}
 fn tiff_err(e: tiff::TiffError) -> String {
     format!("TIFF-koding feilet: {e}")
 }
@@ -387,6 +400,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
     let ext = match meta.format {
         ExportFormat::Jpeg => "jpg",
         ExportFormat::Tiff => "tif",
+ ExportFormat::Png => "png",
     };
     let photo = source_meta(source, kind);
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
@@ -401,6 +415,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
             Ok(exif)
         }),
         ExportFormat::Tiff => write_tiff(&tmp, meta, pixels, &photo).map(|()| true),
+ ExportFormat::Png => write_png(&tmp, meta, pixels).map(|()| false),
     };
     let exif = match written {
         Ok(v) => v,

@@ -30,7 +30,7 @@ function sanitize(raw: unknown): ExportOptions {
   if (typeof raw !== "object" || raw === null) return o;
   const r = raw as Record<string, unknown>;
   if (typeof r.dir === "string") o.dir = r.dir;
-  if (r.format === "jpeg" || r.format === "tiff") o.format = r.format;
+  if (r.format === "jpeg" || r.format === "tiff" || r.format === "png") o.format = r.format;
   if (typeof r.quality === "number" && Number.isFinite(r.quality)) o.quality = Math.round(Math.min(100, Math.max(50, r.quality)));
   if (typeof r.maxSize === "number" && Number.isFinite(r.maxSize)) o.maxSize = Math.max(0, Math.round(r.maxSize));
   return o;
@@ -240,7 +240,7 @@ export class ExportDialog {
   }
 
   private readOptions(): ExportFormat {
-    const format: ExportFormat = this.format.value === "tiff" ? "tiff" : "jpeg";
+    const format: ExportFormat = this.format.value === "tiff" ? "tiff" : this.format.value === "png" ? "png" : "jpeg";
     this.options = {
       dir: this.options.dir,
       format,
@@ -276,7 +276,7 @@ export class ExportDialog {
         `${mb(r.bytes)} MB`,
         `${seconds} s`,
         ...(r.exif ? [] : ["uten EXIF"]),
-        ...(format === "tiff" && r.bits === 8 ? ["GPU-en støtter ikke 16 bit – lagret som 8 bit"] : []),
+        ...((format === "tiff" || format === "png") && r.bits === 8 ? ["GPU-en støtter ikke 16 bit – lagret som 8 bit"] : []),
       ];
       this.setStatus(`Eksportert: ${r.path} (${notes.join(" · ")})`);
       this.setBusy(false);
