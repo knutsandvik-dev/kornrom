@@ -7,6 +7,8 @@ import { api, thumbUrl, type FileEntry } from "../api";
 import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
+import { generateGlobalCube } from "./cubeGlobalExport";
+import { downloadCube } from "./cubeExport";
 import { loadFilmTable } from "../filmsim/filmTable";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
@@ -1030,7 +1032,29 @@ export class Editor {
     this.el.zoom.textContent = this.viewport.label();
   }
 
-  private requestRender(): void {
+  private installCubeExportButton(): void {
+   if (this.el.panel.querySelector('[data-kr-cube-export="1"]')) return;
+   const button = document.createElement("button");
+   button.type = "button";
+   button.dataset.krCubeExport = "1";
+   button.textContent = "Eksporter CUBE LUT (33³)";
+   button.title = "Eksporter globale fargejusteringer som sRGB CUBE. Film, importert LUT og bildeavhengige effekter utelates.";
+   button.addEventListener("click", () => {
+     button.disabled = true;
+     try {
+       const cube = generateGlobalCube(this.settings);
+       downloadCube(cube, "Kornrom-Global-Color.cube");
+       this.cb.onStatus("CUBE LUT klargjort for nedlasting (33³, 8-bit GPU-avlesning)");
+     } catch (error) {
+       this.cb.onStatus(`CUBE-eksport feilet: ${String(error)}`, true);
+     } finally {
+       button.disabled = false;
+     }
+   });
+   this.el.panel.append(button);
+ }
+ private requestRender(): void {
+  this.installCubeExportButton();
     if (this.frame || !this._active) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
