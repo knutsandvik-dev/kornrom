@@ -618,7 +618,7 @@ export class Editor {
     for (const next of neighbors) {
       if (token !== this.loadToken) return;
       try {
-        await api.prefetchPreview(next.id, maxSize);
+        await api.prefetchPreview(next.id, maxSize, this.settings.rawHighlight, this.settings.rawWhiteBalance);
       } catch {
         /* forhåndslasting er bare en bonus */
       }

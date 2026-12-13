@@ -73,8 +73,10 @@ pub async fn prefetch_preview(
     loader: State<'_, PreviewLoader>,
     file_id: i64,
     max_size: Option<u32>,
+raw_highlight: Option<i32>,
+ raw_white_balance: Option<i32>,
 ) -> Result<(), String> {
-    let _ = preview_bytes(&library, &loader, file_id, max_size, None, None).await;
+    let _ = preview_bytes(&library, &loader, file_id, max_size, raw_highlight, raw_white_balance).await;
     Ok(())
 }
 

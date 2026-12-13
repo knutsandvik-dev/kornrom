@@ -144,7 +144,7 @@ export const api = {
   loadQuickPreview: async (fileId: number): Promise<ArrayBuffer> =>
     toArrayBuffer(await invoke<unknown>("load_quick_preview", { fileId })),
   /** Lager forhåndsvisningen i bakgrunnen (neste/forrige bilde). */
-  prefetchPreview: (fileId: number, maxSize: number) => invoke<void>("prefetch_preview", { fileId, maxSize }),
+  prefetchPreview: (fileId: number, maxSize: number, rawHighlight?: number, rawWhiteBalance?: number) => invoke<void>("prefetch_preview", { fileId, maxSize, rawHighlight, rawWhiteBalance }),
   /** Importerte LUT-er (kopiert til appens datamappe). */
   listLuts: () => invoke<LutFileInfo[]>("list_luts"),
   /** Kopierer en .cube-fil brukeren har valgt inn i appens LUT-mappe (validerer innholdet). */
