@@ -105,7 +105,7 @@ export async function exportFiles(
       };
       const rendered = await renderToBody(STAGES, img, input, {
         header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
-        wantBits: (options.format === "jpeg" || options.format === "webp") ? 8 : 16,
+        wantBits: (options.format === "jpeg" || options.format === "webp" || options.format === "avif") ? 8 : 16,
         lut,
         onProgress: (done, total) => onProgress(i, `rendrer flis ${done} av ${total} …`, 0.1 + (0.75 * done) / total),
         isCancelled,

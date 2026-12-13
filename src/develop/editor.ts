@@ -837,12 +837,12 @@ export class Editor {
     };
     const rendered = await renderToBody(STAGES, img, input, {
       header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
-      wantBits: (options.format === "jpeg" || options.format === "webp") ? 8 : 16,
+      wantBits: (options.format === "jpeg" || options.format === "webp" || options.format === "avif") ? 8 : 16,
       lut,
       onProgress: (done, total) => onProgress(`Rendrer flis ${done} av ${total} …`, 0.1 + (0.7 * done) / total),
       isCancelled,
     });
-    onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : options.format === "png" ? "Skriver PNG …" : options.format === "webp" ? "Skriver WebP …" : "Skriver TIFF …", 0.85);
+    onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : options.format === "png" ? "Skriver PNG …" : options.format === "webp" ? "Skriver WebP …" : options.format === "avif" ? "Koder AVIF …" : "Skriver TIFF …", 0.85);
     const result = await api.exportWrite(rendered.body);
     return { ...result, width: rendered.width, height: rendered.height, bits: rendered.bits };
   }

@@ -37,6 +37,7 @@ pub enum ExportFormat {
     Tiff,
  Png,
  Webp,
+ Avif,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -93,7 +94,10 @@ fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
         16 => 2,
         b => return Err(format!("{b} bit støttes ikke")),
     };
-    if meta.format == ExportFormat::Webp && meta.bits != 8 {
+    if meta.format == ExportFormat::Avif && meta.bits != 8 {
+  return Err("AVIF krever 8-bit RGB-kilde".into());
+ }
+ if meta.format == ExportFormat::Webp && meta.bits != 8 {
   return Err("WebP krever 8-bit RGB".into());
  }
  if meta.format == ExportFormat::Jpeg {
@@ -352,6 +356,19 @@ fn write_webp(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), Strin
  let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
  file.sync_all().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))
 }
+fn write_avif(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
+ // Convert interleaved RGB8 bytes to ravif RGB8 pixels.
+ let rgb: Vec<ravif::RGB8> = pixels.chunks_exact(3)
+  .map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
+ let encoded = ravif::Encoder::new()
+  .with_quality(meta.quality as f32)
+  .with_speed(6)
+  .encode_rgb(ravif::Img::new(&rgb, meta.width as usize, meta.height as usize))
+  .map_err(|e| format!("AVIF-koding feilet: {e}"))?;
+ let mut file = File::create(path).map_err(|e| format!("Kunne ikke opprette AVIF: {e}"))?;
+ file.write_all(&encoded.avif_file).map_err(|e| format!("Kunne ikke skrive AVIF: {e}"))?;
+ file.sync_all().map_err(|e| format!("Kunne ikke skrive AVIF: {e}"))
+}
 fn tiff_err(e: tiff::TiffError) -> String {
     format!("TIFF-koding feilet: {e}")
 }
@@ -417,6 +434,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
         ExportFormat::Tiff => "tif",
  ExportFormat::Png => "png",
  ExportFormat::Webp => "webp",
+ ExportFormat::Avif => "avif",
     };
     let photo = source_meta(source, kind);
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
@@ -433,6 +451,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
         ExportFormat::Tiff => write_tiff(&tmp, meta, pixels, &photo).map(|()| true),
  ExportFormat::Png => write_png(&tmp, meta, pixels).map(|()| false),
  ExportFormat::Webp => write_webp(&tmp, meta, pixels).map(|()| false),
+ ExportFormat::Avif => write_avif(&tmp, meta, pixels).map(|()| false),
     };
     let exif = match written {
         Ok(v) => v,
