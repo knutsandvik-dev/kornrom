@@ -45,6 +45,12 @@ export class EditHistory<T> {
     return this.redoStack.length > 0 && !this.hasPending();
   }
 
+  /** Actual committed snapshots in chronological order, including current and redo. */
+  /** Passiv visning: oppretter aldri et historikksteg. */
+  snapshots(): { states: T[]; index: number } {
+    const states = [...this.undoStack, this.clone(this.current()), ...[...this.redoStack].reverse()];
+    return { states: states.map(x => this.clone(x)), index: this.undoStack.length };
+  }
   get undoCount(): number {
     return this.undoStack.length;
   }

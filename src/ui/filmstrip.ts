@@ -18,6 +18,8 @@ export class Filmstrip {
   private track = document.createElement('div');
   private toggle = document.createElement('button');
   private label = document.createElement('span');
+  private prev = document.createElement('button');
+  private next = document.createElement('button');
   private lastKey = '';
   private busy = false;
   private visible = true;
@@ -52,7 +54,14 @@ export class Filmstrip {
       window.dispatchEvent(new Event('resize'));
     });
     sizeLabel.append(size);
-    header.append(this.toggle, this.label, sizeLabel);
+      this.prev.type = this.next.type = 'button';
+      this.prev.textContent = '‹'; this.next.textContent = '›';
+      this.prev.title = 'Forrige bilde'; this.next.title = 'Neste bilde';
+      this.prev.setAttribute('aria-label', 'Forrige bilde');
+      this.next.setAttribute('aria-label', 'Neste bilde');
+      this.prev.addEventListener('click', () => this.navigate(-1));
+      this.next.addEventListener('click', () => this.navigate(1));
+      header.append(this.toggle, this.prev, this.next, this.label, sizeLabel);
     this.track.className = 'kr-filmstrip-track';
     this.track.setAttribute('role', 'listbox');
     this.track.setAttribute('aria-label', 'Bilder i gjeldende visning');
@@ -69,7 +78,10 @@ export class Filmstrip {
     this.toggle.textContent = this.visible ? 'Skjul filmstripe' : 'Vis filmstripe';
     this.toggle.setAttribute('aria-expanded', String(this.visible));
     this.track.hidden = !this.visible;
-    this.label.textContent = `${files.length.toLocaleString('nb-NO')} bilder`;
+      const atIndex = files.findIndex(f => f.id === current.id);
+      this.label.textContent = `${atIndex + 1} av ${files.length.toLocaleString('nb-NO')} bilder`;
+      this.prev.disabled = atIndex <= 0;
+      this.next.disabled = atIndex < 0 || atIndex >= files.length - 1;
     if (!this.visible) return;
     // Limit DOM to 80 thumbnails around the current image, even for huge libraries.
     const at = Math.max(0, files.findIndex(f => f.id === current.id));
@@ -92,7 +104,13 @@ export class Filmstrip {
     }
   }
 
-  private card(file: FileEntry): HTMLElement {
+    private navigate(direction: -1 | 1): void {
+      const files = this.host.files();
+      const at = files.findIndex(f => f.id === this.host.current()?.id);
+      const next = files[at + direction];
+      if (at >= 0 && next) this.host.open(next);
+    }
+    private card(file: FileEntry): HTMLElement {
     const item = document.createElement('div');
     item.className = 'kr-filmstrip-item'; item.dataset.id = String(file.id);
     item.setAttribute('role', 'option');

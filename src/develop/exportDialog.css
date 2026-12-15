@@ -50,3 +50,19 @@
 /* Trinn 12 */
 .export-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; color: var(--text, #d8d8d8); }
 .export-check input { accent-color: var(--accent, #c9a26b); }
+
+/* UI-16: compact export profile controls */
+.kr-export-profile-actions { display:flex; gap:6px; grid-column:1/-1; }
+.kr-export-profile-actions button { background:#262626; border:1px solid var(--panel-border); border-radius:4px; padding:5px 8px; color:var(--text); }
+.kr-history { border-bottom:1px solid var(--panel-border); padding:8px 0; }
+.kr-history summary { cursor:pointer; color:var(--accent); }
+.kr-history-step { display:block; width:100%; text-align:left; padding:5px 8px; margin:2px 0; background:var(--hover); border:1px solid var(--panel-border); border-radius:4px; }
+.kr-history-step[aria-current="true"] { border-color:var(--accent); color:var(--accent); }
+
+/* UI-14: begrens historikklisten til et kompakt, rullbart område. */
+.kr-history > div {
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+.kr-history-list-scroll { display: block; }
