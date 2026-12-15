@@ -61,6 +61,10 @@ export class ExportDialog {
   private readonly skipRejected: HTMLInputElement;
 
   private options: ExportOptions = { ...DEFAULTS };
+  private readonly profileSelect = document.createElement("select");
+  private readonly profileSave = document.createElement("button");
+  private readonly profileDelete = document.createElement("button");
+  private readonly profileKey = "kornrom.exportProfiles.v1";
   private loaded = false;
   private busy = false;
   private cancelled = false;
@@ -86,7 +90,23 @@ export class ExportDialog {
     this.skipRejected.checked = true;
     skipLabel.append(this.skipRejected, document.createTextNode(" Hopp over forkastede bilder"));
     this.skipRow.append(skipLabel);
-    this.fieldset.append(this.skipRow);
+      this.fieldset.append(this.skipRow);
+      const profileRow = document.createElement("div");
+      profileRow.className = "export-field kr-export-profile";
+      const label = document.createElement("label"); label.textContent = "Eksportprofil";
+      this.profileSelect.setAttribute("aria-label", "Eksportprofil");
+      this.profileSave.type = this.profileDelete.type = "button";
+      this.profileSave.textContent = "Lagre profil…";
+      this.profileDelete.textContent = "Slett profil";
+      const actions = document.createElement("div");
+      actions.className = "kr-export-profile-actions";
+      actions.append(this.profileSave, this.profileDelete);
+      profileRow.append(label, this.profileSelect, actions);
+      this.fieldset.prepend(profileRow);
+      this.profileSelect.addEventListener("change", () => this.applyProfile());
+      this.profileSave.addEventListener("click", () => this.saveProfile());
+      this.profileDelete.addEventListener("click", () => this.deleteProfile());
+      this.refreshProfiles();
     this.skipRejected.addEventListener("change", () => this.describe());
 
     this.quality.addEventListener("input", () => this.syncQuality());
@@ -154,8 +174,9 @@ export class ExportDialog {
     if (this.size.value === "") this.size.value = "0";
     this.showDir();
     this.syncQuality();
-    this.syncFormat();
-    this.setBusy(false);
+      this.syncFormat();
+      this.refreshProfiles();
+      this.setBusy(false);
     this.progress.hidden = true;
     this.showError(null);
     this.dialog.showModal();
@@ -221,7 +242,8 @@ export class ExportDialog {
 
   private setBusy(busy: boolean): void {
     this.busy = busy;
-    this.fieldset.disabled = busy;
+      this.fieldset.disabled = busy;
+      this.profileSave.disabled = busy; this.profileDelete.disabled = busy || !this.profileSelect.value.startsWith("user:");
     this.cancel.textContent = busy ? "Avbryt eksport" : "Lukk";
     this.showDir();
   }
@@ -239,7 +261,59 @@ export class ExportDialog {
     this.bar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
   }
 
-  private readOptions(): ExportFormat {
+    private profiles(): Record<string, ExportOptions> {
+      try {
+        const raw: unknown = JSON.parse(localStorage.getItem(this.profileKey) ?? "{}");
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+        const result: Record<string, ExportOptions> = {};
+        for (const [name, value] of Object.entries(raw)) {
+          if (name.length <= 60 && name.length > 0) result[name] = sanitize(value);
+        }
+        return result;
+      } catch { return {}; }
+    }
+    private refreshProfiles(): void {
+      const old = this.profileSelect.value;
+      const choices: [string, string][] = [["", "Egendefinert"], ["web", "Web · JPEG 2048 px"], ["archive", "Arkiv · TIFF full oppløsning"]];
+      for (const name of Object.keys(this.profiles()).sort((a,b) => a.localeCompare(b, "nb"))) choices.push([`user:${name}`, name]);
+      this.profileSelect.replaceChildren(...choices.map(([value, label]) => {
+        const opt = document.createElement("option"); opt.value = value; opt.textContent = label; return opt;
+      }));
+      this.profileSelect.value = choices.some(([v]) => v === old) ? old : "";
+      this.profileDelete.disabled = !this.profileSelect.value.startsWith("user:");
+    }
+    private applyProfile(): void {
+      const id = this.profileSelect.value;
+      const profile = id === "web" ? {format: "jpeg" as const, quality: 90, maxSize: 2048}
+        : id === "archive" ? {format: "tiff" as const, quality: 92, maxSize: 0}
+        : id.startsWith("user:") ? this.profiles()[id.slice(5)] : null;
+      if (profile) {
+        this.format.value = profile.format;
+        this.quality.value = String(profile.quality);
+        this.size.value = String(profile.maxSize);
+        this.syncQuality(); this.syncFormat();
+      }
+      this.profileDelete.disabled = !id.startsWith("user:");
+    }
+    private saveProfile(): void {
+      const name = window.prompt("Navn på eksportprofil (maks 60 tegn):")?.trim();
+      if (!name || name.length > 60) return;
+      const all = this.profiles();
+      all[name] = sanitize({dir: "", format: this.format.value, quality: Number(this.quality.value), maxSize: Number(this.size.value)});
+      try { localStorage.setItem(this.profileKey, JSON.stringify(all)); }
+      catch { this.showError("Kunne ikke lagre eksportprofilen lokalt."); return; }
+      this.refreshProfiles(); this.profileSelect.value = `user:${name}`;
+      this.profileDelete.disabled = false;
+    }
+    private deleteProfile(): void {
+      const id = this.profileSelect.value;
+      if (!id.startsWith("user:")) return;
+      const all = this.profiles(); delete all[id.slice(5)];
+      try { localStorage.setItem(this.profileKey, JSON.stringify(all)); }
+      catch { this.showError("Kunne ikke slette eksportprofilen."); return; }
+      this.refreshProfiles(); this.profileSelect.value = "";
+    }
+    private readOptions(): ExportFormat {
     const format: ExportFormat = this.format.value === "tiff" ? "tiff" : "jpeg";
     this.options = {
       dir: this.options.dir,

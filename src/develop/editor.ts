@@ -143,6 +143,8 @@ export class Editor {
   private readonly history = new EditHistory<DevelopSettings>(() => this.settings, cloneSettings);
   /** Sant mens et angre-steg settes inn (skal ikke bli et nytt steg). */
   private restoring = false;
+  private readonly historyList = document.createElement("div");
+  private historyRendering = false;
   private crop!: CropTool;
   private geomKey = "";
   private readonly placeholder: Placeholder;
@@ -228,6 +230,15 @@ export class Editor {
       status: (text, isError) => this.cb.onStatus(text, isError),
     });
     this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
+    const historyBox = document.createElement("details");
+    historyBox.className = "kr-history";
+    const historyTitle = document.createElement("summary");
+    historyTitle.textContent = "Redigeringshistorikk";
+    this.historyList.setAttribute("aria-label", "Redigeringshistorikk");
+    historyBox.append(historyTitle, this.historyList);
+    el.panel.prepend(historyBox);
+    this.history.onChange = () => this.renderHistory();
+    this.renderHistory();
     this.curveEditor = new CurveEditor(this.panel.curveHost, (curve) => {
       if (this.editsLocked) return;
       this.hoverSettings = null;
@@ -922,10 +933,119 @@ export class Editor {
 
   /** Kalles når «Angre» / «Gjør om» blir tilgjengelig eller ikke. */
   setHistoryListener(listener: (canUndo: boolean, canRedo: boolean) => void): void {
-    this.history.onChange = () => listener(this.history.canUndo, this.history.canRedo);
+    this.history.onChange = () => { listener(this.history.canUndo, this.history.canRedo); this.renderHistory(); };
     this.history.onChange();
   }
 
+  private describeHistoryStep(before: DevelopSettings, after: DevelopSettings): string {
+    const a = before as unknown as Record<string, unknown>;
+    const b = after as unknown as Record<string, unknown>;
+    const changed = Object.keys(b).filter(
+      (key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]),
+    );
+
+    if (changed.length === 0) return "Ingen synlig endring";
+
+    const labels: Record<string, string> = {
+      exposure: "Eksponering",
+      contrast: "Kontrast",
+      highlights: "Høylys",
+      shadows: "Skygger",
+      whites: "Hvitt",
+      blacks: "Svart",
+      temperature: "Temperatur",
+      tint: "Fargetone",
+      vibrance: "Livlighet",
+      saturation: "Metning",
+      texture: "Tekstur",
+      clarity: "Klarhet",
+      dehaze: "Disfjerning",
+      sharpness: "Skarphet",
+      sharpening: "Skarphet",
+      noiseReduction: "Støyreduksjon",
+      grain: "Korn",
+      grainAmount: "Korn",
+      halation: "Halation",
+      vignette: "Vignett",
+      lutStrength: "LUT-styrke",
+    };
+
+    const formatNumber = (key: string, value: number): string => {
+      const prefix = value > 0 ? "+" : "";
+      const decimals =
+        key === "exposure" || key === "temperature" || key === "tint" ? 2 : 0;
+      const formatted = value.toFixed(decimals).replace(".", ",");
+      return `${prefix}${formatted}${key === "exposure" ? " EV" : ""}`;
+    };
+
+    if (changed.length === 1) {
+      const key = changed[0];
+      const value = b[key];
+
+      if (key === "lut") {
+        return value ? `LUT: ${String(value)}` : "LUT fjernet";
+      }
+      if (key === "curve" || key.toLowerCase().includes("curve")) {
+        return "Tonekurve";
+      }
+      if (key === "masks" || key.toLowerCase().includes("mask")) {
+        return "Lokale justeringer";
+      }
+      if (key === "angle" && typeof value === "number") {
+        return `Rett opp ${value.toFixed(1).replace(".", ",")}°`;
+      }
+      if (key === "rotation") return "Rotasjon";
+      if (key === "flipH") return "Speilvending";
+
+      const label = labels[key];
+      if (label && typeof value === "number") {
+        return `${label} ${formatNumber(key, value)}`;
+      }
+      return label ?? key;
+    }
+
+    const cropKeys = new Set([
+      "cropLeft", "cropTop", "cropWidth", "cropHeight",
+      "angle", "rotation", "flipH",
+    ]);
+
+    if (changed.every((key) => cropKeys.has(key))) {
+      return "Beskjæring og geometri";
+    }
+    if (changed.some((key) => key === "masks" || key.toLowerCase().includes("mask"))) {
+      return "Lokale justeringer";
+    }
+
+    return `${changed.length} justeringer`;
+  }
+
+  private renderHistory(): void {
+    if (this.historyRendering) return;
+    this.historyRendering = true;
+    // This is an in-memory undo timeline, not a permanent sidecar audit log.
+    const {states, index} = this.history.snapshots();
+    this.historyList.replaceChildren();
+    for (let i = 0; i < states.length; i++) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "kr-history-step";
+      b.textContent =
+        i === 0 ? "Start / innlastet" : this.describeHistoryStep(states[i - 1], states[i]);
+      b.title = i === index ? "Gjeldende tilstand" : "Gå til dette redigeringssteget";
+      b.setAttribute("aria-current", String(i === index));
+      b.disabled = i === index || this.editsLocked;
+      b.addEventListener("click", () => this.jumpHistory(i));
+      this.historyList.append(b);
+    }
+    this.historyRendering = false;
+  }
+  private jumpHistory(target: number): void {
+    if (!this._active || this.editsLocked || !this.preview || this.grainTest) return;
+    this.history.flush();
+    const current = this.history.snapshots().index;
+    const steps = Math.abs(target - current);
+    for (let i = 0; i < steps; i++) this.stepHistory(target < current ? -1 : 1);
+  }
   private stepHistory(direction: 1 | -1): void {
     if (!this._active || this.editsLocked || !this.preview || this.grainTest) return;
     const snapshot = direction < 0 ? this.history.undo() : this.history.redo();
