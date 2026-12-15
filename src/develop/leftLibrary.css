@@ -1,0 +1,51 @@
+/* UI-12: venstre panel – søk, favoritter, LUT-liste og sammenleggbare seksjoner */
+.kr12-trigger { cursor: pointer; user-select: none; }
+.kr12-trigger::before { content: "▾"; display: inline-block; width: 1.1em; color: var(--muted); }
+.kr12-trigger[aria-expanded="false"]::before { content: "▸"; }
+.kr12-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kr12-collapsed > :not(.kr12-keep) { display: none !important; }
+.tree.kr12-hide { display: none !important; }
+.kr12-nomatch { display: none !important; }
+.develop-left { max-height: 60%; }
+.kr12-search {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  background: #262626;
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  font: inherit;
+}
+.develop-left .preset-item { display: flex; align-items: center; }
+.develop-left .preset-apply { flex: 1; min-width: 0; }
+.kr12-star {
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+}
+.kr12-star[aria-pressed="true"] { color: var(--accent); }
+.kr12-lut-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 6px; }
+.kr12-lut-list.disabled { opacity: 0.5; }
+.kr12-lut-item { display: flex; align-items: center; border-radius: 4px; }
+.kr12-lut-item[data-always="1"] { padding-left: 21px; }
+.kr12-lut-item:hover { background: var(--hover); }
+.kr12-lut-item.active { background: #3a3126; }
+.kr12-lut-item.active .kr12-lut-apply { color: var(--accent); }
+.kr12-lut-apply {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 4px 6px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
