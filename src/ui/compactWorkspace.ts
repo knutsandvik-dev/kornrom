@@ -2,11 +2,14 @@
 // Enhances DOM only: does not replace any existing event listeners.
 import './compactWorkspace.css';
 const WIDTH_KEY = 'kornrom.inspectorWidth.v1';
+const LEFT_WIDTH_KEY = 'kornrom.leftWidth.v1';
+const VIS_KEY = 'kornrom.ui13.visibility.v1';
 const clamp = (n: number): number => Math.max(260, Math.min(480, Math.round(n)));
 
 export function initCompactWorkspace(): void {
   if (document.getElementById('kr31b-grip')) return;
   document.body.classList.add('kr31b');
+  initWorkspacePanels();
   const right = document.querySelector<HTMLElement>('.panel.right, aside.right, #editor-panel');
   if (right) {
     let width = 320;
@@ -59,4 +62,73 @@ export function initCompactWorkspace(): void {
       for (const el of zoom) strip.append(el);
     }
   }
+}
+
+
+// UI-13 workspace: CSS Grid owns the widths; existing inspector grip stays intact.
+function initWorkspacePanels(): void {
+  const app = document.getElementById('app');
+  const top = document.querySelector<HTMLElement>('.topbar');
+  const left = document.querySelector<HTMLElement>('.panel.left');
+  const right = document.querySelector<HTMLElement>('.panel.right');
+  if (!app || !top || !left || !right || document.getElementById('kr13-panel-buttons')) return;
+  const clampLeft = (n: number): number => Math.max(220, Math.min(400, Math.round(n)));
+  let leftWidth = 260;
+  try { const n = Number(localStorage.getItem(LEFT_WIDTH_KEY)); if (n >= 220 && n <= 400) leftWidth = n; } catch { /* optional */ }
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(VIS_KEY) || '{}') as { left?: boolean; right?: boolean }; } catch { return {}; } })();
+  let showLeft = saved.left !== false;
+  let showRight = saved.right !== false;
+  const buttons = document.createElement('div');
+  buttons.id = 'kr13-panel-buttons';
+  buttons.setAttribute('role', 'group');
+  buttons.setAttribute('aria-label', 'Arbeidsflate');
+  const makeButton = (label: string, title: string, action: () => void): HTMLButtonElement => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.title = title;
+    b.addEventListener('click', action); buttons.append(b); return b;
+  };
+  let focusRestore: {left: boolean; right: boolean} | null = null;
+  const persist = (): void => { try { localStorage.setItem(VIS_KEY, JSON.stringify({left: showLeft, right: showRight})); } catch { /* optional */ } };
+  const refresh = (): void => {
+    app.classList.toggle('kr13-hide-left', !showLeft);
+    app.classList.toggle('kr13-hide-right', !showRight);
+    document.documentElement.style.setProperty('--kr13-left-width', `${leftWidth}px`);
+    leftButton.setAttribute('aria-pressed', String(showLeft));
+    rightButton.setAttribute('aria-pressed', String(showRight));
+    focusButton.setAttribute('aria-pressed', String(!showLeft && !showRight));
+    window.dispatchEvent(new Event('resize'));
+  };
+  const leftButton = makeButton('◧', 'Vis/skjul venstre panel', () => { showLeft = !showLeft; focusRestore = null; persist(); refresh(); });
+  const focusButton = makeButton('▣', 'Fokusmodus: vis/skjul begge paneler', () => {
+    if (focusRestore) { showLeft = focusRestore.left; showRight = focusRestore.right; focusRestore = null; }
+    else { focusRestore = {left: showLeft, right: showRight}; showLeft = false; showRight = false; }
+    persist(); refresh();
+  });
+  const rightButton = makeButton('◨', 'Vis/skjul høyre panel', () => { showRight = !showRight; focusRestore = null; persist(); refresh(); });
+  top.append(buttons);
+  const grip = document.createElement('div');
+  grip.id = 'kr13-left-grip'; grip.tabIndex = 0;
+  grip.setAttribute('role', 'separator'); grip.setAttribute('aria-orientation', 'vertical');
+  grip.setAttribute('aria-label', 'Juster bredden på venstre panel');
+  grip.setAttribute('aria-valuemin', '220'); grip.setAttribute('aria-valuemax', '400');
+  const setWidth = (n: number): void => { leftWidth = clampLeft(n); grip.setAttribute('aria-valuenow', String(leftWidth)); refresh(); };
+  const saveWidth = (): void => { try { localStorage.setItem(LEFT_WIDTH_KEY, String(leftWidth)); } catch { /* optional */ } };
+  let startX = 0; let startWidth = leftWidth;
+  grip.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    startX = ev.clientX; startWidth = leftWidth;
+    grip.setPointerCapture(ev.pointerId); grip.classList.add('dragging'); ev.preventDefault();
+  });
+  grip.addEventListener('pointermove', (ev) => {
+    if (grip.hasPointerCapture(ev.pointerId)) setWidth(startWidth + ev.clientX - startX);
+  });
+  const finish = (): void => { grip.classList.remove('dragging'); saveWidth(); };
+  grip.addEventListener('pointerup', finish); grip.addEventListener('pointercancel', finish);
+  grip.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault(); setWidth(leftWidth + (ev.key === 'ArrowRight' ? 10 : -10)); saveWidth();
+  });
+  left.append(grip);
+  grip.setAttribute('aria-valuenow', String(leftWidth));
+  refresh();
 }

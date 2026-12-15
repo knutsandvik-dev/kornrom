@@ -10,3 +10,19 @@
 .kr31b-zoom { display:inline-flex; gap:4px; align-items:center; padding:3px 5px; border:1px solid #3a3a3a; border-radius:7px; background:#242424; }
 .kr31b-zoom button { min-height:28px; padding:4px 8px; }
 @media(max-width:900px) { .kr31b .panel.right { width:min(38vw,var(--kr31b-panel-width,320px)); min-width:240px; } }
+
+/* UI-13 workspace: grid tracks match real inspector width. */
+.kr31b #app { grid-template-columns: var(--kr13-left-width,260px) minmax(0,1fr) var(--kr31b-panel-width,320px); }
+.kr31b .panel.left, .kr31b .panel.right { width:100%; min-width:0; max-width:none; position:relative; }
+.kr31b #app.kr13-hide-left { grid-template-columns: 0 minmax(0,1fr) var(--kr31b-panel-width,320px); }
+.kr31b #app.kr13-hide-right { grid-template-columns: var(--kr13-left-width,260px) minmax(0,1fr) 0; }
+.kr31b #app.kr13-hide-left.kr13-hide-right { grid-template-columns: 0 minmax(0,1fr) 0; }
+.kr31b #app.kr13-hide-left > .panel.left, .kr31b #app.kr13-hide-right > .panel.right { visibility:hidden; pointer-events:none; overflow:hidden; }
+#kr13-left-grip { position:absolute; z-index:20; right:-5px; top:0; bottom:0; width:10px; cursor:col-resize; touch-action:none; }
+#kr13-left-grip:hover, #kr13-left-grip.dragging { background:rgba(201,162,107,.25); }
+#kr13-left-grip:focus-visible { outline:2px solid var(--accent); }
+#kr13-panel-buttons { display:flex; align-items:center; gap:4px; margin-left:auto; }
+#kr13-panel-buttons button { min-width:32px; min-height:30px; background:var(--hover); border:1px solid var(--panel-border); border-radius:5px; cursor:pointer; }
+#kr13-panel-buttons button[aria-pressed="true"] { border-color:var(--accent); }
+#kr13-panel-buttons button:focus-visible { outline:2px solid var(--accent); }
+@media(max-width:900px) { .kr31b .panel.right { width:100%; min-width:0; max-width:none; } }
