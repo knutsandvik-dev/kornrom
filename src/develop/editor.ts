@@ -169,11 +169,13 @@ export class Editor {
         this.commit(true);
       },
       onLutSelect: (id) => {
+        this.hoverSettings = null;
         this.settings.lut = id;
         this.ensureLut(id);
         this.commit(true);
       },
       onLutImport: () => void this.importLut(),
+      onLutHover: (id) => this.hoverLut(id),
       onPresetApply: (preset) => {
         this.hoverSettings = null;
         this.settings = applyLook(this.settings, preset.look);
@@ -711,6 +713,20 @@ export class Editor {
       this.panel.setLuts(this.luts.list());
       this.cb.onStatus(`Kunne ikke lese importerte LUT-er: ${errorText(err)}`, true);
     }
+  }
+
+  /** UI-12: forhåndsvis en LUT ved hover (`null` = avslutt, `""` = uten LUT). Lagres aldri. */
+  private hoverLut(id: string | null): void {
+    if (this.editsLocked || !this.pipeline?.hasImage) return;
+    if (id === null) {
+      this.hoverSettings = null;
+    } else {
+      const s = cloneSettings(this.settings);
+      s.lut = id;
+      this.hoverSettings = s;
+      this.ensureLut(id);
+    }
+    this.requestRender();
   }
 
   private hoverPreset(preset: Preset | null): void {

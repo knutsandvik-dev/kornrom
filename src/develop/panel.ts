@@ -1,6 +1,7 @@
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
 import { applyWorkflowLayout } from "./workflowLayout";
+import { LeftLibrary } from "./leftLibrary";
 import { isIdentityCurve, sampleCurve, type CurvePoint } from "./curve";
 import type { LutInfo } from "./lut";
 import {
@@ -19,6 +20,8 @@ export interface PanelHandlers {
   onCurveReset(): void;
   onLutSelect(id: string): void;
   onLutImport(): void;
+  /** UI-12: midlertidig LUT-forhåndsvisning (`null` = avslutt). */
+  onLutHover?(id: string | null): void;
   onPresetApply(preset: Preset): void;
   /** Midlertidig forhåndsvisning ved hover (`null` = avslutt). */
   onPresetHover(preset: Preset | null): void;
@@ -50,6 +53,11 @@ export class DevelopPanel {
   private readonly controls: (HTMLButtonElement | HTMLSelectElement | HTMLInputElement)[] = [];
   private presets: Preset[] = [];
   private luts: LutInfo[] = [];
+  /** UI-12: søk, favoritter og LUT-liste i venstre panel. */
+  private readonly lib = new LeftLibrary({
+    onLutSelect: (id) => this.h.onLutSelect(id),
+    onLutHover: (id) => this.h.onLutHover?.(id),
+  });
   private current: DevelopSettings = { ...DEFAULT_SETTINGS };
   /** Trinn 17: her monteres den redigerbare kurven. */
   readonly curveHost: HTMLDivElement = document.createElement("div");
@@ -251,19 +259,13 @@ export class DevelopPanel {
       frag.append(item);
     }
     this.presetList.replaceChildren(frag);
+    this.lib.decoratePresets(this.presetList);
     this.markActivePreset();
   }
 
-  /** UI-11: flytter preset-listen og LUT-velgeren til venstre panel. Lyttere følger med. */
+  /** UI-11/12: flytter presets og LUT-er til venstre panel (søk, favoritter, sammenleggbart). */
   mountLibraryParts(host: HTMLElement): void {
-    const presetSection = this.presetList.parentElement;
-    if (presetSection) host.append(presetSection);
-    const lutRow = this.lutSelect.parentElement;
-    if (lutRow) {
-      const s = section("LUT-er");
-      s.append(lutRow);
-      host.append(s);
-    }
+    this.lib.mount(host, this.presetList.parentElement, this.lutSelect.parentElement);
   }
 
   setLuts(luts: LutInfo[]): void {
@@ -284,6 +286,7 @@ export class DevelopPanel {
     for (const c of this.controls) c.disabled = !enabled;
     this.presetList.classList.toggle("disabled", !enabled);
     for (const b of this.presetList.querySelectorAll("button")) b.disabled = !enabled;
+    this.lib.setEnabled(enabled);
     if (!enabled) {
       this.presetForm.hidden = true;
       this.presetSaveButton.hidden = false;
@@ -333,6 +336,7 @@ export class DevelopPanel {
     this.lutSelect.value = selected;
     const strength = this.sliders.get("lutStrength");
     if (strength) strength.row.classList.toggle("inactive", selected === "");
+    this.lib.renderLuts(this.luts, selected);
   }
 
   private createSlider(def: SliderDef): HTMLDivElement {
