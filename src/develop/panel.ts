@@ -254,6 +254,18 @@ export class DevelopPanel {
     this.markActivePreset();
   }
 
+  /** UI-11: flytter preset-listen og LUT-velgeren til venstre panel. Lyttere følger med. */
+  mountLibraryParts(host: HTMLElement): void {
+    const presetSection = this.presetList.parentElement;
+    if (presetSection) host.append(presetSection);
+    const lutRow = this.lutSelect.parentElement;
+    if (lutRow) {
+      const s = section("LUT-er");
+      s.append(lutRow);
+      host.append(s);
+    }
+  }
+
   setLuts(luts: LutInfo[]): void {
     this.luts = luts;
     this.renderLuts();
