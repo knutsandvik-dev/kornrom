@@ -275,3 +275,7 @@ button:not(:disabled):active { transform: translateY(1px); filter: brightness(.8
 button:not(:disabled):hover { filter: brightness(1.12); }
 button:disabled { cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) { button { transition: none !important; } }
+/* UI-11: presets og LUT-er i venstre panel (Rediger) */
+.develop-left { flex: 0 1 auto; max-height: 55%; overflow: auto; padding: 8px 14px 12px; border-top: 1px solid var(--panel-border); }
+.develop-left[hidden] { display: none; }
+.develop-left .lut-row { display: flex; flex-direction: column; gap: 6px; }

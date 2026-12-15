@@ -287,6 +287,11 @@ export class Editor {
   }
 
   open(file: FileEntry): void {
+    const devLeft = document.getElementById("develop-left");
+    if (devLeft) {
+      if (!devLeft.hasChildNodes()) this.panel.mountLibraryParts(devLeft);
+      devLeft.hidden = false;
+    }
     if (this.file && this.file.id !== file.id) void this.flushSave();
     this._active = true;
     this.el.view.hidden = false;
@@ -320,6 +325,8 @@ export class Editor {
   }
 
   close(): void {
+    const devLeftEl = document.getElementById("develop-left");
+    if (devLeftEl) devLeftEl.hidden = true;
     if (!this._active) return;
     void this.flushSave();
     this._active = false;
