@@ -26,3 +26,9 @@
 #kr13-panel-buttons button[aria-pressed="true"] { border-color:var(--accent); }
 #kr13-panel-buttons button:focus-visible { outline:2px solid var(--accent); }
 @media(max-width:900px) { .kr31b .panel.right { width:100%; min-width:0; max-width:none; } }
+
+/* UI-20: consistent topbar control sizes and active states. */
+#kr13-panel-buttons { gap:5px; }
+#kr13-panel-buttons button { min-height:32px; min-width:54px; padding:4px 9px; font-size:12px; }
+#kr13-panel-buttons button[aria-pressed="true"] { background:#332b21; color:var(--accent); }
+@media(max-width:760px) { #kr13-panel-buttons button { min-width:42px; padding-inline:5px; font-size:11px; } }
