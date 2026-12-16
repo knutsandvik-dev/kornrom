@@ -3080,6 +3080,57 @@ void init();
 
 
 
+  // UI-20: present existing right-panel controls as tabs, without replacing listeners.
+  function initVisualTabs(): void {
+    const aside = document.querySelector<HTMLElement>(".panel.right");
+    const adjust = document.getElementById("kr20-adjust");
+    const infoPane = document.getElementById("kr20-info");
+    const adjustTab = document.getElementById("kr20-tab-adjust") as HTMLButtonElement | null;
+    const infoTab = document.getElementById("kr20-tab-info") as HTMLButtonElement | null;
+    const info = document.getElementById("info");
+    const panel = document.getElementById("develop-panel");
+    const hint = document.getElementById("develop-hint");
+    if (!aside || !adjust || !infoPane || !adjustTab || !infoTab || !info || !panel || !hint) return;
+    if (aside.dataset.kr20Ready === "1") return;
+    aside.dataset.kr20Ready = "1";
+    const headings = Array.from(aside.children).filter((node) => node.tagName === "H2");
+    for (const heading of headings) {
+      if (heading.textContent?.trim().toLowerCase() === "info") infoPane.append(heading);
+      else if (heading.textContent?.trim().toLowerCase() === "juster") adjust.append(heading);
+    }
+    infoPane.append(info);
+    adjust.append(hint, panel);
+    const select = (which: "adjust" | "info"): void => {
+      const isAdjust = which === "adjust";
+      adjust.hidden = !isAdjust;
+      infoPane.hidden = isAdjust;
+      adjustTab.setAttribute("aria-selected", String(isAdjust));
+      infoTab.setAttribute("aria-selected", String(!isAdjust));
+      adjustTab.tabIndex = isAdjust ? 0 : -1;
+      infoTab.tabIndex = isAdjust ? -1 : 0;
+      try { localStorage.setItem("kornrom.ui20.rightTab.v1", which); } catch { /* optional */ }
+    };
+    adjustTab.addEventListener("click", () => select("adjust"));
+    infoTab.addEventListener("click", () => select("info"));
+    for (const [tab, target] of [[adjustTab, "adjust"], [infoTab, "info"]] as const) {
+      tab.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const next = target === "adjust" ? "info" : "adjust";
+        select(next);
+        (next === "adjust" ? adjustTab : infoTab).focus();
+      });
+    }
+    let preferred: "adjust" | "info" = "adjust";
+    try { if (localStorage.getItem("kornrom.ui20.rightTab.v1") === "info") preferred = "info"; } catch { /* optional */ }
+    select(preferred);
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initVisualTabs, { once: true });
+  } else {
+    initVisualTabs();
+  }
+
 // Trinn 31B-1: enhance the existing UI after application initialization.
 
 if (document.readyState === "loading") {

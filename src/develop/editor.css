@@ -221,3 +221,17 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
 .kr17-reset:hover { background: var(--hover); }
 .kr17-reset:focus-visible { outline: 2px solid var(--accent); }
 .develop-group.kr17-group-changed > h3::after { content: " •"; color: var(--accent); }
+
+/* UI-20: compact editor toolbar and single, editable value per slider. */
+.editor-toolbar { gap:6px; padding:7px 10px; min-height:48px; flex-wrap:nowrap; }
+.editor-toolbar button.small { min-height:32px; padding:5px 8px; text-align:center; white-space:nowrap; }
+.editor-toolbar .title { flex:1 1 0; min-width:0; }
+#editor-back { flex:none; }
+#editor-export { background:#493923; border-color:var(--accent); color:#f0d1a2; font-weight:650; }
+#editor-export:hover { background:#59462b; }
+.editor-toolbar .zoom-controls { gap:4px; }
+.editor-toolbar .zoom-label { min-width:70px; }
+.slider-row > output { display:none !important; }
+.slider-row { row-gap:4px; margin-bottom:12px; }
+.slider-row .kr17-value { font-variant-numeric:tabular-nums; }
+@media(max-width:1000px) { .editor-toolbar { gap:4px; overflow-x:auto; } .editor-toolbar button.small { padding-inline:6px; } }

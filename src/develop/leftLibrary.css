@@ -49,3 +49,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* UI-20: restrained section rhythm and easier scanning. */
+.develop-left .kr12-search { min-height:32px; margin-bottom:12px; }
+.develop-left .develop-group { padding-bottom:8px; }
+.develop-left .kr12-trigger { min-height:24px; }
+.develop-left .preset-apply { padding-block:6px; }
+.kr12-star { min-width:21px; }

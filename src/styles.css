@@ -318,3 +318,17 @@ button:disabled { cursor: not-allowed; }
     transition: none;
   }
 }
+
+/* UI-20: clearer navigation and side-panel hierarchy. */
+.kr20-tabs { display:flex; gap:5px; padding:0 0 12px; position:sticky; top:-14px; z-index:5; background:var(--panel); }
+.kr20-tabs button { flex:1; min-height:34px; border:1px solid var(--panel-border); border-radius:6px; background:var(--hover); color:var(--muted); cursor:pointer; }
+.kr20-tabs button[aria-selected="true"] { color:var(--accent); border-color:var(--accent); background:#302920; font-weight:600; }
+.kr20-tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.kr20-tab-pane[hidden] { display:none !important; }
+.kr20-tab-pane > h2 { display:none; }
+.panel.left .panel-head h2, .panel.left .collections-head h2, .develop-left .develop-group > h3 { font-size:12px; letter-spacing:.055em; color:#bcb4a9; }
+.panel.left .collections { border-top:1px solid #35302a; }
+.develop-left { border-top-color:#35302a; }
+.develop-left .preset-list { gap:1px; }
+.develop-left .preset-item { min-height:28px; }
+.develop-left .preset-item.active { box-shadow:inset 3px 0 var(--accent); }
