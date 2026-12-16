@@ -98,13 +98,13 @@ function initWorkspacePanels(): void {
     focusButton.setAttribute('aria-pressed', String(!showLeft && !showRight));
     window.dispatchEvent(new Event('resize'));
   };
-  const leftButton = makeButton('◧', 'Vis/skjul venstre panel', () => { showLeft = !showLeft; focusRestore = null; persist(); refresh(); });
-  const focusButton = makeButton('▣', 'Fokusmodus: vis/skjul begge paneler', () => {
+  const leftButton = makeButton('Venstre', 'Vis eller skjul venstre panel', () => { showLeft = !showLeft; focusRestore = null; persist(); refresh(); });
+  const focusButton = makeButton('Fokus', 'Fokusmodus: skjul eller gjenopprett begge paneler', () => {
     if (focusRestore) { showLeft = focusRestore.left; showRight = focusRestore.right; focusRestore = null; }
     else { focusRestore = {left: showLeft, right: showRight}; showLeft = false; showRight = false; }
     persist(); refresh();
   });
-  const rightButton = makeButton('◨', 'Vis/skjul høyre panel', () => { showRight = !showRight; focusRestore = null; persist(); refresh(); });
+  const rightButton = makeButton('Høyre', 'Vis eller skjul høyre panel', () => { showRight = !showRight; focusRestore = null; persist(); refresh(); });
   top.append(buttons);
   const grip = document.createElement('div');
   grip.id = 'kr13-left-grip'; grip.tabIndex = 0;

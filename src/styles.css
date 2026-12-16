@@ -279,3 +279,42 @@ button:disabled { cursor: not-allowed; }
 .develop-left { flex: 0 1 auto; max-height: 55%; overflow: auto; padding: 8px 14px 12px; border-top: 1px solid var(--panel-border); }
 .develop-left[hidden] { display: none; }
 .develop-left .lut-row { display: flex; flex-direction: column; gap: 6px; }
+
+/* UI-19: kort bekreftelse nederst til høyre. */
+#kr19-toast {
+  position: fixed;
+  z-index: 10000;
+  right: 18px;
+  bottom: 42px;
+  max-width: min(440px, calc(100vw - 36px));
+  padding: 9px 13px;
+  border: 1px solid #4a4134;
+  border-radius: 7px;
+  background: #28231d;
+  color: var(--text);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+#kr19-toast.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+#kr19-toast.error {
+  border-color: var(--error);
+  background: #39211f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #kr19-toast {
+    transition: none;
+  }
+}

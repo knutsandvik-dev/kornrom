@@ -225,26 +225,52 @@ function el<T extends HTMLElement>(id: string): T {
 
 
 
+let toastTimer = 0;
+
+function showToast(text: string, isError: boolean): void {
+  let toast = document.getElementById("kr19-toast") as HTMLButtonElement | null;
+
+  if (!toast) {
+    toast = document.createElement("button");
+    toast.id = "kr19-toast";
+    toast.type = "button";
+    toast.setAttribute("aria-live", isError ? "assertive" : "polite");
+    toast.setAttribute("aria-atomic", "true");
+    toast.title = "Klikk for å lukke";
+
+    toast.addEventListener("click", () => {
+      toast?.classList.remove("visible");
+      window.clearTimeout(toastTimer);
+    });
+
+    document.body.append(toast);
+  }
+
+  toast.setAttribute("aria-live", isError ? "assertive" : "polite");
+  toast.textContent = `${isError ? "⚠" : "✓"} ${text}`;
+  toast.classList.toggle("error", isError);
+  toast.classList.add("visible");
+
+  window.clearTimeout(toastTimer);
+
+  if (!isError) {
+    toastTimer = window.setTimeout(() => {
+      toast?.classList.remove("visible");
+    }, 3500);
+  }
+}
+
 function setStatus(text: string, isError = false): void {
-
-
-
   const status = el<HTMLSpanElement>("status");
-
-
-
   status.textContent = text;
-
-
-
   status.title = text;
-
-
-
   status.classList.toggle("error", isError);
 
+  const important =
+    isError ||
+    /lagret|importert|eksportert|slettet|kopiert|limt inn|oppdatert|angret|gjort om/i.test(text);
 
-
+  if (important) showToast(text, isError);
 }
 
 
