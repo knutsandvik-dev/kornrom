@@ -201,3 +201,23 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
   border: 1px solid #555;
 }
 .slider-row input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+/* UI-17: editable slider value and contextual reset. */
+.slider-row { grid-template-columns: minmax(0, 1fr) 64px 24px; }
+.slider-row .kr17-value {
+  width: 64px; min-width: 0; padding: 3px 5px;
+  border: 1px solid var(--panel-border); border-radius: 4px;
+  background: var(--hover); color: var(--text); font: inherit;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+  text-align: right; cursor: text; user-select: text;
+}
+.slider-row .kr17-value:focus {
+  border-color: var(--accent); outline: 2px solid rgba(201,162,107,.22);
+}
+.kr17-reset {
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--accent); cursor: pointer;
+}
+.kr17-reset:hover { background: var(--hover); }
+.kr17-reset:focus-visible { outline: 2px solid var(--accent); }
+.develop-group.kr17-group-changed > h3::after { content: " •"; color: var(--accent); }

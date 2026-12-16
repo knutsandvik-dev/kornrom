@@ -30,10 +30,12 @@ export interface PanelHandlers {
 }
 
 interface SliderParts {
-  def: SliderDef;
-  row: HTMLDivElement;
-  input: HTMLInputElement;
-  output: HTMLOutputElement;
+ def: SliderDef;
+ row: HTMLDivElement;
+ input: HTMLInputElement;
+ output: HTMLOutputElement;
+ valueInput: HTMLInputElement;
+ resetButton: HTMLButtonElement;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -351,8 +353,23 @@ export class DevelopPanel {
     const output = document.createElement("output");
     output.htmlFor.add(id);
 
-    const input = document.createElement("input");
-    input.type = "range";
+ const valueInput = document.createElement("input");
+ valueInput.type = "text";
+ valueInput.className = "kr17-value";
+ valueInput.inputMode = "decimal";
+ valueInput.autocomplete = "off";
+ valueInput.setAttribute("aria-label", `Verdi for ${def.label}`);
+ valueInput.title = `Klikk og skriv verdi for ${def.label}`;
+
+ const resetButton = document.createElement("button");
+ resetButton.type = "button";
+ resetButton.className = "kr17-reset";
+ resetButton.textContent = "↺";
+ resetButton.title = `Nullstill ${def.label}`;
+ resetButton.setAttribute("aria-label", `Nullstill ${def.label}`);
+
+ const input = document.createElement("input");
+ input.type = "range";
     input.id = id;
     input.min = String(def.min);
     input.max = String(def.max);
@@ -363,7 +380,7 @@ export class DevelopPanel {
       input.style.setProperty("--track", def.track);
     }
 
-    const parts: SliderParts = { def, row, input, output };
+ const parts: SliderParts = { def, row, input, output, valueInput, resetButton };
     input.addEventListener("input", () => {
       const value = clampSetting(def.key, Number(input.value));
       this.show(parts, value);
@@ -375,19 +392,59 @@ export class DevelopPanel {
       this.show(parts, value);
       this.h.onChange(def.key, value);
     };
-    input.addEventListener("dblclick", reset);
-    label.addEventListener("dblclick", reset);
+ const commitTypedValue = (): void => {
+   if (input.disabled) return;
+   const parsed = Number(valueInput.value.trim().replace(",", "."));
+   if (!Number.isFinite(parsed)) {
+     valueInput.value = String(input.value).replace(".", ",");
+     return;
+   }
+   const value = clampSetting(def.key, parsed);
+   this.show(parts, value);
+   this.h.onChange(def.key, value);
+ };
+ valueInput.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+ valueInput.addEventListener("focus", () => valueInput.select());
+ valueInput.addEventListener("dblclick", (ev) => { ev.stopPropagation(); valueInput.select(); });
+ valueInput.addEventListener("change", commitTypedValue);
+ valueInput.addEventListener("keydown", (ev) => {
+   ev.stopPropagation();
+   if (ev.key === "Enter") {
+     ev.preventDefault();
+     commitTypedValue();
+     valueInput.select();
+   } else if (ev.key === "Escape") {
+     ev.preventDefault();
+     valueInput.value = String(input.value).replace(".", ",");
+     valueInput.blur();
+   }
+ });
+ resetButton.addEventListener("click", reset);
+ input.addEventListener("dblclick", reset);
+ label.addEventListener("dblclick", reset);
 
-    row.append(label, output, input);
-    this.sliders.set(def.key, parts);
-    this.show(parts, DEFAULT_SETTINGS[def.key]);
+ row.append(label, valueInput, resetButton, output, input);
+ this.sliders.set(def.key, parts);
+ this.controls.push(valueInput, resetButton);
+ this.show(parts, DEFAULT_SETTINGS[def.key]);
     return row;
   }
 
   private show(parts: SliderParts, value: number): void {
-    parts.input.value = String(value);
-    parts.output.textContent = parts.def.format(value);
-    parts.row.classList.toggle("changed", value !== DEFAULT_SETTINGS[parts.def.key]);
+ parts.input.value = String(value);
+ parts.output.textContent = parts.def.format(value);
+ if (document.activeElement !== parts.valueInput) {
+   parts.valueInput.value = String(value).replace(".", ",");
+ }
+ const changed = value !== DEFAULT_SETTINGS[parts.def.key];
+ parts.row.classList.toggle("changed", changed);
+ parts.resetButton.hidden = !changed;
+ const group = parts.row.closest<HTMLElement>(".develop-group");
+ if (group) {
+   const groupChanged = Array.from(group.querySelectorAll<HTMLElement>(".slider-row"))
+     .some((row) => row.classList.contains("changed"));
+   group.classList.toggle("kr17-group-changed", groupChanged);
+ }
     // UI2B: fyll sporet fra standardverdien (midten for toveis glidere) til gjeldende verdi.
     {
       const d = parts.def;
