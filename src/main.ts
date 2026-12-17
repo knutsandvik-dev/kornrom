@@ -3017,7 +3017,7 @@ initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
     setStatus(`Kornrom ${info.version} · klar`);
       // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
       const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
-      if (statusBarEl) statusBarEl.title = `${info.name} ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
+      if (statusBarEl) statusBarEl.title = `LUMORA ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
 
 
 
@@ -3038,6 +3038,8 @@ initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 
 
   await refreshAll(true);
+  // UI-24: show the library only after the initial refresh succeeds.
+  document.getElementById("lumora-splash")?.remove();
 
 
 
@@ -3049,7 +3051,12 @@ initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 
 
 
-void init();
+void init().catch((error: unknown) => {
+  const splash = document.getElementById("lumora-splash");
+  const message = splash?.querySelector<HTMLElement>("[data-lumora-status]");
+  if (message) message.textContent = "Kunne ikke starte biblioteket. Lukk programmet og kontroller feilloggen.";
+  console.error("LUMORA initialization failed", error);
+});
 
 
 
