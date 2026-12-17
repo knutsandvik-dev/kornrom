@@ -1,3 +1,4 @@
+import { initPhotoImportDialog } from "./import/photoImportDialog";
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import { BackupPanel } from "./ui/backupPanel";
@@ -34,6 +35,7 @@ import {
 
 
   type FileEntry,
+  type PhotoInfo,
 
 
 
@@ -895,146 +897,117 @@ function updateOfflineBanner(): void {
 
 
 
-function showInfo(file: FileEntry | null): void {
-
-
-
-  marking.show(file);
-
-
-
-  keywordEditor.show();
-
-
-
-  const info = el("info");
-
-
-
-  if (!file) {
-
-
-
-    info.innerHTML = '<p class="muted">Velg et bilde.</p>';
-
-
-
-    return;
-
-
-
-  }
-
-
-
-  const rows: [string, string][] = [["Fil", file.fileName]];
-
-
-
-  if (file.folder) rows.push(["Mappe", file.folder]);
-
-
-
-  if (file.width && file.height) rows.push(["Størrelse", `${file.width} × ${file.height}`]);
-
-
-
-  if (file.capturedAt !== null) {
-
-
-
-    const date = new Date(file.capturedAt * 1000).toLocaleString("nb-NO", {
-
-
-
-      timeZone: "UTC", // capturedAt er kameraets veggklokke
-
-
-
-      dateStyle: "medium",
-
-
-
-      timeStyle: "short",
-
-
-
-    });
-
-
-
-    rows.push(["Tatt", date]);
-
-
-
-  } else {
-
-
-
-    rows.push(["Endret", new Date(file.mtime * 1000).toLocaleString("nb-NO", { dateStyle: "medium", timeStyle: "short" })]);
-
-
-
-  }
-
-
-
-  if (file.camera) rows.push(["Kamera", file.camera]);
-
-
-
-  if (file.hasEdit) rows.push(["Status", "Har redigeringer"]);
-
-
-
-
-
-
-
-  const dl = document.createElement("dl");
-
-
-
-  for (const [label, value] of rows) {
-
-
-
-    const dt = document.createElement("dt");
-
-
-
-    dt.textContent = label;
-
-
-
-    const dd = document.createElement("dd");
-
-
-
-    dd.textContent = value;
-
-
-
-    dl.append(dt, dd);
-
-
-
-  }
-
-
-
-  info.replaceChildren(dl);
-
-
-
+// UI-23.1: presentation-only polish; never modifies image originals.
+function ui231Flash(value: string | null): string | null {
+  if (!value) return null;
+  const v = value.toLowerCase();
+  if (v.includes("not fired")) return v.includes("suppressed") ? "Ikke utløst (deaktivert)" : "Ikke utløst";
+  if (v.includes("fired")) return "Utløst";
+  return value;
 }
-
-
-
-
-
-
-
+// UI-23.2: Visningsformatering. Originale EXIF-verdier beholdes i backend.
+function ui232CompactPath(path: string | null): string | null {
+  if (!path) return null;
+  const parts = path.replaceAll("/", String.fromCharCode(92)).split(String.fromCharCode(92)).filter(Boolean);
+  return parts.slice(-3).join("\\");
+}
+function ui232WhiteBalance(value: string | null): string | null {
+  if (!value) return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "auto white balance") return "Automatisk";
+  if (normalized === "manual white balance") return "Manuell";
+  return value;
+}
+function ui232Bits(value: string | null): string | null {
+  if (!value) return null;
+  const bits = value.split(",").map(v => v.trim());
+  if (bits.length > 1 && bits.every(v => v !== "" && Number.isInteger(Number(v))) && bits.every(v => v === bits[0])) {
+    return `${bits[0]} bit per kanal`;
+  }
+  return value;
+}
+let ui23Sequence = 0;
+function ui23Group(name: string, pairs: [string, string | null | undefined][], open = false): HTMLDetailsElement {
+  const box = document.createElement("details"); box.className = "ui23-group"; box.open = open;
+  const heading = document.createElement("summary"); heading.textContent = name; box.append(heading);
+  const dl = document.createElement("dl");
+  for (const [key, value] of pairs) {
+    const dt = document.createElement("dt"); dt.textContent = key;
+    const dd = document.createElement("dd"); dd.textContent = value || "Ikke tilgjengelig";
+    dl.append(dt, dd);
+  }
+  box.append(dl); return box;
+}
+function showInfo(file: FileEntry | null): void {
+  marking.show(file); keywordEditor.show();
+  const info = el("info"); const seq = ++ui23Sequence;
+  if (!file) { info.textContent = "Velg et bilde."; return; }
+  const date = (t: number, camera = false) => new Date(t * 1000).toLocaleString("nb-NO", {
+    ...(camera ? { timeZone: "UTC" } : {}), dateStyle: "medium", timeStyle: "short"
+  });
+  info.replaceChildren(ui23Group("Filinformasjon", [["Fil", file.fileName], ["Mappe", file.folder],
+    ["Oppløsning", file.width && file.height ? `${file.width} × ${file.height}` : null]], true));
+  const wait = document.createElement("p"); wait.className = "muted"; wait.textContent = "Henter metadata…"; info.append(wait);
+  void api.getPhotoInfo(file.id).then((m: PhotoInfo) => {
+    if (seq !== ui23Sequence || !info.isConnected) return;
+    const sections = [
+      ui23Group("Filinformasjon", [["Fil", file.fileName], ["Format", m.format],
+        ["Filstørrelse", m.bytes === null ? null : `${(m.bytes / 1048576).toLocaleString("nb-NO", { maximumFractionDigits: 2 })} MB`],
+        ["Oppløsning", file.width && file.height ? `${file.width} × ${file.height}` : null],
+        ["Mappe", file.folder], ["Filsti", ui232CompactPath(m.path)],
+        ["Tatt", file.capturedAt === null ? null : date(file.capturedAt, true)],
+        ["Endret", date(file.mtime)]], true),
+      ui23Group("Kamera og objektiv", [["Kamera", file.camera], ["Objektiv", m.lens],
+        ["ISO", m.iso], ["Blender", m.aperture], ["Lukkertid", m.shutter],
+        ["Brennvidde", m.focalLength], ["EV-komp.", m.exposureBias], ["Blits", ui231Flash(m.flash)]], true),
+      ui23Group("RAW og farger", [["Bitdybde", ui232Bits(m.bitDepth)], ["Hvitbalanse", ui232WhiteBalance(m.whiteBalance)],
+        ["Fargerom", m.colorSpace], ["Orientering", m.orientation]]),
+      ui23Group("Organisering", [["Stjerner", String(file.rating)],
+        ["Flagg", file.flag === 1 ? "Valgt" : file.flag === -1 ? "Forkastet" : "Ingen"],
+        ["Farge", file.label || "Ingen"], ["Nøkkelord", file.keywords.join(", ")],
+        ["Samlinger", m.collections.join(", ")]]),
+      ui23Group("Redigering", [["Status", file.hasEdit ? "Har redigeringer" : "Ingen registrerte redigeringer"],
+        ["Sidecar", file.hasEdit ? "Redigeringer registrert" : null],
+        ["Aktiv preset", null], ["Eksporthistorikk", null]])
+    ];
+    const edit = document.createElement("details"); edit.className = "ui23-group";
+    const title = document.createElement("summary"); title.textContent = "Metadata (redigerbar)"; edit.append(title);
+    const form = document.createElement("form"); form.className = "ui23-form";
+    const inputs: HTMLInputElement[] = [];
+    for (const [label, value, limit] of [["Tittel", m.title, 300], ["Beskrivelse", m.description, 2000],
+      ["Fotograf", m.photographer, 300], ["Copyright", m.copyright, 300]] as const) {
+      const wrap = document.createElement("label"); wrap.textContent = label;
+      const input = document.createElement("input"); input.type = "text"; input.maxLength = limit; input.value = value;
+      wrap.append(input); form.append(wrap); inputs.push(input);
+    }
+    const save = document.createElement("button"); save.type = "submit"; save.textContent = "Lagre metadata"; form.append(save);
+    form.addEventListener("submit", async event => {
+      event.preventDefault(); save.disabled = true;
+      try { await api.savePhotoMetadata(file.id, inputs[0].value, inputs[1].value, inputs[2].value, inputs[3].value);
+        setStatus("Metadata lagret i katalogen"); }
+      catch (err) { setStatus(`Kunne ikke lagre metadata: ${errorText(err)}`, true); }
+      finally { save.disabled = false; }
+    });
+    edit.append(form); sections.splice(3, 0, edit); info.replaceChildren(...sections);
+    if (m.path) {
+      const fileDetails = sections[0];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ui231-copy-path";
+      button.textContent = "Kopier filsti";
+      button.title = m.path;
+      button.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(m.path!);
+          setStatus("Filsti kopiert");
+        } catch (err) {
+          setStatus(`Kunne ikke kopiere filsti: ${errorText(err)}`, true);
+        }
+      });
+      fileDetails.append(button);
+    }
+  }).catch(err => { if (seq === ui23Sequence) wait.textContent = `Metadatafeil: ${errorText(err)}`; });
+}
 // ---------- Modus: bibliotek ↔ redigering ----------
 
 
@@ -2804,6 +2777,8 @@ async function init(): Promise<void> {
 
 
   el("add-root").addEventListener("click", () => void addFolders());
+
+initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 
 
 

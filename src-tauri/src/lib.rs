@@ -11,6 +11,8 @@ pub mod library;
 pub mod organize;
 pub mod search;
 pub mod marks;
+pub mod photo_import;
+pub mod ui23_metadata;
 pub mod presets;
 pub mod raw;
 pub mod thumbs;
@@ -73,6 +75,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            ui23_metadata::get_photo_info,
+            ui23_metadata::save_photo_metadata,
+        photo_import::scan_import_source,
+        photo_import::copy_import_files,
             library::commands::library_overview,
         library::backup_list::list_catalog_backups,
         library::restore_status_command::get_restore_status,

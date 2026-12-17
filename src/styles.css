@@ -332,3 +332,41 @@ button:disabled { cursor: not-allowed; }
 .develop-left .preset-list { gap:1px; }
 .develop-left .preset-item { min-height:28px; }
 .develop-left .preset-item.active { box-shadow:inset 3px 0 var(--accent); }
+
+/* UI-23: expanded metadata panel */
+#info .ui23-group { border: 1px solid var(--panel-border); border-radius: 6px; margin: 8px 0; overflow: hidden; }
+#info .ui23-group > summary { padding: 9px 10px; cursor: pointer; color: var(--accent); font-weight: 600; background: #292520; }
+#info .ui23-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#info .ui23-group dl { padding: 10px; grid-template-columns: minmax(70px, 42%) minmax(0, 1fr); }
+#info .ui23-group dd { overflow-wrap: anywhere; }
+#info .ui23-form { padding: 10px; display: grid; gap: 10px; }
+#info .ui23-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+#info .ui23-form input { width: 100%; padding: 7px; border-radius: 4px; border: 1px solid #555; background: #171717; color: var(--text); }
+#info .ui23-form button { padding: 8px; border-radius: 5px; background: #3b3022; border: 1px solid var(--accent); color: var(--accent); cursor: pointer; }
+
+/* UI-23.1 polish: compact, readable metadata columns. */
+#info .ui23-group dl {
+  display: grid;
+  grid-template-columns: minmax(0, 42%) minmax(0, 58%);
+  gap: 7px 8px;
+  align-items: start;
+}
+#info .ui23-group dt,
+#info .ui23-group dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: normal;
+  line-height: 1.45;
+}
+#info .ui23-group dd { user-select: text; }
+#info .ui231-copy-path {
+  margin: 0 10px 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  color: var(--accent);
+  background: #302920;
+  cursor: pointer;
+}
+#info .ui231-copy-path:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

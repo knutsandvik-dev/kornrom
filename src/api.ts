@@ -46,6 +46,15 @@ export interface FileEntry {
   keywords: string[];
 }
 
+export interface PhotoInfo {
+  path: string | null; bytes: number | null; format: string | null;
+  lens: string | null; iso: string | null; aperture: string | null;
+  shutter: string | null; focalLength: string | null; exposureBias: string | null;
+  flash: string | null; whiteBalance: string | null; colorSpace: string | null;
+  orientation: string | null; bitDepth: string | null;
+  title: string; description: string; photographer: string; copyright: string;
+  collections: string[];
+}
 export type SortMode = "date" | "name";
 
 export interface AddRootsResult {
@@ -93,6 +102,9 @@ function toArrayBuffer(value: unknown): ArrayBuffer {
 }
 
 export const api = {
+  getPhotoInfo: (fileId: number) => invoke<PhotoInfo>("get_photo_info", { fileId }),
+  savePhotoMetadata: (fileId: number, title: string, description: string, photographer: string, copyright: string) =>
+    invoke<void>("save_photo_metadata", { fileId, title, description, photographer, copyright }),
   appInfo: () => invoke<AppInfo>("app_info"),
   libraryOverview: () => invoke<RootInfo[]>("library_overview"),
   listFolders: (rootId: number) => invoke<FolderInfo[]>("list_folders", { rootId }),

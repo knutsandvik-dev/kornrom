@@ -67,6 +67,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 3 {
         conn.execute_batch(crate::organize::SCHEMA_V3)?;
     }
+    if version < 4 {
+        conn.execute_batch("BEGIN; CREATE TABLE IF NOT EXISTS ui23_metadata (file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, title TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', photographer TEXT NOT NULL DEFAULT '', copyright TEXT NOT NULL DEFAULT ''); PRAGMA user_version = 4; COMMIT;")?;
+    }
     Ok(())
 }
 
@@ -567,6 +570,50 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert!(list_roots(&conn).expect("r").is_empty());
         assert!(locations_under(&conn, root, "").expect("k").is_empty(), "cascade skal slette filer");
+    }
+
+    #[test]
+    fn ui23_migrates_v3_and_preserves_catalog() {
+        let path = std::env::temp_dir().join(format!(
+            "kornrom-ui23-migration-{}-{}.sqlite",
+            std::process::id(),
+            now_unix()
+        ));
+        assert!(!path.exists(), "Testfil finnes allerede");
+        let image_id;
+        {
+            let mut conn = open(&path).expect("opprett testkatalog");
+            let root = insert_root(&conn, "/ui23-test").expect("rot");
+            upsert_files(&mut conn, root, &[file("test.jpg", 42)]).expect("bilde");
+            image_id = list_files(&conn, root, "", true, SortMode::Name).expect("liste")[0].id;
+            crate::organize::change_keywords(&mut conn, &[image_id], &["Arkiv".into()], &[])
+                .expect("nøkkelord");
+            conn.execute_batch("DROP TABLE ui23_metadata; PRAGMA user_version = 3;")
+                .expect("simuler eldre katalog");
+        }
+        {
+            let conn = open(&path).expect("migrer versjon 3 til 4");
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version, 4);
+            let (name, count): (String, i64) = conn.query_row(
+                "SELECT file_name, (SELECT COUNT(*) FROM file_keywords WHERE file_id = files.id) FROM files WHERE id = ?1",
+                [image_id], |r| Ok((r.get(0)?, r.get(1)?))
+            ).expect("bilde og nøkkelord bevart");
+            assert_eq!(name, "test.jpg");
+            assert_eq!(count, 1);
+            conn.execute("INSERT INTO ui23_metadata (file_id,title,description) VALUES (?1,?2,?3)",
+                rusqlite::params![image_id, "Tittel", "Beskrivelse"]).expect("lagre metadata");
+            let title: String = conn.query_row("SELECT title FROM ui23_metadata WHERE file_id=?1",
+                [image_id], |r| r.get(0)).expect("les metadata");
+            assert_eq!(title, "Tittel");
+            conn.execute("DELETE FROM files WHERE id=?1", [image_id]).expect("slett katalogoppføring");
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM ui23_metadata WHERE file_id=?1",
+                [image_id], |r| r.get(0)).unwrap();
+            assert_eq!(count, 0, "metadata må slettes med katalogoppføringen");
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
     }
 
     #[test]
