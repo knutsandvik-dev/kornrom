@@ -13,7 +13,8 @@ use crate::decode::{self, DecodeHints};
 use crate::formats::FileKind;
 
 /// Gjeldende + neste + forrige + litt slakk. Hver ≈ 35 MB ved 2560 px.
-const CACHE_ENTRIES: usize = 5;
+// NEGATIVLAB8K-PREFETCH2: current + 2 ahead + 2 back + slack. About 42 MB each at 2800 px (~300 MB).
+const CACHE_ENTRIES: usize = 7;
 
 type Shared = Arc<Vec<u8>>;
 type Outcome = Result<Shared, String>;

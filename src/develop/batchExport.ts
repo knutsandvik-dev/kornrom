@@ -105,7 +105,7 @@ export async function exportFiles(
       };
       const rendered = await renderToBody(STAGES, img, input, {
         header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
-        wantBits: options.format === "tiff" ? 16 : 8,
+        wantBits: (options.format === "jpeg" || options.format === "webp" || options.format === "avif") ? 8 : 16,
         lut,
         onProgress: (done, total) => onProgress(i, `rendrer flis ${done} av ${total} …`, 0.1 + (0.75 * done) / total),
         isCancelled,
@@ -114,7 +114,7 @@ export async function exportFiles(
       const written = await api.exportWrite(rendered.body);
       result.exported++;
       result.bytes += written.bytes;
-      if (options.format === "tiff" && rendered.bits === 8) result.downgraded++;
+      if ((options.format === "tiff" || options.format === "png") && rendered.bits === 8) result.downgraded++;
       onProgress(i, "ferdig", 1);
     } catch (err) {
       if (err instanceof ExportCancelled) {

@@ -128,12 +128,67 @@ fn read_limited(path: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+// HaldCLUT_LEVEL12_V1: nivå 2–12. Nivå >8 resamples til 65³.
+// Hald-piksler: R raskest, deretter G og B. Bruker trilineær interpolering.
+fn hald_png_to_cube(source: &Path) -> Result<String, String> {
+    let len = fs::metadata(source).map_err(|e| e.to_string())?.len();
+    if len > 64 * 1024 * 1024 {
+        return Err("HaldCLUT PNG er for stor (maks 64 MB)".into());
+    }
+    let (w, h) = image::image_dimensions(source)
+        .map_err(|e| format!("Ugyldig PNG: {e}"))?;
+    if w != h { return Err("HaldCLUT må være kvadratisk".into()); }
+    let level = (2u32..=12).find(|v| v.pow(3) == w)
+        .ok_or_else(|| "Ugyldig HaldCLUT-størrelse (nivå 2–12)".to_string())?;
+    let input_size = level * level;
+    let output_size = input_size.min(MAX_LUT_SIZE);
+    let image = image::open(source)
+        .map_err(|e| format!("Kunne ikke dekode HaldCLUT: {e}"))?.to_rgb8();
+    let bytes = image.as_raw();
+    let mut cube = String::with_capacity((output_size as usize).pow(3) * 30 + 180);
+    cube.push_str(&format!("# HaldCLUT_LEVEL12_V1: {}\nLUT_3D_SIZE {}\n", source.display(), output_size));
+    let last = (input_size - 1) as f64;
+    let scale = last / (output_size - 1) as f64;
+    for b in 0..output_size {
+        for g in 0..output_size {
+            for r in 0..output_size {
+                let coords = [r as f64 * scale, g as f64 * scale, b as f64 * scale];
+                let lo = coords.map(|v| (v.floor() as u32).min(input_size - 2));
+                let frac = [coords[0] - lo[0] as f64,
+                            coords[1] - lo[1] as f64,
+                            coords[2] - lo[2] as f64];
+                let mut result = [0.0f64; 3];
+                for bz in 0..2u32 {
+                    for gy in 0..2u32 {
+                        for rx in 0..2u32 {
+                            let weight = (if rx == 1 { frac[0] } else { 1.0 - frac[0] })
+                                * (if gy == 1 { frac[1] } else { 1.0 - frac[1] })
+                                * (if bz == 1 { frac[2] } else { 1.0 - frac[2] });
+                            let index = ((((lo[2] + bz) as usize * input_size as usize
+                                + (lo[1] + gy) as usize) * input_size as usize
+                                + (lo[0] + rx) as usize) * 3);
+                            for ch in 0..3 { result[ch] += weight * bytes[index + ch] as f64 / 255.0; }
+                        }
+                    }
+                }
+                cube.push_str(&format!("{:.6} {:.6} {:.6}\n", result[0], result[1], result[2]));
+            }
+        }
+    }
+    Ok(cube)
+}
+
 /// Kopierer en validert LUT til mappen. Samme innhold som en eksisterende fil gjenbrukes.
 pub fn import_into(dir: &Path, source: &Path) -> Result<LutInfo, String> {
     if !source.is_file() {
         return Err("Filen finnes ikke".into());
     }
-    let text = read_limited(source)?;
+    // HaldCLUT_IMPORT_V3
+    let text = if source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+        hald_png_to_cube(source)?
+    } else {
+        read_limited(source)?
+    };
     validate_cube(&text)?;
     let stem = sanitize_name(&source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
 

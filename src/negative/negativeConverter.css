@@ -23,3 +23,23 @@
 #kr-negative-dialog button:focus-visible { outline:2px solid #f2c16f; outline-offset:3px; }
 #kr-negative-dialog button:disabled { cursor:not-allowed; opacity:.55; }
 @media (prefers-reduced-motion:reduce) { #kr-negative-dialog button { transition:none; } }
+/* NEGATIVLAB8H-CROP: four corner handles and four draggable edges */
+.kr-visual-crop-selection .kr-crop-h { position: absolute; box-sizing: border-box; touch-action: none; right: auto; bottom: auto; z-index: 2; }
+.kr-visual-crop-selection .kr-crop-h[data-h="nw"], .kr-visual-crop-selection .kr-crop-h[data-h="ne"],
+.kr-visual-crop-selection .kr-crop-h[data-h="sw"], .kr-visual-crop-selection .kr-crop-h[data-h="se"] {
+  width: 16px; height: 16px; background: #e9bb76; border: 2px solid #1b1b1b; border-radius: 3px; z-index: 3; }
+.kr-visual-crop-selection .kr-crop-h[data-h="nw"] { left: -8px; top: -8px; cursor: nwse-resize; }
+.kr-visual-crop-selection .kr-crop-h[data-h="ne"] { left: calc(100% - 8px); top: -8px; cursor: nesw-resize; }
+.kr-visual-crop-selection .kr-crop-h[data-h="sw"] { left: -8px; top: calc(100% - 8px); cursor: nesw-resize; }
+.kr-visual-crop-selection .kr-crop-h[data-h="se"] { left: calc(100% - 8px); top: calc(100% - 8px); cursor: nwse-resize; }
+.kr-visual-crop-selection .kr-crop-h[data-h="n"], .kr-visual-crop-selection .kr-crop-h[data-h="s"] {
+  left: 8px; width: calc(100% - 16px); height: 12px; background: transparent; border: 0; cursor: ns-resize; }
+.kr-visual-crop-selection .kr-crop-h[data-h="n"] { top: -6px; }
+.kr-visual-crop-selection .kr-crop-h[data-h="s"] { top: calc(100% - 6px); }
+.kr-visual-crop-selection .kr-crop-h[data-h="e"], .kr-visual-crop-selection .kr-crop-h[data-h="w"] {
+  top: 8px; height: calc(100% - 16px); width: 12px; background: transparent; border: 0; cursor: ew-resize; }
+.kr-visual-crop-selection .kr-crop-h[data-h="w"] { left: -6px; }
+.kr-visual-crop-selection .kr-crop-h[data-h="e"] { left: calc(100% - 6px); }
+.kr-visual-crop-selection .kr-crop-h[data-h="n"]:hover, .kr-visual-crop-selection .kr-crop-h[data-h="s"]:hover,
+.kr-visual-crop-selection .kr-crop-h[data-h="e"]:hover, .kr-visual-crop-selection .kr-crop-h[data-h="w"]:hover {
+  background: rgba(233, 187, 118, .45); }

@@ -4,12 +4,12 @@ export interface Balance { shadows: RGB; highlights: RGB; }
 export function clamp01(v: number): number { return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)); }
 
 /** Estimate low/high percentiles separately per RGB channel. Subsample to keep UI responsive. */
-export function estimateBalance(data: Uint8ClampedArray, width: number, height: number, low = 0.01, high = 0.99): Balance {
+export function estimateBalance(data: Uint8ClampedArray, width: number, height: number, low = 0.01, high = 0.99, topExclude = 0.03): Balance {
   const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
   const step = Math.max(1, Math.floor(Math.sqrt(width * height / 120000)));
   let count = 0;
   // Ignore 3% outer border, which often includes scanner frame or film rebate.
-  for (let y = Math.floor(height * 0.03); y < Math.ceil(height * 0.97); y += step) {
+  for (let y = Math.floor(height * Math.max(0.03, Math.min(0.35, topExclude))); y < Math.ceil(height * 0.97); y += step) {
     for (let x = Math.floor(width * 0.03); x < Math.ceil(width * 0.97); x += step) {
       const k = (y * width + x) * 4;
       if (data[k + 3] < 128) continue;
@@ -28,10 +28,10 @@ export function estimateBalance(data: Uint8ClampedArray, width: number, height: 
 }
 
 /** Blend independent RGB normalization with the existing result. 0 means unchanged. */
-export function balancePositive(image: ImageData, strength: number): ImageData {
+export function balancePositive(image: ImageData, strength: number, topExclude = 0.03, sample?: ImageData): ImageData { // NEGATIVLAB5B-ROI
   const amount = clamp01(strength);
   if (!amount) return image;
-  const { shadows, highlights } = estimateBalance(image.data, image.width, image.height);
+  const { shadows, highlights } = estimateBalance((sample ?? image).data, (sample ?? image).width, (sample ?? image).height, 0.01, 0.99, sample ? 0.03 : topExclude);
   const result = new Uint8ClampedArray(image.data);
   for (let k = 0; k < result.length; k += 4) {
     for (let c = 0; c < 3; c++) {

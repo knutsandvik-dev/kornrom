@@ -7,6 +7,9 @@ import { api, thumbUrl, type FileEntry } from "../api";
 import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
+import { generateGlobalCube } from "./cubeGlobalExport";
+import { downloadCube } from "./cubeExport";
+import { loadFilmTable } from "../filmsim/filmTable";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
 import { lensCorrectionPass } from "../gl/passes/lensCorrection";
@@ -178,6 +181,7 @@ export class Editor {
       },
       onLutImport: () => void this.importLut(),
       onLutHover: (id) => this.hoverLut(id),
+      onFilmSelect: (id) => { this.hoverSettings = null; this.settings.filmStock = id; void this.ensureFilm(id); this.commit(true); },
       onPresetApply: (preset) => {
         this.hoverSettings = null;
         this.settings = applyLook(this.settings, preset.look);
@@ -636,7 +640,7 @@ export class Editor {
     for (const next of neighbors) {
       if (token !== this.loadToken) return;
       try {
-        await api.prefetchPreview(next.id, maxSize);
+        await api.prefetchPreview(next.id, maxSize, this.settings.rawHighlight, this.settings.rawWhiteBalance);
       } catch {
         /* forhåndslasting er bare en bonus */
       }
@@ -694,6 +698,7 @@ export class Editor {
     }
     this.panel.setValues(this.settings);
     this.ensureLut(this.settings.lut);
+    void this.ensureFilm(this.settings.filmStock);
     this.history.reset(this.settings);
     this.crop?.sync();
     this.local?.sync();
@@ -764,13 +769,18 @@ export class Editor {
       });
   }
 
+  private async ensureFilm(id: string): Promise<void> {
+    if (!id || !this.pipeline || this.pipeline.hasFilmTable(id)) return;
+    try { this.pipeline.setFilmTable(id, await loadFilmTable(id)); this.requestRender(); }
+    catch (err) { this.cb.onStatus(`Filmsimulering kunne ikke lastes: ${errorText(err)}`, true); }
+  }
   private async importLut(): Promise<void> {
     try {
       const picked = await openDialog({
         multiple: false,
         directory: false,
-        title: "Importer 3D-LUT (.cube)",
-        filters: [{ name: "3D-LUT", extensions: ["cube", "CUBE"] }],
+        title: "Importer 3D-LUT (.cube eller HaldCLUT .png)",
+        filters: [{ name: "3D-LUT / HaldCLUT", extensions: ["cube", "png"] }],
       });
       if (typeof picked !== "string") return;
       const info = await api.importLut(picked);
@@ -863,12 +873,12 @@ export class Editor {
     };
     const rendered = await renderToBody(STAGES, img, input, {
       header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
-      wantBits: options.format === "tiff" ? 16 : 8,
+      wantBits: (options.format === "jpeg" || options.format === "webp" || options.format === "avif") ? 8 : 16,
       lut,
       onProgress: (done, total) => onProgress(`Rendrer flis ${done} av ${total} …`, 0.1 + (0.7 * done) / total),
       isCancelled,
     });
-    onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : "Skriver TIFF …", 0.85);
+    onProgress(options.format === "jpeg" ? "Koder og lagrer JPEG …" : options.format === "png" ? "Skriver PNG …" : options.format === "webp" ? "Skriver WebP …" : options.format === "avif" ? "Koder AVIF …" : "Skriver TIFF …", 0.85);
     const result = await api.exportWrite(rendered.body);
     return { ...result, width: rendered.width, height: rendered.height, bits: rendered.bits };
   }
@@ -1165,11 +1175,34 @@ export class Editor {
     this.el.zoom.textContent = this.viewport.label();
   }
 
-  private requestRender(): void {
+  private installCubeExportButton(): void {
+   if (this.el.panel.querySelector('[data-kr-cube-export="1"]')) return;
+   const button = document.createElement("button");
+   button.type = "button";
+   button.dataset.krCubeExport = "1";
+   button.textContent = "Eksporter CUBE LUT (33³)";
+   button.title = "Eksporter globale fargejusteringer som sRGB CUBE. Film, importert LUT og bildeavhengige effekter utelates.";
+   button.addEventListener("click", () => {
+     button.disabled = true;
+     try {
+       const cube = generateGlobalCube(this.settings);
+       downloadCube(cube, "Kornrom-Global-Color.cube");
+       this.cb.onStatus("CUBE LUT klargjort for nedlasting (33³, 8-bit GPU-avlesning)");
+     } catch (error) {
+       this.cb.onStatus(`CUBE-eksport feilet: ${String(error)}`, true);
+     } finally {
+       button.disabled = false;
+     }
+   });
+   this.el.panel.append(button);
+ }
+ private requestRender(): void {
+  this.installCubeExportButton();
     if (this.frame || !this._active) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.syncGeometryView();
+      if (this.settings.filmStock && !this.pipeline?.hasFilmTable(this.settings.filmStock)) void this.ensureFilm(this.settings.filmStock);
       const input: RenderInput = {
         settings: this.hoverSettings ?? this.settings,
         sourceIsRaw: this.sourceIsRaw,

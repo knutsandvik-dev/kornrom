@@ -1,4 +1,5 @@
 import './negativeRoll.css';
+import { invoke } from '@tauri-apps/api/core'; // NEGATIVLAB8J-PREFETCH
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
 let roll: RollPhoto[] = [];
 export function setNegativeRoll(files: RollPhoto[]): void {
@@ -54,4 +55,14 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   }
   bar.append(top,strip);
   dialog.append(bar);
+  // NEGATIVLAB8J-PREFETCH: decode next, then previous negative in the background, after the
+  // current one has had a head start. Same size (2800) as Negativlab, so the Rust cache key matches.
+  // NEGATIVLAB8K-PREFETCH2: two ahead first, then two back (serial, one decode at a time).
+  const neighbours = [index + 1, index + 2, index - 1, index - 2].filter((i) => i >= 0 && i < roll.length).map((i) => roll[i].id);
+  window.setTimeout(async () => {
+    for (const fileId of neighbours) {
+      if (!dialog.open) return;
+      try { await invoke('prefetch_preview', { fileId, maxSize: 2800 }); } catch { /* best effort */ }
+    }
+  }, 800);
 }

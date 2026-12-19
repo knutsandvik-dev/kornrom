@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 use exif::{Field, In, Rational, Tag, Value};
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::codecs::webp::WebPEncoder;
+use image::ImageEncoder;
 use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request};
@@ -32,6 +35,9 @@ const MAX_JPEG_SIDE: u32 = 65_535;
 pub enum ExportFormat {
     Jpeg,
     Tiff,
+ Png,
+ Webp,
+ Avif,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -88,7 +94,13 @@ fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
         16 => 2,
         b => return Err(format!("{b} bit støttes ikke")),
     };
-    if meta.format == ExportFormat::Jpeg {
+    if meta.format == ExportFormat::Avif && meta.bits != 8 {
+  return Err("AVIF krever 8-bit RGB-kilde".into());
+ }
+ if meta.format == ExportFormat::Webp && meta.bits != 8 {
+  return Err("WebP krever 8-bit RGB".into());
+ }
+ if meta.format == ExportFormat::Jpeg {
         if meta.bits != 8 {
             return Err("JPEG må være 8 bit".into());
         }
@@ -324,6 +336,39 @@ fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(V
     }
 }
 
+fn write_png(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
+ let file = File::create(path).map_err(|e| format!("Kunne ikke opprette PNG: {e}"))?;
+ let mut writer = BufWriter::new(file);
+ PngEncoder::new(&mut writer).write_image(pixels, meta.width, meta.height,
+  if meta.bits == 16 { ExtendedColorType::Rgb16 } else { ExtendedColorType::Rgb8 })
+  .map_err(|e| format!("PNG-koding feilet: {e}"))?;
+ writer.flush().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
+ let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
+ file.sync_all().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))
+}
+fn write_webp(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
+ let file = File::create(path).map_err(|e| format!("Kunne ikke opprette WebP: {e}"))?;
+ let mut writer = BufWriter::new(file);
+ WebPEncoder::new_lossless(&mut writer)
+  .write_image(pixels, meta.width, meta.height, ExtendedColorType::Rgb8)
+  .map_err(|e| format!("WebP-koding feilet: {e}"))?;
+ writer.flush().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
+ let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
+ file.sync_all().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))
+}
+fn write_avif(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
+ // Convert interleaved RGB8 bytes to ravif RGB8 pixels.
+ let rgb: Vec<ravif::RGB8> = pixels.chunks_exact(3)
+  .map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
+ let encoded = ravif::Encoder::new()
+  .with_quality(meta.quality as f32)
+  .with_speed(6)
+  .encode_rgb(ravif::Img::new(&rgb, meta.width as usize, meta.height as usize))
+  .map_err(|e| format!("AVIF-koding feilet: {e}"))?;
+ let mut file = File::create(path).map_err(|e| format!("Kunne ikke opprette AVIF: {e}"))?;
+ file.write_all(&encoded.avif_file).map_err(|e| format!("Kunne ikke skrive AVIF: {e}"))?;
+ file.sync_all().map_err(|e| format!("Kunne ikke skrive AVIF: {e}"))
+}
 fn tiff_err(e: tiff::TiffError) -> String {
     format!("TIFF-koding feilet: {e}")
 }
@@ -387,6 +432,9 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
     let ext = match meta.format {
         ExportFormat::Jpeg => "jpg",
         ExportFormat::Tiff => "tif",
+ ExportFormat::Png => "png",
+ ExportFormat::Webp => "webp",
+ ExportFormat::Avif => "avif",
     };
     let photo = source_meta(source, kind);
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
@@ -401,6 +449,9 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
             Ok(exif)
         }),
         ExportFormat::Tiff => write_tiff(&tmp, meta, pixels, &photo).map(|()| true),
+ ExportFormat::Png => write_png(&tmp, meta, pixels).map(|()| false),
+ ExportFormat::Webp => write_webp(&tmp, meta, pixels).map(|()| false),
+ ExportFormat::Avif => write_avif(&tmp, meta, pixels).map(|()| false),
     };
     let exif = match written {
         Ok(v) => v,

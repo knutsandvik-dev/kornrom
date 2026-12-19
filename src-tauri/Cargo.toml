@@ -1,9 +1,9 @@
 [package]
 name = "kornrom"
-version = "0.1.0"
+version = "0.2.0"
 description = "Kornrom – enkel fotoeditor med analog filmlook"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.85"
 
 [lib]
 # _lib-suffiks unngår navnekollisjon med binæren på Windows.
@@ -38,6 +38,8 @@ notify-debouncer-mini = "0.6"
 half = "2"
 # Trinn 7: 16-bit TIFF-eksport
 tiff = "0.9"
+# AVIF encoding; avoid assembly dependency on Windows.
+ravif = { version = "=0.13.0", default-features = false, features = ["threading"] }
 
 [dev-dependencies]
 anyhow = "1"
@@ -59,3 +61,4 @@ opt-level = 2
 # Trinn 16: HEIC/HEIF (iPhone). Systembibliotek: libheif-dev + libheif-plugin-libde265.
 [target.'cfg(target_os = "linux")'.dependencies]
 libheif-rs = { version = "2.6", default-features = false, features = ["v1_17"] }
+
