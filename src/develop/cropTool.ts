@@ -130,7 +130,7 @@ export class CropTool {
 
     // ---------- Kontroller i panelet ----------
     slot.className = "crop-controls";
-    this.toggleBtn = button("Beskjær og rett opp (R)");
+    this.toggleBtn = button("Aktiver beskjæring (R)");
     this.toggleBtn.classList.add("crop-toggle");
     this.toggleBtn.addEventListener("click", () => this.toggle());
 
@@ -188,7 +188,7 @@ turnRow.append(ccw, cw, this.flipBtn);
     const help = document.createElement("p");
     help.className = "crop-help";
     help.textContent =
-      "I beskjæringsmodus: dra i hjørnene, flytt rammen, eller dra en linje langs horisonten (utenfor rammen / med Ctrl) for å rette opp.";
+      "Klikk Aktiver beskjæring for å vise rammen. Dra i de åtte håndtakene for å justere utsnittet, eller dra inne i rammen for å flytte den. Trykk Enter når du er ferdig. Dra utenfor rammen eller hold Ctrl for å rette opp horisonten.";
 
     slot.replaceChildren(this.toggleBtn, angleRow, turnRow, aspectRow, reset, help);
     this.sync();
@@ -254,7 +254,7 @@ turnRow.append(ccw, cw, this.flipBtn);
     this.angleOut.textContent = fmtAngle(s.angle);
     this.flipBtn.setAttribute("aria-pressed", String(!!s.flipH));
     this.flipBtn.classList.toggle("active", !!s.flipH);
-    this.toggleBtn.textContent = this._active ? "Ferdig (Enter)" : "Beskjær og rett opp (R)";
+    this.toggleBtn.textContent = this._active ? "✓ Ferdig med beskjæring (Enter)" : "Aktiver beskjæring (R)";
     this.toggleBtn.classList.toggle("active", this._active);
     this.layout();
   }
