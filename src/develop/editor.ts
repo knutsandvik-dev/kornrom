@@ -352,6 +352,9 @@ export class Editor {
 
     if (this.file && this.file.id !== file.id) void this.flushSave();
     this._active = true;
+    // UI-25H: Vis Juster når et bilde åpnes direkte.
+    document.getElementById("kr20-tab-adjust")?.click();
+
     this.el.view.hidden = false;
     this.file = file;
     this.settings = cloneDefaults();
