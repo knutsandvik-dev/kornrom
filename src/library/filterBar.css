@@ -64,3 +64,34 @@
 .filter-scope { display: flex; align-items: center; gap: 4px; color: var(--muted, #8a8a8a); white-space: nowrap; }
 .filter-scope input { accent-color: var(--accent, #c9a26b); }
 .filter-bar.scope-all .filter-scope { color: var(--accent, #c9a26b); }
+
+
+/* UI-25D: Kompakte bibliotekfiltre */
+.filter-row[hidden] {
+  display: none !important;
+}
+
+.kr25-filter-toggle {
+  padding: 7px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: #292929;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kr25-filter-toggle:hover {
+  border-color: var(--accent);
+}
+
+.kr25-filter-toggle[aria-expanded="true"],
+.kr25-filter-toggle.has-filters {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.kr25-filter-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

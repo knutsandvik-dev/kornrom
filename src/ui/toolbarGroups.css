@@ -38,3 +38,23 @@
 /* UI2-FIX: sterkere regler enn appens egen knappestil */
 #library-view .toolbar button.kr-tb-primary:not(:disabled) { background: var(--accent, #c9a26b); border-color: var(--accent, #c9a26b); color: #1a1a1a; font-weight: 600; }
 #library-view .toolbar button.kr-tb-primary:disabled { background: transparent; color: var(--muted, #999); font-weight: 600; }
+
+/* UI-25E */
+#library-view .kr-tb-menu {
+  max-height: min(65vh, 520px);
+  overflow-y: auto;
+  min-width: 230px;
+}
+
+#library-view .kr-tb-group[data-group="more"] .kr-tb-toggle {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: #292929;
+  cursor: pointer;
+}
+
+#library-view .kr-tb-group[data-group="more"] .kr-tb-toggle:hover {
+  border-color: var(--accent);
+}

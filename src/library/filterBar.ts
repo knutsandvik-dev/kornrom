@@ -161,7 +161,7 @@ export class FilterBar {
     searchBox.className = "filter-search";
     this.text = document.createElement("input");
     this.text.type = "search";
-    this.text.placeholder = "Søk … (Ctrl+F)  f.eks. ord:familie år:2024 -er:forkastet";
+    this.text.placeholder = "Søk i bilder …";
     this.text.setAttribute("aria-label", "Søk i navn, mapper, kamera og nøkkelord");
     this.text.maxLength = 300;
     const helpBtn = document.createElement("button");
@@ -320,9 +320,52 @@ export class FilterBar {
     title.className = "filter-title";
     title.textContent = "Filter";
     row2.append(title, this.rating, this.flag, this.label, this.edited, this.camera, this.reset);
+    // UI-25D: Avanserte filtre vises ved behov.
+    const filterToggle = document.createElement("button");
+    filterToggle.type = "button";
+    filterToggle.className = "kr25-filter-toggle";
+    filterToggle.textContent = "Filter";
+    filterToggle.setAttribute("aria-expanded", "false");
+    filterToggle.setAttribute("aria-controls", "kr25-filter-details");
+
+    row2.id = "kr25-filter-details";
+    row2.hidden = true;
+
+    filterToggle.addEventListener("click", () => {
+      row2.hidden = !row2.hidden;
+      filterToggle.setAttribute("aria-expanded", String(!row2.hidden));
+    });
+
+    row1.insertBefore(filterToggle, scopeLabel);
+
     this.root.append(row1, row2);
     after.after(this.root);
     this.syncControls();
+
+    const updateFilterIndicator = () => {
+      const active =
+        this.rating.value !== "all" ||
+        this.flag.value !== "all" ||
+        this.label.value !== "all" ||
+        this.edited.value !== "all" ||
+        this.camera.value !== "";
+
+      filterToggle.classList.toggle("has-filters", active);
+      filterToggle.textContent = active ? "Filter •" : "Filter";
+    };
+
+    for (const control of [
+      this.rating,
+      this.flag,
+      this.label,
+      this.edited,
+      this.camera
+    ]) {
+      control.addEventListener("change", updateFilterIndicator);
+    }
+
+    this.reset.addEventListener("click", updateFilterIndicator);
+    updateFilterIndicator();
   }
 
   isActive(): boolean {

@@ -230,7 +230,7 @@ export class VirtualGrid {
     const bar = document.createElement('div');
     bar.className = 'kr31d-help';
     const caption = document.createElement('span');
-    caption.textContent = 'Ctrl/Shift+klikk: velg flere · Enter: rediger';
+    caption.textContent = '';
     const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Snarveier ?';
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-label', 'Tastatursnarveier i biblioteket');
@@ -275,7 +275,7 @@ export class VirtualGrid {
     out.textContent = `${this.targetCell} px`;
     label.append(input);
     bar.append(label, out);
-    this.viewport.parentElement?.insertBefore(bar, this.viewport);
+    this.viewport.parentElement?.append(bar);
     input.addEventListener('input', () => {
       const oldCols = this.cols;
       const oldRow = Math.floor(this.viewport.scrollTop / Math.max(1, this.cellH));

@@ -6,7 +6,13 @@
 .kr12-collapsed > :not(.kr12-keep) { display: none !important; }
 .tree.kr12-hide { display: none !important; }
 .kr12-nomatch { display: none !important; }
-.develop-left { max-height: 60%; }
+.develop-left {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
 .kr12-search {
   width: 100%;
   margin: 0 0 8px;

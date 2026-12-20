@@ -309,6 +309,47 @@ export class Editor {
       if (!devLeft.hasChildNodes()) this.panel.mountLibraryParts(devLeft);
       devLeft.hidden = false;
     }
+    // UI-25A: Faner i venstrepanelet.
+    const tabs = document.getElementById("kr25-left-tabs");
+    const tree = document.getElementById("tree");
+    const panelHead = document.querySelector<HTMLElement>(".panel.left .panel-head");
+
+    if (tabs && devLeft && tree && panelHead) {
+      tabs.hidden = false;
+
+      const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>("button[data-tab]"));
+
+      const selectTab = (tab: string) => {
+        const library = tab === "library";
+        tree.hidden = !library;
+        panelHead.hidden = !library;
+        devLeft.hidden = library;
+
+        for (const button of buttons) {
+          button.setAttribute("aria-pressed", String(button.dataset.tab === tab));
+        }
+
+        try {
+          localStorage.setItem("lumora.ui25.leftTab", tab);
+        } catch {
+          // Valgfri innstilling.
+        }
+      };
+
+      for (const button of buttons) {
+        button.onclick = () => selectTab(button.dataset.tab ?? "looks");
+      }
+
+      let saved = "looks";
+      try {
+        saved = localStorage.getItem("lumora.ui25.leftTab") ?? "looks";
+      } catch {
+        // Bruk standardfane.
+      }
+
+      selectTab(saved === "library" ? "library" : "looks");
+    }
+
     if (this.file && this.file.id !== file.id) void this.flushSave();
     this._active = true;
     this.el.view.hidden = false;
@@ -344,6 +385,16 @@ export class Editor {
   close(): void {
     const devLeftEl = document.getElementById("develop-left");
     if (devLeftEl) devLeftEl.hidden = true;
+
+    const tabs = document.getElementById("kr25-left-tabs");
+    if (tabs) tabs.hidden = true;
+
+    const tree = document.getElementById("tree");
+    if (tree) tree.hidden = false;
+
+    const panelHead = document.querySelector<HTMLElement>(".panel.left .panel-head");
+    if (panelHead) panelHead.hidden = false;
+
     if (!this._active) return;
     void this.flushSave();
     this._active = false;

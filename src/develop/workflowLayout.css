@@ -1,15 +1,15 @@
 /* Kornrom 31: compact inspector with progressive disclosure */
-.kr31-workflow { display:flex; flex-direction:column; gap:6px; padding:8px 0; }
-.kr31-accordion { border:1px solid var(--panel-border,#383838); border-radius:7px; background:#202020; overflow:clip; }
+.kr31-workflow { display:flex; flex-direction:column; gap:10px; padding:10px 0; }
+.kr31-accordion { border:1px solid var(--panel-border,#383838); border-radius:9px; background:#222222; overflow:clip; }
 .kr31-accordion[hidden] { display:none; }
-.kr31-accordion > summary { list-style:none; cursor:pointer; user-select:none; display:flex; align-items:center; justify-content:space-between; min-height:36px; padding:7px 12px; color:var(--text,#eee); font-size:13px; font-weight:600; }
+.kr31-accordion > summary { list-style:none; cursor:pointer; user-select:none; display:flex; align-items:center; justify-content:space-between; min-height:42px; padding:9px 14px; color:var(--text,#eee); font-size:13px; font-weight:600; }
 .kr31-accordion > summary::-webkit-details-marker { display:none; }
 .kr31-accordion > summary::after { content:'⌄'; color:var(--muted,#aaa); transform:rotate(-90deg); transition:transform .14s ease; }
 .kr31-accordion[open] > summary::after { transform:rotate(0); }
 .kr31-accordion > summary:focus-visible { outline:2px solid var(--accent,#c9a26b); outline-offset:-2px; }
-.kr31-accordion[open] > summary { border-bottom:1px solid #383838; background:#282828; }
-.kr31-body { display:flex; flex-direction:column; gap:4px; padding:4px 8px 8px; }
-.kr31-body > .develop-group { margin:0; padding:7px 4px; border:0; background:transparent; }
+.kr31-accordion[open] > summary { border-bottom:1px solid #403a32; background:#2b2926; }
+.kr31-body { display:flex; flex-direction:column; gap:7px; padding:8px 12px 12px; }
+.kr31-body > .develop-group { margin:0; padding:10px 4px; border:0; background:transparent; }
 .kr31-body > .develop-group + .develop-group { border-top:1px solid #353535; }
 .kr31-body > .develop-group > h3 { font-size:11px; letter-spacing:.04em; color:var(--muted,#aaa); margin:0 0 8px; }
 @media(max-width:900px) { .kr31-body { padding:3px 5px; } }

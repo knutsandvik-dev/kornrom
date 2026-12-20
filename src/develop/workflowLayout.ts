@@ -5,7 +5,7 @@ import './workflowLayout.css';
 const KEY = 'kornrom.ui31.open.v1';
 const GROUPS = [
   { id: 'basic', title: 'Lys og farge', defaultOpen: true, match: /eksponering|lys|farge|hvitbalanse|hsl|tone|kurve/i },
-  { id: 'film', title: 'Filmlook', defaultOpen: true, match: /preset|film|korn|lut|halation|split|vignett/i },
+  { id: 'film', title: 'Filmlook', defaultOpen: false, match: /preset|film|korn|lut|halation|split|vignett/i },
   { id: 'local', title: 'Lokale justeringer', defaultOpen: false, match: /lokale|maske|pensel|gradert|radielt/i },
   { id: 'detail', title: 'Detaljer', defaultOpen: false, match: /detalj|skarphet|støy/i },
   { id: 'raw', title: 'Objektiv og RAW', defaultOpen: false, match: /objektiv|raw|fremkalling/i },

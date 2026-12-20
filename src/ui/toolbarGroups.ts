@@ -5,9 +5,7 @@ import "./toolbarGroups.css";
 interface Rule { group: string; label: string; test: (text: string) => boolean }
 
 const RULES: Rule[] = [
-  { group: "neg", label: "Negativ", test: (t) => /negativ|konverter/i.test(t) },
-  { group: "settings", label: "Innstillinger", test: (t) => t === "Kopier innst." || t === "Lim inn" },
-  { group: "review", label: "Vurder", test: (t) => /^(Sammenlign|Gjennomgang|Velg beste)/.test(t) },
+  { group: "more", label: "Mer", test: () => true },
 ];
 
 function menuItems(menu: HTMLElement): HTMLButtonElement[] {
@@ -78,18 +76,13 @@ function processToolbar(toolbar: HTMLElement): void {
     const text = (child.textContent ?? "").trim();
     child.dataset.krTb = "1";
 
-    if (text === "Sikkerhetskopier") {
-      child.classList.add("kr-status-backup");
-      // UI2-FIX: Sikkerhetskopier blir i verktøylinjen, ytterst til høyre
-      toolbar.append(child);
-      continue;
-    }
+    // UI-25E: Eksport er hovedhandling, øvrige knapper samles.
     if (/eksport/i.test(text) && !/negativ|konverter/i.test(text)) {
       child.classList.add("kr-tb-primary");
       continue;
     }
-    const rule = RULES.find((r) => r.test(text));
-    if (!rule) continue;
+
+    const rule = RULES[0];
     const menu = ensureGroup(toolbar, rule, child);
     child.setAttribute("role", "menuitem");
     menu.append(child);

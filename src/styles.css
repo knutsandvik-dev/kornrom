@@ -383,3 +383,44 @@ button:disabled { cursor: not-allowed; }
 #lumora-splash strong { font-size: 28px; letter-spacing: .22em; font-weight: 650; }
 #lumora-splash span { font-size: 14px; letter-spacing: .06em; }
 #lumora-splash p { color: #a6a6a6; font-size: 13px; max-width: 340px; }
+
+
+/* UI-25A: Venstrepanel */
+.kr25-left-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 12px;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.kr25-left-tabs[hidden] {
+  display: none !important;
+}
+
+.kr25-left-tabs button {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.kr25-left-tabs button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kr25-left-tabs button[aria-pressed="true"] {
+  background: #332b21;
+  color: var(--accent);
+  border-color: #66513a;
+}
+
+.kr25-left-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

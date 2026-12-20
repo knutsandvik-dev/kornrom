@@ -4,3 +4,14 @@
 .kr31c-sizebar input { width:130px; accent-color:#c9a26b; }
 .kr31c-sizebar input:focus-visible { outline:2px solid #c9a26b; }
 .kr31c-sizebar output { min-width:46px; color:#aaa; }
+
+/* UI-25F: Miniatyrkontroll nederst i biblioteket */
+#library-view .kr31c-sizebar {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  min-height: 34px;
+  padding: 5px 14px;
+  border-bottom: none;
+  border-top: 1px solid var(--panel-border);
+  background: var(--panel);
+}
