@@ -3105,9 +3105,17 @@ void init().catch((error: unknown) => {
         (next === "adjust" ? adjustTab : infoTab).focus();
       });
     }
-    let preferred: "adjust" | "info" = "adjust";
-    try { if (localStorage.getItem("kornrom.ui20.rightTab.v1") === "info") preferred = "info"; } catch { /* optional */ }
+    // UI-25G: Info i Bibliotek, Juster i Rediger.
+    const preferred = state.mode === "develop" ? "adjust" : "info";
     select(preferred);
+
+    document.getElementById("mode-library")?.addEventListener("click", () => {
+      select("info");
+    });
+
+    document.getElementById("mode-develop")?.addEventListener("click", () => {
+      select("adjust");
+    });
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initVisualTabs, { once: true });
