@@ -4,6 +4,8 @@ import { RAW_EXTENSIONS } from '../library/query';
 const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
 let roll: RollPhoto[] = [];
+let prefetchTimer = 0;
+let prefetchGeneration = 0;
 export function setNegativeRoll(files: RollPhoto[]): void {
   roll = files.filter(f => RAW_RE.test(f.fileName));
 }
@@ -58,10 +60,13 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   bar.append(top,strip);
   dialog.append(bar);
   // Match Negativlab preview size (2400) so the Rust cache key hits and LibRaw uses half-size decoding on 16+ MP RAWs.
+  // Cancel any earlier roll prefetch when switching images quickly so LibRaw does not decode skipped frames.
+  window.clearTimeout(prefetchTimer);
+  const myGen = ++prefetchGeneration;
   const neighbours = [index + 1, index + 2, index - 1, index - 2].filter((i) => i >= 0 && i < roll.length).map((i) => roll[i].id);
-  window.setTimeout(async () => {
+  prefetchTimer = window.setTimeout(async () => {
     for (const fileId of neighbours) {
-      if (!dialog.open) return;
+      if (!dialog.open || myGen !== prefetchGeneration) return;
       try { await invoke('prefetch_preview', { fileId, maxSize: 2400 }); } catch { /* best effort */ }
     }
   }, 800);

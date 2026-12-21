@@ -202,15 +202,26 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
         let clamped = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
         2.0_f32.powf(-clamped)
     });
-    let mut result = vec![0u16; input.len()];
     let inv_ranges = ranges.map(|r| 1.0 / r);
     let one_minus_bal = 1.0 - balance;
+    const MID_LUT_N: usize = 4096;
+    let mid_luts: [Vec<u16>; 3] = [0, 1, 2].map(|c| {
+        let exp = mid_exps[c];
+        (0..=MID_LUT_N)
+            .map(|i| {
+                let x = i as f32 / MID_LUT_N as f32;
+                (x.powf(exp) * 65535.0).round() as u16
+            })
+            .collect()
+    });
+    let mut result = vec![0u16; input.len()];
     result.par_chunks_mut(3 * 4096).zip(pixels.par_chunks(3 * 4096)).for_each(|(dst_chunk, src_chunk)| {
         for (d, p) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
             for c in 0..3 {
                 let normalized = ((p[c] - shadows[c]) * inv_ranges[c]).clamp(0.0, 1.0);
-                let mixed = p[c] * one_minus_bal + normalized * balance;
-                d[c] = (mixed.powf(mid_exps[c]) * 65535.0).round() as u16;
+                let mixed = (p[c] * one_minus_bal + normalized * balance).clamp(0.0, 1.0);
+                let idx = (mixed * MID_LUT_N as f32).round() as usize;
+                d[c] = mid_luts[c][idx];
             }
         }
     });

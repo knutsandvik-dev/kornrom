@@ -31,27 +31,38 @@ export function openNegativeBatchExport(
   const kr46dRefresh = document.createElement('button');
   kr46dRefresh.type = 'button';
   kr46dRefresh.textContent = 'Oppdater oversikt';
-  let kr46dBusy = false;
+  let kr46dGen = 0;
   async function kr46dScan(): Promise<void> {
-    if (kr46dBusy || busy) return;
-    kr46dBusy = true; kr46dRefresh.disabled = true;
+    if (busy) return;
+    const myGen = ++kr46dGen;
+    kr46dRefresh.disabled = true;
     const files = targets();
     kr46dStatus.textContent = `Kontrollerer ${files.length} negativer…`;
     let ready = 0, untreated = 0, invalid = 0;
-    for (const f of files) {
-      try {
-        const text = await invoke<string | null>('load_negative_sidecar', { fileId: f.id });
-        if (!text) untreated++;
-        else {
+    const CONCURRENCY = 8;
+    for (let i = 0; i < files.length; i += CONCURRENCY) {
+      if (myGen !== kr46dGen) return;
+      const batch = files.slice(i, i + CONCURRENCY);
+      const outcomes = await Promise.all(batch.map(async (f): Promise<'ready' | 'untreated' | 'invalid'> => {
+        try {
+          const text = await invoke<string | null>('load_negative_sidecar', { fileId: f.id });
+          if (!text) return 'untreated';
           const obj: unknown = JSON.parse(text);
-          if (obj && typeof obj === 'object' && 'settings' in obj) ready++;
-          else invalid++;
+          return obj && typeof obj === 'object' && 'settings' in obj ? 'ready' : 'invalid';
+        } catch {
+          return 'invalid';
         }
-      } catch { invalid++; }
+      }));
+      if (myGen !== kr46dGen) return;
+      for (const o of outcomes) {
+        if (o === 'ready') ready++;
+        else if (o === 'untreated') untreated++;
+        else invalid++;
+      }
     }
     kr46dStatus.textContent = `${ready} klare · ${untreated} ubehandlede · ${invalid} ugyldige sidecar. ` +
       'Eksporterte kopier kontrolleres ved lagring.';
-    kr46dBusy = false; kr46dRefresh.disabled = false;
+    kr46dRefresh.disabled = false;
   }
   kr46dRefresh.addEventListener('click', () => { void kr46dScan(); });
   scope.addEventListener('change', () => { void kr46dScan(); });

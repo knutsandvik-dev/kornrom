@@ -31,14 +31,27 @@ export function estimateBalance(data: Uint8ClampedArray, width: number, height: 
 export function balancePositive(image: ImageData, strength: number, topExclude = 0.03, sample?: ImageData): ImageData { // NEGATIVLAB5B-ROI
   const amount = clamp01(strength);
   if (!amount) return image;
-  const { shadows, highlights } = estimateBalance((sample ?? image).data, (sample ?? image).width, (sample ?? image).height, 0.01, 0.99, sample ? 0.03 : topExclude);
-  const result = new Uint8ClampedArray(image.data);
-  for (let k = 0; k < result.length; k += 4) {
-    for (let c = 0; c < 3; c++) {
-      const range = Math.max(24, highlights[c] - shadows[c]);
-      const balanced = clamp01((image.data[k + c] - shadows[c]) / range) * 255;
-      result[k + c] = Math.round(image.data[k + c] * (1 - amount) + balanced * amount);
+  const srcImg = sample ?? image;
+  const { shadows, highlights } = estimateBalance(srcImg.data, srcImg.width, srcImg.height, 0.01, 0.99, sample ? 0.03 : topExclude);
+  const oneMinus = 1 - amount;
+  const luts = [0, 1, 2].map(c => {
+    const sh = shadows[c];
+    const invRange = 1 / Math.max(24, highlights[c] - sh);
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      const balanced = clamp01((v - sh) * invRange) * 255;
+      lut[v] = Math.round(v * oneMinus + balanced * amount);
     }
+    return lut;
+  });
+  const src = image.data;
+  const result = new Uint8ClampedArray(src.length);
+  const lutR = luts[0], lutG = luts[1], lutB = luts[2];
+  for (let k = 0; k < src.length; k += 4) {
+    result[k] = lutR[src[k]];
+    result[k + 1] = lutG[src[k + 1]];
+    result[k + 2] = lutB[src[k + 2]];
+    result[k + 3] = src[k + 3];
   }
   return new ImageData(result, image.width, image.height);
 }

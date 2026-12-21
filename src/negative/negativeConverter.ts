@@ -53,21 +53,26 @@ export function sampleBase(data: Uint8ClampedArray, width: number, height: numbe
 }
 
 export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma = 1, black = 0.01, white = 0.99): ImageData {
-  const n = src.data.length / 4;
-  const corrected = new Float32Array(n * 3);
-  const luminances = new Float32Array(n);
+  const data = src.data;
+  const n = data.length / 4;
+  // Build per-channel 256-entry inversion LUTs (eliminates Float32Array(n*3) and per-pixel pow).
+  const corrLuts = [0, 1, 2].map(c => {
+    const invBase = 1 / Math.max(8, base[c]);
+    const lut = new Float32Array(256);
+    for (let v = 0; v < 256; v++) lut[v] = clamp(1 - v * invBase);
+    return lut;
+  });
+  const cR = corrLuts[0], cG = corrLuts[1], cB = corrLuts[2];
+  // 256-bin luminance histogram directly from source bytes.
+  const bins = new Uint32Array(256);
+  let total = 0;
   for (let i = 0; i < n; i++) {
     const k = i * 4;
-    for (let c = 0; c < 3; c++) {
-      // Divide by film-base transmission before inversion. Gamma-domain approximation.
-      corrected[i * 3 + c] = clamp(1 - src.data[k + c] / Math.max(8, base[c]));
-    }
-    luminances[i] = 0.2126 * corrected[i * 3] + 0.7152 * corrected[i * 3 + 1] + 0.0722 * corrected[i * 3 + 2];
+    if (data[k + 3] < 128) continue;
+    const lum = 0.2126 * cR[data[k]] + 0.7152 * cG[data[k + 1]] + 0.0722 * cB[data[k + 2]];
+    bins[Math.min(255, Math.floor(lum * 255))]++;
+    total++;
   }
-  // Sample quantiles using a fixed 256-bin luminance histogram; robust to outliers.
-  const bins = new Uint32Array(256);
-  for (let i = 0; i < n; i++) if (src.data[i * 4 + 3] >= 128) bins[Math.min(255, Math.floor(luminances[i] * 255))]++;
-  const total = bins.reduce((a, b) => a + b, 0);
   const percentile = (p: number): number => {
     if (!total) return p;
     const target = Math.max(1, Math.ceil(total * p));
@@ -76,15 +81,25 @@ export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma =
     return 1;
   };
   const lo = percentile(black), hi = Math.max(lo + 0.05, percentile(white));
+  const invRange = 1 / (hi - lo);
   const gain = Math.pow(2, clamp(exposure, -3, 3));
   const invGamma = 1 / clamp(gamma, 0.3, 3);
-  const output = new Uint8ClampedArray(src.data.length);
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) {
-      const v = clamp(((corrected[i * 3 + c] - lo) / (hi - lo)) * gain);
-      output[i * 4 + c] = Math.round(255 * Math.pow(v, invGamma));
+  const outLuts = [0, 1, 2].map(c => {
+    const corr = corrLuts[c];
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      const x = clamp((corr[v] - lo) * invRange * gain);
+      lut[v] = Math.round(255 * Math.pow(x, invGamma));
     }
-    output[i * 4 + 3] = src.data[i * 4 + 3];
+    return lut;
+  });
+  const oR = outLuts[0], oG = outLuts[1], oB = outLuts[2];
+  const output = new Uint8ClampedArray(data.length);
+  for (let k = 0; k < data.length; k += 4) {
+    output[k] = oR[data[k]];
+    output[k + 1] = oG[data[k + 1]];
+    output[k + 2] = oB[data[k + 2]];
+    output[k + 3] = data[k + 3];
   }
   return new ImageData(output, src.width, src.height);
 }
@@ -984,7 +999,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
         const cut = cropCanvas(full, activeCrop);
         canvas.width = cut.width; canvas.height = cut.height;
         negCtx.drawImage(cut, 0, 0);
-        cropInfo.textContent = `Utsnitt ${cut.width} Ã— ${cut.height}`;
+        cropInfo.textContent = `Utsnitt ${cut.width} × ${cut.height}`;
       } else if (cropMode === 'none') cropInfo.textContent = 'Beskjæring av';
       showSelection();
       status.textContent = 'Viser negativ med oppretting og beskjæring.';
@@ -1099,11 +1114,8 @@ const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % �
       scratchCtx.putImageData(balanced, 0, 0);
       imageTransform = drawGeometry(ctx, scratch, geometry);
       // Keep original geometry transform for film-base sampling, and track crop offset.
-      const full = document.createElement('canvas');
-      full.width = canvas.width; full.height = canvas.height;
-      const fullCtx = full.getContext('2d');
-      if (!fullCtx) throw new Error('Canvas er ikke tilgjengelig');
-      fullCtx.drawImage(canvas, 0, 0);
+      // Only duplicate the rendered canvas when a crop actually needs to cut from it.
+      const fullW = canvas.width, fullH = canvas.height;
       activeCrop = null;
       if (cropMode === 'auto') {
   // KR-AUTOCROP-ORIGINAL-V3-FIX: Detect frame in original negative, not color-converted positive.
@@ -1117,14 +1129,14 @@ const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % �
     ].map(([x,y]) => new DOMPoint(x - source!.width / 2, y - source!.height / 2)
       .matrixTransform(imageTransform));
     const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
-    const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(full.width, Math.max(...xs));
-    const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(full.height, Math.max(...ys));
+    const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(fullW, Math.max(...xs));
+    const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(fullH, Math.max(...ys));
     // Conservative inset, no assumptions about color after conversion.
     const marginX = (maxX - minX) * 0.015, marginY = (maxY - minY) * 0.015;
     const x = Math.ceil(minX + marginX), y = Math.ceil(minY + marginY);
     const right = Math.floor(maxX - marginX), bottom = Math.floor(maxY - marginY);
     if ([x,y,right,bottom].every(Number.isFinite) && right > x && bottom > y &&
-        right - x >= full.width * 0.2 && bottom - y >= full.height * 0.2) {
+        right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
       autoCrop = { x, y, w: right - x, h: bottom - y };
     }
   }
@@ -1132,22 +1144,28 @@ const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % �
           cropInfo.textContent = 'Ingen sikker filmramme funnet. Bruk Manuell kant.';
         } else {
             activeCrop = autoCrop;
-            visualRect = { x: autoCrop.x / full.width, y: autoCrop.y / full.height,
-              w: autoCrop.w / full.width, h: autoCrop.h / full.height };
+            visualRect = { x: autoCrop.x / fullW, y: autoCrop.y / fullH,
+              w: autoCrop.w / fullW, h: autoCrop.h / fullH };
             cropMode = 'visual'; // NEGATIVLAB8L-V4: editable crop
-// KR-ULTRAMAX-AFTER-CROP-FIX-V1: Re-render once after auto crop becomes visual.
-// RAW ROI and roll profile then see the newly established frame on the second pass.
-window.setTimeout(() => {
-  if (cropMode === 'visual' && visualRect && source) schedule();
-}, 0);
+// KR-ULTRAMAX-AFTER-CROP-FIX-V1: Only re-render when ROI/roll/motif analysis actually depends on visualRect.
+if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
+  window.setTimeout(() => {
+    if (cropMode === 'visual' && visualRect && source) schedule();
+  }, 0);
+}
           }
-      } else if (cropMode === 'manual') activeCrop = insetRect(full.width, full.height, Number(inset.value) / 100);
+      } else if (cropMode === 'manual') activeCrop = insetRect(fullW, fullH, Number(inset.value) / 100);
       else if (cropMode === 'visual' && visualRect) {
-        const x = Math.floor(visualRect.x * full.width), y = Math.floor(visualRect.y * full.height);
-        activeCrop = { x, y, w: Math.max(1, Math.min(full.width - x, Math.round(visualRect.w * full.width))),
-          h: Math.max(1, Math.min(full.height - y, Math.round(visualRect.h * full.height))) };
+        const x = Math.floor(visualRect.x * fullW), y = Math.floor(visualRect.y * fullH);
+        activeCrop = { x, y, w: Math.max(1, Math.min(fullW - x, Math.round(visualRect.w * fullW))),
+          h: Math.max(1, Math.min(fullH - y, Math.round(visualRect.h * fullH))) };
       }
       if (activeCrop) {
+        const full = document.createElement('canvas');
+        full.width = fullW; full.height = fullH;
+        const fullCtx = full.getContext('2d');
+        if (!fullCtx) throw new Error('Canvas er ikke tilgjengelig');
+        fullCtx.drawImage(canvas, 0, 0);
         const cropped = cropCanvas(full, activeCrop);
         canvas.width = cropped.width; canvas.height = cropped.height;
         ctx.drawImage(cropped, 0, 0);
@@ -1191,7 +1209,7 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
     } catch { return false; }
   }
   function schedule() {
-    window.clearTimeout(job); job = window.setTimeout(render, 120);
+    window.clearTimeout(job); job = window.setTimeout(render, 35);
     if (raw && sidecarEnabled && !applyingStored) {
       window.clearTimeout(sidecarTimer);
       sidecarStatus.textContent = 'Innstillinger: venter på lagring…';
@@ -1208,28 +1226,33 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
           const decoded = parsePreview(await api.loadPreview(raw.fileId, 2400));
         const width = decoded.width, height = decoded.height;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error('Ugyldig bildestørrelse');
-        // The existing preview is linear RGBA16F decoded by parsePreview.
+        // Single pass: decode each half-float once into both linear Float32 RGB and 8-bit sRGB (via LUT).
         const pixels = decoded.data;
-        { // NEGATIVLAB7B-LINEAR: behold lineære verdier før 8-bits konvertering
-          const lin = new Float32Array(width * height * 3);
-          for (let i = 0; i < width * height; i++) {
-            for (let c = 0; c < 3; c++) {
-              const v = float16ToNumber(pixels[i * 4 + c]);
-              lin[i * 3 + c] = Number.isFinite(v) && v > 0 ? v : 0;
+        const n = width * height;
+        const lin = new Float32Array(n * 3);
+        const bytes = new Uint8ClampedArray(n * 4);
+        const SRGB_N = 4096;
+        const srgbLut = new Uint8Array(SRGB_N);
+        for (let k = 0; k < SRGB_N; k++) {
+          const linear = k / (SRGB_N - 1);
+          const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
+          srgbLut[k] = Math.round(srgb * 255);
+        }
+        for (let i = 0; i < n; i++) {
+          const si = i * 4, li = i * 3;
+          for (let c = 0; c < 3; c++) {
+            const v = float16ToNumber(pixels[si + c]);
+            if (Number.isFinite(v) && v > 0) {
+              lin[li + c] = v;
+              bytes[si + c] = srgbLut[v >= 1 ? SRGB_N - 1 : (v * (SRGB_N - 1) + 0.5) | 0];
+            } else {
+              lin[li + c] = 0;
+              bytes[si + c] = 0;
             }
           }
-          rawLinear = { width, height, data: lin };
+          bytes[si + 3] = 255;
         }
-        const bytes = new Uint8ClampedArray(width * height * 4);
-        for (let i = 0; i < width * height; i++) {
-          for (let c = 0; c < 3; c++) {
-            const value = float16ToNumber(pixels[i * 4 + c]);
-            const linear = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-            const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
-            bytes[i * 4 + c] = Math.round(srgb * 255);
-          }
-          bytes[i * 4 + 3] = 255;
-        }
+        rawLinear = { width, height, data: lin };
         canvas.width = width; canvas.height = height;
         source = new ImageData(bytes, width, height);
         base = [255, 255, 255];
@@ -1554,6 +1577,7 @@ negativeViewButton.addEventListener('click', () => {
     showOriginalNegative = true;
     negativeViewButton.textContent = 'Vis positiv';
     baseText.textContent = 'Filmbase: nøytral';
+    window.clearTimeout(job);
     render();
   });
   averageButton.addEventListener('click', () => {
