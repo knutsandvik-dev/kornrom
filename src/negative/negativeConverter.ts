@@ -16,7 +16,17 @@ import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
 import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
 import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
-import { copyNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import {
+  BUILTIN_FILM_PRESETS,
+  deleteUserFilmPreset,
+  extractPresetValues,
+  getAllFilmPresets,
+  loadUserFilmPresets,
+  saveUserFilmPreset,
+  type FilmPresetValues,
+} from './negativePresets';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 
@@ -723,8 +733,207 @@ cropMode = 'auto';
     status.textContent = 'Smart konvertering brukt. Kontroller farger og utsnitt.';
   });
   actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
+
+  // Filmtype-presets + enkel kopier/lim inn for det åpne negativet (bevarer alltid filmbase, utsnitt og geometri).
+  const applyPresetValues = (v: FilmPresetValues): void => {
+    colorMode.value = v.colorMode;
+    updateDensityControls();
+    exposure.value = String(v.exposure);
+    gamma.value = String(v.gamma);
+    balanceStrength.value = String(v.autoBalance);
+    densityStrength.value = String(v.densityStrength);
+    densityHighlights.value = String(v.densityHighlights);
+    densityColor.value = String(v.densityColor);
+    rawRoiCheck.checked = v.rawRoiCheck;
+    rawToneCheck.checked = v.rawToneCheck;
+    rawToneStrength.value = String(v.rawToneStrength);
+    rawChannelBalance.value = String(v.rawChannelBalance);
+    useMotifBox.checked = v.useMotifBox;
+    excludeTopBox.checked = v.excludeTopBox;
+    rollCheck.checked = v.rollCheck;
+    controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(inputEl => {
+      const output = inputEl.parentElement?.querySelector('output');
+      if (output) output.textContent = inputEl.value;
+    });
+    for (let i = 0; i < 3; i++) {
+      rgbShifts[i] = v.rgbMidtones[i];
+      if (rgbInputs[i]) {
+        rgbInputs[i].value = String(Math.round(v.rgbMidtones[i] * 100));
+        const out = rgbInputs[i].nextElementSibling;
+        if (out) out.textContent = rgbInputs[i].value;
+      }
+    }
+    try {
+      if (v.rollCheck) localStorage.setItem('kornrom.negative.ultramaxPreset', '1');
+      else localStorage.removeItem('kornrom.negative.ultramaxPreset');
+    } catch { /* ignore */ }
+    schedule();
+  };
+
+  const presetBox = document.createElement('div');
+  presetBox.className = 'kr-neg-presets';
+  const presetSelect = document.createElement('select');
+  presetSelect.setAttribute('aria-label', 'Filmtype eller preset');
+  const presetDesc = document.createElement('p');
+  presetDesc.className = 'kr-neg-preset-desc';
+
+  const presetActions = document.createElement('div');
+  presetActions.className = 'kr-neg-preset-row';
+  const presetApplyBtn = document.createElement('button');
+  presetApplyBtn.type = 'button';
+  presetApplyBtn.className = 'is-primary';
+  presetApplyBtn.textContent = 'Bruk';
+  const presetSaveBtn = document.createElement('button');
+  presetSaveBtn.type = 'button';
+  presetSaveBtn.textContent = 'Lagre som …';
+  const presetDeleteBtn = document.createElement('button');
+  presetDeleteBtn.type = 'button';
+  presetDeleteBtn.textContent = 'Slett';
+  presetActions.append(presetApplyBtn, presetSaveBtn, presetDeleteBtn);
+
+  const clipRow = document.createElement('div');
+  clipRow.className = 'kr-neg-preset-row';
+  const quickCopyBtn = document.createElement('button');
+  quickCopyBtn.type = 'button';
+  quickCopyBtn.textContent = 'Kopier look';
+  quickCopyBtn.title = 'Kopierer lys-, farge- og filmtypeinnstillinger uten å endre filmbase eller beskjæring ved innliming.';
+  const quickPasteBtn = document.createElement('button');
+  quickPasteBtn.type = 'button';
+  quickPasteBtn.textContent = 'Lim inn look';
+  quickPasteBtn.title = 'Limer inn kopierte innstillinger på dette negativet og beholder filmbase, utsnitt og geometri.';
+  quickPasteBtn.disabled = !getCopiedNegativeSettings();
+  clipRow.append(quickCopyBtn, quickPasteBtn);
+
+  const updatePresetUi = (selectId?: string): void => {
+    const prevId = selectId ?? presetSelect.value;
+    presetSelect.replaceChildren();
+    const builtGroup = document.createElement('optgroup');
+    builtGroup.label = 'Innebygde filmtyper';
+    for (const p of BUILTIN_FILM_PRESETS) {
+      const opt = new Option(p.name, p.id);
+      builtGroup.append(opt);
+    }
+    presetSelect.append(builtGroup);
+    const userPresets = loadUserFilmPresets();
+    if (userPresets.length > 0) {
+      const userGroup = document.createElement('optgroup');
+      userGroup.label = 'Mine presets';
+      for (const p of userPresets) {
+        userGroup.append(new Option(p.name, p.id));
+      }
+      presetSelect.append(userGroup);
+    }
+    const all = [...BUILTIN_FILM_PRESETS, ...userPresets];
+    const chosen = all.find(p => p.id === prevId) ?? BUILTIN_FILM_PRESETS[0];
+    presetSelect.value = chosen.id;
+    presetDesc.textContent = chosen.description;
+    presetDeleteBtn.disabled = chosen.builtin;
+  };
+  updatePresetUi();
+
+  presetSelect.addEventListener('change', () => {
+    const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
+    presetDesc.textContent = chosen?.description ?? '';
+    presetDeleteBtn.disabled = !chosen || chosen.builtin;
+  });
+
+  presetApplyBtn.addEventListener('click', () => {
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
+    const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
+    if (!chosen) return;
+    if (chosen.id === 'builtin:ultramax-400') {
+      applyUltramaxPreset();
+    } else {
+      applyPresetValues(chosen.values);
+    }
+    status.textContent = `Preset «${chosen.name}» brukt. Filmbase og utsnitt beholdes.`;
+  });
+
+  presetSaveBtn.addEventListener('click', () => {
+    const modal = document.createElement('dialog');
+    modal.className = 'kr-neg-preset-dialog';
+    modal.setAttribute('aria-label', 'Lagre filmtype-preset');
+    const heading = document.createElement('h3');
+    heading.textContent = 'Lagre som egen preset';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 60;
+    nameInput.placeholder = 'F.eks. Portra 400 · sommer';
+    const row = document.createElement('div');
+    row.className = 'kr-neg-preset-row';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'Avbryt';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'is-primary';
+    okBtn.textContent = 'Lagre';
+    const modalError = document.createElement('p');
+    modalError.className = 'kr-neg-preset-desc';
+    modalError.style.color = '#e07a6a';
+    modalError.hidden = true;
+    cancelBtn.addEventListener('click', () => modal.close());
+    const commit = () => {
+      try {
+        const saved = saveUserFilmPreset(nameInput.value, extractPresetValues(snapshot()));
+        updatePresetUi(saved.id);
+        status.textContent = `Lagret preset «${saved.name}».`;
+        modal.close();
+      } catch (err) {
+        modalError.textContent = String(err);
+        modalError.hidden = false;
+      }
+    };
+    okBtn.addEventListener('click', commit);
+    nameInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
+    });
+    modal.addEventListener('close', () => modal.remove(), { once: true });
+    row.append(cancelBtn, okBtn);
+    modal.append(heading, nameInput, modalError, row);
+    document.body.append(modal);
+    modal.showModal();
+    nameInput.focus();
+  });
+
+  presetDeleteBtn.addEventListener('click', async () => {
+    const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
+    if (!chosen || chosen.builtin) return;
+    const confirmed = await ask(`Vil du slette preseten «${chosen.name}»?`, {
+      title: 'Slett preset',
+      kind: 'warning',
+    });
+    if (!confirmed) return;
+    if (deleteUserFilmPreset(chosen.id)) {
+      updatePresetUi('builtin:classic');
+      status.textContent = `Preset «${chosen.name}» slettet.`;
+    }
+  });
+
+  quickCopyBtn.addEventListener('click', () => {
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
+    copyNegativeSettings(snapshot());
+    quickPasteBtn.disabled = false;
+    status.textContent = 'Innstillinger kopiert. Bruk «Lim inn look» på neste negativ.';
+  });
+
+  quickPasteBtn.addEventListener('click', () => {
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
+    const copied = getCopiedNegativeSettings();
+    if (!copied) {
+      quickPasteBtn.disabled = true;
+      status.textContent = 'Ingen kopierte innstillinger ennå.';
+      return;
+    }
+    applyPresetValues(extractPresetValues(copied));
+    status.textContent = 'Kopierte innstillinger limt inn. Filmbase, utsnitt og geometri beholdes.';
+  });
+
+  presetBox.append(presetSelect, presetDesc, presetActions, clipRow);
+
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
+    presets: presetBox,
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
     actions, image: cropWrap,
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset],
@@ -917,6 +1126,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
   copyAll.addEventListener('click', () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     copyNegativeSettings(snapshot());
+    quickPasteBtn.disabled = false;
     status.textContent = 'Negativinnstillinger kopiert. Velg bilder i biblioteket og trykk «Lim inn negativ». ';
   });
   const applySettings = (v: NegativeSettings): void => {

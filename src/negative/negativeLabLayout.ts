@@ -2,6 +2,7 @@
 import './negativeLabLayout.css';
 
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
+  presets?: HTMLElement;
   controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
   crop: HTMLElement; actions: HTMLElement; image: HTMLElement;
   advanced?: HTMLElement[];
@@ -51,6 +52,9 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     });
     sidebar.append(details);
   };
+  if (sections.presets) {
+    group('presets', 'Filmtype og presets', true, [sections.presets]);
+  }
   group('color', 'Lys og farge', true, [sections.controls, sections.rgb]);
   group('geometry', 'Rotasjon og speiling', true, [sections.geometry]);
   group('crop', 'Beskjæring', true, [sections.crop]);
