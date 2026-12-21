@@ -5,12 +5,22 @@ export function analyzeFilmFrame(img: ImageData): FrameResult | null {
   if (w < 120 || h < 120) return null;
   const scale = Math.min(1, 400 / Math.max(w, h));
   const cw = Math.max(40, Math.round(w * scale)), ch = Math.max(40, Math.round(h * scale));
-  const canvas = document.createElement('canvas'); canvas.width = cw; canvas.height = ch;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true }); if (!ctx) return null;
-  const src = document.createElement('canvas'); src.width = w; src.height = h;
-  const sc = src.getContext('2d'); if (!sc) return null;
-  sc.putImageData(img, 0, 0); ctx.drawImage(src, 0, 0, cw, ch);
-  const p = ctx.getImageData(0, 0, cw, ch).data;
+  // Direct downsampling in JS avoids allocating a full-size canvas and copying all source pixels.
+  const srcData = img.data;
+  const p = new Uint8ClampedArray(cw * ch * 4);
+  const sx = w / cw, sy = h / ch;
+  for (let y = 0; y < ch; y++) {
+    const oy = Math.min(h - 1, Math.floor((y + 0.5) * sy));
+    for (let x = 0; x < cw; x++) {
+      const ox = Math.min(w - 1, Math.floor((x + 0.5) * sx));
+      const si = (oy * w + ox) * 4;
+      const di = (y * cw + x) * 4;
+      p[di] = srcData[si];
+      p[di + 1] = srcData[si + 1];
+      p[di + 2] = srcData[si + 2];
+      p[di + 3] = srcData[si + 3];
+    }
+  }
   const n = cw * ch, border = Math.max(2, Math.round(Math.min(cw, ch) * .04));
   const refs: number[][] = [[], [], []];
   for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {

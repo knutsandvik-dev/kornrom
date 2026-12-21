@@ -145,6 +145,7 @@ export class Pipeline {
   private halation!: HalationRenderer;
   private curveTex!: WebGLTexture;
   private curveKey = "";
+  private lastCurveRef: unknown = null;
   private emptyLut!: WebGLTexture;
   /** LUT-data beholdes på CPU, slik at teksturene kan gjenskapes etter tapt grafikkontekst. */
   private readonly lutData = new Map<string, LutData>();
@@ -328,10 +329,13 @@ export class Pipeline {
     gl.activeTexture(gl.TEXTURE0 + UNIT_CURVE);
     gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
     if (active) {
-      const key = JSON.stringify(curve);
-      if (key !== this.curveKey) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CURVE_SAMPLES, 1, gl.RED, gl.FLOAT, sampleCurve(curve));
-        this.curveKey = key;
+      if (curve !== this.lastCurveRef) {
+        const key = JSON.stringify(curve);
+        if (key !== this.curveKey) {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CURVE_SAMPLES, 1, gl.RED, gl.FLOAT, sampleCurve(curve));
+          this.curveKey = key;
+        }
+        this.lastCurveRef = curve;
       }
     }
     return active;

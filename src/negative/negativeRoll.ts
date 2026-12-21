@@ -57,14 +57,12 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   }
   bar.append(top,strip);
   dialog.append(bar);
-  // NEGATIVLAB8J-PREFETCH: decode next, then previous negative in the background, after the
-  // current one has had a head start. Same size (2800) as Negativlab, so the Rust cache key matches.
-  // NEGATIVLAB8K-PREFETCH2: two ahead first, then two back (serial, one decode at a time).
+  // Match Negativlab preview size (2400) so the Rust cache key hits and LibRaw uses half-size decoding on 16+ MP RAWs.
   const neighbours = [index + 1, index + 2, index - 1, index - 2].filter((i) => i >= 0 && i < roll.length).map((i) => roll[i].id);
   window.setTimeout(async () => {
     for (const fileId of neighbours) {
       if (!dialog.open) return;
-      try { await invoke('prefetch_preview', { fileId, maxSize: 2800 }); } catch { /* best effort */ }
+      try { await invoke('prefetch_preview', { fileId, maxSize: 2400 }); } catch { /* best effort */ }
     }
   }, 800);
 }

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use image::{ImageBuffer, Rgb, imageops};
+use rayon::prelude::*;
 use crate::library::{db, LibraryState};
 use crate::raw::{self, DecodeOptions};
 use super::negative_tiff16;
@@ -61,28 +62,38 @@ fn rotate_rgb16_bilinear(
     let scy = (sh as f32 - 1.0) * 0.5;
     let dcx = (dst_w as f32 - 1.0) * 0.5;
     let dcy = (dst_h as f32 - 1.0) * 0.5;
-    let mut dst = ImageBuffer::from_pixel(dst_w, dst_h, Rgb([0u16; 3]));
-    for y in 0..dst_h {
+    let mut dst_buf = vec![0u16; (dst_w as usize) * (dst_h as usize) * 3];
+    let src_raw = src.as_raw();
+    let sw_us = sw as usize;
+    let max_sx = (sw - 1) as f32;
+    let max_sy = (sh - 1) as f32;
+    let row_stride = dst_w as usize * 3;
+    dst_buf.par_chunks_mut(row_stride).enumerate().for_each(|(y, row)| {
+        let dy = y as f32 - dcy;
+        let sin_dy = sin * dy + scx;
+        let cos_dy = cos * dy + scy;
         for x in 0..dst_w {
             let dx = x as f32 - dcx;
-            let dy = y as f32 - dcy;
-            let sx = cos * dx + sin * dy + scx;
-            let sy = -sin * dx + cos * dy + scy;
-            if sx < 0.0 || sy < 0.0 || sx > (sw - 1) as f32 || sy > (sh - 1) as f32 { continue; }
-            let x0 = sx.floor() as u32; let y0 = sy.floor() as u32;
-            let x1 = (x0 + 1).min(sw - 1); let y1 = (y0 + 1).min(sh - 1);
+            let sx = cos * dx + sin_dy;
+            let sy = -sin * dx + cos_dy;
+            if sx < 0.0 || sy < 0.0 || sx > max_sx || sy > max_sy { continue; }
+            let x0 = sx.floor() as usize; let y0 = sy.floor() as usize;
+            let x1 = (x0 + 1).min(sw_us - 1); let y1 = (y0 + 1).min(sh as usize - 1);
             let fx = sx - x0 as f32; let fy = sy - y0 as f32;
-            let p00 = src.get_pixel(x0, y0); let p10 = src.get_pixel(x1, y0);
-            let p01 = src.get_pixel(x0, y1); let p11 = src.get_pixel(x1, y1);
-            let mut out = [0u16; 3];
+            let ifx = 1.0 - fx; let ify = 1.0 - fy;
+            let i00 = (y0 * sw_us + x0) * 3;
+            let i10 = (y0 * sw_us + x1) * 3;
+            let i01 = (y1 * sw_us + x0) * 3;
+            let i11 = (y1 * sw_us + x1) * 3;
+            let o = x as usize * 3;
             for c in 0..3 {
-                let top = p00[c] as f32 * (1.0 - fx) + p10[c] as f32 * fx;
-                let bottom = p01[c] as f32 * (1.0 - fx) + p11[c] as f32 * fx;
-                out[c] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 65535.0) as u16;
+                let top = src_raw[i00 + c] as f32 * ifx + src_raw[i10 + c] as f32 * fx;
+                let bottom = src_raw[i01 + c] as f32 * ifx + src_raw[i11 + c] as f32 * fx;
+                row[o + c] = (top * ify + bottom * fy).round().clamp(0.0, 65535.0) as u16;
             }
-            dst.put_pixel(x, y, Rgb(out));
         }
-    }
+    });
+    let dst = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_raw(dst_w, dst_h, dst_buf).expect("valid rotated buffer");
     if expand_canvas {
         return dst;
     }
@@ -106,19 +117,32 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let base = s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6));
     // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
     // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
-    // Single f32 working buffer mutated in place to avoid holding 2x full-res f32 buffers at once.
-    let mut pixels = Vec::with_capacity(input.len());
-    let mut lum_hist = [0u32; 256];
-    for rgb in input.chunks_exact(3) {
-        let mut v = [0f32; 3];
-        for c in 0..3 {
-            v[c] = (1.0 - (rgb[c] as f32 / 65535.0) / base[c]).clamp(0.0, 1.0);
-            pixels.push(v[c]);
-        }
-        let luminance = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
-        let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
-        lum_hist[bin] += 1;
-    }
+    // Precompute reciprocal film base and 4096-entry LUT for sRGB+gamma (avoids millions of powf calls).
+    let inv_base = base.map(|b| 1.0 / (65535.0 * b));
+    let mut pixels = vec![0f32; input.len()];
+    let (lum_hist, ()) = pixels.par_chunks_mut(3 * 4096).zip(input.par_chunks(3 * 4096))
+        .fold(
+            || ([0u32; 256], ()),
+            |(mut h, ()), (dst_chunk, src_chunk)| {
+                for (d, rgb) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+                    let v0 = (1.0 - rgb[0] as f32 * inv_base[0]).clamp(0.0, 1.0);
+                    let v1 = (1.0 - rgb[1] as f32 * inv_base[1]).clamp(0.0, 1.0);
+                    let v2 = (1.0 - rgb[2] as f32 * inv_base[2]).clamp(0.0, 1.0);
+                    d[0] = v0; d[1] = v1; d[2] = v2;
+                    let luminance = 0.2126 * v0 + 0.7152 * v1 + 0.0722 * v2;
+                    let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
+                    h[bin] += 1;
+                }
+                (h, ())
+            },
+        )
+        .reduce(
+            || ([0u32; 256], ()),
+            |(mut a, ()), (b, ())| {
+                for i in 0..256 { a[i] += b[i]; }
+                (a, ())
+            },
+        );
     let total = (input.len() / 3) as u32;
     let percentile = |fraction: f32| -> f32 {
         let target = ((total as f32 * fraction).ceil() as u32).max(1);
@@ -134,12 +158,19 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let inv_range = 1.0 / (hi - lo);
     let exp_mul = 2.0_f32.powf(exp);
     let inv_gamma = 1.0 / gamma;
-    for v in &mut pixels {
-        let normalized = ((*v - lo) * inv_range).clamp(0.0, 1.0);
-        let exposed = (normalized * exp_mul).clamp(0.0, 1.0);
-        // Encode to sRGB before gamma/auto-balance/midtones to match the preview color space.
-        *v = linear_to_srgb(exposed).powf(inv_gamma);
-    }
+    const LUT_N: usize = 4096;
+    let lut: Vec<f32> = (0..=LUT_N).map(|i| {
+        let norm = i as f32 / LUT_N as f32;
+        let exposed = (norm * exp_mul).clamp(0.0, 1.0);
+        linear_to_srgb(exposed).powf(inv_gamma)
+    }).collect();
+    pixels.par_chunks_mut(3 * 4096).for_each(|chunk| {
+        for v in chunk {
+            let norm = ((*v - lo) * inv_range).clamp(0.0, 1.0);
+            let idx = (norm * LUT_N as f32).round() as usize;
+            *v = lut[idx];
+        }
+    });
     // Match the existing PNG RGB auto-balance concept: independent 1/99%
     // channel percentiles on the developed image, blending by strength.
     let mut hist = [[0u32; 256]; 3];
@@ -171,14 +202,18 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
         let clamped = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
         2.0_f32.powf(-clamped)
     });
-    let mut result = Vec::with_capacity(input.len());
-    for p in pixels.chunks_exact(3) {
-        for c in 0..3 {
-            let normalized = ((p[c] - shadows[c]) / ranges[c]).clamp(0.0, 1.0);
-            let mixed = p[c] * (1.0 - balance) + normalized * balance;
-            result.push((mixed.powf(mid_exps[c]) * 65535.0).round() as u16);
+    let mut result = vec![0u16; input.len()];
+    let inv_ranges = ranges.map(|r| 1.0 / r);
+    let one_minus_bal = 1.0 - balance;
+    result.par_chunks_mut(3 * 4096).zip(pixels.par_chunks(3 * 4096)).for_each(|(dst_chunk, src_chunk)| {
+        for (d, p) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+            for c in 0..3 {
+                let normalized = ((p[c] - shadows[c]) * inv_ranges[c]).clamp(0.0, 1.0);
+                let mixed = p[c] * one_minus_bal + normalized * balance;
+                d[c] = (mixed.powf(mid_exps[c]) * 65535.0).round() as u16;
+            }
         }
-    }
+    });
     drop(pixels);
     let mut img=ImageBuffer::<Rgb<u16>,Vec<u16>>::from_raw(w,h,result).ok_or("Invalid image")?;
     match s.quarter_turns.rem_euclid(4) {

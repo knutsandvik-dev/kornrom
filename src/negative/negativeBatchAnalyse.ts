@@ -19,7 +19,8 @@ export async function inspectNegativeFrames(ids: readonly number[], onProgress?:
   const lines: string[] = [];
   for (const [index,id] of unique.entries()) {
     try {
-      const decoded = parsePreview(await api.loadPreview(id, 2800));
+      // analyzeFilmFrame downscales to 400 px immediately, so request 512 px instead of 2800 px.
+      const decoded = parsePreview(await api.loadPreview(id, 512));
       const {width:w,height:h,data} = decoded;
       if (w<120 || h<120 || w*h>12000000) throw new Error('Ugyldig bildestørrelse');
       const bytes = new Uint8ClampedArray(w*h*4);

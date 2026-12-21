@@ -1204,8 +1204,8 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
     status.textContent = `Dekoder ${raw.fileName} med LibRaw …`;
     void (async () => {
       try {
-        // NEGATIVLAB8I-FAST: 2800 lets LibRaw use half-size decoding for 5D Mark II CR2 (5634 px -> 2817).
-          const decoded = parsePreview(await api.loadPreview(raw.fileId, 2800));
+        // 2400 px lets LibRaw use half-size decoding for 16 MP Fujifilm RAF (4934 -> 2467), Canon 60D (5184 -> 2592), 5D II (5634 -> 2817), and 24+ MP RAWs (~20x faster on RAF).
+          const decoded = parsePreview(await api.loadPreview(raw.fileId, 2400));
         const width = decoded.width, height = decoded.height;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error('Ugyldig bildestørrelse');
         // The existing preview is linear RGBA16F decoded by parsePreview.

@@ -47,7 +47,7 @@ export function balancePositive(image: ImageData, strength: number, topExclude =
 export function estimateStraighten(image: ImageData): { angle: number; confidence: number } {
   const w = image.width, h = image.height, d = image.data;
   const stride = Math.max(2, Math.ceil(Math.max(w, h) / 500));
-  const points: { x: number; y: number; weight: number }[] = [];
+  const points: { dev: number; weight: number }[] = [];
   const luminance = (x: number, y: number): number => {
     const k = (y * w + x) * 4;
     return 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
@@ -63,18 +63,14 @@ export function estimateStraighten(image: ImageData): { angle: number; confidenc
       const theta = Math.atan2(gy, gx) * 180 / Math.PI;
       const dev = ((theta + 45) % 90 + 90) % 90 - 45;
       if (Math.abs(dev) > 9) continue;
-      points.push({ x, y, weight: mag });
+      points.push({ dev, weight: mag });
     }
   }
   if (points.length < 30) return { angle: 0, confidence: 0 };
-  // Weighted gradient orientation histogram, 0.5 degree bins.
+  // Weighted gradient orientation histogram, 0.5 degree bins (reuses precomputed dev).
   const hist = new Float64Array(37);
   for (const p of points) {
-    const gx = luminance(Math.min(w - 1, p.x + stride), p.y) - luminance(Math.max(0, p.x - stride), p.y);
-    const gy = luminance(p.x, Math.min(h - 1, p.y + stride)) - luminance(p.x, Math.max(0, p.y - stride));
-    const theta = Math.atan2(gy, gx) * 180 / Math.PI;
-    const dev = ((theta + 45) % 90 + 90) % 90 - 45;
-    const bin = Math.round((dev + 9) * 2);
+    const bin = Math.round((p.dev + 9) * 2);
     if (bin >= 0 && bin < hist.length) hist[bin] += p.weight;
   }
   let best = 0; let total = 0;
