@@ -111,3 +111,15 @@
 .backup-dialog { max-width: min(520px, 90vw); border: 1px solid #444; border-radius: 10px; background: #242424; color: #eee; padding: 20px; }
 .backup-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .backup-dialog h3 { margin-top: 0; font-size: 16px; }
+.backup-actions-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.backup-action.is-primary { background: rgba(201, 162, 107, 0.18); border-color: rgba(201, 162, 107, 0.55); color: #f0d7ae; font-weight: 600; }
+.backup-action.is-primary:hover:not(:disabled) { background: rgba(201, 162, 107, 0.28); border-color: #c9a26b; }
+.backup-action.is-restore { border-color: rgba(201, 162, 107, 0.38); }
+.backup-notice { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px; border: 1px solid #444; background: #2c2c2c; }
+.backup-notice.is-ok { border-color: #3f7a48; background: rgba(95, 179, 106, 0.12); color: #ccead0; }
+.backup-notice.is-error { border-color: #8c4840; background: rgba(224, 122, 106, 0.12); color: #f4cdc7; }
+.backup-item-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.backup-badge { font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 6px; border-radius: 999px; border: 1px solid #555; color: #bbb; background: rgba(255, 255, 255, 0.04); }
+.backup-badge.is-manual { border-color: rgba(201, 162, 107, 0.5); color: #e9c993; background: rgba(201, 162, 107, 0.12); }
+.backup-badge.is-safety { border-color: rgba(95, 179, 106, 0.5); color: #a9e0b0; background: rgba(95, 179, 106, 0.12); }
+.backup-item-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

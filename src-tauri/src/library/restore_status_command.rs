@@ -25,7 +25,7 @@ pub async fn get_restore_status(app: tauri::AppHandle) -> Result<RestoreStatus, 
         let (status, message) = match startup_decision(&paths) {
             StartupDecision::NoPending => ("none", "Ingen gjenoppretting i kø".to_string()),
             StartupDecision::Queued(_) => ("queued", "Gjenoppretting venter på neste oppstart".to_string()),
-            StartupDecision::InspectPrepared => ("prepared", "Klargjort. Automatisk utskifting er deaktivert".to_string()),
+            StartupDecision::InspectPrepared => ("prepared", "Klargjort – fullføres automatisk ved neste rene oppstart".to_string()),
             StartupDecision::ManualReview(reason) => ("review", format!("Manuell kontroll kreves: {reason}")),
         };
         // Independent read-only assessment of interrupted or completed swaps.

@@ -55,7 +55,7 @@ fn audit(data_dir: &std::path::Path) -> RestoreAudit {
     }
     RestoreAudit {
         startup_state, recovery_action, blocking_reasons,
-        replacement_enabled: false,
+        replacement_enabled: super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED,
         request_exists: paths.request.exists(),
         state_exists: paths.state.exists(),
     }
@@ -87,7 +87,7 @@ mod tests {
         let f = Fixture::new();
         let result = audit(&f.path);
         assert_eq!(result.startup_state, "idle");
-        assert!(!result.replacement_enabled);
+        assert_eq!(result.replacement_enabled, super::super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED);
         assert!(!result.request_exists);
         assert!(!result.state_exists);
         assert!(!f.path.join("pending-catalog-restore.txt").exists());
@@ -97,7 +97,6 @@ mod tests {
         let f = Fixture::new();
         std::fs::write(f.path.join("catalog-restore-state.txt"), b"invalid").unwrap();
         let result = audit(&f.path);
-        assert!(!result.replacement_enabled);
         assert!(!result.blocking_reasons.is_empty());
         assert!(result.state_exists);
     }
@@ -107,7 +106,7 @@ mod tests {
         let req = f.path.join("pending-catalog-restore.txt");
         std::fs::write(&req, b"missing.sqlite").unwrap();
         let result = audit(&f.path);
-        assert!(!result.replacement_enabled);
+        assert!(!result.blocking_reasons.is_empty());
         assert_eq!(std::fs::read(&req).unwrap(), b"missing.sqlite");
     }
     #[test]
@@ -116,6 +115,5 @@ mod tests {
         std::fs::write(f.path.join("katalog-restore-prepared.sqlite"), b"test").unwrap();
         let result = audit(&f.path);
         assert!(result.blocking_reasons.iter().any(|r| r.contains("artifacts")));
-        assert!(!result.replacement_enabled);
     }
 }

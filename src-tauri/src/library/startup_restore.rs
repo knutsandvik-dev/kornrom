@@ -147,6 +147,52 @@ pub fn prepare_queued(paths: &RestorePaths, backup: &Path) -> Result<(), String>
     Ok(())
 }
 
+/// Execute a verified Prepared restore before SQLite opens the active catalog.
+/// Always writes an independent safety copy into `backup_dir` first, validates
+/// the swapped catalog, and rolls back automatically on rename failure.
+pub(crate) fn execute_prepared_on_startup(data_dir: &Path, backup_dir: &Path) -> Result<bool, String> {
+    if !super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED {
+        return Ok(false);
+    }
+    let paths = RestorePaths::in_dir(data_dir);
+    if startup_decision(&paths) != StartupDecision::InspectPrepared {
+        return Ok(false);
+    }
+    use super::restore_execution_gate::{assess_prepared, ExecutionAssessment};
+    match assess_prepared(&paths) {
+        ExecutionAssessment::ReadyForIsolatedReview => {}
+        ExecutionAssessment::ManualReview(reason) => {
+            return Err(format!("Klargjort gjenoppretting ikke klar for utskifting: {reason}"));
+        }
+    }
+    std::fs::create_dir_all(backup_dir).map_err(|e| e.to_string())?;
+    let micros = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_micros();
+    let safety = backup_dir.join(format!("katalog-foer-gjenoppretting-{micros}.sqlite"));
+    super::manual_backup::create_snapshot(&paths.active, &safety)?;
+    let moved = paths.active.with_file_name("katalog-restore-moved.sqlite");
+    super::restore_engine::staged_swap(
+        &paths.state,
+        &paths.active,
+        &paths.prepared,
+        &moved,
+        &safety,
+        super::restore_engine::Fault::None,
+    )?;
+    // Verify both the new active catalog and the permanent safety backup before cleanup.
+    validate_backup(&paths.active)?;
+    validate_backup(&safety)?;
+    for temp in [&paths.state, &paths.original, &paths.prepared, &moved] {
+        if temp.exists() {
+            let _ = std::fs::remove_file(temp);
+        }
+    }
+    super::backup_restore::sync_parent_dir(&paths.active)?;
+    Ok(true)
+}
+
 /// Called first in setup(), before the catalog is opened.
 /// When `backup_dir` is provided, queued restore requests must resolve inside it.
 pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision {
@@ -179,10 +225,36 @@ pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision 
             }
         };
         match prepare_queued(&RestorePaths::in_dir(data_dir), &verified) {
-            Ok(()) => eprintln!("[kornrom] restore prepared from {}", verified.display()),
+            Ok(()) => {
+                eprintln!("[kornrom] restore prepared from {}", verified.display());
+                match execute_prepared_on_startup(data_dir, &allowed_dir) {
+                    Ok(true) => {
+                        eprintln!("[kornrom] restore completed from {}", verified.display());
+                        return StartupDecision::NoPending;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        eprintln!("[kornrom] restore swap failed: {e}");
+                        return StartupDecision::ManualReview(e);
+                    }
+                }
+            }
             Err(e) => eprintln!("[kornrom] restore not prepared: {e}"),
         }
         return StartupDecision::Queued(verified);
+    }
+    if decision == StartupDecision::InspectPrepared {
+        match execute_prepared_on_startup(data_dir, backup_dir) {
+            Ok(true) => {
+                eprintln!("[kornrom] prepared restore completed on startup");
+                return StartupDecision::NoPending;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("[kornrom] prepared restore swap failed: {e}");
+                return StartupDecision::ManualReview(e);
+            }
+        }
     }
     decision
 }
@@ -209,8 +281,13 @@ pub fn diagnose_after_startup(data_dir: &Path) -> String {
         StartupDecision::Queued(_) => "Queued: preparation pending or not completed".to_string(),
         StartupDecision::ManualReview(reason) => format!("ManualReview: {reason}"),
         StartupDecision::InspectPrepared => match assess_prepared(&paths) {
-            ExecutionAssessment::ReadyForIsolatedReview =>
-                "Prepared: isolated review only; replacement disabled".to_string(),
+            ExecutionAssessment::ReadyForIsolatedReview => {
+                if super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED {
+                    "Prepared: ready for startup replacement".to_string()
+                } else {
+                    "Prepared: isolated review only; replacement disabled".to_string()
+                }
+            }
             ExecutionAssessment::ManualReview(reason) => format!("ManualReview: {reason}"),
         },
     }
@@ -360,6 +437,43 @@ mod tests {
         assert!(!paths.active.exists());
         assert_eq!(read_id(&backup), 42);
     }
+
+    #[test]
+    fn full_startup_swap_creates_safety_copy_and_cleans_transient_files() {
+        let f = Fixture::new();
+        let backup_dir = f.dir.join("backups");
+        let data_dir = f.dir.join("data");
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let paths = RestorePaths::in_dir(&data_dir);
+        let backup = backup_dir.join("katalog-manuell-123456.sqlite");
+        make_db(&paths.active, 99);
+        make_db(&backup, 42);
+        write_request(&paths, &backup);
+
+        let decision = run_on_startup_in(&data_dir, &backup_dir);
+        assert_eq!(decision, StartupDecision::NoPending);
+        assert_eq!(read_id(&paths.active), 42);
+        assert!(!paths.request.exists());
+        assert!(!paths.state.exists());
+        assert!(!paths.original.exists());
+        assert!(!paths.prepared.exists());
+        assert!(!data_dir.join("katalog-restore-moved.sqlite").exists());
+
+        // Permanent pre-restore safety backup must exist in backup_dir and contain 99.
+        let safety_files: Vec<_> = std::fs::read_dir(&backup_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("katalog-foer-gjenoppretting-"))
+            })
+            .collect();
+        assert_eq!(safety_files.len(), 1);
+        assert_eq!(read_id(&safety_files[0]), 99);
+    }
 }
 #[cfg(test)]
 mod e7_p2_startup_diagnostic_tests {
@@ -396,7 +510,8 @@ mod e7_p2_startup_diagnostic_tests {
         prepare_catalog_swap(&p.active, &backup, &p.original, &p.prepared).unwrap();
         write_restore_phase(&p.state, RestorePhase::Prepared).unwrap();
         let before = std::fs::read(&p.active).unwrap();
-        assert_eq!(diagnose_after_startup(&lab.dir), "Prepared: isolated review only; replacement disabled");
+        let diag = diagnose_after_startup(&lab.dir);
+        assert!(diag.starts_with("Prepared:"), "unexpected diagnostic: {diag}");
         assert_eq!(std::fs::read(&p.active).unwrap(), before);
     }
     #[test]

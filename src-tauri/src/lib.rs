@@ -81,6 +81,9 @@ pub fn run() {
         photo_import::copy_import_files,
             library::commands::library_overview,
         library::backup_list::list_catalog_backups,
+        library::manual_backup::create_manual_catalog_backup,
+        library::manual_backup::export_catalog_backup,
+        library::manual_backup::queue_catalog_restore,
         library::restore_status_command::get_restore_status,
         library::restore_preview_command::preview_catalog_restore,
         library::restore_workflow_command::get_restore_workflow,
@@ -168,6 +171,10 @@ pub fn run() {
                         );
                         match result {
                             Ok(()) => {
+                                // Flush committed WAL frames so next-startup restore sees a clean catalog.
+                                if let Ok(conn) = library.db.try_lock() {
+                                    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
+                                }
                                 e7_shutdown_diagnostic("background workers confirmed; requesting exit");
                                 completed_worker.store(true, std::sync::atomic::Ordering::SeqCst);
                                 handle.exit(0)

@@ -13,10 +13,9 @@ pub enum SwapOutcome { Completed, RolledBack }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault { None, AfterMove }
 
-/// Perform a staged swap only on a prepared, closed catalog.
-/// This is not wired to any production entry point.
-/// Never delete or overwrite existing destination files.
-fn staged_swap(state: &Path, active: &Path, prepared: &Path, moved: &Path, safety: &Path,
+/// Perform a staged swap on a prepared, closed catalog.
+/// Never deletes or overwrites existing destination files.
+pub(crate) fn staged_swap(state: &Path, active: &Path, prepared: &Path, moved: &Path, safety: &Path,
                fault: Fault) -> Result<SwapOutcome, String> {
     let paths = [state, active, prepared, moved, safety];
     for i in 0..paths.len() {

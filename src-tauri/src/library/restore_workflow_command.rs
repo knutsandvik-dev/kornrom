@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::Manager;
 use super::startup_restore::{startup_decision, RestorePaths, StartupDecision};
 
-pub const PRODUCTION_RESTORE_ENABLED: bool = false;
+pub const PRODUCTION_RESTORE_ENABLED: bool = true;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,20 +18,20 @@ pub struct RestoreWorkflow {
 
 fn describe(paths: &RestorePaths) -> RestoreWorkflow {
     let (phase, next_step) = match startup_decision(paths) {
-        StartupDecision::NoPending => ("idle", "Velg en backup og kontroller den"),
-        StartupDecision::Queued(_) => ("queued", "Klargjoring kan skje ved oppstart"),
-        StartupDecision::InspectPrepared => ("prepared", "Manuell godkjenning kreves for utskifting"),
-        StartupDecision::ManualReview(_) => ("review", "Undersok gjenopprettingsfilene manuelt"),
+        StartupDecision::NoPending => ("idle", "Velg en backup for å kontrollere eller gjenopprette"),
+        StartupDecision::Queued(_) => ("queued", "Start LUMORA på nytt for å fullføre gjenopprettingen"),
+        StartupDecision::InspectPrepared => ("prepared", "Klargjort – byttes ut ved neste rene oppstart"),
+        StartupDecision::ManualReview(_) => ("review", "Undersøk gjenopprettingsfilene manuelt"),
     };
     RestoreWorkflow {
         phase: phase.into(),
-        can_queue: false,
+        can_queue: PRODUCTION_RESTORE_ENABLED && matches!(startup_decision(paths), StartupDecision::NoPending),
         can_replace: PRODUCTION_RESTORE_ENABLED,
         next_step: next_step.into(),
         safeguards: vec![
-            "Originalkatalogen skal ikke endres i denne versjonen".into(),
-            "SQLite WAL/SHM ma behandles av SQLite".into(),
-            "Gjenoppretting krever separat produksjonsgodkjenning".into(),
+            "Tar alltid en verifisert sikkerhetskopi av nåværende katalog før bytte".into(),
+            "Bytter kun ved neste oppstart når ingen SQLite WAL/SHM-filer finnes".into(),
+            "Ruller automatisk tilbake ved feil og sletter aldri originale kopier".into(),
         ],
     }
 }
@@ -48,25 +48,25 @@ pub async fn get_restore_workflow(app: tauri::AppHandle) -> Result<RestoreWorkfl
 mod tests {
     use super::*;
     #[test]
-    fn e7_phase7_gate_remains_disabled_with_pending_request() {
-        assert!(!PRODUCTION_RESTORE_ENABLED);
+    fn workflow_blocks_queueing_when_pending_request_exists() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let base = std::env::temp_dir().join(format!("kornrom-phase7-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(base.join("pending-catalog-restore.txt"), b"missing.sqlite").unwrap();
         let workflow = describe(&RestorePaths::in_dir(&base));
         assert!(!workflow.can_queue);
-        assert!(!workflow.can_replace);
+        assert_eq!(workflow.can_replace, PRODUCTION_RESTORE_ENABLED);
         let _ = std::fs::remove_dir_all(base);
-    }    #[test]
-    fn e7_complete_production_gate_is_off() {
-        assert!(!PRODUCTION_RESTORE_ENABLED);
+    }
+    #[test]
+    fn workflow_enables_queueing_when_idle() {
+        assert!(PRODUCTION_RESTORE_ENABLED);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let base = std::env::temp_dir().join(format!("kornrom-workflow-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let workflow = describe(&RestorePaths::in_dir(&base));
-        assert!(!workflow.can_queue);
-        assert!(!workflow.can_replace);
+        assert!(workflow.can_queue);
+        assert!(workflow.can_replace);
         let _ = std::fs::remove_dir_all(base);
     }
 }

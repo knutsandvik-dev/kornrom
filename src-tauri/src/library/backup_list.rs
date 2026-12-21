@@ -5,6 +5,7 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 pub struct BackupInfo {
     pub name: String,
+    pub kind: String,
     pub size: u64,
     pub valid: bool,
     pub tables: usize,
@@ -30,13 +31,14 @@ pub fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>, String> {
             continue;
         };
 
-        if !name.starts_with("katalog-auto-") || !name.ends_with(".sqlite") {
+        if !super::backup_restore::is_allowed_backup_name(name) {
             continue;
         }
 
         let meta = entry.metadata().map_err(|e| e.to_string())?;
         let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
         let mut info = BackupInfo {
+            kind: super::backup_restore::backup_kind(name).into(),
             name: name.to_string(),
             size: meta.len(),
             valid: false,

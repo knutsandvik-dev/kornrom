@@ -119,17 +119,36 @@ mod tests {
 }
 
 
+/// Returns whether a backup filename uses an approved prefix and has no path components.
+pub(crate) fn is_allowed_backup_name(name: &str) -> bool {
+    if !name.ends_with(".sqlite") || name.contains('/') || name.contains('\\') {
+        return false;
+    }
+    for prefix in ["katalog-auto-", "katalog-manuell-", "katalog-foer-gjenoppretting-"] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return rest.len() > ".sqlite".len();
+        }
+    }
+    false
+}
+
+/// Categorize an approved backup filename for UI display.
+pub(crate) fn backup_kind(name: &str) -> &'static str {
+    if name.starts_with("katalog-manuell-") {
+        "manual"
+    } else if name.starts_with("katalog-foer-gjenoppretting-") {
+        "safety"
+    } else {
+        "auto"
+    }
+}
+
 /// Resolve a backup name only within the approved backup directory.
 pub fn resolve_backup(
     backup_dir: &Path,
     name: &str,
 ) -> Result<std::path::PathBuf, String> {
-    if !name.starts_with("katalog-auto-")
-        || !name.ends_with(".sqlite")
-        || name.contains('/')
-        || name.contains('\\')
-        || name == "katalog-auto-.sqlite"
-    {
+    if !is_allowed_backup_name(name) {
         return Err("Ugyldig sikkerhetskopinavn".into());
     }
 

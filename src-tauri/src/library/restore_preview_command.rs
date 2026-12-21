@@ -33,7 +33,7 @@ fn assess_preview(backup_dir: &std::path::Path, data_dir: &std::path::Path, name
     }
     RestorePreview {
         name: name.into(), eligible: reasons.is_empty(), reasons,
-        warning: "Dette er kun en forhandsvisning. Gjenoppretting er ikke aktivert.".into(),
+        warning: "Kontrollen endrer ingen filer. Hvis du velger «Gjenopprett …», kjøres gjenopprettingen ved neste oppstart med automatisk sikkerhetskopi først.".into(),
     }
 }
 
