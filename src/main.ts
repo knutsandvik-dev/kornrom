@@ -97,6 +97,7 @@ import { CompareView } from "./library/compareView";
 
 
 import { CollectionsPanel, KeywordEditor } from "./library/organize";
+import { FilmRollsPanel, listFilmRollFiles } from "./library/filmRolls";
 
 
 
@@ -583,6 +584,7 @@ const tree = new LibraryTree(
 
 
     collections.deactivate();
+    filmRolls.deactivate();
 
 
 
@@ -1692,6 +1694,8 @@ const collections = new CollectionsPanel(el("tree"), {
 
 
 
+    filmRolls.deactivate();
+
     filterBar.setScopeAll(false);
 
 
@@ -1716,6 +1720,18 @@ const collections = new CollectionsPanel(el("tree"), {
 
 
 
+});
+
+const filmRolls = new FilmRollsPanel(el("tree"), {
+  selected: () => selectedFiles(),
+  onActivate: () => {
+    collections.deactivate();
+    filterBar.setScopeAll(false);
+    if (editor.active) editor.close();
+    void refreshFiles(true);
+  },
+  onContentChanged: () => void refreshFiles(false),
+  status: (text, isError) => setStatus(text, isError),
 });
 
 
@@ -1815,7 +1831,7 @@ function updateCount(): void {
 // UI6B-GRID-PAIRING: UI toggle affects only the grid; state.files remains untouched.
 let groupRawJpeg = false;
 function canGroupRawJpeg(): boolean {
-  return groupRawJpeg && !filterBar.scopeAll && collections.activeId === null &&
+  return groupRawJpeg && !filterBar.scopeAll && collections.activeId === null && filmRolls.activeId === null &&
     state.selection !== null && !filterBar.isActive();
 }
 const pairToggle = document.createElement("button");
@@ -2604,7 +2620,9 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
 
 
-        : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
+        : filmRolls.activeId !== null
+          ? await listFilmRollFiles(filmRolls.activeId, state.sort)
+          : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
     if (seq !== refreshFilesSeq) return;
 
 
@@ -2639,6 +2657,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
 
     if (collections.activeId !== null) el("view-title").textContent = `Samling: ${collections.activeName}`;
+    if (filmRolls.activeId !== null) el("view-title").textContent = `Filmrull: ${filmRolls.activeName}`;
 
 
 

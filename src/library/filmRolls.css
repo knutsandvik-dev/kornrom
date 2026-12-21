@@ -1,0 +1,92 @@
+/* UX-3.3: Filmruller i venstre panel og metadatadialog */
+.film-rolls {
+  border-top: 1px solid var(--panel-border, #2a2a2a);
+  padding: 10px 0 6px;
+  max-height: 36%;
+  overflow: auto;
+  flex: none;
+}
+.film-roll-row .film-roll-pick { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; }
+.film-roll-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.film-roll-sub {
+  font-size: 11px;
+  color: var(--muted, #8a8a8a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-roll-count {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  padding-top: 1px;
+}
+
+.kr-roll-dialog {
+  width: min(520px, calc(100vw - 28px));
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--surface-2, #1e1e1e);
+  color: var(--text, #eee);
+  border: 1px solid var(--border-strong, #555);
+  border-radius: 12px;
+  padding: 20px;
+}
+.kr-roll-dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+.kr-roll-dialog h2 { margin: 0 0 14px; font-size: 17px; color: var(--accent, #c9a26b); }
+.kr-roll-form { display: flex; flex-direction: column; gap: 12px; }
+.kr-roll-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.kr-roll-grid > label:first-child { grid-column: 1 / -1; }
+.kr-roll-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted, #aaa);
+}
+.kr-roll-form input,
+.kr-roll-form textarea {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong, #444);
+  background: var(--surface-1, #141416);
+  color: var(--text, #eee);
+  font: inherit;
+  font-size: 13px;
+}
+.kr-roll-form input:focus-visible,
+.kr-roll-form textarea:focus-visible {
+  outline: 2px solid var(--accent, #c9a26b);
+  outline-offset: 1px;
+}
+.kr-roll-hint { margin: 0; font-size: 11px; color: var(--muted, #8a8a8a); }
+.kr-roll-error { margin: 0; font-size: 12px; color: var(--error, #e07a6a); }
+.kr-roll-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.kr-roll-actions button {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong, #555);
+  background: var(--surface-3, #2a2a2c);
+  color: var(--text, #eee);
+  cursor: pointer;
+  font-size: 12px;
+}
+.kr-roll-actions button.is-primary {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
+  color: #f0d7ae;
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  .kr-roll-grid { grid-template-columns: 1fr; }
+}

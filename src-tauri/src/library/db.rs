@@ -70,6 +70,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 4 {
         conn.execute_batch("BEGIN; CREATE TABLE IF NOT EXISTS ui23_metadata (file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, title TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', photographer TEXT NOT NULL DEFAULT '', copyright TEXT NOT NULL DEFAULT ''); PRAGMA user_version = 4; COMMIT;")?;
     }
+    if version < 5 {
+        conn.execute_batch(crate::film_rolls::SCHEMA_V5)?;
+    }
     Ok(())
 }
 

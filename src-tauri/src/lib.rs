@@ -9,6 +9,7 @@ pub mod formats;
 pub mod heif;
 pub mod library;
 pub mod organize;
+pub mod film_rolls;
 pub mod search;
 pub mod marks;
 pub mod photo_import;
@@ -115,6 +116,13 @@ pub fn run() {
             organize::collection_add,
             organize::collection_remove,
             organize::list_collection_files,
+            film_rolls::list_film_rolls,
+            film_rolls::create_film_roll,
+            film_rolls::update_film_roll,
+            film_rolls::delete_film_roll,
+            film_rolls::film_roll_add,
+            film_rolls::film_roll_remove,
+            film_rolls::list_film_roll_files,
             search::list_all_files,
             develop::commands::load_preview,
             develop::commands::prefetch_preview,
