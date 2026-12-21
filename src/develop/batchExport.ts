@@ -11,7 +11,7 @@ import { parsePreview } from "./previewData";
 import { cloneDefaults, fromSidecar } from "./settings";
 
 /** Samme som forhåndsvisningen i editoren – korn og halation er definert i disse pikslene. */
-const PREVIEW_SIZE = 2560;
+const PREVIEW_SIZE = 2048;
 
 export interface BatchFailure {
   file: FileEntry;
@@ -77,7 +77,7 @@ export async function exportFiles(
       const settings = json ? fromSidecar(json) : cloneDefaults();
 
       onProgress(i, "dekoder originalen …", 0.05);
-      const img = parsePreview(await api.loadExportSource(file.id, maxSize));
+      const img = parsePreview(await api.loadExportSource(file.id, maxSize, settings.rawHighlight, settings.rawWhiteBalance));
       if (isCancelled()) throw new ExportCancelled();
 
       let lut: { id: string; data: Awaited<ReturnType<LutStore["get"]>> } | null = null;
@@ -89,7 +89,7 @@ export async function exportFiles(
         }
       }
 
-      // Forhåndsvisningen ville hatt lengste side min(2560, GPU-grense, originalens lengste side).
+      // Forhåndsvisningen ville hatt lengste side min(2048, GPU-grense, originalens lengste side).
       const imgLong = Math.max(img.width, img.height);
       const srcLong = Math.max(file.width ?? 0, file.height ?? 0, imgLong);
       const previewLong = Math.max(1, Math.min(PREVIEW_SIZE, gpuMax, srcLong));

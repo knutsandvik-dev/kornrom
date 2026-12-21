@@ -41,7 +41,11 @@ pub async fn save_negative_sidecar(library:State<'_,LibraryState>,file_id:i64,js
     if !original.is_file(){return Err("Originalbildet er ikke tilgjengelig".into());}
     let path=sidecar_path(&original)?;
     tauri::async_runtime::spawn_blocking(move||{
-        let tmp=path.with_extension(format!("negative-{}.tmp",std::process::id()));
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "negative".into());
+        let tmp = path.with_file_name(format!(".{file_name}.tmp-{pid}-{seq}"));
         use std::io::Write;
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)
             .map_err(|e|format!("Kunne ikke opprette midlertidig fil: {e}"))?;
@@ -49,17 +53,25 @@ pub async fn save_negative_sidecar(library:State<'_,LibraryState>,file_id:i64,js
             file.write_all(text.as_bytes()).map_err(|e|e.to_string())?;
             file.sync_all().map_err(|e|e.to_string())?;
             drop(file);
-            // Keep old sidecar if replacing fails; Windows rename cannot overwrite.
-            let backup=path.with_extension("negative.previous.bak");
-            if path.exists() {
-                if backup.exists(){return Err("Tidligere backup finnes; avbryter for å unngå tap".into());}
-                fs::rename(&path,&backup).map_err(|e|e.to_string())?;
-                if let Err(e)=fs::rename(&tmp,&path) {
-                    let _=fs::rename(&backup,&path);
-                    return Err(format!("Kunne ikke erstatte sidecar: {e}"));
+            #[cfg(unix)]
+            {
+                fs::rename(&tmp,&path).map_err(|e|format!("Kunne ikke erstatte sidecar: {e}"))?;
+            }
+            #[cfg(not(unix))]
+            {
+                // Keep old sidecar if replacing fails; Windows rename cannot overwrite.
+                let backup = path.with_file_name(format!(".{file_name}.bak-{pid}-{seq}"));
+                if path.exists() {
+                    fs::rename(&path,&backup).map_err(|e|e.to_string())?;
+                    if let Err(e)=fs::rename(&tmp,&path) {
+                        let _=fs::rename(&backup,&path);
+                        return Err(format!("Kunne ikke erstatte sidecar: {e}"));
+                    }
+                    let _=fs::remove_file(backup);
+                } else {
+                    fs::rename(&tmp,&path).map_err(|e|e.to_string())?;
                 }
-                let _=fs::remove_file(backup);
-            } else { fs::rename(&tmp,&path).map_err(|e|e.to_string())?; }
+            }
             Ok(())
         })();
         if result.is_err(){let _=fs::remove_file(tmp);}

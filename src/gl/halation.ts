@@ -86,7 +86,9 @@ function link(gl: WebGL2RenderingContext, fragment: string): WebGLProgram {
   gl.deleteShader(vs);
   gl.deleteShader(fs);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(`Halation-lenkefeil: ${gl.getProgramInfoLog(program) ?? "ukjent feil"}`);
+    const log = gl.getProgramInfoLog(program) ?? "ukjent feil";
+    gl.deleteProgram(program);
+    throw new Error(`Halation-lenkefeil: ${log}`);
   }
   return program;
 }
@@ -104,6 +106,20 @@ export function halationThreshold(threshold: number): number {
 export class HalationRenderer {
   private readonly extract: WebGLProgram;
   private readonly blur: WebGLProgram;
+  private readonly extractLoc: {
+    src: WebGLUniformLocation | null;
+    dstSize: WebGLUniformLocation | null;
+    gain: WebGLUniformLocation | null;
+    threshold: WebGLUniformLocation | null;
+    encode: WebGLUniformLocation | null;
+  };
+  private readonly blurLoc: {
+    src: WebGLUniformLocation | null;
+    dstSize: WebGLUniformLocation | null;
+    sigma: WebGLUniformLocation | null;
+    taps: WebGLUniformLocation | null;
+    dir: WebGLUniformLocation | null;
+  };
   private readonly vao: WebGLVertexArrayObject;
   private targets: [Target, Target] | null = null;
   private width = 0;
@@ -115,6 +131,20 @@ export class HalationRenderer {
   constructor(private readonly gl: WebGL2RenderingContext) {
     this.extract = link(gl, EXTRACT);
     this.blur = link(gl, BLUR);
+    this.extractLoc = {
+      src: gl.getUniformLocation(this.extract, "uSrc"),
+      dstSize: gl.getUniformLocation(this.extract, "uDstSize"),
+      gain: gl.getUniformLocation(this.extract, "uGain"),
+      threshold: gl.getUniformLocation(this.extract, "uThreshold"),
+      encode: gl.getUniformLocation(this.extract, "uEncode"),
+    };
+    this.blurLoc = {
+      src: gl.getUniformLocation(this.blur, "uSrc"),
+      dstSize: gl.getUniformLocation(this.blur, "uDstSize"),
+      sigma: gl.getUniformLocation(this.blur, "uSigma"),
+      taps: gl.getUniformLocation(this.blur, "uTaps"),
+      dir: gl.getUniformLocation(this.blur, "uDir"),
+    };
     const vao = gl.createVertexArray();
     if (!vao) throw new Error("Kunne ikke opprette VAO");
     this.vao = vao;
@@ -133,6 +163,14 @@ export class HalationRenderer {
 
   invalidate(): void {
     this.key = "";
+  }
+
+  dispose(): void {
+    this.deleteTargets();
+    this.gl.deleteTexture(this.empty);
+    this.gl.deleteVertexArray(this.vao);
+    this.gl.deleteProgram(this.extract);
+    this.gl.deleteProgram(this.blur);
   }
 
   /**
@@ -172,22 +210,22 @@ export class HalationRenderer {
     gl.useProgram(this.extract);
     gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo);
     gl.bindTexture(gl.TEXTURE_2D, image);
-    gl.uniform1i(gl.getUniformLocation(this.extract, "uSrc"), 0);
-    gl.uniform2f(gl.getUniformLocation(this.extract, "uDstSize"), w, h);
-    gl.uniform3f(gl.getUniformLocation(this.extract, "uGain"), wb[0] * exposure, wb[1] * exposure, wb[2] * exposure);
-    gl.uniform1f(gl.getUniformLocation(this.extract, "uThreshold"), halationThreshold(s.halationThreshold));
-    gl.uniform1f(gl.getUniformLocation(this.extract, "uEncode"), 1 / this.scale);
+    gl.uniform1i(this.extractLoc.src, 0);
+    gl.uniform2f(this.extractLoc.dstSize, w, h);
+    gl.uniform3f(this.extractLoc.gain, wb[0] * exposure, wb[1] * exposure, wb[2] * exposure);
+    gl.uniform1f(this.extractLoc.threshold, halationThreshold(s.halationThreshold));
+    gl.uniform1f(this.extractLoc.encode, 1 / this.scale);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // 2. Gauss-blur horisontalt (A → B) og vertikalt (B → A)
     const sigma = (halationSigma(s.halationRadius) * pixelScale) / downscale;
     const taps = Math.min(MAX_TAPS, Math.ceil(sigma * 3));
     gl.useProgram(this.blur);
-    gl.uniform1i(gl.getUniformLocation(this.blur, "uSrc"), 0);
-    gl.uniform2f(gl.getUniformLocation(this.blur, "uDstSize"), w, h);
-    gl.uniform1f(gl.getUniformLocation(this.blur, "uSigma"), Math.max(0.5, sigma));
-    gl.uniform1i(gl.getUniformLocation(this.blur, "uTaps"), Math.max(1, taps));
-    const dir = gl.getUniformLocation(this.blur, "uDir");
+    gl.uniform1i(this.blurLoc.src, 0);
+    gl.uniform2f(this.blurLoc.dstSize, w, h);
+    gl.uniform1f(this.blurLoc.sigma, Math.max(0.5, sigma));
+    gl.uniform1i(this.blurLoc.taps, Math.max(1, taps));
+    const dir = this.blurLoc.dir;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
     gl.bindTexture(gl.TEXTURE_2D, a.tex);
@@ -224,7 +262,11 @@ export class HalationRenderer {
     const gl = this.gl;
     const tex = gl.createTexture();
     const fbo = gl.createFramebuffer();
-    if (!tex || !fbo) throw new Error("Kunne ikke opprette halation-buffer");
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      throw new Error("Kunne ikke opprette halation-buffer");
+    }
     gl.bindTexture(gl.TEXTURE_2D, tex);
     if (this.floatTargets) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);

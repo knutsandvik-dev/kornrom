@@ -7,6 +7,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from kornrom_backup import backup as create_backup, default_db_path
 
 COLUMNS = {
     'source_file_id': 'INTEGER',
@@ -31,8 +32,9 @@ def migrate(db_path: Path, dry_run: bool = True):
         needed = {name: typ for name, typ in COLUMNS.items() if name not in existing}
         count_before = conn.execute('SELECT COUNT(*) FROM negative_export_items').fetchone()[0]
     if dry_run:
-        return {'dry_run': True, 'new_columns': list(needed), 'existing_rows': count_before}
-    with closing(sqlite3.connect(db_path)) as conn:
+        return {'dry_run': True, 'new_columns': list(needed), 'existing_rows': count_before, 'backup_path': None}
+    backup_path = create_backup(db_path, db_path.resolve().parent / 'migration-backups')
+    with closing(sqlite3.connect(db_path, timeout=10, isolation_level=None)) as conn:
         conn.execute('PRAGMA busy_timeout=5000')
         conn.execute('BEGIN IMMEDIATE')
         try:
@@ -44,20 +46,22 @@ def migrate(db_path: Path, dry_run: bool = True):
             count_after = conn.execute('SELECT COUNT(*) FROM negative_export_items').fetchone()[0]
             if count_after != count_before:
                 raise RuntimeError('Historiske rader endret under migrering')
-            conn.commit()
+            conn.execute('COMMIT')
         except Exception:
-            conn.rollback()
+            conn.execute('ROLLBACK')
             raise
-    return {'dry_run': False, 'new_columns': list(needed), 'existing_rows': count_before}
+    return {'dry_run': False, 'new_columns': list(needed), 'existing_rows': count_before, 'backup_path': str(backup_path)}
 
 def main():
     p = argparse.ArgumentParser(description='Additiv migrering av eksporthistorikk')
-    p.add_argument('--db', type=Path, default=Path.home()/'AppData/Roaming/no.kornrom.app/katalog.sqlite')
+    p.add_argument('--db', type=Path, default=default_db_path())
     p.add_argument('--apply', action='store_true', help='Utfør migrering (standard er kun forhåndsvisning)')
     args = p.parse_args()
     try:
         result = migrate(args.db, dry_run=not args.apply)
         print(('FORHÅNDSVISNING' if result['dry_run'] else 'MIGRERING UTFØRT') + ':')
+        if result.get('backup_path'):
+            print('Sikkerhetskopi opprettet:', result['backup_path'])
         print('Nye kolonner:', ', '.join(result['new_columns']) or 'ingen')
         print('Historiske rader bevart:', result['existing_rows'])
         return 0

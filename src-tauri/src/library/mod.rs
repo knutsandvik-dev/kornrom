@@ -3,6 +3,7 @@
 pub mod auto_backup;
 pub mod backup_list;
 pub mod backup_restore;
+pub mod manual_backup;
 pub mod restore_diagnostics;
 pub mod restore_status_command;
 pub mod restore_preview_command;

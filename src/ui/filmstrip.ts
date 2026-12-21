@@ -1,4 +1,4 @@
-import { addNegativeBadge } from './negativeStatus';
+import { addNegativeBadge, buildPositiveStemSet } from './negativeStatus';
 // Kornrom 31B-2: filmstripe for raskt bildebytte, merking og arbeidsflyt.
 import { api, thumbUrl, type FileEntry } from '../api';
 import './filmstrip.css';
@@ -90,7 +90,8 @@ export class Filmstrip {
     const key = shown.map(f => `${f.id}:${f.rating}:${f.flag}:${f.hasEdit}`).join('|');
     if (key !== this.lastKey) {
       this.lastKey = key;
-      this.track.replaceChildren(...shown.map(f => this.card(f)));
+      const positiveStems = buildPositiveStemSet(files.map(f => f.fileName));
+      this.track.replaceChildren(...shown.map(f => this.card(f, positiveStems)));
     }
     for (const el of this.track.querySelectorAll<HTMLElement>('.kr-filmstrip-item')) {
       const active = el.dataset.id === String(current.id);
@@ -110,7 +111,7 @@ export class Filmstrip {
       const next = files[at + direction];
       if (at >= 0 && next) this.host.open(next);
     }
-    private card(file: FileEntry): HTMLElement {
+    private card(file: FileEntry, positiveStems: ReadonlySet<string>): HTMLElement {
     const item = document.createElement('div');
     item.className = 'kr-filmstrip-item'; item.dataset.id = String(file.id);
     item.setAttribute('role', 'option');
@@ -138,7 +139,7 @@ export class Filmstrip {
     flag.setAttribute('aria-label', flag.title);
     flag.addEventListener('click', () => void this.mark(file, { flag: file.flag === 1 ? -1 : file.flag === -1 ? 0 : 1 }));
     marks.append(stars, flag); item.append(open, marks);
-    void addNegativeBadge(item, file, this.host.files().map(f => f.fileName));
+    void addNegativeBadge(item, file, positiveStems);
     return item;
   }
 

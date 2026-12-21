@@ -2,11 +2,22 @@
 //! The original is never overwritten. Re-scan the folder to add the copy to the catalog.
 use std::fs::OpenOptions;
 use std::io::Write;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::State;
 use crate::library::{db, LibraryState};
 
 #[tauri::command]
-pub async fn save_negative_copy(library: State<'_, LibraryState>, file_id: i64, bytes: Vec<u8>) -> Result<String, String> {
+pub async fn save_negative_copy(library: State<'_, LibraryState>, request: Request<'_>) -> Result<String, String> {
+    let file_id: i64 = request
+        .headers()
+        .get("x-file-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or("Mangler gyldig fil-ID")?;
+    let bytes: Vec<u8> = match request.body() {
+        InvokeBody::Raw(b) => b.clone(),
+        _ => return Err("Forventet binære PNG-data".into()),
+    };
     if bytes.len() < 32 || bytes.len() > 80_000_000 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("Ugyldig PNG eller for stor fil (maks 80 MB)".into());
     }

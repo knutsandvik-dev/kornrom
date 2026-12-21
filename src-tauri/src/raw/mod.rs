@@ -138,22 +138,37 @@ pub fn extract_preview(path: &Path) -> Result<RawPreview, RawError> {
 }
 
 pub fn decode_file(path: &Path, options: &DecodeOptions) -> Result<RawImage, RawError> {
-    let start = std::time::Instant::now();
-    let buf = read_file(path)?;
-    let read_ms = start.elapsed().as_millis();
-    let total_start = std::time::Instant::now();
-    let result = decode_buffer(buf, options);
+    let open_start = std::time::Instant::now();
+    // Open directly from disk via LibRaw to avoid duplicating the full 60-120 MB RAW file in RAM.
+    // Fall back to open_buffer only for paths LibRaw cannot open by UTF-8 CString.
+    let processor = match ffi::Processor::open_file(path) {
+        Ok(p) => p,
+        Err(RawError::InvalidPath(_)) => {
+            let buf = read_file(path)?;
+            return decode_buffer(buf, options);
+        }
+        Err(e) => return Err(e),
+    };
+    let open_ms = open_start.elapsed().as_millis();
+    let result = decode_with_processor(processor, options);
     if std::env::var_os("KORNROM_PROFILE_RAW").is_some() {
-        eprintln!("KR_RAW_PROFILE_V47C6 read_ms={read_ms} decode_buffer_ms={} file={}",
-            total_start.elapsed().as_millis(), path.display());
+        eprintln!("KR_RAW_PROFILE_V47C6 open_file_ms={open_ms} file={}", path.display());
     }
     result
 }
 
 pub fn decode_buffer(buf: Vec<u8>, options: &DecodeOptions) -> Result<RawImage, RawError> {
     let start = std::time::Instant::now();
-    let mut processor = ffi::Processor::open(buf)?;
+    let processor = ffi::Processor::open(buf)?;
     let open_ms = start.elapsed().as_millis();
+    let result = decode_with_processor(processor, options);
+    if std::env::var_os("KORNROM_PROFILE_RAW").is_some() {
+        eprintln!("KR_RAW_PROFILE_V47C6 open_buffer_ms={open_ms}");
+    }
+    result
+}
+
+fn decode_with_processor(mut processor: ffi::Processor, options: &DecodeOptions) -> Result<RawImage, RawError> {
     let meta_start = std::time::Instant::now();
     let metadata = convert_meta(&processor.metadata()?);
     let metadata_ms = meta_start.elapsed().as_millis();
@@ -167,7 +182,7 @@ pub fn decode_buffer(buf: Vec<u8>, options: &DecodeOptions) -> Result<RawImage, 
     let data = processor.copy_rgb16(&info)?;
     let copy_ms = copy_start.elapsed().as_millis();
     if std::env::var_os("KORNROM_PROFILE_RAW").is_some() {
-        eprintln!("KR_RAW_PROFILE_V47C6 open_ms={open_ms} metadata_ms={metadata_ms} process_ms={process_ms} copy_ms={copy_ms} rgb_mib={:.1} dims={}x{} half_size={}",
+        eprintln!("KR_RAW_PROFILE_V47C6 metadata_ms={metadata_ms} process_ms={process_ms} copy_ms={copy_ms} rgb_mib={:.1} dims={}x{} half_size={}",
             data.len() as f64 * 2.0 / 1_048_576.0, info.width, info.height, options.half_size);
     }
     Ok(RawImage { width: info.width, height: info.height, data, metadata })

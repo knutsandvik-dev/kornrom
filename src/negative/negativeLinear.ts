@@ -37,12 +37,15 @@ export function convertLinearNegative(
   const chHist = [new Uint32Array(BINS), new Uint32Array(BINS), new Uint32Array(BINS)];
   const step = Math.max(1, Math.floor(Math.sqrt(n / 250000)));
   let count = 0;
+  const m = region?.matrix;
+  const hw = width / 2, hh = height / 2;
   for (let y = 0; y < height; y += step) {
     for (let x = 0; x < width; x += step) {
       // Exclude all pixels outside the marked frame when an analysis region exists.
-      if (region) {
-        const pt = new DOMPoint(x - width / 2, y - height / 2).matrixTransform(region.matrix);
-        const u = pt.x / region.outputWidth, v = pt.y / region.outputHeight;
+      if (region && m) {
+        const dx = x - hw, dy = y - hh;
+        const u = (m.a * dx + m.c * dy + m.e) / region.outputWidth;
+        const v = (m.b * dx + m.d * dy + m.f) / region.outputHeight;
         const r = region.rect;
         if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
       }
@@ -97,39 +100,87 @@ const fullToneP = Math.max(0.45, Math.min(1.6, Math.log(0.46) / Math.log(mid)));
 const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
   const gain = Math.pow(2, Math.max(-3, Math.min(3, Number.isFinite(ev) ? ev : 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, Number.isFinite(gamma) ? gamma : 1));
-  // Pass 2: density -> print value, soft shoulder instead of hard clipping.
+  // Pass 2: density -> print value via per-channel LUT (eliminates per-pixel pow/exp).
   const out = new Uint8ClampedArray(n * 4);
-  // NEGATIVLAB7G-REFERENCE: fold exposure and gamma into the learned curves once per render.
-  const profileOut = profile
-    ? profile.map((lut) => Float32Array.from(lut, (y) =>
-        Math.pow(Math.min(1, linearToSrgb(Math.min(1, srgbToLinear(y) * gain))), invGamma)))
-    : null;
+  const D_LUT_N = 8192;
+  const dScale = (D_LUT_N - 1) / D_MAX;
+  const invBase = [1 / baseLin[0], 1 / baseLin[1], 1 / baseLin[2]];
+  const NEG_INV_LN10 = -Math.LOG10E;
   let shouldered = 0;
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) {
-      if (profileOut) {
-        const pos = Math.max(0, Math.min(BINS - 1, (density(data[i * 3 + c], baseLin[c]) / D_MAX) * BINS - 0.5));
+  if (profile) {
+    const profileLuts = profile.map((lut) => {
+      const u8 = new Uint8Array(D_LUT_N);
+      for (let k = 0; k < D_LUT_N; k++) {
+        const d = (k / (D_LUT_N - 1)) * D_MAX;
+        const pos = Math.max(0, Math.min(BINS - 1, (d / D_MAX) * BINS - 0.5));
         const j = Math.floor(pos);
         const t = pos - j;
-        const lut = profileOut[c];
         const y = j >= BINS - 1 ? lut[BINS - 1] : lut[j] * (1 - t) + lut[j + 1] * t;
-        out[i * 4 + c] = Math.round(255 * y);
-        continue;
+        u8[k] = Math.round(255 * Math.pow(Math.min(1, linearToSrgb(Math.min(1, srgbToLinear(y) * gain))), invGamma));
       }
-      let x = ((density(data[i * 3 + c], baseLin[c]) - loC[c]) / (hiC[c] - loC[c])) * gain;
-      x = Math.max(0, x);
-      if (strength > 0) {
-        x = Math.pow(x, toneP);
-        if (x > 0.7) {
-          const naturalShoulder = 0.7 + 0.3 * (1 - Math.exp(-(x - 0.7) / 0.3));
-          const oldShoulder = x <= 0.8 ? x : 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2));
-          x = oldShoulder * (1 - strength) + naturalShoulder * strength;
-          shouldered++;
-        }
-      } else if (x > 0.8) { x = 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2)); shouldered++; }
-      out[i * 4 + c] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
+      return u8;
+    });
+    const lR = profileLuts[0], lG = profileLuts[1], lB = profileLuts[2];
+    const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
+    for (let i = 0; i < n; i++) {
+      const s = i * 3, o = i * 4;
+      const tR = data[s] * ibR;
+      const tG = data[s + 1] * ibG;
+      const tB = data[s + 2] * ibB;
+      const dR = tR <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tR) * NEG_INV_LN10));
+      const dG = tG <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tG) * NEG_INV_LN10));
+      const dB = tB <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tB) * NEG_INV_LN10));
+      out[o] = lR[(dR * dScale + 0.5) | 0];
+      out[o + 1] = lG[(dG * dScale + 0.5) | 0];
+      out[o + 2] = lB[(dB * dScale + 0.5) | 0];
+      out[o + 3] = 255;
     }
-    out[i * 4 + 3] = 255;
+  } else {
+    const toneLuts = [0, 1, 2].map((c) => {
+      const u8 = new Uint8Array(D_LUT_N);
+      const lo = loC[c];
+      const invRange = 1 / (hiC[c] - lo);
+      for (let k = 0; k < D_LUT_N; k++) {
+        const d = (k / (D_LUT_N - 1)) * D_MAX;
+        let x = Math.max(0, (d - lo) * invRange * gain);
+        if (strength > 0) {
+          x = Math.pow(x, toneP);
+          if (x > 0.7) {
+            const naturalShoulder = 0.7 + 0.3 * (1 - Math.exp(-(x - 0.7) / 0.3));
+            const oldShoulder = x <= 0.8 ? x : 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2));
+            x = oldShoulder * (1 - strength) + naturalShoulder * strength;
+          }
+        } else if (x > 0.8) {
+          x = 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2));
+        }
+        u8[k] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
+      }
+      return u8;
+    });
+    const shoulderThreshold = [0, 1, 2].map((c) => {
+      const knee = strength > 0 ? 0.7 : 0.8;
+      const xKnee = strength > 0 ? Math.pow(knee, 1 / toneP) : knee;
+      return loC[c] + (xKnee / gain) * (hiC[c] - loC[c]);
+    });
+    const lR = toneLuts[0], lG = toneLuts[1], lB = toneLuts[2];
+    const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
+    const shR = shoulderThreshold[0], shG = shoulderThreshold[1], shB = shoulderThreshold[2];
+    for (let i = 0; i < n; i++) {
+      const s = i * 3, o = i * 4;
+      const tR = data[s] * ibR;
+      const tG = data[s + 1] * ibG;
+      const tB = data[s + 2] * ibB;
+      const dR = tR <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tR) * NEG_INV_LN10));
+      const dG = tG <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tG) * NEG_INV_LN10));
+      const dB = tB <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tB) * NEG_INV_LN10));
+      if (dR > shR) shouldered++;
+      if (dG > shG) shouldered++;
+      if (dB > shB) shouldered++;
+      out[o] = lR[(dR * dScale + 0.5) | 0];
+      out[o + 1] = lG[(dG * dScale + 0.5) | 0];
+      out[o + 2] = lB[(dB * dScale + 0.5) | 0];
+      out[o + 3] = 255;
+    }
   }
   const balanceInfo = bal > 0
     ? ` \u00b7 kanalbalanse ${Math.round(bal * 100)} % (R ${loC[0].toFixed(2)}-${hiC[0].toFixed(2)}, G ${loC[1].toFixed(2)}-${hiC[1].toFixed(2)}, B ${loC[2].toFixed(2)}-${hiC[2].toFixed(2)})`

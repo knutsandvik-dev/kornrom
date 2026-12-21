@@ -5,6 +5,7 @@ import type { LutData } from "../develop/lut";
 import type { FilmTable } from "../filmsim/filmTable";
 import { HalationRenderer } from "./halation";
 import type { PassContext, PassStages, PixelPass, RenderInput } from "./pass";
+import { disposeBrushState } from "./passes/local";
 import { SRGB_GLSL } from "./passes/outputSrgb";
 import { UNIT_CURVE, UNIT_HALATION, UNIT_IMAGE, UNIT_LUT } from "./units";
 
@@ -144,6 +145,7 @@ export class Pipeline {
   private halation!: HalationRenderer;
   private curveTex!: WebGLTexture;
   private curveKey = "";
+  private lastCurveRef: unknown = null;
   private emptyLut!: WebGLTexture;
   /** LUT-data beholdes på CPU, slik at teksturene kan gjenskapes etter tapt grafikkontekst. */
   private readonly lutData = new Map<string, LutData>();
@@ -189,7 +191,9 @@ export class Pipeline {
     gl.deleteShader(vs);
     gl.deleteShader(fs);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(`Lenkefeil: ${gl.getProgramInfoLog(program) ?? "ukjent feil"}`);
+      const log = gl.getProgramInfoLog(program) ?? "ukjent feil";
+      gl.deleteProgram(program);
+      throw new Error(`Lenkefeil: ${log}`);
     }
     const vao = gl.createVertexArray();
     if (!vao) throw new Error("Kunne ikke opprette VAO");
@@ -228,6 +232,23 @@ export class Pipeline {
  this.textureWidth = 0;
  this.textureHeight = 0;
     this.halation.invalidate();
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    this.clearImage();
+    this.halation.dispose();
+    gl.deleteTexture(this.curveTex);
+    gl.deleteTexture(this.emptyLut);
+    gl.deleteTexture(this.emptyFilm);
+    for (const tex of this.lutTextures.values()) gl.deleteTexture(tex);
+    this.lutTextures.clear();
+    for (const tex of this.filmTextures.values()) gl.deleteTexture(tex);
+    this.filmTextures.clear();
+    disposeBrushState(gl);
+    gl.deleteVertexArray(this.vao);
+    gl.deleteProgram(this.program);
+    this.uniforms.clear();
   }
 
   hasLut(id: string): boolean {
@@ -308,10 +329,13 @@ export class Pipeline {
     gl.activeTexture(gl.TEXTURE0 + UNIT_CURVE);
     gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
     if (active) {
-      const key = JSON.stringify(curve);
-      if (key !== this.curveKey) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CURVE_SAMPLES, 1, gl.RED, gl.FLOAT, sampleCurve(curve));
-        this.curveKey = key;
+      if (curve !== this.lastCurveRef) {
+        const key = JSON.stringify(curve);
+        if (key !== this.curveKey) {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CURVE_SAMPLES, 1, gl.RED, gl.FLOAT, sampleCurve(curve));
+          this.curveKey = key;
+        }
+        this.lastCurveRef = curve;
       }
     }
     return active;

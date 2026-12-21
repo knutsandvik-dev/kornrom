@@ -27,6 +27,24 @@ interface BrushState {
   keys: string[];
 }
 const brushStates = new WeakMap<WebGL2RenderingContext, BrushState>();
+const strokeKeyCache = new WeakMap<readonly unknown[], string>();
+
+function strokesKey(strokes: readonly unknown[]): string {
+  let cached = strokeKeyCache.get(strokes);
+  if (cached === undefined) {
+    cached = JSON.stringify(strokes);
+    strokeKeyCache.set(strokes, cached);
+  }
+  return cached;
+}
+
+export function disposeBrushState(gl: WebGL2RenderingContext): void {
+  const state = brushStates.get(gl);
+  if (state) {
+    if (gl.isTexture(state.tex)) gl.deleteTexture(state.tex);
+    brushStates.delete(gl);
+  }
+}
 
 function brushState(gl: WebGL2RenderingContext, w: number, h: number): BrushState | null {
   const old = brushStates.get(gl);
@@ -107,7 +125,7 @@ vec3 pass_local_linear(vec3 c) {
         types[i] = 2;
         geo.set([layer, 0, 0, 0], i * 4);
         if (state) {
-          const key = JSON.stringify(m.strokes ?? []);
+          const key = strokesKey(m.strokes ?? []);
           if (state.keys[layer] !== key) {
             const data = rasterizeBrush(m.strokes ?? [], w, h);
             gl.activeTexture(gl.TEXTURE0 + UNIT_BRUSH);

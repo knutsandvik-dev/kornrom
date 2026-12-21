@@ -123,7 +123,10 @@ pub async fn load_export_source(
 #[tauri::command]
 pub async fn load_edits(library: State<'_, LibraryState>, file_id: i64) -> Result<Option<String>, String> {
     let location = locate(&library, file_id)?;
-    sidecar::load(&location.abs_path).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || sidecar::load(&location.abs_path))
+        .await
+        .map_err(|e| format!("Lesing ble avbrutt: {e}"))?
+        .map_err(|e| e.to_string())
 }
 
 /// Lagrer redigeringer. Originalfilen røres aldri.
@@ -146,7 +149,10 @@ pub async fn save_edits(library: State<'_, LibraryState>, file_id: i64, json: St
 #[tauri::command]
 pub async fn delete_edits(library: State<'_, LibraryState>, file_id: i64) -> Result<(), String> {
     let location = locate(&library, file_id)?;
-    sidecar::delete(&location.abs_path).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || sidecar::delete(&location.abs_path))
+        .await
+        .map_err(|e| format!("Sletting ble avbrutt: {e}"))?
+        .map_err(|e| e.to_string())?;
     set_has_edit(&library, file_id, false);
     Ok(())
 }

@@ -21,7 +21,7 @@ const RENDER_LONG = 1024;
 /** Kildestørrelse for bakgrunnsrendering. */
 const BACKGROUND_SOURCE = 1024;
 /** Forhåndsvisningens størrelse i editoren – korn og halation er definert i disse pikslene. */
-const PREVIEW_SIZE = 2560;
+const PREVIEW_SIZE = 2048;
 const SAVE_DEBOUNCE_MS = 800;
 const MAX_CHECK = 5000;
 const IDLE_MS = 30;
@@ -132,7 +132,7 @@ class EditedThumbs {
       }
     } finally {
       this.pumping = false;
-      if (done > 0) console.info(`Kornrom: ${done} redigerte miniatyrer oppdatert`);
+      if (done > 0) console.info(`LUMORA: ${done} redigerte miniatyrer oppdatert`);
     }
   }
 
@@ -140,7 +140,7 @@ class EditedThumbs {
     const json = await api.loadEdits(file.id);
     if (!json) return;
     const settings = fromSidecar(json);
-    const img = parsePreview(await api.loadExportSource(file.id, BACKGROUND_SOURCE));
+    const img = parsePreview(await api.loadExportSource(file.id, BACKGROUND_SOURCE, settings.rawHighlight, settings.rawWhiteBalance));
     const imgLong = Math.max(img.width, img.height);
     const srcLong = Math.max(file.width ?? 0, file.height ?? 0, imgLong);
     const previewLong = Math.max(1, Math.min(PREVIEW_SIZE, srcLong));

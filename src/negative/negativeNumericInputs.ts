@@ -65,14 +65,38 @@ function attachNumber(slider: HTMLInputElement): void {
   if (document.activeElement !== pair.field) pair.field.value = slider.value.replace('.', ',');
 }
 function scanNumeric(): void {
-  document.querySelectorAll<HTMLInputElement>('dialog input[type="range"]').forEach(attachNumber);
+  const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
+  if (dialogs.length === 0) return;
+  for (const dialog of dialogs) {
+    dialog.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(attachNumber);
+  }
 }
 if (typeof document !== 'undefined') {
+  let scheduled = false;
+  let polling: number | null = null;
+  const syncWatcher = () => {
+    const hasOpen = document.querySelector('dialog[open]') !== null;
+    if (hasOpen && polling === null) {
+      scanNumeric();
+      // Only poll while a dialog is actually open (programmatic value updates do not emit events).
+      polling = window.setInterval(scanNumeric, 300);
+    } else if (!hasOpen && polling !== null) {
+      window.clearInterval(polling);
+      polling = null;
+    }
+  };
+  const scheduleSync = () => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      syncWatcher();
+    });
+  };
   const start = () => {
-    scanNumeric();
-    // Polling is intentional: programmatic value updates do not emit events.
-    // Also repairs controls after asynchronous image loading without a mutation loop.
-    window.setInterval(scanNumeric, 300);
+    syncWatcher();
+    const observer = new MutationObserver(scheduleSync);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

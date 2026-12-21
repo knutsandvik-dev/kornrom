@@ -1,4 +1,4 @@
-# Bygger Kornrom for Windows, macOS (Apple Silicon + Intel) og Linux og legger
+# Bygger LUMORA for Windows, macOS (Apple Silicon + Intel) og Linux og legger
 # installasjonsfilene i et UTKAST til GitHub-release. Du publiserer selv når du har testet.
 #
 # Start: push en tag (git tag v0.1.0 && git push origin v0.1.0)
@@ -17,14 +17,14 @@ concurrency:
 jobs:
   test:
     name: Tester (Linux)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Systempakker
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libheif-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev pkg-config libheif-dev libheif-plugin-libde265 build-essential cmake
 
       - uses: actions/setup-node@v4
         with:
@@ -59,7 +59,7 @@ jobs:
       matrix:
         include:
           - name: Linux
-            platform: ubuntu-22.04
+            platform: ubuntu-24.04
             args: ""
           - name: Windows
             platform: windows-latest
@@ -69,7 +69,7 @@ jobs:
             args: "--target aarch64-apple-darwin"
             rust_target: aarch64-apple-darwin
           - name: macOS Intel
-            platform: macos-latest
+            platform: macos-15-intel
             args: "--target x86_64-apple-darwin"
             rust_target: x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
@@ -80,7 +80,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libheif-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev pkg-config libheif-dev libheif-plugin-libde265 build-essential cmake
 
       - uses: actions/setup-node@v4
         with:
@@ -109,15 +109,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: "Kornrom v__VERSION__"
+          releaseName: "LUMORA v__VERSION__"
           releaseBody: |
-            Installasjonsfiler for Kornrom v__VERSION__.
+            Installasjonsfiler for LUMORA v__VERSION__.
 
             - **Windows:** `.msi` eller `-setup.exe`. Appen er ikke signert, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
             - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert – se README for hvordan du åpner den første gang.
             - **Linux:** `.deb` (Ubuntu/Pop!_OS), `.rpm` (Fedora) eller `.AppImage`.
 
-            Kornrom bruker LibRaw (LGPL 2.1 / CDDL 1.0) – se THIRD_PARTY_NOTICES.md.
+            LUMORA bruker LibRaw (CDDL 1.0) – se THIRD_PARTY_NOTICES.md.
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}

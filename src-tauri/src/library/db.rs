@@ -173,7 +173,7 @@ impl SortMode {
 
 // ---------- Rotmapper ----------
 
-pub fn list_roots(conn: &Connection) -> rusqlite::Result<Vec<RootInfo>> {
+pub fn list_roots_unlocked_info(conn: &Connection) -> rusqlite::Result<Vec<RootInfo>> {
     let mut stmt = conn.prepare(
         "SELECT r.id, r.path, r.include_subfolders,
                 (SELECT COUNT(*) FROM files f WHERE f.root_id = r.id)
@@ -186,13 +186,21 @@ pub fn list_roots(conn: &Connection) -> rusqlite::Result<Vec<RootInfo>> {
         Ok(RootInfo {
             id: row.get(0)?,
             name: root_name(p),
-            online: p.is_dir(),
+            online: false,
             include_subfolders: row.get::<_, i64>(2)? != 0,
             file_count: row.get(3)?,
             path,
         })
     })?;
     rows.collect()
+}
+
+pub fn list_roots(conn: &Connection) -> rusqlite::Result<Vec<RootInfo>> {
+    let mut roots = list_roots_unlocked_info(conn)?;
+    for r in &mut roots {
+        r.online = Path::new(&r.path).is_dir();
+    }
+    Ok(roots)
 }
 
 pub fn insert_root(conn: &Connection, path: &str) -> rusqlite::Result<i64> {
@@ -413,22 +421,27 @@ pub fn all_roots(conn: &Connection) -> rusqlite::Result<Vec<RootRow>> {
 /// Fjerner rotmappen og alle katalogoppføringer (ON DELETE CASCADE). Filer på disk røres ikke.
 /// Returnerer filene som var registrert, slik at miniatyrene kan slettes.
 pub fn delete_root(conn: &Connection, root_id: i64) -> rusqlite::Result<Vec<FileLocation>> {
-    let files = locations(conn, "f.root_id = ?1", [root_id])?;
-    conn.execute("DELETE FROM library_roots WHERE id = ?1", [root_id])?;
+    let tx = conn.unchecked_transaction()?;
+    let files = locations(&tx, "f.root_id = ?1", [root_id])?;
+    tx.execute("DELETE FROM library_roots WHERE id = ?1", [root_id])?;
+    tx.commit()?;
     Ok(files)
 }
 
 /// Slår undermapper av/på. Når de slås av, fjernes oppføringer i undermapper (returneres for opprydding).
 pub fn set_include_subfolders(conn: &Connection, root_id: i64, include: bool) -> rusqlite::Result<Vec<FileLocation>> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "UPDATE library_roots SET include_subfolders = ?2 WHERE id = ?1",
         params![root_id, include],
     )?;
     if include {
+        tx.commit()?;
         return Ok(Vec::new());
     }
-    let removed = locations(conn, "f.root_id = ?1 AND f.folder != ''", [root_id])?;
-    conn.execute("DELETE FROM files WHERE root_id = ?1 AND folder != ''", [root_id])?;
+    let removed = locations(&tx, "f.root_id = ?1 AND f.folder != ''", [root_id])?;
+    tx.execute("DELETE FROM files WHERE root_id = ?1 AND folder != ''", [root_id])?;
+    tx.commit()?;
     Ok(removed)
 }
 

@@ -1,9 +1,13 @@
 import './negativeRoll.css';
 import { invoke } from '@tauri-apps/api/core'; // NEGATIVLAB8J-PREFETCH
+import { RAW_EXTENSIONS } from '../library/query';
+const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
 let roll: RollPhoto[] = [];
+let prefetchTimer = 0;
+let prefetchGeneration = 0;
 export function setNegativeRoll(files: RollPhoto[]): void {
-  roll = files.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  roll = files.filter(f => RAW_RE.test(f.fileName));
 }
 export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number, beforeNavigate?: () => Promise<boolean>): void {
   if (activeId === undefined || roll.length < 2) return;
@@ -55,14 +59,15 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   }
   bar.append(top,strip);
   dialog.append(bar);
-  // NEGATIVLAB8J-PREFETCH: decode next, then previous negative in the background, after the
-  // current one has had a head start. Same size (2800) as Negativlab, so the Rust cache key matches.
-  // NEGATIVLAB8K-PREFETCH2: two ahead first, then two back (serial, one decode at a time).
+  // Match Negativlab preview size (2400) so the Rust cache key hits and LibRaw uses half-size decoding on 16+ MP RAWs.
+  // Cancel any earlier roll prefetch when switching images quickly so LibRaw does not decode skipped frames.
+  window.clearTimeout(prefetchTimer);
+  const myGen = ++prefetchGeneration;
   const neighbours = [index + 1, index + 2, index - 1, index - 2].filter((i) => i >= 0 && i < roll.length).map((i) => roll[i].id);
-  window.setTimeout(async () => {
+  prefetchTimer = window.setTimeout(async () => {
     for (const fileId of neighbours) {
-      if (!dialog.open) return;
-      try { await invoke('prefetch_preview', { fileId, maxSize: 2800 }); } catch { /* best effort */ }
+      if (!dialog.open || myGen !== prefetchGeneration) return;
+      try { await invoke('prefetch_preview', { fileId, maxSize: 2400 }); } catch { /* best effort */ }
     }
   }, 800);
 }

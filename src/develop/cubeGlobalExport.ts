@@ -45,38 +45,93 @@ export function generateGlobalCube(settings: DevelopSettings, size = 33): string
   canvas.height = height;
   const pipeline = new Pipeline(canvas, STAGES);
   const gl = pipeline.gl;
-  if (gl.getParameter(gl.MAX_TEXTURE_SIZE) < width) throw new Error('GPU støtter ikke LUT-teksturen');
-  const pixels = new Uint16Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    const r = (i % size) / (size - 1);
-    const g = (Math.floor(i / size) % size) / (size - 1);
-    const b = Math.floor(i / (size * size)) / (size - 1);
-    pixels.set([f16(decodeSrgb(r)), f16(decodeSrgb(g)), f16(decodeSrgb(b)), f16(1)], i * 4);
-  }
-  pipeline.setImage(width, height, pixels);
-  const safe = { ...settings, filmStock: '', filmStrength: 0, lut: '', lutStrength: 0,
-    halationAmount: 0, grainAmount: 0, vignetteAmount: 0, masks: [] };
-  const input: RenderInput = {
-    settings: safe, sourceIsRaw: false, grainSeed: 0, grainCoordScale: 1,
-    pixelScale: 1, splitX: -1, maskView: -1, clipWarn: false,
-  };
+  let targetFbo: WebGLFramebuffer | null = null;
+  let targetTex: WebGLTexture | null = null;
   try {
-    pipeline.render({ scale: 1, offsetX: 0, offsetY: 0 }, input, false);
-    const out = new Uint8Array(count * 4);
-    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-    const error = gl.getError();
-    if (error !== gl.NO_ERROR) throw new Error(`GPU-avlesning feilet (${error})`);
-    const values: RGB[] = [];
+    if (gl.getParameter(gl.MAX_TEXTURE_SIZE) < width) throw new Error('GPU støtter ikke LUT-teksturen');
+    const pixels = new Uint16Array(count * 4);
     for (let i = 0; i < count; i++) {
-      const x = i % width;
-      const y = Math.floor(i / width);
-      const pos = ((height - 1 - y) * width + x) * 4;
-      values.push([out[pos] / 255, out[pos + 1] / 255, out[pos + 2] / 255]);
+      const r = (i % size) / (size - 1);
+      const g = (Math.floor(i / size) % size) / (size - 1);
+      const b = Math.floor(i / (size * size)) / (size - 1);
+      pixels.set([f16(decodeSrgb(r)), f16(decodeSrgb(g)), f16(decodeSrgb(b)), f16(1)], i * 4);
+    }
+    pipeline.setImage(width, height, pixels);
+    const safe = { ...settings, filmStock: '', filmStrength: 0, lut: '', lutStrength: 0,
+      halationAmount: 0, grainAmount: 0, vignetteAmount: 0, masks: [] };
+    const input: RenderInput = {
+      settings: safe, sourceIsRaw: false, grainSeed: 0, grainCoordScale: 1,
+      pixelScale: 1, splitX: -1, maskView: -1, clipWarn: false,
+    };
+
+    // Bruk flytpunkts-framebuffer når GPU støtter det, så .cube ikke kvantiseres til 8 bit.
+    let useFloat = false;
+    if (gl.getExtension('EXT_color_buffer_float')) {
+      const tex = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      if (tex && fbo) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+          targetFbo = fbo;
+          targetTex = tex;
+          useFloat = true;
+        } else {
+          gl.deleteFramebuffer(fbo);
+          gl.deleteTexture(tex);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      } else {
+        if (tex) gl.deleteTexture(tex);
+        if (fbo) gl.deleteFramebuffer(fbo);
+      }
+    }
+
+    const values: RGB[] = [];
+    if (useFloat && targetFbo) {
+      pipeline.render({ scale: 1, offsetX: 0, offsetY: 0 }, input, false, {
+        framebuffer: targetFbo, width, height,
+      });
+      const out = new Float32Array(count * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, out);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const error = gl.getError();
+      if (error !== gl.NO_ERROR) throw new Error(`GPU-avlesning feilet (${error})`);
+      for (let i = 0; i < count; i++) {
+        const x = i % width;
+        const y = Math.floor(i / width);
+        const pos = ((height - 1 - y) * width + x) * 4;
+        values.push([
+          Math.min(1, Math.max(0, out[pos])),
+          Math.min(1, Math.max(0, out[pos + 1])),
+          Math.min(1, Math.max(0, out[pos + 2])),
+        ]);
+      }
+    } else {
+      pipeline.render({ scale: 1, offsetX: 0, offsetY: 0 }, input, false);
+      const out = new Uint8Array(count * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      const error = gl.getError();
+      if (error !== gl.NO_ERROR) throw new Error(`GPU-avlesning feilet (${error})`);
+      for (let i = 0; i < count; i++) {
+        const x = i % width;
+        const y = Math.floor(i / width);
+        const pos = ((height - 1 - y) * width + x) * 4;
+        values.push([out[pos] / 255, out[pos + 1] / 255, out[pos + 2] / 255]);
+      }
     }
     let cursor = 0;
-    return generateCube(() => values[cursor++], { size, title: 'Kornrom Global Color' });
+    return generateCube(() => values[cursor++], { size, title: 'LUMORA Global Color' });
   } finally {
-    pipeline.clearImage();
+    if (targetFbo) gl.deleteFramebuffer(targetFbo);
+    if (targetTex) gl.deleteTexture(targetTex);
+    pipeline.dispose();
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }
 
@@ -87,5 +142,5 @@ export function exportTestCube(exposure: number, contrast: number, saturation: n
   settings.contrast = contrast;
   settings.saturation = saturation;
   const content = generateGlobalCube(settings);
-  downloadCube(content, 'Kornrom-Global-Color.cube');
+  downloadCube(content, 'LUMORA-Global-Color.cube');
 }

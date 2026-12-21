@@ -70,13 +70,49 @@ function ensureGroup(toolbar: HTMLElement, rule: Rule, before: Element): HTMLEle
   return menu;
 }
 
+function sectionFor(text: string): "selection" | "negative" | "tools" {
+  if (/sammenlign|gjennomsyn|serie|beste|merk|plukk|flagg/i.test(text)) return "selection";
+  if (/negativ|filmbase|smart analyse|filmrull/i.test(text)) return "negative";
+  return "tools";
+}
+
+const SECTION_META: Array<{ id: "selection" | "negative" | "tools"; label: string }> = [
+  { id: "selection", label: "Utvalg og vurdering" },
+  { id: "negative", label: "Negativlab" },
+  { id: "tools", label: "Verktøy og system" },
+];
+
+function rebuildMenuSections(menu: HTMLElement): void {
+  const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>("button"));
+  const buckets: Record<"selection" | "negative" | "tools", HTMLButtonElement[]> = {
+    selection: [],
+    negative: [],
+    tools: [],
+  };
+  for (const btn of buttons) {
+    const label = (btn.textContent ?? "").trim();
+    buckets[sectionFor(label)].push(btn);
+  }
+  const nodes: HTMLElement[] = [];
+  for (const sec of SECTION_META) {
+    if (buckets[sec.id].length === 0) continue;
+    const head = document.createElement("div");
+    head.className = "kr-tb-section";
+    head.setAttribute("role", "presentation");
+    head.textContent = sec.label;
+    nodes.push(head, ...buckets[sec.id]);
+  }
+  menu.replaceChildren(...nodes);
+}
+
 function processToolbar(toolbar: HTMLElement): void {
+  let touchedMenu: HTMLElement | null = null;
   for (const child of Array.from(toolbar.children)) {
     if (!(child instanceof HTMLButtonElement) || child.dataset.krTb) continue;
     const text = (child.textContent ?? "").trim();
     child.dataset.krTb = "1";
 
-    // UI-25E: Eksport er hovedhandling, øvrige knapper samles.
+    // UI-25E: Eksport er hovedhandling, øvrige knapper samles i ryddige seksjoner.
     if (/eksport/i.test(text) && !/negativ|konverter/i.test(text)) {
       child.classList.add("kr-tb-primary");
       continue;
@@ -86,7 +122,9 @@ function processToolbar(toolbar: HTMLElement): void {
     const menu = ensureGroup(toolbar, rule, child);
     child.setAttribute("role", "menuitem");
     menu.append(child);
+    touchedMenu = menu;
   }
+  if (touchedMenu) rebuildMenuSections(touchedMenu);
 }
 
 function init(attempt = 0): void {

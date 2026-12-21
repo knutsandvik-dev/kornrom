@@ -231,7 +231,9 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
 #editor-export:hover { background:#59462b; }
 .editor-toolbar .zoom-controls { gap:4px; }
 .editor-toolbar .zoom-label { min-width:70px; }
-.slider-row > output { display:none !important; }
+.slider-row:has(.kr17-value) > output { display:none !important; }
+.slider-row:not(:has(.kr17-value)) { grid-template-columns: minmax(0, 1fr) auto; }
+.slider-row:not(:has(.kr17-value)) > output { font-size:12px; font-variant-numeric:tabular-nums; text-align:right; color:var(--muted); }
 .slider-row { row-gap:4px; margin-bottom:12px; }
 .slider-row .kr17-value { font-variant-numeric:tabular-nums; }
 @media(max-width:1000px) { .editor-toolbar { gap:4px; overflow-x:auto; } .editor-toolbar button.small { padding-inline:6px; } }

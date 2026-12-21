@@ -164,9 +164,9 @@ fn hald_png_to_cube(source: &Path) -> Result<String, String> {
                             let weight = (if rx == 1 { frac[0] } else { 1.0 - frac[0] })
                                 * (if gy == 1 { frac[1] } else { 1.0 - frac[1] })
                                 * (if bz == 1 { frac[2] } else { 1.0 - frac[2] });
-                            let index = ((((lo[2] + bz) as usize * input_size as usize
+                            let index = (((lo[2] + bz) as usize * input_size as usize
                                 + (lo[1] + gy) as usize) * input_size as usize
-                                + (lo[0] + rx) as usize) * 3);
+                                + (lo[0] + rx) as usize) * 3;
                             for ch in 0..3 { result[ch] += weight * bytes[index + ch] as f64 / 255.0; }
                         }
                     }
@@ -201,7 +201,9 @@ pub fn import_into(dir: &Path, source: &Path) -> Result<LutInfo, String> {
             }
             continue;
         }
-        let tmp = dir.join(format!(".{id}.tmp-{}", std::process::id()));
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(".{id}.tmp-{}-{seq}", std::process::id()));
         fs::write(&tmp, text.as_bytes()).map_err(|e| format!("Kunne ikke lagre LUT: {e}"))?;
         if let Err(e) = fs::rename(&tmp, &target) {
             let _ = fs::remove_file(&tmp);

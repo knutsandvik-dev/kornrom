@@ -98,7 +98,7 @@ interface BuiltinProfile {
 const BUILTIN_PROFILES: BuiltinProfile[] = [
   {
     id: "builtin:portrett",
-    name: "Kornrom – Portrett",
+    name: "LUMORA – Portrett",
     globalSat: 0.95,
     bands: [
       { hue: 120, width: 45, shift: 6, sat: 0.92 }, // hud mot gylden, litt dempet
@@ -108,7 +108,7 @@ const BUILTIN_PROFILES: BuiltinProfile[] = [
   },
   {
     id: "builtin:hverdag",
-    name: "Kornrom – Hverdag",
+    name: "LUMORA – Hverdag",
     globalSat: 1.04,
     bands: [
       { hue: 103, width: 40, shift: 8, sat: 1.1 }, // rødt mot oransje
@@ -119,7 +119,7 @@ const BUILTIN_PROFILES: BuiltinProfile[] = [
   },
   {
     id: "builtin:kunstlys",
-    name: "Kornrom – Kunstlys",
+    name: "LUMORA – Kunstlys",
     globalSat: 0.97,
     bands: [
       { hue: 110, width: 45, shift: -6, sat: 1.06 }, // rødt mot magenta
@@ -129,7 +129,7 @@ const BUILTIN_PROFILES: BuiltinProfile[] = [
   },
   {
     id: "builtin:dias",
-    name: "Kornrom – Dias",
+    name: "LUMORA – Dias",
     globalSat: 1.08,
     bands: [
       { hue: 103, width: 40, shift: -4, sat: 1.15 }, // dype røde

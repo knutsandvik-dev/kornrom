@@ -213,9 +213,10 @@ export interface CollectionInfo {
 }
 
 
-// v4.7E-3: Oversikt over automatiske sikkerhetskopier.
+// v4.7E-3 + manuell backup og trygg gjenoppretting.
 export interface CatalogBackup {
   name: string;
+  kind?: "manual" | "auto" | "safety";
   size: number;
   valid: boolean;
   tables: number;
@@ -224,6 +225,26 @@ export interface CatalogBackup {
 
 export async function listCatalogBackups(): Promise<CatalogBackup[]> {
   return invoke<CatalogBackup[]>("list_catalog_backups");
+}
+
+export function createManualCatalogBackup(): Promise<CatalogBackup> {
+  return invoke<CatalogBackup>("create_manual_catalog_backup");
+}
+
+export function exportCatalogBackup(destination: string): Promise<string> {
+  return invoke<string>("export_catalog_backup", { destination });
+}
+
+export function openBackupFolder(): Promise<void> {
+  return invoke<void>("open_backup_folder");
+}
+
+export function deleteManualCatalogBackup(name: string): Promise<void> {
+  return invoke<void>("delete_manual_catalog_backup", { name });
+}
+
+export function queueCatalogRestore(name: string): Promise<void> {
+  return invoke<void>("queue_catalog_restore", { name });
 }
 
 // E7 diagnostics: read-only, never queues or replaces the catalog.

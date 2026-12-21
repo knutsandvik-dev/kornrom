@@ -3,6 +3,7 @@
 import "./exportDialog.css";
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { darkPrompt } from "../ui/darkDialogs";
 
 import { api, type FileEntry } from "../api";
 import { exportFiles } from "./batchExport";
@@ -104,7 +105,7 @@ export class ExportDialog {
       profileRow.append(label, this.profileSelect, actions);
       this.fieldset.prepend(profileRow);
       this.profileSelect.addEventListener("change", () => this.applyProfile());
-      this.profileSave.addEventListener("click", () => this.saveProfile());
+      this.profileSave.addEventListener("click", () => { void this.saveProfile(); });
       this.profileDelete.addEventListener("click", () => this.deleteProfile());
       this.refreshProfiles();
     this.skipRejected.addEventListener("change", () => this.describe());
@@ -295,8 +296,9 @@ export class ExportDialog {
       }
       this.profileDelete.disabled = !id.startsWith("user:");
     }
-    private saveProfile(): void {
-      const name = window.prompt("Navn på eksportprofil (maks 60 tegn):")?.trim();
+    private async saveProfile(): Promise<void> {
+      const raw = await darkPrompt("Lagre eksportprofil", "Navn på eksportprofil (maks 60 tegn):", "", { maxLength: 60 });
+      const name = raw?.trim();
       if (!name || name.length > 60) return;
       const all = this.profiles();
       all[name] = sanitize({dir: "", format: this.format.value, quality: Number(this.quality.value), maxSize: Number(this.size.value)});

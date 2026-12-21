@@ -1,0 +1,111 @@
+/** Reusable darkroom modal helpers replacing browser window.prompt / window.alert. */
+
+export function darkPrompt(
+  title: string,
+  message: string,
+  defaultValue = "",
+  options?: { placeholder?: string; maxLength?: number },
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+
+    const modal = document.createElement("dialog");
+    modal.className = "kr-neg-preset-dialog";
+    modal.setAttribute("aria-label", title);
+
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+
+    const desc = document.createElement("p");
+    desc.className = "kr-dark-dialog-body";
+    desc.style.margin = "0 0 10px";
+    desc.textContent = message;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = defaultValue;
+    if (options?.placeholder) input.placeholder = options.placeholder;
+    if (options?.maxLength) input.maxLength = options.maxLength;
+
+    const row = document.createElement("div");
+    row.className = "kr-neg-preset-row";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "Avbryt";
+    cancelBtn.addEventListener("click", () => {
+      finish(null);
+      modal.close();
+    });
+
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "is-primary";
+    okBtn.textContent = "OK";
+    const submit = () => {
+      finish(input.value);
+      modal.close();
+    };
+    okBtn.addEventListener("click", submit);
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submit();
+      }
+    });
+
+    modal.addEventListener("cancel", () => finish(null));
+    modal.addEventListener("close", () => {
+      modal.remove();
+      finish(null);
+    }, { once: true });
+
+    row.append(cancelBtn, okBtn);
+    modal.append(heading, desc, input, row);
+    document.body.append(modal);
+    modal.showModal();
+    input.focus();
+    input.select();
+  });
+}
+
+export function darkAlert(title: string, message: string): Promise<void> {
+  return new Promise((resolve) => {
+    const modal = document.createElement("dialog");
+    modal.className = "kr-neg-preset-dialog";
+    modal.setAttribute("aria-label", title);
+
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+
+    const desc = document.createElement("p");
+    desc.className = "kr-dark-dialog-body";
+    desc.style.margin = "0 0 14px";
+    desc.textContent = message;
+
+    const row = document.createElement("div");
+    row.className = "kr-neg-preset-row";
+
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "is-primary";
+    okBtn.textContent = "OK";
+    okBtn.addEventListener("click", () => modal.close());
+
+    modal.addEventListener("close", () => {
+      modal.remove();
+      resolve();
+    }, { once: true });
+
+    row.append(okBtn);
+    modal.append(heading, desc, row);
+    document.body.append(modal);
+    modal.showModal();
+    okBtn.focus();
+  });
+}

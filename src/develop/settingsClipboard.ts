@@ -365,7 +365,7 @@ export class SettingsClipboard {
     const ok = await this.openConfirm("Tilbakestill valgte redigeringer", [
       [`${fmt(targets.length)} valgte bilder blir satt tilbake til standardredigering.`],
       ["Originalfiler, stjerner, flagg og fargeetiketter beholdes.", "muted"],
-      ["Tidligere redigeringer kan angres frem til neste batch eller Kornrom lukkes.", "kr-batch-warn"],
+      ["Tidligere redigeringer kan angres frem til neste batch eller LUMORA lukkes.", "kr-batch-warn"],
     ], "Tilbakestill");
     if (!ok) { this.batchDialog.close(); return; }
     this.busy = true;
@@ -643,7 +643,7 @@ export class SettingsClipboard {
     this.setInfo(lines);
     this.batchProgress.value = total ? (r.ok + r.failed.length) / total : 1;
     this.batchText.textContent = canUndo
-      ? "«Angre innlimingen» setter de endrede bildene tilbake. Mulig til Kornrom lukkes eller du limer inn på nytt (også med Ctrl+Shift+Z i biblioteket)."
+      ? "«Angre innlimingen» setter de endrede bildene tilbake. Mulig til LUMORA lukkes eller du limer inn på nytt (også med Ctrl+Shift+Z i biblioteket)."
       : "";
     this.setErrors(r.failed);
     this.setPhase("done", canUndo);

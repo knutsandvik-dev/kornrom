@@ -53,10 +53,14 @@ export class PresetStore {
     const json = await this.backend.loadUserPresets();
     this.user = [];
     if (json) {
-      const doc: unknown = JSON.parse(json);
-      const list = (doc as { presets?: unknown } | null)?.presets;
-      if (Array.isArray(list)) {
-        this.user = list.map((p) => fromJson(p, false)).filter((p): p is Preset => p !== null);
+      try {
+        const doc: unknown = JSON.parse(json);
+        const list = (doc as { presets?: unknown } | null)?.presets;
+        if (Array.isArray(list)) {
+          this.user = list.map((p) => fromJson(p, false)).filter((p): p is Preset => p !== null);
+        }
+      } catch {
+        this.user = [];
       }
     }
     return this.all();

@@ -31,7 +31,7 @@ struct AppInfo {
 #[tauri::command]
 fn app_info() -> AppInfo {
     AppInfo {
-        name: "Kornrom",
+        name: "LUMORA",
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
@@ -58,13 +58,13 @@ pub fn run() {
         .setup(|app| {
             // v4.7E-7-4: check and prepare queued restore before the catalog is opened.
             let restore_data_dir = app.path().app_data_dir()?;
-            let _restore_decision = library::startup_restore::run_on_startup(&restore_data_dir);
-        eprintln!("[kornrom] E7 P2 restore diagnostic: {}", library::startup_restore::diagnose_after_startup(&restore_data_dir));
+            let backups = app.path().document_dir()?.join("Kornrom-backup").join("automatisk");
+            let _restore_decision = library::startup_restore::run_on_startup_in(&restore_data_dir, &backups);
+            eprintln!("[kornrom] E7 P2 restore diagnostic: {}", library::startup_restore::diagnose_after_startup(&restore_data_dir));
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
             // Backup runs after the catalog is initialized, without blocking startup.
             let source = app.path().app_data_dir()?.join("katalog.sqlite");
-            let backups = app.path().document_dir()?.join("Kornrom-backup").join("automatisk");
             app.manage(library::auto_backup::spawn(source, backups)?);
             app.manage(develop::loader::PreviewLoader::default());
             app.manage(library::watch::spawn_monitor(app.handle().clone())?);
@@ -81,6 +81,11 @@ pub fn run() {
         photo_import::copy_import_files,
             library::commands::library_overview,
         library::backup_list::list_catalog_backups,
+        library::manual_backup::create_manual_catalog_backup,
+        library::manual_backup::export_catalog_backup,
+        library::manual_backup::open_backup_folder,
+        library::manual_backup::delete_manual_catalog_backup,
+        library::manual_backup::queue_catalog_restore,
         library::restore_status_command::get_restore_status,
         library::restore_preview_command::preview_catalog_restore,
         library::restore_workflow_command::get_restore_workflow,
@@ -123,6 +128,7 @@ pub fn run() {
             develop::commands::load_export_source,
             develop::negative_save::save_negative_copy,
             develop::negative_batch_tiff::export_negative_batch_tiff,
+            develop::negative_batch_tiff::cancel_negative_batch_tiff,
               develop::negative_history_commands::negative_history_begin,
               develop::negative_history_commands::negative_history_record,
               develop::negative_history_commands::negative_history_finish,
@@ -140,35 +146,46 @@ pub fn run() {
         Ok(app) => {
             let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             app.run(move |app_handle, event| {
                 if let tauri::RunEvent::ExitRequested { api, .. } = event {
                     e7_shutdown_diagnostic("ExitRequested received");
-                if completed.load(std::sync::atomic::Ordering::SeqCst) {
-                    e7_shutdown_diagnostic("Shutdown completed; allowing exit");
-                    return;
-                }
-                api.prevent_exit();
+                    if completed.load(std::sync::atomic::Ordering::SeqCst) {
+                        e7_shutdown_diagnostic("Shutdown completed; allowing exit");
+                        return;
+                    }
+                    if failed.load(std::sync::atomic::Ordering::SeqCst) {
+                        e7_shutdown_diagnostic("Prior shutdown failed/timed out; allowing exit");
+                        return;
+                    }
+                    api.prevent_exit();
                     if started.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
                     let handle = app_handle.clone();
-                let completed_worker = completed.clone();
+                    let completed_worker = completed.clone();
+                    let failed_worker = failed.clone();
                     e7_shutdown_diagnostic("shutdown worker spawned");
                     std::thread::spawn(move || {
                         e7_shutdown_diagnostic("shutdown worker entered");
                         let library = handle.state::<library::LibraryState>();
                         let monitor = handle.state::<library::watch::OnlineMonitor>();
- let backup = handle.state::<library::auto_backup::BackupWorkerState>();
+                        let backup = handle.state::<library::auto_backup::BackupWorkerState>();
                         let result = library::shutdown_coordinator::stop_background_workers(
                             &library, &monitor, &backup, std::time::Duration::from_secs(15)
                         );
                         match result {
                             Ok(()) => {
+                                // Flush committed WAL frames so next-startup restore sees a clean catalog.
+                                if let Ok(conn) = library.db.try_lock() {
+                                    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
+                                }
                                 e7_shutdown_diagnostic("background workers confirmed; requesting exit");
                                 completed_worker.store(true, std::sync::atomic::Ordering::SeqCst);
                                 handle.exit(0)
                             },
                             Err(e) => {
                                 e7_shutdown_diagnostic(&format!("shutdown failed: {e}"));
-                                eprintln!("Kornrom shutdown feilet, ingen katalogutskifting: {e}");
+                                eprintln!("LUMORA shutdown feilet, ingen katalogutskifting: {e}");
+                                failed_worker.store(true, std::sync::atomic::Ordering::SeqCst);
                             },
                         }
                     });
@@ -176,7 +193,7 @@ pub fn run() {
             });
         }
         Err(err) => {
-            eprintln!("Kornrom kunne ikke starte: {err}");
+            eprintln!("LUMORA kunne ikke starte: {err}");
             std::process::exit(1);
         }
     }

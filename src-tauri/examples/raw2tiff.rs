@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
-use kornrom_lib::raw::{self, DecodeOptions, Demosaic};
+use lumora_lib::raw::{self, DecodeOptions, Demosaic};
 use tiff::encoder::{colortype, TiffEncoder};
 
 fn main() -> Result<()> {

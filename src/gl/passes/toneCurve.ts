@@ -58,8 +58,8 @@ vec3 pass_tone_curve(vec3 c) {
    normal = srgbEncode(normal);
    if (uCurveExp < 1.0) normal = clamp(TC_PIVOT + (normal - TC_PIVOT) * uCurveExp, 0.0, 1.0);
    else {
-     vec3 lo = TC_PIVOT * pow(normal / TC_PIVOT, vec3(uCurveExp));
-     vec3 hi = 1.0 - (1.0 - TC_PIVOT) * pow(max((1.0 - normal) / (1.0 - TC_PIVOT), 0.0), vec3(uCurveExp));
+     vec3 lo = TC_PIVOT * pow(max(normal / TC_PIVOT, vec3(1.0e-6)), vec3(uCurveExp));
+     vec3 hi = 1.0 - (1.0 - TC_PIVOT) * pow(max((1.0 - normal) / (1.0 - TC_PIVOT), vec3(1.0e-6)), vec3(uCurveExp));
      normal = mix(hi, lo, vec3(lessThanEqual(normal, vec3(TC_PIVOT))));
    }
    return mix(normal, film, uFilmStrength);
@@ -69,8 +69,8 @@ vec3 pass_tone_curve(vec3 c) {
   if (uCurveExp < 1.0) {
     return clamp(TC_PIVOT + (t - TC_PIVOT) * uCurveExp, 0.0, 1.0);
   }
-  vec3 lo = TC_PIVOT * pow(t / TC_PIVOT, vec3(uCurveExp));
-  vec3 hi = 1.0 - (1.0 - TC_PIVOT) * pow(max((1.0 - t) / (1.0 - TC_PIVOT), 0.0), vec3(uCurveExp));
+  vec3 lo = TC_PIVOT * pow(max(t / TC_PIVOT, vec3(1.0e-6)), vec3(uCurveExp));
+  vec3 hi = 1.0 - (1.0 - TC_PIVOT) * pow(max((1.0 - t) / (1.0 - TC_PIVOT), vec3(1.0e-6)), vec3(uCurveExp));
   return mix(hi, lo, vec3(lessThanEqual(t, vec3(TC_PIVOT))));
 }`,
   setUniforms(gl, loc, { settings, sourceIsRaw }) {

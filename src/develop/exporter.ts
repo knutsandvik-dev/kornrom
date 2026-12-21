@@ -190,6 +190,7 @@ export async function renderToBody(
     return { body, width: W, height: H, bits };
   } finally {
     // Frigjør GPU-minnet med en gang (store teksturer).
+    pipeline.dispose();
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }

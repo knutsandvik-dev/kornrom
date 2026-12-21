@@ -64,7 +64,7 @@ const PREVIEW_SIZE = 2048;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [lensCorrectionPass, detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
+  linear: [detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };
@@ -402,6 +402,18 @@ export class Editor {
     void this.flushSave();
     this._active = false;
     this.loadToken++; // ignorer pågående lasting
+    if (this.rawReloadTimer !== null) {
+      clearTimeout(this.rawReloadTimer);
+      this.rawReloadTimer = null;
+    }
+    if (this.autoDetailTimer !== null) {
+      clearTimeout(this.autoDetailTimer);
+      this.autoDetailTimer = null;
+    }
+    if (this.frame) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
     this.endDrag();
     this.el.view.hidden = true;
     this.crop?.reset();
@@ -650,6 +662,10 @@ export class Editor {
     if (this.preview && Math.max(this.preview.width, this.preview.height) >= 4096) return;
     const maxSize = Math.min(4096, pipeline.maxTextureSize);
     if (maxSize <= 2048) return;
+    if (this.rawReloadTimer !== null) {
+      clearTimeout(this.rawReloadTimer);
+      this.rawReloadTimer = null;
+    }
     const token = ++this.loadToken;
     this.rawDetailInFlight = true;
     this.cb.onStatus("Laster detaljvisning for RAW …");
@@ -915,8 +931,11 @@ export class Editor {
         throw new Error(`Fargeprofilen «${this.luts.name(settings.lut)}» kunne ikke lastes: ${errorText(err)}`);
       }
     }
-    // Korn og halation er definert i forhåndsvisningens piksler – skaler til eksportstørrelsen.
-    const pixelScale = Math.max(img.width, img.height) / Math.max(preview.width, preview.height);
+    // Korn og halation er definert i standard forhåndsvisning (2048 px) – ikke i 4096 px detaljvisning.
+    const imgLong = Math.max(img.width, img.height);
+    const srcLong = Math.max(file.width ?? 0, file.height ?? 0, imgLong);
+    const previewLong = Math.max(1, Math.min(PREVIEW_SIZE, pipeline.maxTextureSize, srcLong));
+    const pixelScale = imgLong / previewLong;
     const input: RenderInput = {
       settings,
       sourceIsRaw: img.sourceIsRaw,
@@ -1174,6 +1193,9 @@ export class Editor {
         if (this.file?.id === file.id) {
           this.dirty = true; // prøv igjen ved neste endring
           this.panel.setSaveState("Ikke lagret", true);
+        } else {
+          this.cb.onStatus(`ADVARSEL: endringer for ${file.fileName} gikk ikke gjennom (${errorText(err)})`, true);
+          return;
         }
         this.cb.onStatus(`Kunne ikke lagre redigeringer for ${file.fileName}: ${errorText(err)}`, true);
       }
@@ -1229,7 +1251,10 @@ export class Editor {
     this.el.zoom.textContent = this.viewport.label();
   }
 
+  private cubeExportInstalled = false;
   private installCubeExportButton(): void {
+   if (this.cubeExportInstalled) return;
+   this.cubeExportInstalled = true;
    if (this.el.panel.querySelector('[data-kr-cube-export="1"]')) return;
    const button = document.createElement("button");
    button.type = "button";
@@ -1240,7 +1265,7 @@ export class Editor {
      button.disabled = true;
      try {
        const cube = generateGlobalCube(this.settings);
-       downloadCube(cube, "Kornrom-Global-Color.cube");
+       downloadCube(cube, "LUMORA-Global-Color.cube");
        this.cb.onStatus("CUBE LUT klargjort for nedlasting (33³, 8-bit GPU-avlesning)");
      } catch (error) {
        this.cb.onStatus(`CUBE-eksport feilet: ${String(error)}`, true);

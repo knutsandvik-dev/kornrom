@@ -1,5 +1,5 @@
-//! Explicit coordinated shutdown for the scanner and online monitor.
-//! NOT wired to app exit. Does not close LibraryState.db or enable restore.
+//! Explicit coordinated shutdown for the scanner, online monitor, and backup worker.
+//! Wired to app exit (`RunEvent::ExitRequested`). Does not close LibraryState.db or enable restore.
 use std::time::{Duration, Instant};
 use super::{LibraryState, watch::OnlineMonitor, auto_backup::BackupWorkerState};
 
@@ -12,6 +12,8 @@ pub fn stop_background_workers(
     timeout: Duration,
 ) -> Result<(), String> {
     let started = Instant::now();
+    // Signal cooperative cancellation to the backup worker as early as possible.
+    backup.request_cancel();
     // Sets the shared shutdown flag and stops the root debouncer.
     let ack = library.request_worker_shutdown()?;
     // The online monitor may still be reading the main SQLite connection.

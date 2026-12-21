@@ -10,7 +10,7 @@ fn recover_missing_disposable_catalog(
     staging: &Path,
 ) -> Result<(), String> {
     if active == original || active == staging || original == staging {
-        return Err("Stiene mÃ¥ vÃ¦re forskjellige".into());
+        return Err("Stiene må være forskjellige".into());
     }
     if active.exists() || staging.exists() {
         return Err("Aktiv katalog eller mellomfil finnes allerede".into());

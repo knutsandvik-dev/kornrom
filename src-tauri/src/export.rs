@@ -70,6 +70,11 @@ pub struct ExportResult {
 // ---------- Forespørsel ----------
 
 pub fn parse_body(body: &[u8]) -> Result<(ExportMeta, &[u8]), String> {
+    let (meta, offset) = parse_header(body)?;
+    Ok((meta, &body[offset..]))
+}
+
+fn parse_header(body: &[u8]) -> Result<(ExportMeta, usize), String> {
     let len_bytes: [u8; 4] = body
         .get(0..4)
         .and_then(|b| b.try_into().ok())
@@ -78,11 +83,11 @@ pub fn parse_body(body: &[u8]) -> Result<(ExportMeta, &[u8]), String> {
     if len == 0 || len > MAX_HEADER_BYTES {
         return Err("Ugyldig eksporthode".into());
     }
-    let json = body.get(4..4 + len).ok_or("Avkortet eksportforespørsel")?;
+    let end = 4usize.checked_add(len).ok_or("Ugyldig eksporthode")?;
+    let json = body.get(4..end).ok_or("Avkortet eksportforespørsel")?;
     let meta: ExportMeta = serde_json::from_slice(json).map_err(|e| format!("Ugyldig eksporthode: {e}"))?;
-    let pixels = &body[4 + len..];
-    validate(&meta, pixels.len())?;
-    Ok((meta, pixels))
+    validate(&meta, body.len().saturating_sub(end))?;
+    Ok((meta, end))
 }
 
 fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
@@ -109,7 +114,7 @@ fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
         }
     }
     if !(1..=100).contains(&meta.quality) {
-        return Err("JPEG-kvalitet må være 1–100".into());
+        return Err("Kvalitet må være 1–100".into());
     }
     let expected = (meta.width as usize)
         .checked_mul(meta.height as usize)
@@ -249,7 +254,7 @@ pub fn build_exif(m: &PhotoMeta) -> Result<Vec<u8>, exif::Error> {
         value: Value::Rational(vec![Rational { num, denom }]),
     };
     let mut fields = vec![
-        ascii(Tag::Software, "Kornrom"),
+        ascii(Tag::Software, "LUMORA"),
         Field { tag: Tag::Orientation, ifd_num: In::PRIMARY, value: Value::Short(vec![1]) },
     ];
     if let Some(v) = &m.make {
@@ -376,7 +381,7 @@ fn tiff_err(e: tiff::TiffError) -> String {
 macro_rules! write_tiff_tags {
     ($dir:expr, $m:expr) => {{
         let m: &PhotoMeta = $m;
-        $dir.write_tag(TiffTag::Software, "Kornrom").map_err(tiff_err)?;
+        $dir.write_tag(TiffTag::Software, "LUMORA").map_err(tiff_err)?;
         if let Some(v) = &m.make {
             $dir.write_tag(TiffTag::Unknown(271), v.as_str()).map_err(tiff_err)?;
         }
@@ -439,7 +444,9 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
     let photo = source_meta(source, kind);
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
     let file_name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{file_name}.kornrom-tmp-{}", std::process::id()));
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{file_name}.kornrom-tmp-{}-{seq}", std::process::id()));
 
     let written = match meta.format {
         ExportFormat::Jpeg => encode_jpeg(meta, pixels, &photo).and_then(|(bytes, exif)| {
@@ -461,13 +468,25 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
         }
     };
     // Noen andre kan ha laget samme filnavn mens vi skrev – aldri overskriv.
-    if target.exists() {
-        let _ = fs::remove_file(&tmp);
-        return Err("Målfilen ble opprettet av noe annet underveis – prøv igjen".into());
-    }
-    if let Err(e) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Kunne ikke lagre {}: {e}", target.display()));
+    match fs::hard_link(&tmp, &target) {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&tmp);
+            return Err("Målfilen ble opprettet av noe annet underveis – prøv igjen".into());
+        }
+        Err(_) => {
+            // Filsystemet støtter kanskje ikke hardlenker (f.eks. exFAT/FAT32): fall tilbake med sjekk.
+            if target.exists() {
+                let _ = fs::remove_file(&tmp);
+                return Err("Målfilen ble opprettet av noe annet underveis – prøv igjen".into());
+            }
+            if let Err(e) = fs::rename(&tmp, &target) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Kunne ikke lagre {}: {e}", target.display()));
+            }
+        }
     }
     let bytes = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     Ok(ExportResult { path: target.to_string_lossy().into_owned(), file_name, bytes, exif })
@@ -481,7 +500,7 @@ pub async fn export_write(library: State<'_, LibraryState>, request: Request<'_>
         InvokeBody::Raw(bytes) => bytes.clone(),
         _ => return Err("Forventet binære bildedata".into()),
     };
-    let (meta, _) = parse_body(&body)?;
+    let (meta, pixel_offset) = parse_header(&body)?;
     let location = {
         let conn = library.lock_db();
         db::file_location(&conn, meta.file_id)
@@ -490,8 +509,7 @@ pub async fn export_write(library: State<'_, LibraryState>, request: Request<'_>
     };
     let dir = PathBuf::from(&meta.dir);
     tauri::async_runtime::spawn_blocking(move || {
-        let (meta, pixels) = parse_body(&body)?;
-        write_export(&meta, pixels, &location.abs_path, location.kind, &dir)
+        write_export(&meta, &body[pixel_offset..], &location.abs_path, location.kind, &dir)
     })
     .await
     .map_err(|e| format!("Eksporten ble avbrutt: {e}"))?

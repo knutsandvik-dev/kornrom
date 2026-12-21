@@ -98,7 +98,7 @@ vec3 pass_grain(vec3 c) {
 
   float l = clamp(dot(c, LUMA709), 0.0, 1.0);
   float peak = pow(GRAIN_PEAK, GRAIN_A) * pow(1.0 - GRAIN_PEAK, GRAIN_B);
-  float weight = pow(l, GRAIN_A) * pow(1.0 - l, GRAIN_B) / peak;
+  float weight = pow(max(l, 1.0e-6), GRAIN_A) * pow(max(1.0 - l, 1.0e-6), GRAIN_B) / peak;
   return clamp(c + n * (uGrainStrength * weight), 0.0, 1.0);
 }`,
   setUniforms(gl, loc, { settings, grainSeed, grainCoordScale }) {

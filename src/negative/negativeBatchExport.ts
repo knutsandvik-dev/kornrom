@@ -1,11 +1,15 @@
 import { installNegativeHistoryButton } from './negativeHistoryPanel';
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { darkAlert } from '../ui/darkDialogs';
+import { RAW_EXTENSIONS } from '../library/query';
 import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import './negativeBatchExport.css';
 export interface BatchFile { id: number; fileName: string }
 interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
-const isRaw = (f: BatchFile): boolean => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName);
+const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
+const isRaw = (f: BatchFile): boolean => RAW_RE.test(f.fileName);
 
 export function openNegativeBatchExport(
   selected: readonly BatchFile[], visible: readonly BatchFile[],
@@ -14,7 +18,7 @@ export function openNegativeBatchExport(
   const dialog = document.createElement('dialog'); dialog.className = 'kr-neg-batch';
   const title = document.createElement('h2'); title.textContent = 'Lagre konverterte negativer';
   const note = document.createElement('p');
-  note.textContent = '16-bit TIFF fra original RAW. Farger kan avvike noe fra 8-bit PNG. Manuell oppretting i vilkårlig vinkel støttes ikke ennå.';
+  note.textContent = '16-bit TIFF fra original RAW (sRGB-kodet uten ICC-profil). Manuell oppretting og beskjæring matcher forhåndsvisningen.';
   const scope = document.createElement('select'); scope.setAttribute('aria-label', 'Velg bilder');
   scope.add(new Option('Markerte med negativinnstillinger', 'selected'));
   scope.add(new Option('Alle gjennomgåtte i visningen', 'reviewed'));
@@ -29,27 +33,38 @@ export function openNegativeBatchExport(
   const kr46dRefresh = document.createElement('button');
   kr46dRefresh.type = 'button';
   kr46dRefresh.textContent = 'Oppdater oversikt';
-  let kr46dBusy = false;
+  let kr46dGen = 0;
   async function kr46dScan(): Promise<void> {
-    if (kr46dBusy || busy) return;
-    kr46dBusy = true; kr46dRefresh.disabled = true;
+    if (busy) return;
+    const myGen = ++kr46dGen;
+    kr46dRefresh.disabled = true;
     const files = targets();
     kr46dStatus.textContent = `Kontrollerer ${files.length} negativer…`;
     let ready = 0, untreated = 0, invalid = 0;
-    for (const f of files) {
-      try {
-        const text = await invoke<string | null>('load_negative_sidecar', { fileId: f.id });
-        if (!text) untreated++;
-        else {
+    const CONCURRENCY = 8;
+    for (let i = 0; i < files.length; i += CONCURRENCY) {
+      if (myGen !== kr46dGen) return;
+      const batch = files.slice(i, i + CONCURRENCY);
+      const outcomes = await Promise.all(batch.map(async (f): Promise<'ready' | 'untreated' | 'invalid'> => {
+        try {
+          const text = await invoke<string | null>('load_negative_sidecar', { fileId: f.id });
+          if (!text) return 'untreated';
           const obj: unknown = JSON.parse(text);
-          if (obj && typeof obj === 'object' && 'settings' in obj) ready++;
-          else invalid++;
+          return obj && typeof obj === 'object' && 'settings' in obj ? 'ready' : 'invalid';
+        } catch {
+          return 'invalid';
         }
-      } catch { invalid++; }
+      }));
+      if (myGen !== kr46dGen) return;
+      for (const o of outcomes) {
+        if (o === 'ready') ready++;
+        else if (o === 'untreated') untreated++;
+        else invalid++;
+      }
     }
     kr46dStatus.textContent = `${ready} klare · ${untreated} ubehandlede · ${invalid} ugyldige sidecar. ` +
       'Eksporterte kopier kontrolleres ved lagring.';
-    kr46dBusy = false; kr46dRefresh.disabled = false;
+    kr46dRefresh.disabled = false;
   }
   kr46dRefresh.addEventListener('click', () => { void kr46dScan(); });
   scope.addEventListener('change', () => { void kr46dScan(); });
@@ -80,10 +95,15 @@ export function openNegativeBatchExport(
   };
   scope.addEventListener('change',update);
   close.addEventListener('click',() => { if (!busy) dialog.close(); });
-  cancel.addEventListener('click',() => { stop = true; cancel.disabled = true; output.textContent = 'Avbryter etter gjeldende bilde…'; });
+  cancel.addEventListener('click',() => {
+    stop = true;
+    cancel.disabled = true;
+    output.textContent = 'Avbryter …';
+    void invoke('cancel_negative_batch_tiff').catch(() => {});
+  });
   start.addEventListener('click',async () => {
     const files = targets(); if (busy || files.length < 1 || files.length > 100) return;
-    if (!window.confirm(`Eksportere ${files.length} gjennomgåtte RAW-negativer som TIFF-kopier? Originalene beholdes.`)) return;
+    if (!(await ask(`Eksportere ${files.length} gjennomgåtte RAW-negativer som TIFF-kopier? Originalene beholdes.`, { title: 'Eksporter 16-bit TIFF', kind: 'info' }))) return;
     busy = true; stop = false; update(); close.disabled = true; scope.disabled = true; existing.disabled = true;
     cancel.disabled = false; progress.max = files.length; progress.value = 0;
     let saved = 0, skipped = 0, failed = 0;
@@ -110,11 +130,14 @@ export function openNegativeBatchExport(
       let s: NegativeSettings | null;
       try { s = await readSidecar(f.id); }
       catch (err) {
-        failed++; lines.push(`${f.fileName}: sidecar kunne ikke leses (${String(err)})`);
+        const msg = `sidecar kunne ikke leses (${String(err)})`;
+        failed++; lines.push(`${f.fileName}: ${msg}`);
+        await historyRecord(f, 'failed', null, msg);
         progress.value++; continue;
       }
       if (!s) {
         skipped++; lines.push(`${f.fileName}: mangler negativ-sidecar`);
+        await historyRecord(f, 'skipped', null, 'mangler negativ-sidecar');
         progress.value++; continue;
       }
       const item = { fileId:f.id, filmBase:s.filmBase.map(v=>Math.round(v)), rgbMidtones:s.rgbMidtones,
@@ -125,6 +148,13 @@ export function openNegativeBatchExport(
       try {
         const results = await invoke<Result[]>('export_negative_batch_tiff', { items:[item], existing:existing.value });
         const r = results[0];
+        if (r?.error === 'Avbrutt av bruker' || stop) {
+          if (r?.error === 'Avbrutt av bruker') {
+            lines.push(`${f.fileName}: avbrutt`);
+            await historyRecord(f, 'skipped', null, 'avbrutt av bruker');
+            break;
+          }
+        }
         if (r?.error || !r?.path) { failed++; lines.push(`${f.fileName}: ${r?.error ?? 'Ukjent feil'}`); }
         else if (r.skipped) skipped++;
         else saved++;
@@ -134,7 +164,7 @@ export function openNegativeBatchExport(
     }
       if (historyId !== null) {
         try { await invoke<void>('negative_history_finish', {
-          runId: historyId, endedAt: Math.floor(Date.now()/1000), status: stop ? 'cancelled' : failed ? 'completed' : 'completed',
+          runId: historyId, endedAt: Math.floor(Date.now()/1000), status: stop ? 'cancelled' : (failed > 0 && saved === 0 && skipped === 0) ? 'failed' : 'completed',
         }); } catch (err) { historyWarning = `Historikkavslutning feilet: ${String(err)}`; }
       }
     output.replaceChildren();
@@ -172,7 +202,7 @@ export function openNegativeBatchExport(
       else ambiguous.push(normalized);
     }
     if (missing.length || ambiguous.length || !matches.length) {
-      window.alert(`Kan ikke velge feilede negativer sikkert. Mangler i gjeldende visning: ${missing.join(', ') || 'ingen'}. Flere med samme navn: ${ambiguous.join(', ') || 'ingen'}. Ingen eksport startet.`);
+      void darkAlert('Kan ikke velge feilede negativer', `Kan ikke velge feilede negativer sikkert.\nMangler i gjeldende visning: ${missing.join(', ') || 'ingen'}.\nFlere med samme navn: ${ambiguous.join(', ') || 'ingen'}.\nIngen eksport startet.`);
       return false;
     }
     // Close current dialog before opening a fresh batch selection.

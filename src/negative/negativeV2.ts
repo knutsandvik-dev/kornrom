@@ -31,14 +31,27 @@ export function estimateBalance(data: Uint8ClampedArray, width: number, height: 
 export function balancePositive(image: ImageData, strength: number, topExclude = 0.03, sample?: ImageData): ImageData { // NEGATIVLAB5B-ROI
   const amount = clamp01(strength);
   if (!amount) return image;
-  const { shadows, highlights } = estimateBalance((sample ?? image).data, (sample ?? image).width, (sample ?? image).height, 0.01, 0.99, sample ? 0.03 : topExclude);
-  const result = new Uint8ClampedArray(image.data);
-  for (let k = 0; k < result.length; k += 4) {
-    for (let c = 0; c < 3; c++) {
-      const range = Math.max(24, highlights[c] - shadows[c]);
-      const balanced = clamp01((image.data[k + c] - shadows[c]) / range) * 255;
-      result[k + c] = Math.round(image.data[k + c] * (1 - amount) + balanced * amount);
+  const srcImg = sample ?? image;
+  const { shadows, highlights } = estimateBalance(srcImg.data, srcImg.width, srcImg.height, 0.01, 0.99, sample ? 0.03 : topExclude);
+  const oneMinus = 1 - amount;
+  const luts = [0, 1, 2].map(c => {
+    const sh = shadows[c];
+    const invRange = 1 / Math.max(24, highlights[c] - sh);
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      const balanced = clamp01((v - sh) * invRange) * 255;
+      lut[v] = Math.round(v * oneMinus + balanced * amount);
     }
+    return lut;
+  });
+  const src = image.data;
+  const result = new Uint8ClampedArray(src.length);
+  const lutR = luts[0], lutG = luts[1], lutB = luts[2];
+  for (let k = 0; k < src.length; k += 4) {
+    result[k] = lutR[src[k]];
+    result[k + 1] = lutG[src[k + 1]];
+    result[k + 2] = lutB[src[k + 2]];
+    result[k + 3] = src[k + 3];
   }
   return new ImageData(result, image.width, image.height);
 }
@@ -47,7 +60,7 @@ export function balancePositive(image: ImageData, strength: number, topExclude =
 export function estimateStraighten(image: ImageData): { angle: number; confidence: number } {
   const w = image.width, h = image.height, d = image.data;
   const stride = Math.max(2, Math.ceil(Math.max(w, h) / 500));
-  const points: { x: number; y: number; weight: number }[] = [];
+  const points: { dev: number; weight: number }[] = [];
   const luminance = (x: number, y: number): number => {
     const k = (y * w + x) * 4;
     return 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
@@ -63,18 +76,14 @@ export function estimateStraighten(image: ImageData): { angle: number; confidenc
       const theta = Math.atan2(gy, gx) * 180 / Math.PI;
       const dev = ((theta + 45) % 90 + 90) % 90 - 45;
       if (Math.abs(dev) > 9) continue;
-      points.push({ x, y, weight: mag });
+      points.push({ dev, weight: mag });
     }
   }
   if (points.length < 30) return { angle: 0, confidence: 0 };
-  // Weighted gradient orientation histogram, 0.5 degree bins.
+  // Weighted gradient orientation histogram, 0.5 degree bins (reuses precomputed dev).
   const hist = new Float64Array(37);
   for (const p of points) {
-    const gx = luminance(Math.min(w - 1, p.x + stride), p.y) - luminance(Math.max(0, p.x - stride), p.y);
-    const gy = luminance(p.x, Math.min(h - 1, p.y + stride)) - luminance(p.x, Math.max(0, p.y - stride));
-    const theta = Math.atan2(gy, gx) * 180 / Math.PI;
-    const dev = ((theta + 45) % 90 + 90) % 90 - 45;
-    const bin = Math.round((dev + 9) * 2);
+    const bin = Math.round((p.dev + 9) * 2);
     if (bin >= 0 && bin < hist.length) hist[bin] += p.weight;
   }
   let best = 0; let total = 0;

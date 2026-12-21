@@ -110,7 +110,7 @@ export class SeriesPicker {
 
   private advance(voted: boolean): void {
     if (this.busy && !voted) return;
-    if (this.pairIndex + 2 >= this.files.length) {
+    if (this.pairIndex + 3 >= this.files.length) {
       this.message.textContent = `Ferdig: ${this.completed} vurderte par.`;
       this.next.disabled = true;
       this.images.replaceChildren();

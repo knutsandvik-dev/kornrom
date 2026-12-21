@@ -225,14 +225,15 @@ fn apply_flip(img: DynamicImage, flip: i32) -> DynamicImage {
 }
 
 fn encode_thumbnail(img: &DynamicImage) -> Result<Vec<u8>, ThumbError> {
-    let small = if img.width() > THUMB_SIZE || img.height() > THUMB_SIZE {
-        img.thumbnail(THUMB_SIZE, THUMB_SIZE)
-    } else {
-        img.clone()
-    };
-    let rgb = small.into_rgb8();
     let mut out = Vec::new();
-    rgb.write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY))?;
+    if img.width() > THUMB_SIZE || img.height() > THUMB_SIZE {
+        let small = img.thumbnail(THUMB_SIZE, THUMB_SIZE);
+        let rgb = small.into_rgb8();
+        rgb.write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY))?;
+    } else {
+        let rgb = img.to_rgb8();
+        rgb.write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY))?;
+    }
     Ok(out)
 }
 

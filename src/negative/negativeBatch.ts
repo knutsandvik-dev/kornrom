@@ -1,6 +1,8 @@
 /** Copy/paste negative settings to selected or all images without overwriting originals.
  * Stored per file ID, and applied when each negative opens.
  */
+export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear';
+
 export interface NegativeSettings {
   filmBase: [number, number, number];
   exposure: number;
@@ -12,6 +14,17 @@ export interface NegativeSettings {
   mirrorY: boolean;
   straighten: number;
   crop: { x: number; y: number; w: number; h: number } | null;
+  colorMode?: NegativeColorMode;
+  densityStrength?: number;
+  densityHighlights?: number;
+  densityColor?: number;
+  rawRoiCheck?: boolean;
+  rawToneCheck?: boolean;
+  rawToneStrength?: number;
+  rawChannelBalance?: number;
+  useMotifBox?: boolean;
+  excludeTopBox?: boolean;
+  rollCheck?: boolean;
 }
 const PREFIX = 'kornrom.negative.settings.v1.';
 const COPY = 'kornrom.negative.copied.v1';
@@ -24,6 +37,9 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     return [0, 1, 2].map(i => finite(a[i], fallback, lo, hi)) as [number, number, number];
   };
   const crop = o.crop && typeof o.crop === 'object' ? o.crop as Record<string, unknown> : null;
+  const colorMode = o.colorMode === 'classic' || o.colorMode === 'natural' || o.colorMode === 'density' || o.colorMode === 'rawlinear'
+    ? o.colorMode
+    : undefined;
   return {
     filmBase: rgb(o.filmBase, 255, 1, 255),
     exposure: finite(o.exposure, 0, -5, 5),
@@ -37,6 +53,17 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
       x: finite(crop.x, 0, 0, 1), y: finite(crop.y, 0, 0, 1),
       w: finite(crop.w, 1, .02, 1), h: finite(crop.h, 1, .02, 1),
     } : null,
+    ...(colorMode !== undefined ? { colorMode } : {}),
+    ...(typeof o.densityStrength === 'number' ? { densityStrength: finite(o.densityStrength, 100, 0, 100) } : {}),
+    ...(typeof o.densityHighlights === 'number' ? { densityHighlights: finite(o.densityHighlights, 100, 0, 100) } : {}),
+    ...(typeof o.densityColor === 'number' ? { densityColor: finite(o.densityColor, 0, 0, 100) } : {}),
+    ...(typeof o.rawRoiCheck === 'boolean' ? { rawRoiCheck: o.rawRoiCheck } : {}),
+    ...(typeof o.rawToneCheck === 'boolean' ? { rawToneCheck: o.rawToneCheck } : {}),
+    ...(typeof o.rawToneStrength === 'number' ? { rawToneStrength: finite(o.rawToneStrength, 50, 0, 100) } : {}),
+    ...(typeof o.rawChannelBalance === 'number' ? { rawChannelBalance: finite(o.rawChannelBalance, 0, 0, 100) } : {}),
+    ...(typeof o.useMotifBox === 'boolean' ? { useMotifBox: o.useMotifBox } : {}),
+    ...(typeof o.excludeTopBox === 'boolean' ? { excludeTopBox: o.excludeTopBox } : {}),
+    ...(typeof o.rollCheck === 'boolean' ? { rollCheck: o.rollCheck } : {}),
   };
 }
 export function getCopiedNegativeSettings(): NegativeSettings | null {

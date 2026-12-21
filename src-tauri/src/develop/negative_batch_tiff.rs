@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use image::{ImageBuffer, Rgb, imageops};
+use rayon::prelude::*;
 use crate::library::{db, LibraryState};
 use crate::raw::{self, DecodeOptions};
 use super::negative_tiff16;
@@ -30,49 +31,80 @@ pub struct CropRect { x: f32, y: f32, w: f32, h: f32 }
 pub struct NegativeBatchResult { pub file_id: i64, pub path: Option<String>, pub error: Option<String>, pub skipped: bool }
 
 
-/// Rotate a 16-bit RGB image around its center, preserving output dimensions.
-/// Black corner triangles are automatically removed by a conservative centered crop.
-/// Uses bilinear sampling without quantizing to 8-bit.
+fn srgb_to_linear(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// Rotate a 16-bit RGB image around its center using bilinear sampling without quantizing to 8-bit.
+/// When `expand_canvas` is true, output dimensions expand identically to frontend `drawGeometry()`
+/// so crop coordinates expressed relative to the expanded canvas match pixel-for-pixel.
 fn rotate_rgb16_bilinear(
-    src: &ImageBuffer<Rgb<u16>, Vec<u16>>, degrees: f32,
+    src: &ImageBuffer<Rgb<u16>, Vec<u16>>, degrees: f32, expand_canvas: bool,
 ) -> ImageBuffer<Rgb<u16>, Vec<u16>> {
-    let (w,h) = src.dimensions();
-    if w == 0 || h == 0 { return src.clone(); }
+    let (sw, sh) = src.dimensions();
+    if sw == 0 || sh == 0 { return src.clone(); }
     let theta = degrees.to_radians();
     let (sin, cos) = theta.sin_cos();
-    let cx = (w as f32 - 1.0) * 0.5;
-    let cy = (h as f32 - 1.0) * 0.5;
-    let mut dst = ImageBuffer::from_pixel(w,h,Rgb([0u16;3]));
-    for y in 0..h {
-        for x in 0..w {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let sx = cos * dx + sin * dy + cx;
-            let sy = -sin * dx + cos * dy + cy;
-            if sx < 0.0 || sy < 0.0 || sx > (w-1) as f32 || sy > (h-1) as f32 { continue; }
-            let x0 = sx.floor() as u32; let y0 = sy.floor() as u32;
-            let x1 = (x0+1).min(w-1); let y1 = (y0+1).min(h-1);
-            let fx = sx-x0 as f32; let fy = sy-y0 as f32;
-            let p00=src.get_pixel(x0,y0); let p10=src.get_pixel(x1,y0);
-            let p01=src.get_pixel(x0,y1); let p11=src.get_pixel(x1,y1);
-            let mut out=[0u16;3];
+    let (dst_w, dst_h) = if expand_canvas {
+        let ew = (sw as f32 * cos.abs() + sh as f32 * sin.abs()).ceil().max(1.0) as u32;
+        let eh = (sw as f32 * sin.abs() + sh as f32 * cos.abs()).ceil().max(1.0) as u32;
+        (ew, eh)
+    } else {
+        (sw, sh)
+    };
+    let scx = (sw as f32 - 1.0) * 0.5;
+    let scy = (sh as f32 - 1.0) * 0.5;
+    let dcx = (dst_w as f32 - 1.0) * 0.5;
+    let dcy = (dst_h as f32 - 1.0) * 0.5;
+    let mut dst_buf = vec![0u16; (dst_w as usize) * (dst_h as usize) * 3];
+    let src_raw = src.as_raw();
+    let sw_us = sw as usize;
+    let max_sx = (sw - 1) as f32;
+    let max_sy = (sh - 1) as f32;
+    let row_stride = dst_w as usize * 3;
+    dst_buf.par_chunks_mut(row_stride).enumerate().for_each(|(y, row)| {
+        let dy = y as f32 - dcy;
+        let sin_dy = sin * dy + scx;
+        let cos_dy = cos * dy + scy;
+        for x in 0..dst_w {
+            let dx = x as f32 - dcx;
+            let sx = cos * dx + sin_dy;
+            let sy = -sin * dx + cos_dy;
+            if sx < 0.0 || sy < 0.0 || sx > max_sx || sy > max_sy { continue; }
+            let x0 = sx.floor() as usize; let y0 = sy.floor() as usize;
+            let x1 = (x0 + 1).min(sw_us - 1); let y1 = (y0 + 1).min(sh as usize - 1);
+            let fx = sx - x0 as f32; let fy = sy - y0 as f32;
+            let ifx = 1.0 - fx; let ify = 1.0 - fy;
+            let i00 = (y0 * sw_us + x0) * 3;
+            let i10 = (y0 * sw_us + x1) * 3;
+            let i01 = (y1 * sw_us + x0) * 3;
+            let i11 = (y1 * sw_us + x1) * 3;
+            let o = x as usize * 3;
             for c in 0..3 {
-                let top=p00[c] as f32*(1.0-fx)+p10[c] as f32*fx;
-                let bottom=p01[c] as f32*(1.0-fx)+p11[c] as f32*fx;
-                out[c]=(top*(1.0-fy)+bottom*fy).round().clamp(0.0,65535.0) as u16;
+                let top = src_raw[i00 + c] as f32 * ifx + src_raw[i10 + c] as f32 * fx;
+                let bottom = src_raw[i01 + c] as f32 * ifx + src_raw[i11 + c] as f32 * fx;
+                row[o + c] = (top * ify + bottom * fy).round().clamp(0.0, 65535.0) as u16;
             }
-            dst.put_pixel(x,y,Rgb(out));
         }
+    });
+    let dst = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_raw(dst_w, dst_h, dst_buf).expect("valid rotated buffer");
+    if expand_canvas {
+        return dst;
     }
-    // Largest simple centered axis-aligned rectangle inside the rotated original.
-    // Conservative choice: preserves the center, may crop more than necessary.
-    let a=theta.abs();
-    let shrink=(a.sin().abs() * (w.max(h) as f32)).ceil() as u32;
-    let margin_x=shrink.min(w.saturating_sub(1)/3);
-    let margin_y=shrink.min(h.saturating_sub(1)/3);
-    let crop_w=w.saturating_sub(2*margin_x).max(1);
-    let crop_h=h.saturating_sub(2*margin_y).max(1);
-    imageops::crop_imm(&dst,margin_x,margin_y,crop_w,crop_h).to_image()
+    // No explicit crop: trim black corner triangles conservatively.
+    let a = theta.abs();
+    let shrink = (a.sin().abs() * (sw.max(sh) as f32)).ceil() as u32;
+    let margin_x = shrink.min(sw.saturating_sub(1) / 3);
+    let margin_y = shrink.min(sh.saturating_sub(1) / 3);
+    let crop_w = sw.saturating_sub(2 * margin_x).max(1);
+    let crop_h = sh.saturating_sub(2 * margin_y).max(1);
+    imageops::crop_imm(&dst, margin_x, margin_y, crop_w, crop_h).to_image()
 }
 
 fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(u32,u32,Vec<u16>),String> {
@@ -81,21 +113,36 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let exp = if s.exposure.is_finite() { s.exposure.clamp(-5.0,5.0) } else {0.0};
     let gamma = if s.gamma.is_finite() { s.gamma.clamp(0.1,5.0) } else {1.0};
     let balance = if s.auto_balance.is_finite() { (s.auto_balance/100.0).clamp(0.0,1.0) } else {0.0};
-    let base = s.film_base.map(|v| (v.max(1) as f32)/255.0);
+    // Frontend film_base is sRGB-encoded (0..255); linearize before dividing linear RAW values.
+    let base = s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6));
     // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
     // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
-    let mut inverted = Vec::with_capacity(input.len());
-    let mut lum_hist = [0u32; 256];
-    for rgb in input.chunks_exact(3) {
-        let mut v = [0f32; 3];
-        for c in 0..3 {
-            v[c] = (1.0 - (rgb[c] as f32 / 65535.0) / base[c]).clamp(0.0, 1.0);
-            inverted.push(v[c]);
-        }
-        let luminance = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
-        let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
-        lum_hist[bin] += 1;
-    }
+    // Precompute reciprocal film base and 4096-entry LUT for sRGB+gamma (avoids millions of powf calls).
+    let inv_base = base.map(|b| 1.0 / (65535.0 * b));
+    let mut pixels = vec![0f32; input.len()];
+    let (lum_hist, ()) = pixels.par_chunks_mut(3 * 4096).zip(input.par_chunks(3 * 4096))
+        .fold(
+            || ([0u32; 256], ()),
+            |(mut h, ()), (dst_chunk, src_chunk)| {
+                for (d, rgb) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+                    let v0 = (1.0 - rgb[0] as f32 * inv_base[0]).clamp(0.0, 1.0);
+                    let v1 = (1.0 - rgb[1] as f32 * inv_base[1]).clamp(0.0, 1.0);
+                    let v2 = (1.0 - rgb[2] as f32 * inv_base[2]).clamp(0.0, 1.0);
+                    d[0] = v0; d[1] = v1; d[2] = v2;
+                    let luminance = 0.2126 * v0 + 0.7152 * v1 + 0.0722 * v2;
+                    let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
+                    h[bin] += 1;
+                }
+                (h, ())
+            },
+        )
+        .reduce(
+            || ([0u32; 256], ()),
+            |(mut a, ()), (b, ())| {
+                for i in 0..256 { a[i] += b[i]; }
+                (a, ())
+            },
+        );
     let total = (input.len() / 3) as u32;
     let percentile = |fraction: f32| -> f32 {
         let target = ((total as f32 * fraction).ceil() as u32).max(1);
@@ -108,12 +155,22 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     };
     let lo = percentile(0.01);
     let hi = percentile(0.99).max(lo + 0.05);
-    let mut pixels = Vec::with_capacity(input.len());
-    for &v in &inverted {
-        let normalized = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let exposed = (normalized * 2.0_f32.powf(exp)).clamp(0.0, 1.0);
-        pixels.push(exposed.powf(1.0 / gamma));
-    }
+    let inv_range = 1.0 / (hi - lo);
+    let exp_mul = 2.0_f32.powf(exp);
+    let inv_gamma = 1.0 / gamma;
+    const LUT_N: usize = 4096;
+    let lut: Vec<f32> = (0..=LUT_N).map(|i| {
+        let norm = i as f32 / LUT_N as f32;
+        let exposed = (norm * exp_mul).clamp(0.0, 1.0);
+        linear_to_srgb(exposed).powf(inv_gamma)
+    }).collect();
+    pixels.par_chunks_mut(3 * 4096).for_each(|chunk| {
+        for v in chunk {
+            let norm = ((*v - lo) * inv_range).clamp(0.0, 1.0);
+            let idx = (norm * LUT_N as f32).round() as usize;
+            *v = lut[idx];
+        }
+    });
     // Match the existing PNG RGB auto-balance concept: independent 1/99%
     // channel percentiles on the developed image, blending by strength.
     let mut hist = [[0u32; 256]; 3];
@@ -139,17 +196,36 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
         shadows[c] = quantile(0.01);
         highlights[c] = quantile(0.99);
     }
-    let mut result = Vec::with_capacity(input.len());
-    for p in pixels.chunks_exact(3) {
-        for c in 0..3 {
-            let range = (highlights[c] - shadows[c]).max(24.0 / 255.0);
-            let normalized = ((p[c] - shadows[c]) / range).clamp(0.0, 1.0);
-            let mixed = p[c] * (1.0 - balance) + normalized * balance;
-            let mid = s.rgb_midtones[c];
-            let mid = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
-            result.push((mixed.powf(2.0_f32.powf(-mid)) * 65535.0).round() as u16);
+    let ranges = [0, 1, 2].map(|c| (highlights[c] - shadows[c]).max(24.0 / 255.0));
+    let mid_exps = [0, 1, 2].map(|c| {
+        let mid = s.rgb_midtones[c];
+        let clamped = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
+        2.0_f32.powf(-clamped)
+    });
+    let inv_ranges = ranges.map(|r| 1.0 / r);
+    let one_minus_bal = 1.0 - balance;
+    const MID_LUT_N: usize = 4096;
+    let mid_luts: [Vec<u16>; 3] = [0, 1, 2].map(|c| {
+        let exp = mid_exps[c];
+        (0..=MID_LUT_N)
+            .map(|i| {
+                let x = i as f32 / MID_LUT_N as f32;
+                (x.powf(exp) * 65535.0).round() as u16
+            })
+            .collect()
+    });
+    let mut result = vec![0u16; input.len()];
+    result.par_chunks_mut(3 * 4096).zip(pixels.par_chunks(3 * 4096)).for_each(|(dst_chunk, src_chunk)| {
+        for (d, p) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+            for c in 0..3 {
+                let normalized = ((p[c] - shadows[c]) * inv_ranges[c]).clamp(0.0, 1.0);
+                let mixed = (p[c] * one_minus_bal + normalized * balance).clamp(0.0, 1.0);
+                let idx = (mixed * MID_LUT_N as f32).round() as usize;
+                d[c] = mid_luts[c][idx];
+            }
         }
-    }
+    });
+    drop(pixels);
     let mut img=ImageBuffer::<Rgb<u16>,Vec<u16>>::from_raw(w,h,result).ok_or("Invalid image")?;
     match s.quarter_turns.rem_euclid(4) {
         1 => img=imageops::rotate90(&img), 2 => img=imageops::rotate180(&img),
@@ -159,7 +235,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     if s.mirror_y { img=imageops::flip_vertical(&img); }
     if !s.straighten.is_finite() { return Err("Ugyldig opprettingsvinkel".into()); }
     if s.straighten.abs() > 0.05 {
-        img = rotate_rgb16_bilinear(&img, s.straighten.clamp(-8.0, 8.0));
+        img = rotate_rgb16_bilinear(&img, s.straighten.clamp(-8.0, 8.0), s.crop.is_some());
     }
     if let Some(c)=&s.crop {
         if [c.x,c.y,c.w,c.h].iter().any(|v|!v.is_finite()) {return Err("Ugyldig utsnitt".into());}
@@ -175,9 +251,22 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     Ok((width,height,img.into_raw()))
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static BATCH_CANCEL: AtomicBool = AtomicBool::new(false);
+
+fn check_cancelled() -> Result<(), String> {
+    if BATCH_CANCEL.load(Ordering::Relaxed) {
+        Err("Avbrutt av bruker".into())
+    } else {
+        Ok(())
+    }
+}
+
 fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->Result<(String,bool),String>{
+    check_cancelled()?;
     let ext=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
-    if !["arw","cr2","cr3","raf","dng"].contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
+    if !crate::formats::RAW_EXTENSIONS.contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
     if !path.is_file(){return Err("Originalen er ikke tilgjengelig".into());}
     let stem=path.file_stem().and_then(|s|s.to_str()).ok_or("Ugyldig filnavn")?;
     let dir=path.parent().ok_or("Mangler bildemappe")?;
@@ -186,10 +275,12 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     // KR_PROFILE_V47C4: wall-clock timings and estimated live buffer sizes.
     let profile_start = std::time::Instant::now();
     let img=raw::decode_file(path,&DecodeOptions::default()).map_err(|e|e.to_string())?;
+    check_cancelled()?;
     let decode_ms = profile_start.elapsed().as_millis();
     let raw_mib = (img.data.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
     let process_start = std::time::Instant::now();
     let (w,h,rgb)=process_rgb(&img.data,img.width,img.height,item)?;
+    check_cancelled()?;
     let process_ms = process_start.elapsed().as_millis();
     let output_mib = (rgb.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
     if std::env::var_os("KORNROM_PROFILE_TIFF").is_some() {
@@ -198,6 +289,7 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     // v47c3: release decoded RAW buffer before TIFF encoder duplicates/output allocations.
     drop(img);
     for n in 0..1000 {
+        check_cancelled()?;
         let suffix=if n==0 {String::new()}else{format!("-{n}")};
         let out=dir.join(format!("{stem}-positiv{suffix}.tiff"));
         if out.exists(){continue;}
@@ -217,10 +309,16 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
 }
 
 #[tauri::command]
+pub fn cancel_negative_batch_tiff() {
+    BATCH_CANCEL.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
 pub async fn export_negative_batch_tiff(library:State<'_,LibraryState>,items:Vec<NegativeBatchItem>,existing:Option<String>)->Result<Vec<NegativeBatchResult>,String>{
     if items.is_empty()||items.len()>100 {return Err("Velg 1–100 bilder".into());}
     let mode=existing.unwrap_or_else(||"copy".into());
     if mode!="skip"&&mode!="copy" {return Err("Ugyldig filvalg".into());}
+    BATCH_CANCEL.store(false, Ordering::SeqCst);
     let resolved={
         let conn=library.lock_db();
         items.into_iter().map(|item| {
@@ -290,6 +388,19 @@ mod tests {
         let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None};
         let (w,h,buf)=process_rgb(&[0,32768,65535,65535,0,0],2,1,&item).unwrap();
         assert_eq!((w,h,buf.len()),(1,2,6));
+    }
+
+    #[test]
+    fn film_base_linearizes_srgb_and_straighten_expands_for_crop() {
+        // sRGB 0.5 corresponds to ~0.214 linear, not 0.5 linear.
+        assert!((srgb_to_linear(128.0 / 255.0) - 0.21586).abs() < 0.005);
+        assert!((linear_to_srgb(srgb_to_linear(0.5)) - 0.5).abs() < 0.001);
+
+        let src = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_pixel(100, 60, Rgb([32768; 3]));
+        let expanded = rotate_rgb16_bilinear(&src, 5.0, true);
+        assert!(expanded.width() > 100 && expanded.height() > 60);
+        let cropped = rotate_rgb16_bilinear(&src, 5.0, false);
+        assert!(cropped.width() < 100 && cropped.height() < 60);
     }
 }
 
