@@ -4,7 +4,7 @@ import './negativeLabLayout.css';
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   presets?: HTMLElement;
   controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
-  crop: HTMLElement; heal?: HTMLElement; actions: HTMLElement; image: HTMLElement;
+  crop: HTMLElement; heal?: HTMLElement; history?: HTMLElement; actions: HTMLElement; image: HTMLElement;
   advanced?: HTMLElement[];
 }): void {
   dialog.classList.add('kr-negative-lab');
@@ -60,6 +60,9 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   group('crop', 'Beskjæring', true, [sections.crop]);
   if (sections.heal) {
     group('heal', 'Støv og flekkfjerning', false, [sections.heal]);
+  }
+  if (sections.history) {
+    group('history', 'Historikk', false, [sections.history]);
   }
   if (sections.advanced && sections.advanced.length > 0) {
     const advBox = document.createElement('div');
@@ -127,7 +130,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
       btn.classList.add('is-primary');
       return 'right';
     }
-    if (t === 'lukk' || t === 'lagre kopi i bibliotek') return 'right';
+    if (t === 'lukk' || t === 'lagre kopi i bibliotek' || t === 'åpne i rediger') return 'right';
     if (
       t.startsWith('mål filmbase') ||
       t.startsWith('avbryt måling') ||

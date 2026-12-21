@@ -747,6 +747,11 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = 'Lagre kopi i bibliotek';
   saveCopy.disabled = true;
+  const openInEditorBtn = document.createElement('button');
+  openInEditorBtn.type = 'button';
+  openInEditorBtn.textContent = 'Åpne i Rediger';
+  openInEditorBtn.title = 'Lagre positiv PNG-kopi uten å røre originalen og åpne den rett i Rediger.';
+  openInEditorBtn.disabled = true;
   let sidecarTimer = 0;
   let applyingStored = false;
   let sidecarEnabled = false;
@@ -879,7 +884,7 @@ cropMode = 'auto';
     schedule();
     status.textContent = 'Smart konvertering brukt. Kontroller farger og utsnitt.';
   });
-  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
+  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
 
   // Filmtype-presets + enkel kopier/lim inn for det åpne negativet (bevarer alltid filmbase, utsnitt og geometri).
   const applyPresetValues = (v: FilmPresetValues): void => {
@@ -1145,10 +1150,34 @@ cropMode = 'auto';
   });
   healBox.append(healToggle, healRadiusRow, healInfo, healActions);
 
+  // UX-4.3: Klikkbart redigeringshistorikk-panel i Negativlab
+  const historyList = document.createElement('div');
+  historyList.className = 'kr-neg-history-list';
+  historyList.setAttribute('aria-label', 'Redigeringshistorikk');
+  const describeNegStep = (before: NegativeSettings, after: NegativeSettings): string => {
+    const labels: string[] = [];
+    if (JSON.stringify(before.filmBase) !== JSON.stringify(after.filmBase)) labels.push('Filmbase');
+    if (before.exposure !== after.exposure) labels.push('Eksponering');
+    if (before.gamma !== after.gamma) labels.push('Gamma');
+    if (before.autoBalance !== after.autoBalance) labels.push('Fargebalanse');
+    if (JSON.stringify(before.rgbMidtones) !== JSON.stringify(after.rgbMidtones)) labels.push('RGB-mellomtoner');
+    if (before.colorMode !== after.colorMode) labels.push('Modus');
+    if (JSON.stringify(before.crop) !== JSON.stringify(after.crop)) labels.push('Beskjæring');
+    if (before.quarterTurns !== after.quarterTurns || before.mirrorX !== after.mirrorX || before.mirrorY !== after.mirrorY || before.straighten !== after.straighten) {
+      labels.push('Geometri');
+    }
+    if (JSON.stringify(before.healSpots ?? []) !== JSON.stringify(after.healSpots ?? [])) labels.push('Støvfjerning');
+    if (before.densityStrength !== after.densityStrength || before.densityHighlights !== after.densityHighlights || before.densityColor !== after.densityColor) {
+      labels.push('Tetthet / farge');
+    }
+    return labels.length > 0 ? labels.slice(0, 2).join(', ') + (labels.length > 2 ? ' …' : '') : 'Justering';
+  };
+  let renderNegHistory: () => void = () => {};
+
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
     presets: presetBox,
-    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar, heal: healBox,
+    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar, heal: healBox, history: historyList,
     actions, image: cropWrap,
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
@@ -1396,6 +1425,36 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
     350,
     50,
   );
+  renderNegHistory = () => {
+    const { states, index } = negHistory.snapshots();
+    historyList.replaceChildren();
+    if (states.length === 0) return;
+    for (let i = 0; i < states.length; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'kr-neg-history-step';
+      btn.textContent = i === 0 ? 'Start / innlastet' : describeNegStep(states[i - 1]!, states[i]!);
+      btn.setAttribute('aria-current', String(i === index));
+      btn.disabled = i === index;
+      btn.addEventListener('click', () => {
+        negHistory.flush();
+        const cur = negHistory.snapshots().index;
+        const steps = Math.abs(i - cur);
+        let target: NegativeSettings | null = null;
+        for (let s = 0; s < steps; s++) {
+          target = i < cur ? negHistory.undo() : negHistory.redo();
+        }
+        if (target) {
+          applyingHistory = true;
+          try { applySettings(target); } finally { applyingHistory = false; }
+          renderNegHistory();
+          status.textContent = `Hoppet til historikksteg: ${btn.textContent}.`;
+        }
+      });
+      historyList.append(btn);
+    }
+  };
+  negHistory.onChange = renderNegHistory;
   let imageTransform = new DOMMatrix();
   let activeCrop: CropRect | null = null;
   const scratch = document.createElement('canvas');
@@ -1741,7 +1800,7 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
         source = new ImageData(bytes, width, height);
         base = [255, 255, 255];
         baseText.textContent = 'Filmbase: nøytral. Klikk på ubelyst filmkant.';
-        exportButton.disabled = false; saveCopy.disabled = false;
+        exportButton.disabled = false; saveCopy.disabled = false; openInEditorBtn.disabled = false;
           applyingStored = true;
           try {
             const sidecar = await invoke<string | null>('load_negative_sidecar', { fileId: raw.fileId });
@@ -2173,6 +2232,29 @@ saveCopy.addEventListener('click', async () => {
       status.textContent = `Kopi lagret: ${path}. Biblioteket oppdateres automatisk.`;
     } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
     finally { saveCopy.disabled = false; }
+  });
+  openInEditorBtn.addEventListener('click', async () => {
+    if (!source || raw?.fileId == null) {
+      status.textContent = 'Velg først et bilde fra LUMORA-biblioteket.';
+      return;
+    }
+    openInEditorBtn.disabled = true;
+    status.textContent = 'Lagrer positivkopi og åpner i Rediger…';
+    try {
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const path = await invoke<string>('save_negative_copy', bytes, {
+        headers: { 'x-file-id': String(raw.fileId) },
+      });
+      const entry = await invoke<Record<string, unknown>>('register_negative_copy', { path });
+      dialog.close();
+      window.dispatchEvent(new CustomEvent('kornrom:open-in-editor', { detail: { file: entry } }));
+    } catch (err) {
+      status.textContent = `Kunne ikke åpne i Rediger: ${String(err)}`;
+    } finally {
+      openInEditorBtn.disabled = !source || raw?.fileId == null;
+    }
   });
   dialog.addEventListener('close', () => {
     document.body.classList.remove('kr-negative-mode');

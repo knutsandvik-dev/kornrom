@@ -2007,6 +2007,18 @@ window.addEventListener("kornrom:negative-copy-saved", () => {
   });
 });
 
+// UX-4.4: Direkte bro Negativlab → Rediger.
+window.addEventListener("kornrom:open-in-editor", (ev: Event) => {
+  const file = (ev as CustomEvent<{ file?: FileEntry }>).detail?.file;
+  if (!file) return;
+  void refreshFiles(false).finally(() => {
+    state.selectedFile = file;
+    el<HTMLButtonElement>("mode-develop").disabled = false;
+    openEditor(file);
+    setStatus(`Åpnet konvertert positiv i Rediger: ${file.fileName}`);
+  });
+});
+
 
 
 

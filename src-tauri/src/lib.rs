@@ -140,6 +140,7 @@ pub fn run() {
             presets::save_catalog_setting,
             develop::commands::load_export_source,
             develop::negative_save::save_negative_copy,
+            develop::negative_save::register_negative_copy,
             develop::negative_batch_tiff::export_negative_batch_tiff,
             develop::negative_batch_tiff::cancel_negative_batch_tiff,
               develop::negative_history_commands::negative_history_begin,
