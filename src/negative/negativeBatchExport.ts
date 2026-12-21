@@ -1,6 +1,8 @@
 import { installNegativeHistoryButton } from './negativeHistoryPanel';
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { darkAlert } from '../ui/darkDialogs';
 import { RAW_EXTENSIONS } from '../library/query';
 import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import './negativeBatchExport.css';
@@ -96,7 +98,7 @@ export function openNegativeBatchExport(
   cancel.addEventListener('click',() => { stop = true; cancel.disabled = true; output.textContent = 'Avbryter etter gjeldende bilde…'; });
   start.addEventListener('click',async () => {
     const files = targets(); if (busy || files.length < 1 || files.length > 100) return;
-    if (!window.confirm(`Eksportere ${files.length} gjennomgåtte RAW-negativer som TIFF-kopier? Originalene beholdes.`)) return;
+    if (!(await ask(`Eksportere ${files.length} gjennomgåtte RAW-negativer som TIFF-kopier? Originalene beholdes.`, { title: 'Eksporter 16-bit TIFF', kind: 'info' }))) return;
     busy = true; stop = false; update(); close.disabled = true; scope.disabled = true; existing.disabled = true;
     cancel.disabled = false; progress.max = files.length; progress.value = 0;
     let saved = 0, skipped = 0, failed = 0;
@@ -188,7 +190,7 @@ export function openNegativeBatchExport(
       else ambiguous.push(normalized);
     }
     if (missing.length || ambiguous.length || !matches.length) {
-      window.alert(`Kan ikke velge feilede negativer sikkert. Mangler i gjeldende visning: ${missing.join(', ') || 'ingen'}. Flere med samme navn: ${ambiguous.join(', ') || 'ingen'}. Ingen eksport startet.`);
+      void darkAlert('Kan ikke velge feilede negativer', `Kan ikke velge feilede negativer sikkert.\nMangler i gjeldende visning: ${missing.join(', ') || 'ingen'}.\nFlere med samme navn: ${ambiguous.join(', ') || 'ingen'}.\nIngen eksport startet.`);
       return false;
     }
     // Close current dialog before opening a fresh batch selection.

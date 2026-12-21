@@ -68,6 +68,7 @@ pub(crate) fn staged_swap(state: &Path, active: &Path, prepared: &Path, moved: &
 /// Recover a missing active catalog after an interrupted swap.
 /// Isolated closed test directories only. NOT called by application startup.
 /// Preserve the moved original and independent safety copy for investigation.
+#[cfg(test)]
 fn recover_interrupted(state: &Path, active: &Path, moved: &Path, safety: &Path) -> Result<(), String> {
     let paths = [state, active, moved, safety];
     for i in 0..paths.len() {

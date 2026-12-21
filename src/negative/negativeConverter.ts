@@ -17,6 +17,7 @@ import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
 import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
 import { ask } from '@tauri-apps/plugin-dialog';
+import { darkPrompt } from '../ui/darkDialogs';
 import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import {
   BUILTIN_FILM_PRESETS,
@@ -189,7 +190,7 @@ refInput.addEventListener('change', async () => {
   if (file && raw) {
     const stem = raw.fileName.replace(/\.[^.]+$/, '').toLowerCase();
     if (!file.name.toLowerCase().startsWith(stem)
-      && !window.confirm(`${file.name} ser ikke ut til \u00e5 h\u00f8re til ${raw.fileName}. Legge den til i profilen likevel?`)) return;
+      && !(await ask(`${file.name} ser ikke ut til å høre til ${raw.fileName}. Legge den til i profilen likevel?`, { title: 'Referansebilde', kind: 'warning' }))) return;
   }
   if (!file) return;
   try {
@@ -221,9 +222,9 @@ refInput.addEventListener('change', async () => {
 refCheck.addEventListener('change', () => { setReferenceProfileEnabled(refCheck.checked); schedule(); });
 const refReset = document.createElement('button'); refReset.type = 'button';
 refReset.textContent = 'Nullstill profil';
-refReset.addEventListener('click', () => {
+refReset.addEventListener('click', async () => {
   if (!hasReferenceProfile()) return;
-  if (!window.confirm(`Fjerne referanseprofilen (${referenceProfileCount()} bilder)?`)) return;
+  if (!(await ask(`Fjerne referanseprofilen (${referenceProfileCount()} bilder)?`, { title: 'Nullstill referanseprofil', kind: 'warning' }))) return;
   clearReferenceProfile();
   refCheck.checked = false; refCheck.disabled = true;
   status.textContent = 'Referanseprofilen er fjernet.';
@@ -400,12 +401,12 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   // KR-FINE-CROP-V2: Fine trim is an explicit one-time action on a valid visual crop.
   // The legacy percentage slider is only for full-frame manual crop.
   cropButton('Manuell kant', () => { cropMode = 'manual'; schedule(); });
-  cropButton('Finjuster utsnitt', () => {
+  cropButton('Finjuster utsnitt', async () => {
     if (cropMode !== 'visual' || !visualRect) {
       cropInfo.textContent = 'Ingen aktiv filmrute. Kjør Smart konvertering først.';
       return;
     }
-    const input = window.prompt('Ekstra beskjæring i prosent av eksisterende filmrute (0–10):', '1');
+    const input = await darkPrompt('Finjuster utsnitt', 'Ekstra beskjæring i prosent av eksisterende filmrute (0–10):', '1', { maxLength: 10 });
     if (input === null) return;
     const pct = Number(input.replace(',', '.'));
     if (!Number.isFinite(pct) || pct < 0 || pct > 10) {
@@ -646,7 +647,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   smartConvertButton.textContent = 'Smart konvertering (test)';
   smartConvertButton.title = 'V6 filmbase, oppretting, beskjæring og UltraMax. Krever godkjenning.';
   // KR-V7-CONFIDENCE-FIX: base RGB consistency checks unchanged; low confidence requires review.
-smartConvertButton.addEventListener('click', () => {
+smartConvertButton.addEventListener('click', async () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     const proposeBase = (): RGB | null => {
     const img = source!;
@@ -716,7 +717,7 @@ if (!frame || frame.confidence < 0.30) {
 const proposedAngle = Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10;
 if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) return;
 
-    if (!window.confirm(`Smart konvertering foreslår filmbase RGB ${proposedBase.join(' / ')}, oppretting ${proposedAngle.toFixed(1)} grader og beskjæring. Bruke UltraMax og vise positiv?`)) return;
+    if (!(await ask(`Smart konvertering foreslår filmbase RGB ${proposedBase.join(' / ')}, oppretting ${proposedAngle.toFixed(1)} grader og beskjæring. Bruke UltraMax og vise positiv?`, { title: 'Smart konvertering', kind: 'info' }))) return;
     // Commit only after all independent analyses succeed and user accepts.
     base = proposedBase;
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (Smart konvertering)`;
@@ -1037,17 +1038,20 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
    const message = proposedBase
      ? `Bruke oppretting, beskjæring og målt filmbase RGB ${proposedBase.join(' / ')}? Sammenlign med manuell måling.`
      : 'Bruke oppretting og beskjæring? Ingen sikker filmbase funnet; filmbasen beholdes uendret.';
-   if (!window.confirm(message)) return;
-   if (proposedBase) {
-     base = [...proposedBase] as RGB;
-     baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (automatisk)`;
-   }
-   geometry.straighten = proposedAngle;
-   straighten.value = String(proposedAngle);
-   straightenOut.textContent = `${proposedAngle.toFixed(1)}°`;
-   visualRect = proposedCrop;
-   cropMode = 'visual';
-   status.textContent = `Smart analyse: ${proposedAngle.toFixed(1)}° og utsnitt foreslått. Kontroller resultatet.`;
+   void (async () => {
+     if (!(await ask(message, { title: 'Smart analyse', kind: 'info' }))) return;
+     if (proposedBase) {
+       base = [...proposedBase] as RGB;
+       baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (automatisk)`;
+     }
+     geometry.straighten = proposedAngle;
+     straighten.value = String(proposedAngle);
+     straightenOut.textContent = `${proposedAngle.toFixed(1)}°`;
+     visualRect = proposedCrop;
+     cropMode = 'visual';
+     status.textContent = `Smart analyse: ${proposedAngle.toFixed(1)}° og utsnitt foreslått. Kontroller resultatet.`;
+     schedule();
+   })();
  });
  smartAnalyse.title = 'Test: finner filmramme, retter opp og beskjærer. Endrer ikke filmbase.';
   // KORNROM-AUTO-OPEN-V1: Conservative film-base measurement before first positive render.
@@ -1605,9 +1609,9 @@ canvas.addEventListener('click', ev => {
       updateDensityControls();
     };
     let beforeUi: ExtraUi | null = null;
-  resetAdjustments.addEventListener('click', () => {
+  resetAdjustments.addEventListener('click', async () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
-    if (!window.confirm('Nullstille eksponering, gamma og fargejusteringer, men beholde filmbase, oppretting og beskjæring?')) return;
+    if (!(await ask('Nullstille eksponering, gamma og fargejusteringer, men beholde filmbase, oppretting og beskjæring?', { title: 'Nullstill justeringer', kind: 'warning' }))) return;
     beforeReset = snapshot();
     beforeExcludeTop = excludeTopBox.checked;
     beforeUi = uiState();
@@ -1615,7 +1619,7 @@ canvas.addEventListener('click', ev => {
     undoReset.disabled = false;
     status.textContent = 'Justeringer nullstilt. Filmbase og geometri beholdt.';
   });
-  autoBaseV6Button.addEventListener('click', () => {
+  autoBaseV6Button.addEventListener('click', async () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     const img = source;
     const frame = analyzeFilmFrame(img);
@@ -1669,7 +1673,7 @@ canvas.addEventListener('click', ev => {
       return;
     }
     const proposed = [0,1,2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
-    if (!window.confirm(`V6 foreslår filmbase RGB ${proposed.join(' / ')}. Øvre: ${top.join(' / ')}, nedre: ${bottom.join(' / ')}. Bruke målingen og vise positiv?`)) return;
+    if (!(await ask(`V6 foreslår filmbase RGB ${proposed.join(' / ')}. Øvre: ${top.join(' / ')}, nedre: ${bottom.join(' / ')}. Bruke målingen og vise positiv?`, { title: 'Auto filmbase V6', kind: 'info' }))) return;
     base = proposed;
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (Auto V6)`;
     showOriginalNegative = false;
@@ -1773,9 +1777,9 @@ negativeViewButton.addEventListener('click', () => {
     negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis originalnegativ';
     render();
   });
-  negativeResetButton.addEventListener('click', () => {
+  negativeResetButton.addEventListener('click', async () => {
     if (!source) return;
-    if (!window.confirm('Nullstill alle justeringer og vis originalnegativ? Du kan angre nullstillingen.')) return;
+    if (!(await ask('Nullstill alle justeringer og vis originalnegativ? Du kan angre nullstillingen.', { title: 'Nullstill til negativ', kind: 'warning' }))) return;
     beforeReset = snapshot();
     beforeExcludeTop = excludeTopBox.checked;
     beforeUi = uiState();
@@ -1790,7 +1794,7 @@ negativeViewButton.addEventListener('click', () => {
     window.clearTimeout(job);
     render();
   });
-  averageButton.addEventListener('click', () => {
+  averageButton.addEventListener('click', async () => {
     if (!source) return;
     // This is an experimental whole-frame average, NOT a film-base measurement.
     const sums = [0,0,0]; let count = 0;
@@ -1803,16 +1807,16 @@ negativeViewButton.addEventListener('click', () => {
     }
     if (!count) { status.textContent = 'Ingen piksler å måle.'; return; }
     const avg = sums.map(v => Math.round(v / count)) as RGB;
-    if (!window.confirm(`Gjennomsnitt RGB ${avg.join(' / ')}. Dette er ikke filmbase. Bruke som eksperimentell referanse?`)) return;
+    if (!(await ask(`Gjennomsnitt RGB ${avg.join(' / ')}. Dette er ikke filmbase. Bruke som eksperimentell referanse?`, { title: 'Gjennomsnittsmåling', kind: 'warning' }))) return;
     base = avg.map(v => Math.max(8, v)) as RGB;
     baseText.textContent = `RGB gjennomsnitt: ${base.join(' / ')} (test, ikke filmbase)`;
     showOriginalNegative = false;
     negativeViewButton.textContent = 'Vis originalnegativ';
     schedule();
   });
-  resetAll.addEventListener('click', () => {
+  resetAll.addEventListener('click', async () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
-    if (!window.confirm('Nullstille alle justeringer for dette negativet? Du kan angre i denne økten.')) return;
+    if (!(await ask('Nullstille alle justeringer for dette negativet? Du kan angre i denne økten.', { title: 'Nullstill alle justeringer', kind: 'warning' }))) return;
     beforeReset = snapshot();
     beforeExcludeTop = excludeTopBox.checked;
       beforeUi = uiState();

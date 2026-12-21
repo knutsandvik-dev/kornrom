@@ -30,6 +30,7 @@ pub(super) fn finish_worker_shutdown<T>(worker: T, ack: std::sync::mpsc::Sender<
 }
 /// Fail closed: no caller may proceed after a missing worker acknowledgment.
 /// This is not a production restore enablement switch.
+#[cfg(test)]
 pub(super) fn shutdown_gate(ack: &Receiver<()>, timeout: Duration) -> Result<(), String> {
     wait_for_ack(ack, timeout)
 }

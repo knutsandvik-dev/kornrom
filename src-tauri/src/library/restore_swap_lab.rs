@@ -1,11 +1,15 @@
 //! E7-5..9: isolated restore replacement laboratory.
 //! Deliberately NOT called from application startup or exposed to Tauri.
 //! Never invoke with a real Kornrom data directory.
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use super::backup_restore::{
-    check_restore_sidecars, read_restore_phase, update_restore_phase,
+    check_restore_sidecars, read_restore_phase,
     validate_backup, RestorePhase,
 };
+#[cfg(test)]
+use super::backup_restore::update_restore_phase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LabFault { None, AfterOriginalMoved, RollbackBlocked }
