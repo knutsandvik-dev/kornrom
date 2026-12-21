@@ -38,8 +38,19 @@ pub struct AddRootsResult {
 
 #[tauri::command]
 pub async fn library_overview(state: State<'_, LibraryState>) -> CmdResult<Vec<db::RootInfo>> {
-    let conn = state.lock_db();
-    db::list_roots(&conn).map_err(db_err)
+    let mut roots = {
+        let conn = state.lock_db();
+        db::list_roots_unlocked_info(&conn).map_err(db_err)?
+    };
+    // Perform filesystem online checks outside the SQLite mutex so a slow/offline NAS never blocks the DB.
+    tauri::async_runtime::spawn_blocking(move || {
+        for r in &mut roots {
+            r.online = Path::new(&r.path).is_dir();
+        }
+        roots
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

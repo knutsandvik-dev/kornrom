@@ -249,20 +249,22 @@ pub async fn set_file_marks(
     let mut todo: Vec<(PathBuf, Marks)> = Vec::new();
     {
         let conn = library.lock_db();
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
         for id in file_ids {
-            let Some(current) = get_marks(&conn, id).map_err(db_err)? else { continue };
+            let Some(current) = get_marks(&tx, id).map_err(db_err)? else { continue };
             let next = Marks {
                 rating: rating.unwrap_or(current.rating),
                 flag: flag.unwrap_or(current.flag),
                 label: label.clone().unwrap_or(current.label),
             }
             .sanitized();
-            set_marks(&conn, id, &next).map_err(db_err)?;
-            if let Some(loc) = db::file_location(&conn, id).map_err(db_err)? {
+            set_marks(&tx, id, &next).map_err(db_err)?;
+            if let Some(loc) = db::file_location(&tx, id).map_err(db_err)? {
                 todo.push((loc.abs_path, next.clone()));
             }
             files.push(MarkResult { id, rating: next.rating, flag: next.flag, label: next.label });
         }
+        tx.commit().map_err(db_err)?;
     }
 
     let warnings = tauri::async_runtime::spawn_blocking(move || {

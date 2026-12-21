@@ -29,6 +29,7 @@ interface CellParts {
   img: HTMLImageElement;
   name: HTMLDivElement;
   badge: HTMLSpanElement;
+  pairLabel: HTMLSpanElement;
 }
 
 export class VirtualGrid {
@@ -363,7 +364,7 @@ export class VirtualGrid {
     badge.title = "Har redigeringer";
     const pairLabel = document.createElement("span"); pairLabel.className = "kr-pair-label"; pairLabel.textContent = "RAW+JPG"; pairLabel.hidden = true; thumb.append(img, pairLabel);
     cell.append(thumb, name, badge);
-    this.parts.set(cell, { img, name, badge });
+    this.parts.set(cell, { img, name, badge, pairLabel });
     this.viewport.append(cell);
     return cell;
   }
@@ -395,7 +396,7 @@ export class VirtualGrid {
     parts.badge.hidden = !file.hasEdit;
     // UI6B-GRID-PAIRING: badge is independent of edit status and survives cell reuse.
     cell.dataset.rawJpegPair = this.pairedRawIds.has(file.id) ? "true" : "false";
-    const pairLabel = cell.querySelector<HTMLElement>('.kr-pair-label'); if (pairLabel) pairLabel.hidden = !this.pairedRawIds.has(file.id);
+    parts.pairLabel.hidden = !this.pairedRawIds.has(file.id);
     cell.dataset.filetype = file.fileName.split('.').pop()?.toUpperCase() ?? '';
     cell.title = `${file.fileName} · ${file.rating ?? 0} stjerner${file.flag === 1 ? ' · Valgt' : file.flag === -1 ? ' · Forkastet' : ''}`;
     renderCellMarks(cell, file);

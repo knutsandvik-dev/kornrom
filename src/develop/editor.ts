@@ -1251,7 +1251,10 @@ export class Editor {
     this.el.zoom.textContent = this.viewport.label();
   }
 
+  private cubeExportInstalled = false;
   private installCubeExportButton(): void {
+   if (this.cubeExportInstalled) return;
+   this.cubeExportInstalled = true;
    if (this.el.panel.querySelector('[data-kr-cube-export="1"]')) return;
    const button = document.createElement("button");
    button.type = "button";

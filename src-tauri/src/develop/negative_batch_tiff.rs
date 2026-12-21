@@ -106,13 +106,14 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let base = s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6));
     // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
     // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
-    let mut inverted = Vec::with_capacity(input.len());
+    // Single f32 working buffer mutated in place to avoid holding 2x full-res f32 buffers at once.
+    let mut pixels = Vec::with_capacity(input.len());
     let mut lum_hist = [0u32; 256];
     for rgb in input.chunks_exact(3) {
         let mut v = [0f32; 3];
         for c in 0..3 {
             v[c] = (1.0 - (rgb[c] as f32 / 65535.0) / base[c]).clamp(0.0, 1.0);
-            inverted.push(v[c]);
+            pixels.push(v[c]);
         }
         let luminance = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
         let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
@@ -130,12 +131,14 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     };
     let lo = percentile(0.01);
     let hi = percentile(0.99).max(lo + 0.05);
-    let mut pixels = Vec::with_capacity(input.len());
-    for &v in &inverted {
-        let normalized = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let exposed = (normalized * 2.0_f32.powf(exp)).clamp(0.0, 1.0);
+    let inv_range = 1.0 / (hi - lo);
+    let exp_mul = 2.0_f32.powf(exp);
+    let inv_gamma = 1.0 / gamma;
+    for v in &mut pixels {
+        let normalized = ((*v - lo) * inv_range).clamp(0.0, 1.0);
+        let exposed = (normalized * exp_mul).clamp(0.0, 1.0);
         // Encode to sRGB before gamma/auto-balance/midtones to match the preview color space.
-        pixels.push(linear_to_srgb(exposed).powf(1.0 / gamma));
+        *v = linear_to_srgb(exposed).powf(inv_gamma);
     }
     // Match the existing PNG RGB auto-balance concept: independent 1/99%
     // channel percentiles on the developed image, blending by strength.
@@ -162,17 +165,21 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
         shadows[c] = quantile(0.01);
         highlights[c] = quantile(0.99);
     }
+    let ranges = [0, 1, 2].map(|c| (highlights[c] - shadows[c]).max(24.0 / 255.0));
+    let mid_exps = [0, 1, 2].map(|c| {
+        let mid = s.rgb_midtones[c];
+        let clamped = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
+        2.0_f32.powf(-clamped)
+    });
     let mut result = Vec::with_capacity(input.len());
     for p in pixels.chunks_exact(3) {
         for c in 0..3 {
-            let range = (highlights[c] - shadows[c]).max(24.0 / 255.0);
-            let normalized = ((p[c] - shadows[c]) / range).clamp(0.0, 1.0);
+            let normalized = ((p[c] - shadows[c]) / ranges[c]).clamp(0.0, 1.0);
             let mixed = p[c] * (1.0 - balance) + normalized * balance;
-            let mid = s.rgb_midtones[c];
-            let mid = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
-            result.push((mixed.powf(2.0_f32.powf(-mid)) * 65535.0).round() as u16);
+            result.push((mixed.powf(mid_exps[c]) * 65535.0).round() as u16);
         }
     }
+    drop(pixels);
     let mut img=ImageBuffer::<Rgb<u16>,Vec<u16>>::from_raw(w,h,result).ok_or("Invalid image")?;
     match s.quarter_turns.rem_euclid(4) {
         1 => img=imageops::rotate90(&img), 2 => img=imageops::rotate180(&img),
