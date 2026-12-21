@@ -60,10 +60,9 @@ import {
 
 
 
+  listCatalogBackups,
+  getRestoreAudit,
   type UiState,
-
-
-
 } from "./api";
 
 
@@ -1950,6 +1949,57 @@ backupButton.title = "Vis automatiske sikkerhetskopier";
 backupButton.addEventListener("click", () => backupPanel.open());
 
 el("library-view").querySelector(".toolbar")?.append(backupButton);
+
+// UX-1: Diskret backup-statusprikk i bunnlinjen (klikkbar snarvei til Sikkerhetskopier).
+const statusBar = document.querySelector<HTMLElement>(".statusbar");
+if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
+  const pill = document.createElement("button");
+  pill.type = "button";
+  pill.className = "kr-backup-pill";
+  pill.textContent = "Backup";
+  pill.title = "Åpne sikkerhetskopier";
+  pill.addEventListener("click", () => backupPanel.open());
+  statusBar.append(pill);
+  const refreshBackupPill = async (): Promise<void> => {
+    try {
+      const [backups, audit] = await Promise.all([listCatalogBackups(), getRestoreAudit()]);
+      const hasValid = backups.some((b) => b.valid);
+      const ok = hasValid && !audit.requestExists && !audit.stateExists && audit.blockingReasons.length === 0;
+      pill.classList.toggle("is-ok", ok);
+      pill.classList.toggle("is-warn", !ok);
+      pill.textContent = ok
+        ? "Sikret"
+        : audit.requestExists
+          ? "Gjenoppretting venter"
+          : hasValid
+            ? "Backup krever kontroll"
+            : "Ingen backup";
+      pill.title = ok
+        ? `${backups.filter((b) => b.valid).length} gyldige sikkerhetskopier. Klikk for å åpne.`
+        : "Klikk for å sjekke status på sikkerhetskopier.";
+    } catch {
+      pill.textContent = "Backup";
+    }
+  };
+  void refreshBackupPill();
+  // Oppdater statusprikken når backup-panelet lukkes.
+  const origClose = backupPanel.close.bind(backupPanel);
+  backupPanel.close = () => {
+    origClose();
+    void refreshBackupPill();
+  };
+}
+
+// UX-1: Skann tilkoblede bibliotekmapper automatisk etter lagring av PNG-kopi fra Negativlab.
+window.addEventListener("kornrom:negative-copy-saved", () => {
+  const online = state.roots.filter((root) => root.online);
+  if (!online.length) return;
+  void Promise.allSettled(online.map((root) => api.rescanRoot(root.id))).then((results) => {
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed) setStatus(`Negativkopi lagret. ${failed} mapper kunne ikke skannes automatisk.`, true);
+    else setStatus("Negativkopi lagret. Biblioteket oppdateres automatisk.");
+  });
+});
 
 
 

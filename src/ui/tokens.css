@@ -242,6 +242,114 @@ dialog select {
   font-size: 13px;
   margin: 12px 0 16px;
 }
+
+/* UX-1: Instrumentpresisjon – jevne siffer på alle tall og verdier */
+output,
+.kr17-value,
+.zoom-label,
+.statusbar,
+.backup-sub,
+.info dd,
+.kr-neg-roll-top output {
+  font-variant-numeric: tabular-nums;
+}
+
+/* UX-1: Rene valg for RAW-høylys og RAW-hvitbalanse + snarveiknapp */
+.kr-raw-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.kr-raw-select-row select {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: 12px;
+}
+.kr-shortcut-btn {
+  width: 100%;
+  margin-top: 8px;
+  color: var(--muted);
+  border-color: var(--border-subtle);
+  background: transparent;
+}
+.kr-shortcut-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+/* UX-1: Proofing-bakgrunn (mørk / nøytral 18 % grå / lys papirflate) */
+.editor-stage[data-proof="dark"] { background: #0e0e0f; }
+.editor-stage[data-proof="gray"] { background: #777777; }
+.editor-stage[data-proof="light"] { background: #ebe9e4; }
+.kr-proofing-toggle {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 6;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+}
+.kr-proofing-toggle button {
+  padding: 3px 8px;
+  font-size: 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #cfcfcf;
+  cursor: pointer;
+}
+.kr-proofing-toggle button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: #f0d7ae;
+  font-weight: 600;
+}
+
+/* UX-1: Diskret backup-statusprikk i bunnlinjen */
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kr-backup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kr-backup-pill:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.kr-backup-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.kr-backup-pill.is-ok::before { background: #5fb36a; }
+.kr-backup-pill.is-warn::before { background: #e09f50; }
+
 @media (prefers-reduced-motion: reduce) {
   .mode, button.small, dialog button, .kr-filmstrip-item { transition: none; }
 }

@@ -150,7 +150,7 @@ balanceDiagnostic.textContent = 'Fargebalanse: venter på rendering';
   const balanceStrength = slider('Automatisk fargebalanse', '0', '100', '5', '35');
 const modeLabel = document.createElement('label'); modeLabel.textContent = 'Fargebehandling ';
 const colorMode = document.createElement('select');
-for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig (test)'], ['density', 'Tetthet (test)'], ['rawlinear', 'RAW lineær (test)']]) {
+for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig'], ['density', 'Tetthet'], ['rawlinear', 'RAW lineær']]) {
   const option = document.createElement('option'); option.value = value; option.textContent = name;
   colorMode.append(option);
 }
@@ -158,7 +158,7 @@ colorMode.value = 'classic';
 // NEGATIVLAB7C-ROI: off preserves original 7B output exactly.
 const rawRoiLabel = document.createElement('label');
 const rawRoiCheck = document.createElement('input'); rawRoiCheck.type = 'checkbox';
-rawRoiLabel.append(rawRoiCheck, document.createTextNode(' RAW lineær: normaliser fra markert filmrute (test)'));
+rawRoiLabel.append(rawRoiCheck, document.createTextNode(' RAW lineær: normaliser fra markert filmrute'));
 rawRoiCheck.checked = false;
 rawRoiCheck.addEventListener('change', () => schedule());
 controls.append(rawRoiLabel);
@@ -166,7 +166,7 @@ controls.append(rawRoiLabel);
 const rawToneLabel = document.createElement('label');
 const rawToneCheck = document.createElement('input'); rawToneCheck.type = 'checkbox';
 rawToneCheck.checked = false;
-rawToneLabel.append(rawToneCheck, document.createTextNode(' RAW lineær: naturlig tonekurve (test)'));
+rawToneLabel.append(rawToneCheck, document.createTextNode(' RAW lineær: naturlig tonekurve'));
 rawToneLabel.title = 'Løfter mellomtonene automatisk ut fra motivet og gir mykere høylys. Gjelder bare RAW lineær.';
 rawToneCheck.addEventListener('change', () => schedule());
 controls.append(rawToneLabel);
@@ -178,12 +178,12 @@ const refRow = document.createElement('div'); refRow.className = 'kr-negative-re
 const refInput = document.createElement('input');
 refInput.type = 'file'; refInput.accept = 'image/jpeg,image/png,image/webp'; refInput.hidden = true;
 const refButton = document.createElement('button'); refButton.type = 'button';
-refButton.textContent = 'Legg til referansebilde i profil (test)\u2026'; // NEGATIVLAB7H-MULTI
+refButton.textContent = 'Legg til referansebilde i profil\u2026'; // NEGATIVLAB7H-MULTI
 refButton.title = 'Velg en ferdig positiv av samme bilde (f.eks. Negative Lab Pro-eksport). Kurvene kan brukes p\u00e5 resten av rullen.';
 const refLabel = document.createElement('label');
 const refCheck = document.createElement('input'); refCheck.type = 'checkbox';
 refCheck.checked = isReferenceProfileEnabled(); refCheck.disabled = !hasReferenceProfile();
-refLabel.append(refCheck, document.createTextNode(' RAW line\u00e6r: bruk l\u00e6rt referanseprofil (test)'));
+refLabel.append(refCheck, document.createTextNode(' RAW line\u00e6r: bruk l\u00e6rt referanseprofil'));
 refButton.addEventListener('click', () => refInput.click());
 refInput.addEventListener('change', async () => {
   const file = refInput.files?.[0];
@@ -236,7 +236,7 @@ controls.append(refRow);
 // NEGATIVLAB8E-ROLL: fixed UltraMax roll curve with per-frame balance (RAW lineaer only).
 const rollLabel = document.createElement('label');
 const rollCheck = document.createElement('input'); rollCheck.type = 'checkbox'; rollCheck.checked = false;
-rollLabel.append(rollCheck, document.createTextNode(' RAW line\u00e6r: UltraMax-rullprofil (test)'));
+rollLabel.append(rollCheck, document.createTextNode(' RAW line\u00e6r: UltraMax-rullprofil'));
 rollLabel.title = 'Bruk sammen med: normaliser fra markert filmrute p\u00e5, tonekurve av, kanalbalanse 0, auto-fargebalanse 0, referanseprofil av.';
 // NEGATIVLAB8F-PRESET: unchecking the roll profile also forgets the preset for the next negatives.
 rollCheck.addEventListener('change', () => {
@@ -284,7 +284,6 @@ controls.append(densityControls);
 const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; };
 colorMode.addEventListener('change', updateDensityControls);
 updateDensityControls();
-controls.append(balanceDiagnostic);
   // NEGATIVLAB5-RESET-BALANCE: optional analysis exclusion, no change to film-base sampling.
   const excludeTop = document.createElement('label');
   const excludeTopBox = document.createElement('input'); excludeTopBox.type = 'checkbox';
@@ -587,6 +586,11 @@ dialog.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelVisual(); }
     return;
   }
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === '\\') {
+    ev.preventDefault();
+    negativeViewButton.click();
+    return;
+  }
   if (!ev.ctrlKey || ev.metaKey) return;
   let button: HTMLButtonElement | undefined;
   if (!ev.shiftKey && ev.altKey && ev.code === 'KeyJ') button = rotateLeft;
@@ -622,16 +626,16 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   // KR-SMARTBASE-V6: propose robust film-base from both long film windows.
   const autoBaseV6Button = document.createElement('button');
   autoBaseV6Button.type = 'button';
-  autoBaseV6Button.textContent = 'Auto filmbase V6';
+  autoBaseV6Button.textContent = 'Automatisk filmbase';
   const diagnoseBaseButton = document.createElement('button');
   diagnoseBaseButton.type = 'button';
-  diagnoseBaseButton.textContent = 'Diagnose filmbase V5';
+  diagnoseBaseButton.textContent = 'Diagnose filmbase';
   const negativeResetButton = document.createElement('button');
   negativeResetButton.type = 'button';
   negativeResetButton.textContent = 'Nullstill til negativ';
   const averageButton = document.createElement('button');
   averageButton.type = 'button';
-  averageButton.textContent = 'Gjennomsnittsmåling (test)';
+  averageButton.textContent = 'Gjennomsnittsmåling';
   const resetAll = document.createElement('button'); resetAll.type = 'button';
   resetAll.textContent = 'Nullstill alle justeringer';
   resetAll.title = 'Nullstill alt: fargebehandling, RAW-valg, referanseprofil, UltraMax-oppsett, eksponering, gamma, RGB, filmbase, geometri og beskjæring. Kan angres.';
@@ -645,8 +649,8 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   // KR-SMART-CONVERT-V1: one transaction; V6 + frame geometry + UltraMax.
   const smartConvertButton = document.createElement('button');
   smartConvertButton.type = 'button';
-  smartConvertButton.textContent = 'Smart konvertering (test)';
-  smartConvertButton.title = 'V6 filmbase, oppretting, beskjæring og UltraMax. Krever godkjenning.';
+  smartConvertButton.textContent = 'Smart konvertering';
+  smartConvertButton.title = 'Automatisk filmbase, oppretting, beskjæring og UltraMax. Krever godkjenning.';
   // KR-V7-CONFIDENCE-FIX: base RGB consistency checks unchanged; low confidence requires review.
 smartConvertButton.addEventListener('click', async () => {
     if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
@@ -938,7 +942,7 @@ cropMode = 'auto';
     presets: presetBox,
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
     actions, image: cropWrap,
-    advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset],
+    advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
   document.body.append(dialog);
   installNegativeRoll(dialog, raw?.fileId, flushNegativeSidecarBeforeNavigate);
@@ -1927,7 +1931,8 @@ saveCopy.addEventListener('click', async () => {
       const path = await invoke<string>('save_negative_copy', bytes, {
         headers: { 'x-file-id': String(raw.fileId) },
       });
-      status.textContent = `Kopi lagret: ${path}. Skann mappen på nytt i biblioteket for å vise bildet.`;
+      window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path } }));
+      status.textContent = `Kopi lagret: ${path}. Biblioteket oppdateres automatisk.`;
     } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
     finally { saveCopy.disabled = false; }
   });

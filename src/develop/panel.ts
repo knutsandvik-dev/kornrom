@@ -2,6 +2,7 @@ import { installLutAdmin, readHiddenLuts } from "./lutAdmin";
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
 import { applyWorkflowLayout } from "./workflowLayout";
+import { openShortcutHelp } from "../ui/shortcutHelp";
 import { LeftLibrary } from "./leftLibrary";
 import { isIdentityCurve, sampleCurve, type CurvePoint } from "./curve";
 import type { LutInfo } from "./lut";
@@ -190,7 +191,13 @@ export class DevelopPanel {
       } else if (group.extra === "local") {
         s.append(this.localSlot);
       }
-      for (const def of group.sliders) s.append(this.createSlider(def));
+      for (const def of group.sliders) {
+        if (def.key === "rawHighlight" || def.key === "rawWhiteBalance") {
+          s.append(this.createRawSelect(def));
+        } else {
+          s.append(this.createSlider(def));
+        }
+      }
       frag.append(s);
     }
 
@@ -204,34 +211,45 @@ export class DevelopPanel {
     this.saveState.setAttribute("aria-live", "polite");
     actions.append(reset, this.saveState);
 
-    const help = document.createElement("div");
-    help.className = "shortcut-help";
-    help.innerHTML =
-      "<b>Snarveier</b><br>" +
-      "Esc – tilbake til biblioteket<br>" +
-      "← / → – forrige / neste bilde<br>" +
-      "\\ – før/etter<br>" +
-      "G – korntest på grå gradient<br>" +
-      "M – vis/skjul masker, Delete – slett valgt maske<br>" +
-      "O – vis maskeområde i rødt<br>" +
-      "B – pensel (Alt = visk ut, [ ] = størrelse)<br>" +
-      "J – klippevarsel (rødt høylys / blå skygger)<br>" +
-      "Kurve: klikk = punkt, dra = flytt, dobbeltklikk = fjern<br>" +
-      "Y – før | etter delt (dra i skillet)<br>" +
-      "Ctrl+Z / Ctrl+Shift+Z – angre / gjør om<br>" +
-      "Ctrl+Shift+C / V – kopier / lim inn innstillinger<br>" +
-      "1–5 – stjerner, P/X/U – valgt/forkast/fjern, 6–9 – farge<br>" +
-      "R – beskjær og rett opp, Enter – ferdig<br>" +
-      "Z eller klikk – tilpass / 100 %<br>" +
-      "+ / − – zoom, 0 – tilpass<br>" +
-      "Hold musen over en preset – forhåndsvis<br>" +
-      "Dobbeltklikk på glider – nullstill";
+    const helpBtn = button("Snarveier (F1)", "small kr-shortcut-btn");
+    helpBtn.title = "Vis alle tastatursnarveier (F1)";
+    helpBtn.addEventListener("click", () => openShortcutHelp());
 
-    frag.append(actions, help);
+    frag.append(actions, helpBtn);
     container.replaceChildren(frag);
     applyWorkflowLayout(container);
     this.controls.push(this.presetSaveButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
     this.renderLuts();
+  }
+
+  private readonly rawSelects = new Map<NumericKey, HTMLSelectElement>();
+
+  private createRawSelect(def: SliderDef): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "kr-raw-select-row";
+    const id = `dev-${def.key}`;
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    const select = document.createElement("select");
+    select.id = id;
+    if (def.key === "rawHighlight") {
+      label.textContent = "Høylysgjenvinning";
+      for (const [val, text] of [["0", "Av"], ["1", "Bland"], ["3", "Rekonstruer"]]) {
+        select.append(option(val, text));
+      }
+    } else {
+      label.textContent = "RAW-hvitbalanse";
+      for (const [val, text] of [["0", "Som kamera"], ["1", "Automatisk"]]) {
+        select.append(option(val, text));
+      }
+    }
+    select.addEventListener("change", () => {
+      this.h.onChange(def.key, clampSetting(def.key, Number(select.value)));
+    });
+    this.rawSelects.set(def.key, select);
+    this.controls.push(select);
+    row.append(label, select);
+    return row;
   }
 
   // ---------- Offentlig API ----------
@@ -240,6 +258,10 @@ export class DevelopPanel {
     this.current = settings;
     this.filmSelect.value = settings.filmStock;
     for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
+    for (const [key, sel] of this.rawSelects) {
+      const val = key === "rawHighlight" && settings[key] === 2 ? 1 : settings[key];
+      sel.value = String(val);
+    }
     this.renderCurve(settings);
     this.curveSync?.(settings.curve);
     this.renderLuts();

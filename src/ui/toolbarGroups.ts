@@ -112,9 +112,12 @@ function processToolbar(toolbar: HTMLElement): void {
     const text = (child.textContent ?? "").trim();
     child.dataset.krTb = "1";
 
-    // UI-25E: Eksport er hovedhandling, øvrige knapper samles i ryddige seksjoner.
+    // UI-25E / UX-1: Eksport er hovedhandling; Gjennomgang og Sammenlign ligger synlig på verktøylinjen.
     if (/eksport/i.test(text) && !/negativ|konverter/i.test(text)) {
       child.classList.add("kr-tb-primary");
+      continue;
+    }
+    if (/^(gjennomgang|sammenlign)/i.test(text)) {
       continue;
     }
 

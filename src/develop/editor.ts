@@ -209,6 +209,45 @@ export class Editor {
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
+    // UX-1: Diskret veksling av proofing-bakgrunn (mørk / nøytral grå / lys papirflate).
+    if (!el.stage.querySelector(".kr-proofing-toggle")) {
+      const PROOF_KEY = "kornrom.proofingBg.v1";
+      const modes: Array<[string, string, string]> = [
+        ["dark", "Mørk", "Mørk mørkeromsbakgrunn"],
+        ["gray", "Grå", "Nøytral 18 % grå bakgrunn"],
+        ["light", "Lys", "Lys papirbakgrunn"],
+      ];
+      let current = "dark";
+      try {
+        const saved = localStorage.getItem(PROOF_KEY);
+        if (saved === "dark" || saved === "gray" || saved === "light") current = saved;
+      } catch { /* optional preference */ }
+      el.stage.dataset.proof = current;
+      const bar = document.createElement("div");
+      bar.className = "kr-proofing-toggle";
+      bar.setAttribute("role", "group");
+      bar.setAttribute("aria-label", "Bakgrunn for vurdering");
+      const buttons: HTMLButtonElement[] = [];
+      for (const [value, label, title] of modes) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = label;
+        btn.title = title;
+        btn.setAttribute("aria-pressed", String(value === current));
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          current = value;
+          el.stage.dataset.proof = value;
+          for (let i = 0; i < buttons.length; i++) {
+            buttons[i]!.setAttribute("aria-pressed", String(modes[i]![0] === value));
+          }
+          try { localStorage.setItem(PROOF_KEY, value); } catch { /* optional preference */ }
+        });
+        buttons.push(btn);
+        bar.append(btn);
+      }
+      el.stage.append(bar);
+    }
     mountHslTabs(this.panel.hslSlot);
     const histoHost = document.createElement("div");
     el.panel.prepend(histoHost);

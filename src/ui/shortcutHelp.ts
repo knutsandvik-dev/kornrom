@@ -50,6 +50,7 @@ const SECTIONS: Section[] = [
   {
     title: "Negativlab",
     rows: [
+      ["\\", "Veksle negativ / positiv"],
       ["Ctrl + Alt + J / L", "Roter 90° venstre / høyre"],
       ["Ctrl + Shift + H / V", "Speil vannrett / loddrett"],
       ["Enter / Esc", "Bekreft / avbryt beskjæring"],
