@@ -36,9 +36,9 @@
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(320px, 1fr) auto auto;
+  grid-auto-rows: auto;
   gap: 8px 16px;
-  overflow: hidden;
+  overflow-y: auto;
 }
 #kr-negative-dialog.kr-negative-lab:not([open]) { display: none; }
 #kr-negative-dialog.kr-negative-lab > :not(.kr-negative-lab-work):not(.kr-negative-lab-tools):not(.kr-negative-lab-actions) {
@@ -46,12 +46,12 @@
 }
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-tools {
   grid-column: 1;
-  grid-row: 3;
   display: block;
   width: auto;
   max-width: none;
   min-width: 0;
   min-height: 0;
+  max-height: min(62vh, 640px);
   margin: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -59,14 +59,13 @@
 }
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-work {
   grid-column: 2;
-  grid-row: 3;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   min-width: 0;
-  min-height: 0;
-  height: 100%;
+  min-height: 320px;
+  max-height: min(62vh, 640px);
   overflow: auto;
   background: #191919;
   border: 1px solid #383838;
@@ -89,12 +88,11 @@
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-group label { min-width: 0; }
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions {
   grid-column: 1 / -1;
-  grid-row: 5;
-  position: relative;
-  bottom: auto;
+  position: sticky;
+  bottom: 0;
   min-width: 0;
   margin: 0;
-  padding: 8px 4px;
+  padding: 10px 6px;
 }
 @media (max-width: 780px) {
   #kr-negative-dialog.kr-negative-lab { display: block; overflow-y: auto; }

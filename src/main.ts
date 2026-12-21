@@ -4,6 +4,7 @@ const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
 import { inspectNegativeFrames, type FilmrollAnalysis } from './negative/negativeBatchAnalyse';
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
+import "./ui/tokens.css";
 import { BackupPanel } from "./ui/backupPanel";
 import "./ui/backupPanel.css";
 import { thumbUrl } from './api';
@@ -971,8 +972,7 @@ function showInfo(file: FileEntry | null): void {
         ["Farge", file.label || "Ingen"], ["Nøkkelord", file.keywords.join(", ")],
         ["Samlinger", m.collections.join(", ")]]),
       ui23Group("Redigering", [["Status", file.hasEdit ? "Har redigeringer" : "Ingen registrerte redigeringer"],
-        ["Sidecar", file.hasEdit ? "Redigeringer registrert" : null],
-        ["Aktiv preset", null], ["Eksporthistorikk", null]])
+        ["Sidecar", file.hasEdit ? "Redigeringer registrert" : null]])
     ];
     const edit = document.createElement("details"); edit.className = "ui23-group";
     const title = document.createElement("summary"); title.textContent = "Metadata (redigerbar)"; edit.append(title);
@@ -3242,7 +3242,7 @@ pasteNegativeButton.addEventListener('click', async () => {
   if (!targets.length) { setStatus('Velg ett eller flere negativer først.', true); return; }
   const arw = targets.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!arw.length) { setStatus('Ingen støttede RAW-filer i utvalget.', true); return; }
-  if (!window.confirm(`Lagre kopierte negativinnstillinger som sidecar for ${arw.length} RAW-bilder? Eksisterende sidecar-filer kan erstattes.`)) return;
+  if (!(await ask(`Lagre kopierte negativinnstillinger som sidecar for ${arw.length} RAW-bilder? Eksisterende sidecar-filer kan erstattes.`, { title: "Lim inn negativ", kind: "warning" }))) return;
   try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
     setStatus(`${result.saved} sidecar-filer lagret, ${result.failed} feil.${result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : ''}`, result.failed > 0);
   } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
@@ -3254,7 +3254,7 @@ pasteAllNegativeButton.title = 'Bruk på alle ARW-bilder i gjeldende bibliotekvi
 pasteAllNegativeButton.addEventListener('click', async () => {
   const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus('Ingen støttede RAW-filer i gjeldende visning.', true); return; }
-  if (!window.confirm(`Lagre sidecar til alle ${files.length} RAW-bildene i denne visningen? Eksisterende sidecar-filer kan erstattes.`)) return;
+  if (!(await ask(`Lagre sidecar til alle ${files.length} RAW-bildene i denne visningen? Eksisterende sidecar-filer kan erstattes.`, { title: "Til alle negativer", kind: "warning" }))) return;
   try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
     setStatus(`${result.saved} sidecar-filer lagret, ${result.failed} feil.${result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : ''}`, result.failed > 0);
   } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
@@ -3269,7 +3269,7 @@ pasteBaseButton.addEventListener('click', async () => {
   const base = getRollFilmBase();
   if (!base) { setStatus('Mål filmbase og klikk Kopier filmbase for filmrull først.', true); return; }
   if (!selected.length) { setStatus('Velg RAW-bilder i biblioteket først.', true); return; }
-  if (!window.confirm(`Kopiere bare filmbase RGB ${base.join(' / ')} til ${selected.length} valgte RAW-bilder? Eksisterende sidecar-filer oppdateres.`)) return;
+  if (!(await ask(`Kopiere bare filmbase RGB ${base.join(' / ')} til ${selected.length} valgte RAW-bilder? Eksisterende sidecar-filer oppdateres.`, { title: "Lim inn bare filmbase", kind: "warning" }))) return;
   try {
     const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(`Filmbase ${done}/${total}`));
     setStatus(`${result.saved} oppdatert, ${result.failed} feil. ${result.errors.slice(0,2).join(' | ')}`, result.failed > 0);
@@ -3290,7 +3290,16 @@ inspectBatchButton.addEventListener('click', async () => {
   inspectBatchButton.disabled = true;
   try {
     const lines = await inspectNegativeFrames(files.map(f=>f.id), (n,total)=>setStatus(`Analyserer ${n}/${total}`));
-    window.alert(lines.join('\n'));
+    const reportDlg = document.createElement('dialog');
+    reportDlg.setAttribute('aria-label', 'Resultat fra batchanalyse');
+    reportDlg.style.cssText = 'max-width:min(640px,92vw);padding:20px';
+    const heading = document.createElement('h2'); heading.textContent = 'Smart analyse (forhåndsvisning)';
+    const body = document.createElement('div'); body.className = 'kr-dark-dialog-body'; body.textContent = lines.join('\n');
+    const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.textContent = 'Lukk';
+    closeBtn.addEventListener('click', () => reportDlg.close());
+    reportDlg.addEventListener('close', () => reportDlg.remove(), { once: true });
+    reportDlg.append(heading, body, closeBtn);
+    document.body.append(reportDlg); reportDlg.showModal();
     setStatus('Batchanalyse fullført. Ingen innstillinger endret.');
   } catch(e) { setStatus(`Batchanalyse feilet: ${errorText(e)}`, true); }
   finally { inspectBatchButton.disabled = false; }
@@ -3326,7 +3335,7 @@ filmrollButton.addEventListener('click', () => {
   if (selected.length > 100) { setStatus('Maksimalt 100 bilder per filmrull.', true); return; }
   const dialog = document.createElement('dialog');
   dialog.setAttribute('aria-label', 'Behandle filmrull');
-  dialog.style.cssText = 'max-width:min(620px,94vw);max-height:85vh;overflow:auto;padding:22px;border-radius:12px;border:1px solid #888;background:Canvas;color:CanvasText';
+  dialog.style.cssText = 'max-width:min(620px,94vw);max-height:85vh;overflow:auto;padding:22px';
   const title = document.createElement('h2'); title.textContent = 'Behandle filmrull';
   const base = getRollFilmBase();
   const intro = document.createElement('p');
@@ -3347,7 +3356,7 @@ filmrollButton.addEventListener('click', () => {
     void (async () => {
       const report = document.createElement('dialog');
       report.setAttribute('aria-label', 'Godkjenn forslag for filmrull');
-      report.style.cssText = 'max-width:min(760px,95vw);max-height:85vh;overflow:auto;padding:20px;border:1px solid #888;border-radius:12px;background:Canvas;color:CanvasText';
+      report.style.cssText = 'max-width:min(760px,95vw);max-height:85vh;overflow:auto;padding:20px';
       const heading = document.createElement('h2'); heading.textContent = 'Godkjenn rammeforslag';
       const status = document.createElement('p'); status.textContent = 'Analyserer...';
       status.setAttribute('aria-live','polite');

@@ -52,7 +52,7 @@ export function installLutAdmin(
     snapshot();
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Administrer LUT-er");
-    dialog.style.cssText = "max-width:min(560px,92vw);max-height:80vh;overflow:auto;padding:20px;border:1px solid #888;border-radius:10px;background:Canvas;color:CanvasText";
+    dialog.style.cssText = "max-width:min(560px,92vw);max-height:80vh;overflow:auto;padding:20px";
     const title = document.createElement("h2"); title.textContent = "Administrer LUT-er";
     const desc = document.createElement("p"); desc.textContent = "Fjern haken for å skjule en importert profil. Ingen filer slettes. Innebygde profiler kan ikke skjules.";
     const search = document.createElement("input"); search.type = "search"; search.placeholder = "Søk etter LUT";

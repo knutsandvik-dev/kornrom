@@ -707,11 +707,12 @@ cropMode = 'auto';
     schedule();
     status.textContent = 'Smart konvertering brukt. Kontroller farger og utsnitt.';
   });
-  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, autoBaseV6Button, diagnoseBaseButton, negativeResetButton, averageButton, measureBaseButton, reset, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
+  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, copyAll, sidecarStatus, close);
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
     actions, image: cropWrap,
+    advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset],
   });
   document.body.append(dialog);
   installNegativeRoll(dialog, raw?.fileId, flushNegativeSidecarBeforeNavigate);

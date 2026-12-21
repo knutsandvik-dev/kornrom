@@ -1,0 +1,247 @@
+/* LUMORA Design System – «Stille mørkerom»
+ * Felles tokens, overflater, typografi, dialoger og mikrointeraksjoner.
+ * Endrer ingen WebGL-, RAW- eller fargepipelinelogikk.
+ */
+
+:root {
+  --surface-0: #111111;
+  --surface-1: #161616;
+  --surface-2: #1e1e1e;
+  --surface-3: #262626;
+  --surface-4: #303030;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent-soft: rgba(201, 162, 107, 0.15);
+  --accent-ring: rgba(201, 162, 107, 0.42);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --ease: 140ms ease;
+
+  --bg: var(--surface-1);
+  --panel: var(--surface-2);
+  --panel-border: var(--border-subtle);
+  --hover: var(--surface-3);
+  --cell-bg: var(--surface-0);
+  --text: #dedede;
+  --muted: #969696;
+}
+
+/* Rolige, tynne rullefelt i mørkeromstil */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+
+/* Enhetlig toppnavigasjon */
+.topbar {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 var(--space-4);
+}
+.modes { gap: 6px; }
+.mode {
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 13px;
+  transition: background var(--ease), color var(--ease), border-color var(--ease);
+}
+.mode:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.mode.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Skjul doble standardoverskrifter under fanene i høyrepanel */
+.panel.right > h2 { display: none; }
+
+/* Mykere fane- og paneloverganger */
+.panel.left { border-right-color: var(--border-subtle); }
+.panel.right { border-left-color: var(--border-subtle); }
+.statusbar {
+  background: var(--surface-1);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Mer luft og ro rundt bildet i Rediger-visningen */
+.editor-stage {
+  background: var(--surface-0);
+}
+.editor-toolbar {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Konsistent utseende på alle knapper */
+button.small {
+  border-radius: var(--radius-sm);
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
+}
+
+/* Konsistent mørkt tema på alle dialoger (erstatter systemhvite Canvas-vinduer) */
+dialog {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+}
+dialog::backdrop {
+  background: rgba(8, 8, 8, 0.68);
+  backdrop-filter: blur(4px);
+}
+dialog button {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--ease), border-color var(--ease);
+}
+dialog button:hover:not(:disabled) {
+  background: var(--surface-4);
+  border-color: var(--accent-ring);
+}
+dialog input[type="text"],
+dialog input[type="search"],
+dialog select {
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+/* Grupperte seksjoner i bibliotekets «Mer»-meny */
+.kr-tb-section {
+  padding: 8px 10px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+  user-select: none;
+}
+.kr-tb-section:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+#library-view .kr-tb-menu {
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  padding: 6px;
+}
+#library-view .kr-tb-menu > button {
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+/* Roligere filmstripe med tydelig aktiv markering */
+.kr-filmstrip-item {
+  border-radius: var(--radius-sm);
+  transition: border-color var(--ease), background var(--ease);
+}
+.kr-filmstrip-item.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+/* Negativlab: 3-stegs arbeidsflyt-bånd + rolig «Avansert / Diagnose»-seksjon */
+.kr-neg-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  color: var(--muted);
+}
+.kr-neg-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: 500;
+}
+.kr-neg-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.kr-neg-step-arrow { color: var(--muted); opacity: 0.6; }
+.kr-neg-advanced {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+.kr-neg-advanced > button {
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+}
+#kr-negative-dialog .kr-negative-lab-group {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+#kr-negative-dialog .kr-negative-lab-work {
+  background: var(--surface-0);
+  border-color: var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+#kr-negative-dialog .kr-negative-lab-actions {
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+#kr-negative-dialog .kr-negative-lab-actions-label {
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+.kr-dark-dialog-body {
+  white-space: pre-line;
+  max-height: 55vh;
+  overflow-y: auto;
+  line-height: 1.5;
+  font-size: 13px;
+  margin: 12px 0 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode, button.small, dialog button, .kr-filmstrip-item { transition: none; }
+}
