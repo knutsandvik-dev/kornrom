@@ -1,4 +1,5 @@
 // NEGATIVLAB7B-LINEAR: experimental negative conversion on the linear RAW preview (float32).
+import { onCatalogSettingsSynced, persistCatalogSetting } from '../util/catalogSettings';
 // Unlike Klassisk, nothing is clipped or sRGB-encoded before inversion, and film base
 // correction works on linear transmission. Not a calibrated film profile.
 
@@ -318,15 +319,24 @@ function combinePairs(list: PairProfile[]): Float32Array[] | null {
 
 function saveProfile(): void {
   try {
-    if (pairProfiles.length === 0) { localStorage.removeItem(PROFILE_KEY); return; }
-    localStorage.setItem(PROFILE_KEY, JSON.stringify({
+    if (pairProfiles.length === 0) {
+      localStorage.removeItem(PROFILE_KEY);
+      persistCatalogSetting('negative_reference_profile', 'null');
+      return;
+    }
+    const json = JSON.stringify({
       enabled: profileEnabled,
       pairs: pairProfiles.map((p) => ({ range: p.range, lut: p.lut.map((l) => Array.from(l, (v) => Math.round(v * 10000))) })),
-    }));
+    });
+    localStorage.setItem(PROFILE_KEY, json);
+    persistCatalogSetting('negative_reference_profile', json);
   } catch { /* lagring er bare en bekvemmelighet */ }
 }
 
 function loadProfile(): void {
+  pairProfiles.length = 0;
+  learnedProfile = null;
+  profileEnabled = false;
   try {
     const data: unknown = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null');
     if (!data || typeof data !== 'object') return;
@@ -343,6 +353,7 @@ function loadProfile(): void {
   } catch { /* ugyldig lagret profil ignoreres */ }
 }
 loadProfile();
+onCatalogSettingsSynced(loadProfile);
 
 export function referenceProfileCount(): number { return pairProfiles.length; }
 export function clearReferenceProfile(): void {

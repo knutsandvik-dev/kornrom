@@ -1,4 +1,5 @@
 import type { NegativeColorMode, NegativeSettings } from './negativeBatch';
+import { persistCatalogSetting } from '../util/catalogSettings';
 
 /** Tone/color parameters of a film-type preset (never overwrites measured filmBase, crop or geometry). */
 export interface FilmPresetValues {
@@ -246,11 +247,13 @@ export function loadUserFilmPresets(): FilmPreset[] {
 }
 
 function saveUserFilmPresets(list: FilmPreset[]): void {
+  const json = JSON.stringify(list);
   try {
-    localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(list));
+    localStorage.setItem(USER_PRESETS_KEY, json);
   } catch {
     /* ignore storage quota failures */
   }
+  persistCatalogSetting('negative_user_presets', json);
 }
 
 export function saveUserFilmPreset(name: string, values: FilmPresetValues): FilmPreset {

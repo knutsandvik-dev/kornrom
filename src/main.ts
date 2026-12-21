@@ -1,4 +1,5 @@
 import { initPhotoImportDialog } from "./import/photoImportDialog";
+import { syncCatalogSettings } from "./util/catalogSettings";
 import { RAW_EXTENSIONS } from "./library/query";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
 import { inspectNegativeFrames, type FilmrollAnalysis } from './negative/negativeBatchAnalyse';
@@ -2840,6 +2841,7 @@ async function init(): Promise<void> {
   el("add-root").addEventListener("click", () => void addFolders());
 
 initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
+void syncCatalogSettings();
 
 
 

@@ -4,6 +4,7 @@ import "./exportDialog.css";
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { darkPrompt } from "../ui/darkDialogs";
+import { persistCatalogSetting } from "../util/catalogSettings";
 
 import { api, type FileEntry } from "../api";
 import { exportFiles } from "./batchExport";
@@ -302,8 +303,10 @@ export class ExportDialog {
       if (!name || name.length > 60) return;
       const all = this.profiles();
       all[name] = sanitize({dir: "", format: this.format.value, quality: Number(this.quality.value), maxSize: Number(this.size.value)});
-      try { localStorage.setItem(this.profileKey, JSON.stringify(all)); }
+      const json = JSON.stringify(all);
+      try { localStorage.setItem(this.profileKey, json); }
       catch { this.showError("Kunne ikke lagre eksportprofilen lokalt."); return; }
+      persistCatalogSetting("export_profiles", json);
       this.refreshProfiles(); this.profileSelect.value = `user:${name}`;
       this.profileDelete.disabled = false;
     }
@@ -311,8 +314,10 @@ export class ExportDialog {
       const id = this.profileSelect.value;
       if (!id.startsWith("user:")) return;
       const all = this.profiles(); delete all[id.slice(5)];
-      try { localStorage.setItem(this.profileKey, JSON.stringify(all)); }
+      const json = JSON.stringify(all);
+      try { localStorage.setItem(this.profileKey, json); }
       catch { this.showError("Kunne ikke slette eksportprofilen."); return; }
+      persistCatalogSetting("export_profiles", json);
       this.refreshProfiles(); this.profileSelect.value = "";
     }
       private readOptions(): ExportFormat {

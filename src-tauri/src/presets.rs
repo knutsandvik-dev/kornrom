@@ -14,6 +14,20 @@ use crate::library::{db, LibraryState};
 
 pub const USER_PRESETS_KEY: &str = "user_presets";
 const MAX_PRESETS_BYTES: usize = 256 * 1024;
+const MAX_SETTING_BYTES: usize = 512 * 1024;
+const ALLOWED_CATALOG_KEYS: &[&str] = &[
+    "negative_user_presets",
+    "negative_reference_profile",
+    "export_profiles",
+];
+
+fn validate_catalog_key(key: &str) -> Result<(), String> {
+    if ALLOWED_CATALOG_KEYS.contains(&key) {
+        Ok(())
+    } else {
+        Err("Ukjent eller ikke-tillatt kataloginnstilling".into())
+    }
+}
 const MAX_LUT_BYTES: u64 = 16 * 1024 * 1024;
 const MIN_LUT_SIZE: u32 = 2;
 const MAX_LUT_SIZE: u32 = 65;
@@ -275,6 +289,24 @@ pub async fn save_user_presets(library: State<'_, LibraryState>, json: String) -
     db::set_setting(&conn, USER_PRESETS_KEY, &json).map_err(|e| format!("Databasefeil: {e}"))
 }
 
+#[tauri::command]
+pub async fn load_catalog_setting(library: State<'_, LibraryState>, key: String) -> Result<Option<String>, String> {
+    validate_catalog_key(&key)?;
+    let conn = library.lock_db();
+    db::get_setting(&conn, &key).map_err(|e| format!("Databasefeil: {e}"))
+}
+
+#[tauri::command]
+pub async fn save_catalog_setting(library: State<'_, LibraryState>, key: String, json: String) -> Result<(), String> {
+    validate_catalog_key(&key)?;
+    if json.len() > MAX_SETTING_BYTES {
+        return Err("Innstillingen er for stor til å lagres i katalogen".into());
+    }
+    let _: serde_json::Value = serde_json::from_str(&json).map_err(|e| format!("Ugyldig JSON: {e}"))?;
+    let conn = library.lock_db();
+    db::set_setting(&conn, &key, &json).map_err(|e| format!("Databasefeil: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +371,14 @@ mod tests {
         let list = list_in(&dir).expect("liste");
         assert_eq!(list.len(), 2);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validates_catalog_setting_allowlist() {
+        assert!(validate_catalog_key("negative_user_presets").is_ok());
+        assert!(validate_catalog_key("negative_reference_profile").is_ok());
+        assert!(validate_catalog_key("export_profiles").is_ok());
+        assert!(validate_catalog_key("user_presets").is_err());
+        assert!(validate_catalog_key("../evil").is_err());
     }
 }
