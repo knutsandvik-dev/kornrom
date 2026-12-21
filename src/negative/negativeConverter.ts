@@ -43,6 +43,7 @@ function float16ToNumber(bits: number): number {
 
 import { api } from '../api';
 import { parsePreview } from '../develop/previewData';
+import { parseQuick } from '../develop/quickPreview';
 
 type RGB = [number, number, number];
 const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
@@ -1430,14 +1431,52 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
       sidecarTimer = window.setTimeout(() => { void writeSidecar().catch(() => {}); }, 900);
     }
   }
-  // ARW uses Kornrom's LibRaw decoder, not the browser file input.
+  // RAW uses LUMORA's LibRaw decoder; show embedded camera JPEG immediately while decoding full linear RAW.
   if (raw) {
     input.hidden = true;
-    status.textContent = `Dekoder ${raw.fileName} med LibRaw …`;
+    status.textContent = `Åpner ${raw.fileName} …`;
+    let quickDone = false;
+    const t0 = performance.now();
+    api.loadQuickPreview(raw.fileId)
+      .then(async (buf) => {
+        if (!dialog.open || source) return;
+        const quick = parseQuick(buf);
+        if (!quick) return;
+        const bmp = await createImageBitmap(quick.blob);
+        try {
+          if (!dialog.open || source) return;
+          const qCtx = canvas.getContext('2d');
+          if (!qCtx) return;
+          const rotated = quick.flip === 5 || quick.flip === 6;
+          canvas.width = rotated ? bmp.height : bmp.width;
+          canvas.height = rotated ? bmp.width : bmp.height;
+          qCtx.save();
+          if (quick.flip === 3) {
+            qCtx.translate(canvas.width, canvas.height);
+            qCtx.rotate(Math.PI);
+          } else if (quick.flip === 5) {
+            qCtx.translate(0, canvas.height);
+            qCtx.rotate(-Math.PI / 2);
+          } else if (quick.flip === 6) {
+            qCtx.translate(canvas.width, 0);
+            qCtx.rotate(Math.PI / 2);
+          }
+          qCtx.drawImage(bmp, 0, 0);
+          qCtx.restore();
+          quickDone = true;
+          const quickMs = Math.round(performance.now() - t0);
+          status.textContent = `Viser kamerabilde (${quickMs} ms) – dekoder ${raw.fileName} …`;
+        } finally {
+          bmp.close();
+        }
+      })
+      .catch(() => { /* bare plassholder – full RAW kommer uansett */ });
+
     void (async () => {
       try {
         // 2400 px lets LibRaw use half-size decoding for 16 MP Fujifilm RAF (4934 -> 2467), Canon 60D (5184 -> 2592), 5D II (5634 -> 2817), and 24+ MP RAWs (~20x faster on RAF).
-          const decoded = parsePreview(await api.loadPreview(raw.fileId, 2400));
+        const decoded = parsePreview(await api.loadPreview(raw.fileId, 2400));
+        if (!dialog.open) return;
         const width = decoded.width, height = decoded.height;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error('Ugyldig bildestørrelse');
         // Single pass: decode each half-float once into both linear Float32 RGB and 8-bit sRGB (via LUT).
@@ -1499,8 +1538,13 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
             if (local) applySettings(local);
             sidecarEnabled = false; // do not overwrite a damaged sidecar
           } finally { applyingStored = false; }
+          if (!dialog.open) return;
           render();
-      } catch (err) { status.textContent = `Kunne ikke dekode ARW: ${String(err)}`; }
+          if (quickDone) {
+            const totalMs = Math.round(performance.now() - t0);
+            status.textContent = `${status.textContent} (${totalMs} ms)`;
+          }
+      } catch (err) { status.textContent = `Kunne ikke dekode RAW: ${String(err)}`; }
     })();
   }
   input.addEventListener('change', async () => {
