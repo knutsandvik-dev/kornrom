@@ -9,7 +9,7 @@ pub const RAW_EXTENSIONS: &[&str] = &[
     "pef", "srw", "3fr", "fff", "iiq", "erf", "mef", "mos", "kdc", "dcr", "x3f",
 ];
 
-/// Vanlige rasterformater (dekodes med `image`-craten). HEIC kommer senere.
+/// Vanlige rasterformater (dekodes med `image`-craten; HEIC/HEIF via `libheif` på Linux).
 pub const RASTER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "webp"];
 
 /// Filendelse for redigerings-sidecar: `IMG_1234.CR3.kornrom.json`.

@@ -18,9 +18,10 @@ LibRaw er basert på dcraw av Dave Coffin.
 ## Andre komponenter
 
 Kornrom er bygget med Tauri, Rust-bibliotekene `image`, `rusqlite` (med SQLite, offentlig domene),
-`kamadak-exif`, `tiff`, `notify`, `rayon`, `walkdir`, `half`, `serde` og `thiserror`, og
-JavaScript-pakkene fra `@tauri-apps`. Disse er lisensiert under MIT og/eller Apache 2.0
-(SQLite: offentlig domene). Fullstendig liste:
+`kamadak-exif`, `tiff`, `ravif`, `sha2`, `notify-debouncer-mini`, `rayon`, `walkdir`, `half`,
+`serde` og `thiserror`, samt på Linux `libheif-rs` / `libheif` / `libde265` (LGPL), og
+JavaScript-pakkene fra `@tauri-apps`. De fleste Rust/JS-komponentene er lisensiert under MIT og/eller
+Apache 2.0 (SQLite: offentlig domene). Fullstendig liste:
 
 ```bash
 cd src-tauri && cargo tree --prefix none --format "{p} {l}" | sort -u

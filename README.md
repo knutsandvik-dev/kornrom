@@ -12,7 +12,7 @@ Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
 
 | Verktøy | Versjon | Hvorfor |
 |---|---|---|
-| Rust (via rustup) | stable, ≥ 1.77.2 | Tauri-backend |
+| Rust (via rustup) | stable, ≥ 1.85 | Tauri-backend |
 | Node.js | 20 LTS eller nyere | Vite/TypeScript-frontend |
 | C/C++-kompilator | – | LibRaw og SQLite bygges fra kildekode |
 | Git | – | Henter LibRaw-kildekoden |
@@ -137,11 +137,13 @@ kornrom/
 ## Sikkerhetsprinsipper
 
 - All fil-I/O skjer i Rust. `tauri-plugin-fs` brukes ikke.
-- Frontend sender bare fil-ID-er; backend slår opp stien i katalogen, så kun filer under
-  registrerte rotmapper kan leses (miniatyrprotokollen `thumb://`).
-- Frontend har kun `core:default` og `dialog:allow-open`.
+- Frontend sender bare fil-ID-er for bibliotekoperasjoner, eksportkilder og `thumb://`-protokollen;
+  backend slår opp stien i katalogen, så bare registrerte bilder kan leses derfra. Enkelte kommandoer
+  (import, eksportmål, `add_library_roots`, `import_lut`) tar imot stier valgt i native dialoger.
+- Frontend har kun `core:default`, `dialog:allow-open` og `dialog:allow-ask`.
 - Originalfiler skrives aldri til.
 
 ## Lisens for LibRaw
 
-LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Vi lenker statisk; avklares før distribusjon (trinn 8).
+LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Kornrom bruker LibRaw under CDDL 1.0 – se
+`src-tauri/THIRD_PARTY_NOTICES.md`.

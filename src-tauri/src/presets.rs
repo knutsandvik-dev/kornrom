@@ -164,9 +164,9 @@ fn hald_png_to_cube(source: &Path) -> Result<String, String> {
                             let weight = (if rx == 1 { frac[0] } else { 1.0 - frac[0] })
                                 * (if gy == 1 { frac[1] } else { 1.0 - frac[1] })
                                 * (if bz == 1 { frac[2] } else { 1.0 - frac[2] });
-                            let index = ((((lo[2] + bz) as usize * input_size as usize
+                            let index = (((lo[2] + bz) as usize * input_size as usize
                                 + (lo[1] + gy) as usize) * input_size as usize
-                                + (lo[0] + rx) as usize) * 3);
+                                + (lo[0] + rx) as usize) * 3;
                             for ch in 0..3 { result[ch] += weight * bytes[index + ch] as f64 / 255.0; }
                         }
                     }

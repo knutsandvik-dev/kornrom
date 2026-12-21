@@ -1,7 +1,7 @@
 import { initPhotoImportDialog } from "./import/photoImportDialog";
 import { RAW_EXTENSIONS } from "./library/query";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
-import { inspectNegativeFrames } from './negative/negativeBatchAnalyse';
+import { inspectNegativeFrames, type FilmrollAnalysis } from './negative/negativeBatchAnalyse';
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import { BackupPanel } from "./ui/backupPanel";
@@ -3359,8 +3359,7 @@ filmrollButton.addEventListener('click', () => {
       report.append(heading,status,results,summary,close);
       document.body.append(report); report.showModal();
       try {
-        const { inspectNegativeFrames } = await import('./negative/negativeBatchAnalyse');
-        const analyses: import('./negative/negativeBatchAnalyse').FilmrollAnalysis[] = [];
+        const analyses: FilmrollAnalysis[] = [];
         await inspectNegativeFrames(selected.map(f => f.id), (done,total) => {
           status.textContent = `Analysert ${done} av ${total}`;
         }, r => analyses.push(r));
