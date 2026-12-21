@@ -4,6 +4,41 @@
 use std::path::Path;
 use rusqlite::{Connection, OpenFlags};
 
+/// Flush parent directory metadata so renames/creations are crash-durable on POSIX.
+pub(crate) fn sync_parent_dir(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let dir = std::fs::File::open(parent).map_err(|e| e.to_string())?;
+            dir.sync_all().map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Collect all rows returned by `PRAGMA integrity_check` and return `Err` if anything differs from `"ok"`.
+pub(crate) fn check_sqlite_integrity(db: &Connection) -> Result<(), String> {
+    let mut stmt = db.prepare("PRAGMA integrity_check").map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    let mut issues = Vec::new();
+    for row in rows {
+        let msg = row.map_err(|e| e.to_string())?;
+        if msg != "ok" {
+            issues.push(msg);
+        }
+    }
+    if !issues.is_empty() {
+        return Err(format!("SQLite-integritet: {}", issues.join("; ")));
+    }
+    Ok(())
+}
+
 /// Validate a backup before allowing a restore request.
 pub fn validate_backup(path: &Path) -> Result<(), String> {
     if !path.is_file() {
@@ -14,15 +49,18 @@ pub fn validate_backup(path: &Path) -> Result<(), String> {
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     ).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(2))
+        .map_err(|e| e.to_string())?;
 
-    let result: String = db.query_row(
-        "PRAGMA integrity_check",
+    check_sqlite_integrity(&db)?;
+
+    let fk_err: Option<String> = db.query_row(
+        "PRAGMA foreign_key_check",
         [],
-        |row| row.get(0),
-    ).map_err(|e| e.to_string())?;
-
-    if result != "ok" {
-        return Err(format!("SQLite-integritet: {result}"));
+        |row| row.get::<_, String>(0),
+    ).map_or(None, Some);
+    if let Some(table) = fk_err {
+        return Err(format!("SQLite foreign_key_check feilet i tabell: {table}"));
     }
 
     Ok(())
@@ -288,6 +326,7 @@ fn preserve_catalog_with_fault(
         source,
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     ).map_err(|e| e.to_string())?;
+    src.busy_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())?;
 
     // Reserve the destination atomically. Never overwrite an existing file.
     let reserved = std::fs::OpenOptions::new()
@@ -314,6 +353,7 @@ fn preserve_catalog_with_fault(
             return Err(format!("Kunne ikke apne destinasjonen {}; beholdt for manuell kontroll: {error}", destination.display()));
         }
     };
+    dst.busy_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())?;
 
     let result = (|| -> Result<(), String> {
         {
@@ -326,24 +366,19 @@ fn preserve_catalog_with_fault(
                 None,
             ).map_err(|e| e.to_string())?;
         }
-
-        let integrity: String = dst.query_row(
-            "PRAGMA integrity_check",
-            [],
-            |row| row.get(0),
-        ).map_err(|e| e.to_string())?;
-
-        if integrity != "ok" {
-            return Err(format!("SQLite-integritet: {integrity}"));
-        }
+        // Standalone backups/prepared copies must not carry a WAL journal header.
+        let _: String = dst.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        check_sqlite_integrity(&dst)?;
 
         Ok(())
     })();
 
     drop(dst);
     drop(src);
-
-
+    if result.is_ok() {
+        sync_parent_dir(destination)?;
+    }
 
     result.map_err(|e| format!("Kopiering feilet; beholdt {} for manuell kontroll: {e}", destination.display()))
 }

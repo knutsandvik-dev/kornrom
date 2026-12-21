@@ -37,9 +37,11 @@ fn describe(paths: &RestorePaths) -> RestoreWorkflow {
 }
 
 #[tauri::command]
-pub fn get_restore_workflow(app: tauri::AppHandle) -> Result<RestoreWorkflow, String> {
+pub async fn get_restore_workflow(app: tauri::AppHandle) -> Result<RestoreWorkflow, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(describe(&RestorePaths::in_dir(&data_dir)))
+    tauri::async_runtime::spawn_blocking(move || describe(&RestorePaths::in_dir(&data_dir)))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -48,7 +50,8 @@ mod tests {
     #[test]
     fn e7_phase7_gate_remains_disabled_with_pending_request() {
         assert!(!PRODUCTION_RESTORE_ENABLED);
-        let base = std::env::temp_dir().join(format!("kornrom-phase7-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-phase7-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(base.join("pending-catalog-restore.txt"), b"missing.sqlite").unwrap();
         let workflow = describe(&RestorePaths::in_dir(&base));
@@ -58,7 +61,8 @@ mod tests {
     }    #[test]
     fn e7_complete_production_gate_is_off() {
         assert!(!PRODUCTION_RESTORE_ENABLED);
-        let base = std::env::temp_dir().join(format!("kornrom-workflow-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-workflow-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let workflow = describe(&RestorePaths::in_dir(&base));
         assert!(!workflow.can_queue);

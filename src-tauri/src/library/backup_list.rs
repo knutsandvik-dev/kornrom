@@ -16,7 +16,7 @@ pub fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>, String> {
         return Ok(Vec::new());
     }
 
-    let mut files = Vec::new();
+    let mut files: Vec<(std::time::SystemTime, BackupInfo)> = Vec::new();
 
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -34,25 +34,25 @@ pub fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>, String> {
             continue;
         }
 
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
         let mut info = BackupInfo {
             name: name.to_string(),
-            size: entry.metadata().map_err(|e| e.to_string())?.len(),
+            size: meta.len(),
             valid: false,
             tables: 0,
             error: None,
         };
 
-        let result = (|| -> Result<(bool, usize), String> {
+        let result = (|| -> Result<(bool, usize, Option<String>), String> {
             let db = Connection::open_with_flags(
                 &path,
                 OpenFlags::SQLITE_OPEN_READ_ONLY,
             ).map_err(|e| e.to_string())?;
+            db.busy_timeout(std::time::Duration::from_secs(2))
+                .map_err(|e| e.to_string())?;
 
-            let integrity: String = db.query_row(
-                "PRAGMA integrity_check",
-                [],
-                |row| row.get(0),
-            ).map_err(|e| e.to_string())?;
+            let integrity_err = super::backup_restore::check_sqlite_integrity(&db).err();
 
             let tables: usize = db.query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
@@ -60,26 +60,24 @@ pub fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>, String> {
                 |row| row.get(0),
             ).map_err(|e| e.to_string())?;
 
-            Ok((integrity == "ok", tables))
+            Ok((integrity_err.is_none(), tables, integrity_err))
         })();
 
         match result {
-            Ok((valid, tables)) => {
+            Ok((valid, tables, err)) => {
                 info.valid = valid;
                 info.tables = tables;
-                if !valid {
-                    info.error = Some("SQLite integrity_check feilet".into());
-                }
+                info.error = err;
             }
             Err(error) => info.error = Some(error),
         }
 
-        files.push(info);
+        files.push((mtime, info));
     }
 
-    files.sort_by(|a, b| b.name.cmp(&a.name));
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.name.cmp(&a.1.name)));
 
-    Ok(files)
+    Ok(files.into_iter().map(|(_, info)| info).collect())
 }
 
 
@@ -152,7 +150,7 @@ mod tests {
 
 
 #[tauri::command]
-pub fn list_catalog_backups(
+pub async fn list_catalog_backups(
     app: tauri::AppHandle,
 ) -> Result<Vec<BackupInfo>, String> {
     use tauri::Manager;
@@ -164,5 +162,7 @@ pub fn list_catalog_backups(
         .join("Kornrom-backup")
         .join("automatisk");
 
-    list_backups(&dir)
+    tauri::async_runtime::spawn_blocking(move || list_backups(&dir))
+        .await
+        .map_err(|e| e.to_string())?
 }

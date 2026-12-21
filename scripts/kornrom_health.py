@@ -22,9 +22,11 @@ def inspect(path):
     except (sqlite3.Error, OSError) as e:
         return {'ok': False, 'error': str(e)}
 
+from kornrom_backup import default_db_path
+
 def main():
     parser=argparse.ArgumentParser(description='Kontroller Kornrom-katalogen uten aa endre den')
-    parser.add_argument('--db',type=Path,default=Path.home()/'AppData/Roaming/no.kornrom.app/katalog.sqlite')
+    parser.add_argument('--db',type=Path,default=default_db_path())
     args=parser.parse_args()
     result=inspect(args.db)
     print(json.dumps(result,ensure_ascii=False,indent=2))

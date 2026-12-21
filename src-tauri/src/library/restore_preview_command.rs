@@ -38,11 +38,13 @@ fn assess_preview(backup_dir: &std::path::Path, data_dir: &std::path::Path, name
 }
 
 #[tauri::command]
-pub fn preview_catalog_restore(app: tauri::AppHandle, name: String) -> Result<RestorePreview, String> {
+pub async fn preview_catalog_restore(app: tauri::AppHandle, name: String) -> Result<RestorePreview, String> {
     let backup_dir = app.path().document_dir().map_err(|e| e.to_string())?
         .join("Kornrom-backup").join("automatisk");
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(assess_preview(&backup_dir, &data_dir, &name))
+    tauri::async_runtime::spawn_blocking(move || assess_preview(&backup_dir, &data_dir, &name))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -50,7 +52,8 @@ mod tests {
     use super::*;
     #[test]
     fn e7_preview_rejects_unknown_backup_without_writing() {
-        let base = std::env::temp_dir().join(format!("kornrom-preview-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-preview-{}-{stamp}", std::process::id()));
         let backup = base.join("backups");
         let data = base.join("data");
         std::fs::create_dir_all(&backup).unwrap();

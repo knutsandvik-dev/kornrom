@@ -3,7 +3,7 @@
 //! This implementation retains both the pre-swap safety copy and moved original.
 use std::path::Path;
 use super::backup_restore::{
-    check_restore_sidecars, read_restore_phase, update_restore_phase,
+    check_restore_sidecars, read_restore_phase, sync_parent_dir, update_restore_phase,
     validate_backup, RestorePhase,
 };
 
@@ -35,23 +35,34 @@ fn staged_swap(state: &Path, active: &Path, prepared: &Path, moved: &Path, safet
     // Safety must already be a valid, independent copy.
     // Do not remove it even when rollback succeeds.
     update_restore_phase(state, RestorePhase::Replacing)?;
+    sync_parent_dir(state)?;
     if let Err(e) = std::fs::rename(active, moved) {
         // The active database was not moved; retain Replacing for manual review.
         return Err(format!("moving original failed: {e}"));
     }
+    sync_parent_dir(moved)?;
     if fault == Fault::AfterMove {
         // Simulated interruption: preserve moved original and prepared copy.
         return Err("injected interruption after original moved".into());
     }
     if let Err(e) = std::fs::rename(prepared, active) {
         let rollback = std::fs::rename(moved, active);
+        if rollback.is_ok() {
+            let _ = sync_parent_dir(active);
+            let _ = update_restore_phase(state, RestorePhase::Failed);
+            let _ = sync_parent_dir(state);
+        }
         return Err(format!("replacement failed: {e}; rollback result: {rollback:?}"));
     }
+    sync_parent_dir(active)?;
     if let Err(e) = validate_backup(active) {
-        // Do not attempt to delete a potentially important database.
+        // Do not attempt to delete a potentially important database; mark Failed for review.
+        let _ = update_restore_phase(state, RestorePhase::Failed);
+        let _ = sync_parent_dir(state);
         return Err(format!("new active catalog failed validation: {e}; manual review required"));
     }
     update_restore_phase(state, RestorePhase::Completed)?;
+    sync_parent_dir(state)?;
     Ok(SwapOutcome::Completed)
 }
 
@@ -72,23 +83,51 @@ fn recover_interrupted(state: &Path, active: &Path, moved: &Path, safety: &Path)
     for path in [active, moved, safety] { check_restore_sidecars(path)?; }
     validate_backup(moved)?;
     validate_backup(safety)?;
-    // SQLite Backup API includes committed transactions and keeps moved intact.
-    let source = rusqlite::Connection::open_with_flags(
-        moved, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ).map_err(|e| e.to_string())?;
-    let mut destination = rusqlite::Connection::open(active).map_err(|e| e.to_string())?;
+    // Write into a unique temporary file, verify, then publish atomically without overwriting.
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file_name = active.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "katalog".into());
+    let tmp = active.with_file_name(format!(".{file_name}.recover-{}-{seq}.tmp", std::process::id()));
     let result = (|| -> Result<(), String> {
-        let backup = rusqlite::backup::Backup::new(&source, &mut destination)
+        let source = rusqlite::Connection::open_with_flags(
+            moved, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).map_err(|e| e.to_string())?;
+        source.busy_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
+        let mut destination = rusqlite::Connection::open(&tmp).map_err(|e| e.to_string())?;
+        destination.busy_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
+        {
+            let backup = rusqlite::backup::Backup::new(&source, &mut destination)
+                .map_err(|e| e.to_string())?;
+            backup.run_to_completion(100, std::time::Duration::from_millis(10), None)
+                .map_err(|e| e.to_string())?;
+        }
+        let _: String = destination.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        backup.run_to_completion(100, std::time::Duration::from_millis(10), None)
-            .map_err(|e| e.to_string())?;
+        super::backup_restore::check_sqlite_integrity(&destination)?;
+        drop(destination);
+        drop(source);
+        std::fs::File::open(&tmp).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+        validate_backup(&tmp)?;
+        match std::fs::hard_link(&tmp, active) {
+            Ok(()) => { let _ = std::fs::remove_file(&tmp); }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err("active catalog appeared during recovery".into());
+            }
+            Err(_) => {
+                if active.exists() { return Err("active catalog appeared during recovery".into()); }
+                std::fs::rename(&tmp, active).map_err(|e| e.to_string())?;
+            }
+        }
+        sync_parent_dir(active)?;
         Ok(())
     })();
-    drop(destination);
-    drop(source);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
     result?;
     validate_backup(active)?;
     update_restore_phase(state, RestorePhase::Failed)?;
+    sync_parent_dir(state)?;
     Ok(())
 }
 #[cfg(test)]

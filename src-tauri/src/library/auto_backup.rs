@@ -6,13 +6,20 @@ const KEEP: usize = 14;
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn copies(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| e.to_string())?
-        .filter_map(Result::ok).map(|e| e.path())
-        .filter(|p| p.is_file() && p.file_name().and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("katalog-auto-") && n.ends_with(".sqlite")))
+    let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir).map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() { return None; }
+            let ok = p.file_name().and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("katalog-auto-") && n.ends_with(".sqlite"));
+            if !ok { return None; }
+            let mtime = e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+            Some((mtime, p))
+        })
         .collect();
-    files.sort_by(|a,b| b.file_name().cmp(&a.file_name()));
-    Ok(files)
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.file_name().cmp(&a.1.file_name())));
+    Ok(files.into_iter().map(|(_, p)| p).collect())
 }
 
 fn run(source: &Path, dir: &Path, cancel: &AtomicBool) -> Result<String, String> {
@@ -52,12 +59,14 @@ fn run(source: &Path, dir: &Path, cancel: &AtomicBool) -> Result<String, String>
         if cancel.load(Ordering::Relaxed) {
             return Err("Backup avbrutt ved avslutning".into());
         }
-        let integrity: String = dst.query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        // Standalone backup should use DELETE journal mode so read-only checks work without -shm.
+        let _: String = dst.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if integrity != "ok" { return Err(format!("SQLite-integritet: {integrity}")); }
+        super::backup_restore::check_sqlite_integrity(&dst)?;
         drop(dst);
         drop(src);
         std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+        super::backup_restore::sync_parent_dir(&target)?;
         Ok(())
     })();
     if result.is_err() { let _ = std::fs::remove_file(&tmp); }

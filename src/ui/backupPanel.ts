@@ -18,8 +18,15 @@ function norsk(text: unknown): string {
 
 const dateFormat = new Intl.DateTimeFormat("nb-NO", { dateStyle: "medium", timeStyle: "short" });
 
-/** katalog-auto-<mikrosekunder|millisekunder>.sqlite -> Date */
+/** Støtter både Rust (`katalog-auto-<unix_micros|ms>.sqlite`) og Python (`katalog-auto-YYYYMMDD-HHMMSS-ffffff.sqlite`). */
 function backupDate(name: string): Date | null {
+  const iso = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{6})/.exec(name);
+  if (iso) {
+    const [, y, mo, d, h, mi, s, us] = iso;
+    const date = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s), Math.floor(Number(us) / 1000));
+    const year = date.getFullYear();
+    return year >= 2000 && year <= 2100 ? date : null;
+  }
   const match = /(\d{13,16})/.exec(name);
   if (!match) return null;
   const digits = match[1];

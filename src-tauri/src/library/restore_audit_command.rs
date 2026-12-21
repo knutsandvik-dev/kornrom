@@ -62,9 +62,11 @@ fn audit(data_dir: &std::path::Path) -> RestoreAudit {
 }
 
 #[tauri::command]
-pub fn get_restore_audit(app: tauri::AppHandle) -> Result<RestoreAudit, String> {
+pub async fn get_restore_audit(app: tauri::AppHandle) -> Result<RestoreAudit, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    Ok(audit(&data_dir))
+    tauri::async_runtime::spawn_blocking(move || audit(&data_dir))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
