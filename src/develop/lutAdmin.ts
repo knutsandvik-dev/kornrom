@@ -1,13 +1,22 @@
 // Kornrom LUT administrator: non-destructive hide/restore of imported LUTs.
 // Only the visible select is filtered. Stored LUT files are never modified.
 const KEY = "kornrom.hiddenLuts.v1";
-export function installLutAdmin(select: HTMLSelectElement, importButton: HTMLElement): void {
-  const read = (): Set<string> => {
-    try { const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-      return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-    } catch { return new Set(); }
-  };
-  let hidden = read();
+
+export function readHiddenLuts(): Set<string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function installLutAdmin(
+  select: HTMLSelectElement,
+  importButton: HTMLElement,
+  onChanged?: () => void,
+): void {
+  let hidden = readHiddenLuts();
   const known = new Map<string, { text: string; builtin: boolean }>();
   const snapshot = () => {
     for (const option of Array.from(select.options)) {
@@ -29,8 +38,10 @@ export function installLutAdmin(select: HTMLSelectElement, importButton: HTMLEle
     } finally { processing = false; }
   };
   const observer = new MutationObserver(() => apply());
-  observer.observe(select, { childList: true });
-  apply();
+  if (!onChanged) {
+    observer.observe(select, { childList: true });
+    apply();
+  }
   const button = document.createElement("button");
   button.type = "button";
   button.className = "small";
@@ -73,7 +84,15 @@ export function installLutAdmin(select: HTMLSelectElement, importButton: HTMLEle
         check.checked = !hidden.has(id); check.disabled = item.builtin;
         check.addEventListener("change", () => {
           if (check.checked) hidden.delete(id); else hidden.add(id);
-          localStorage.setItem(KEY, JSON.stringify([...hidden]));
+          try {
+            localStorage.setItem(KEY, JSON.stringify([...hidden]));
+          } catch {
+            // Lagringskvote full eller utilgjengelig; behold endringen i denne økten.
+          }
+          if (onChanged) {
+            onChanged();
+            return;
+          }
           // Rebuild from known entries; app's next setLuts refresh also remains filtered.
           observer.disconnect();
           const selected = select.value;

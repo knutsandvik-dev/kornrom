@@ -201,7 +201,9 @@ pub fn import_into(dir: &Path, source: &Path) -> Result<LutInfo, String> {
             }
             continue;
         }
-        let tmp = dir.join(format!(".{id}.tmp-{}", std::process::id()));
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(".{id}.tmp-{}-{seq}", std::process::id()));
         fs::write(&tmp, text.as_bytes()).map_err(|e| format!("Kunne ikke lagre LUT: {e}"))?;
         if let Err(e) = fs::rename(&tmp, &target) {
             let _ = fs::remove_file(&tmp);

@@ -1,6 +1,6 @@
 //! Background catalog backup on startup. Does not block the UI.
-use std::{path::{Path, PathBuf}, time::{Duration, SystemTime, UNIX_EPOCH}};
-use rusqlite::{backup::Backup, Connection, OpenFlags};
+use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, SystemTime, UNIX_EPOCH}};
+use rusqlite::{backup::{Backup, StepResult}, Connection, OpenFlags};
 
 const KEEP: usize = 14;
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -15,7 +15,8 @@ fn copies(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-fn run(source: &Path, dir: &Path) -> Result<String, String> {
+fn run(source: &Path, dir: &Path, cancel: &AtomicBool) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) { return Err("Backup avbrutt ved avslutning".into()); }
     if !source.is_file() { return Err("Katalogdatabase mangler".into()); }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let files = copies(dir)?;
@@ -32,11 +33,24 @@ fn run(source: &Path, dir: &Path) -> Result<String, String> {
     let result = (|| -> Result<(), String> {
         let src = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
+        src.busy_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())?;
         let mut dst = Connection::open(&tmp).map_err(|e| e.to_string())?;
+        dst.busy_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())?;
         {
             let backup = Backup::new(&src, &mut dst).map_err(|e| e.to_string())?;
-            backup.run_to_completion(100, Duration::from_millis(50), None)
-                .map_err(|e| e.to_string())?;
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Backup avbrutt ved avslutning".into());
+                }
+                match backup.step(100) {
+                    Ok(StepResult::Done) => break,
+                    Ok(StepResult::More | _) => std::thread::sleep(Duration::from_millis(20)),
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Backup avbrutt ved avslutning".into());
         }
         let integrity: String = dst.query_row("PRAGMA integrity_check", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -58,9 +72,14 @@ fn run(source: &Path, dir: &Path) -> Result<String, String> {
 /// Timeout retains the handle; no thread is forcibly terminated.
 pub struct BackupWorkerState {
     handle: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl BackupWorkerState {
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
     pub fn wait_for_exit(&self, timeout: Duration) -> Result<(), String> {
         let deadline = std::time::Instant::now() + timeout;
         loop {
@@ -83,12 +102,14 @@ impl BackupWorkerState {
 }
 
 pub fn spawn(source: PathBuf, backup_dir: PathBuf) -> std::io::Result<BackupWorkerState> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
     let handle = std::thread::Builder::new().name("kornrom-catalog-backup".into())
- .spawn(move || match run(&source, &backup_dir) {
- Ok(msg) => println!("Kornrom backup: {msg}"),
- Err(err) => eprintln!("Kornrom backup: {err}"),
- })?;
- Ok(BackupWorkerState { handle: std::sync::Mutex::new(Some(handle)) })
+        .spawn(move || match run(&source, &backup_dir, &worker_cancel) {
+            Ok(msg) => println!("Kornrom backup: {msg}"),
+            Err(err) => eprintln!("Kornrom backup: {err}"),
+        })?;
+    Ok(BackupWorkerState { handle: std::sync::Mutex::new(Some(handle)), cancel })
 }
 
 #[cfg(test)]
@@ -104,8 +125,8 @@ mod tests {
         src.execute_batch("CREATE TABLE example(id INTEGER); INSERT INTO example VALUES(42);").unwrap();
         drop(src);
         let dest = dir.join("backup");
-        assert!(run(&source,&dest).unwrap().contains("opprettet"));
-        assert!(run(&source,&dest).unwrap().contains("hoppet over"));
+        assert!(run(&source,&dest,&AtomicBool::new(false)).unwrap().contains("opprettet"));
+        assert!(run(&source,&dest,&AtomicBool::new(false)).unwrap().contains("hoppet over"));
         let saved = copies(&dest).unwrap();
         assert_eq!(saved.len(),1);
         let check = Connection::open(&saved[0]).unwrap();
@@ -119,7 +140,10 @@ mod tests {
 mod e7_backup_shutdown_tests {
     use super::*;
     fn state(handle: std::thread::JoinHandle<()>) -> BackupWorkerState {
-        BackupWorkerState { handle: std::sync::Mutex::new(Some(handle)) }
+        BackupWorkerState {
+            handle: std::sync::Mutex::new(Some(handle)),
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
     }
     #[test]
     fn e7_backup_shutdown_joins_completed_thread() {

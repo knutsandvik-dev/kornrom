@@ -277,7 +277,7 @@ mod e7_p2_isolated_controller_tests {
     fn e7_p2_integrated_startup_prepare_to_swap() {
         let lab = Lab::new();
         let p = RestorePaths::in_dir(&lab.dir);
-        let backup = lab.db("backup.sqlite", 22);
+        let backup = lab.db("katalog-auto-test.sqlite", 22);
         lab.db("katalog.sqlite", 11);
         std::fs::write(&p.request, backup.to_string_lossy().as_bytes()).unwrap();
         assert!(matches!(super::super::startup_restore::startup_decision(&p),
@@ -297,7 +297,7 @@ mod e7_p2_isolated_controller_tests {
     fn e7_p2_integrated_startup_interruption_recovery_requires_review() {
         let lab = Lab::new();
         let p = RestorePaths::in_dir(&lab.dir);
-        let backup = lab.db("backup.sqlite", 22);
+        let backup = lab.db("katalog-auto-test.sqlite", 22);
         lab.db("katalog.sqlite", 11);
         std::fs::write(&p.request, backup.to_string_lossy().as_bytes()).unwrap();
         super::super::startup_restore::prepare_queued(&p, &backup).unwrap();

@@ -54,13 +54,31 @@ pub fn write_tiff16_new(path: &Path, width: u32, height: u32, rgb: &[u16]) -> Re
     let image = ImageBuffer::<Rgb<u16>, &[u16]>::from_raw(width, height, rgb)
         .ok_or("Invalid RGB16 buffer")?;
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)
-        .map_err(|e| format!("Cannot create TIFF: {e}"))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                "Output file already exists".to_string()
+            } else {
+                format!("Cannot create TIFF: {e}")
+            }
+        })?;
     // Explicit writer, so existing file is never silently replaced.
     let mut writer = std::io::BufWriter::new(file);
     if let Err(err) = image.write_to(&mut writer, ImageFormat::Tiff) {
         drop(writer);
         let _ = std::fs::remove_file(path);
         return Err(format!("TIFF encoding failed: {err}"));
+    }
+    let file = match writer.into_inner() {
+        Ok(f) => f,
+        Err(err) => {
+            let _ = std::fs::remove_file(path);
+            return Err(format!("TIFF flush failed: {}", err.error()));
+        }
+    };
+    if let Err(err) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("TIFF sync failed: {err}"));
     }
     Ok(())
 }

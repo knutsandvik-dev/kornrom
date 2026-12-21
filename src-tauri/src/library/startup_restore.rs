@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use super::backup_restore::{
-    check_restore_sidecars, prepare_catalog_swap, read_restore_phase, validate_backup,
-    write_restore_phase, RestorePhase,
+    check_restore_sidecars, prepare_catalog_swap, read_restore_phase, resolve_backup,
+    validate_backup, write_restore_phase, RestorePhase,
 };
 
 pub const REQUEST_FILE: &str = "pending-catalog-restore.txt";
@@ -84,7 +84,7 @@ pub fn startup_decision(paths: &RestorePaths) -> StartupDecision {
         };
     }
 
-    // Request only: validate what was queued.
+    // Request only: validate what was queued. Reject symlinks, traversal, and unexpected names.
     let content = match std::fs::read_to_string(&paths.request) {
         Ok(c) => c,
         Err(e) => return StartupDecision::ManualReview(format!("unreadable restore request: {e}")),
@@ -93,10 +93,24 @@ pub fn startup_decision(paths: &RestorePaths) -> StartupDecision {
     if backup.as_os_str().is_empty() {
         return StartupDecision::ManualReview("empty restore request".into());
     }
-    if let Err(e) = validate_backup(&backup) {
-        return StartupDecision::ManualReview(format!("queued backup is invalid: {e}"));
+    if backup.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return StartupDecision::ManualReview("queued backup path contains parent traversal".into());
     }
-    StartupDecision::Queued(backup)
+    let meta = match std::fs::symlink_metadata(&backup) {
+        Ok(m) => m,
+        Err(e) => return StartupDecision::ManualReview(format!("queued backup is invalid: {e}")),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return StartupDecision::ManualReview("queued backup must be a regular file".into());
+    }
+    let (Some(parent), Some(name)) = (backup.parent(), backup.file_name().and_then(|n| n.to_str())) else {
+        return StartupDecision::ManualReview("queued backup has invalid filename".into());
+    };
+    let resolved = match resolve_backup(parent, name) {
+        Ok(p) => p,
+        Err(e) => return StartupDecision::ManualReview(format!("queued backup is invalid: {e}")),
+    };
+    StartupDecision::Queued(resolved)
 }
 
 /// Read-only. Logs the decision and returns it.
@@ -108,7 +122,7 @@ pub fn inspect_on_startup(data_dir: &Path) -> StartupDecision {
 
 /// E7-4: Prepare a queued restore. Writes only new files; never touches the active catalog.
 /// - Leftovers or sidecars: nothing is written, the request is kept (manual review).
-/// - Preparation fails: files from THIS attempt are removed, request renamed to .failed.txt.
+/// - Preparation fails: partial outputs and the request are kept for manual review.
 /// - Success: state = Prepared, request removed.
 pub fn prepare_queued(paths: &RestorePaths, backup: &Path) -> Result<(), String> {
     if paths.state.exists() {
@@ -134,6 +148,46 @@ pub fn prepare_queued(paths: &RestorePaths, backup: &Path) -> Result<(), String>
 }
 
 /// Called first in setup(), before the catalog is opened.
+/// When `backup_dir` is provided, queued restore requests must resolve inside it.
+pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision {
+    let decision = inspect_on_startup(data_dir);
+    if let StartupDecision::Queued(backup) = &decision {
+        let allowed_dir = match backup_dir.canonicalize() {
+            Ok(d) => d,
+            Err(e) => {
+                let msg = format!("backup directory unavailable: {e}");
+                eprintln!("[kornrom] restore not prepared: {msg}");
+                return StartupDecision::ManualReview(msg);
+            }
+        };
+        let Some(name) = backup.file_name().and_then(|n| n.to_str()) else {
+            let msg = "queued backup has invalid filename".to_string();
+            eprintln!("[kornrom] restore not prepared: {msg}");
+            return StartupDecision::ManualReview(msg);
+        };
+        let verified = match resolve_backup(&allowed_dir, name) {
+            Ok(p) if p == *backup => p,
+            Ok(_) => {
+                let msg = "queued backup is outside the approved backup directory".to_string();
+                eprintln!("[kornrom] restore not prepared: {msg}");
+                return StartupDecision::ManualReview(msg);
+            }
+            Err(e) => {
+                let msg = format!("queued backup rejected: {e}");
+                eprintln!("[kornrom] restore not prepared: {msg}");
+                return StartupDecision::ManualReview(msg);
+            }
+        };
+        match prepare_queued(&RestorePaths::in_dir(data_dir), &verified) {
+            Ok(()) => eprintln!("[kornrom] restore prepared from {}", verified.display()),
+            Err(e) => eprintln!("[kornrom] restore not prepared: {e}"),
+        }
+        return StartupDecision::Queued(verified);
+    }
+    decision
+}
+
+/// Called first in setup() / tests, before the catalog is opened.
 pub fn run_on_startup(data_dir: &Path) -> StartupDecision {
     let decision = inspect_on_startup(data_dir);
     if let StartupDecision::Queued(backup) = &decision {

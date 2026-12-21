@@ -1,4 +1,4 @@
-import { installLutAdmin } from "./lutAdmin";
+import { installLutAdmin, readHiddenLuts } from "./lutAdmin";
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
 import { applyWorkflowLayout } from "./workflowLayout";
@@ -181,7 +181,7 @@ export class DevelopPanel {
         const row = document.createElement("div");
         row.className = "lut-row";
         row.append(this.lutSelect, this.lutImport);
-      installLutAdmin(this.lutSelect, this.lutImport);
+      installLutAdmin(this.lutSelect, this.lutImport, () => this.renderLuts());
         s.append(row);
       } else if (group.extra === "crop") {
         s.append(this.cropSlot);
@@ -329,9 +329,11 @@ export class DevelopPanel {
 
   private renderLuts(): void {
     const selected = this.current.lut;
+    const hidden = readHiddenLuts();
+    const visibleLuts = this.luts.filter((l) => l.builtin || l.id === selected || !hidden.has(l.id));
     const opts: HTMLOptionElement[] = [option("", "Ingen")];
-    const builtin = this.luts.filter((l) => l.builtin);
-    const imported = this.luts.filter((l) => !l.builtin);
+    const builtin = visibleLuts.filter((l) => l.builtin);
+    const imported = visibleLuts.filter((l) => !l.builtin);
     const group = (label: string, list: LutInfo[]): HTMLOptGroupElement | null => {
       if (list.length === 0) return null;
       const g = document.createElement("optgroup");
@@ -344,13 +346,13 @@ export class DevelopPanel {
     const i = group("Importerte", imported);
     if (b) this.lutSelect.append(b);
     if (i) this.lutSelect.append(i);
-    if (selected && !this.luts.some((l) => l.id === selected)) {
+    if (selected && !visibleLuts.some((l) => l.id === selected)) {
       this.lutSelect.append(option(selected, `${selected} (mangler)`));
     }
     this.lutSelect.value = selected;
     const strength = this.sliders.get("lutStrength");
     if (strength) strength.row.classList.toggle("inactive", selected === "");
-    this.lib.renderLuts(this.luts, selected);
+    this.lib.renderLuts(visibleLuts, selected);
   }
 
   private createSlider(def: SliderDef): HTMLDivElement {

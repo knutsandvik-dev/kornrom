@@ -13,10 +13,23 @@ CREATE TABLE IF NOT EXISTS negative_export_items (
  id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES negative_export_runs(id) ON DELETE CASCADE,
  source_path TEXT NOT NULL, output_path TEXT,
  status TEXT NOT NULL CHECK(status IN ('saved','skipped','failed')),
- error TEXT, width INTEGER, height INTEGER, bit_depth INTEGER
+ error TEXT, width INTEGER, height INTEGER, bit_depth INTEGER,
+ source_file_id INTEGER, source_full_path TEXT, source_root_id INTEGER,
+ source_rel_path TEXT, source_size INTEGER, source_mtime INTEGER,
+ settings_sha256 TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_negative_export_items_run ON negative_export_items(run_id);
 "#;
+
+const IDENTITY_COLUMNS: &[(&str, &str)] = &[
+ ("source_file_id", "INTEGER"),
+ ("source_full_path", "TEXT"),
+ ("source_root_id", "INTEGER"),
+ ("source_rel_path", "TEXT"),
+ ("source_size", "INTEGER"),
+ ("source_mtime", "INTEGER"),
+ ("settings_sha256", "TEXT"),
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportItem {
@@ -36,7 +49,21 @@ pub struct ExportRun {
 fn valid_status(s: &str) -> bool { matches!(s, "saved" | "skipped" | "failed") }
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
- conn.execute_batch(SCHEMA)
+ conn.execute_batch(SCHEMA)?;
+ let mut existing = std::collections::HashSet::new();
+ {
+  let mut st = conn.prepare("PRAGMA table_info(negative_export_items)")?;
+  let rows = st.query_map([], |r| r.get::<_, String>(1))?;
+  for name in rows {
+   existing.insert(name?);
+  }
+ }
+ for &(col, ty) in IDENTITY_COLUMNS {
+  if !existing.contains(col) {
+   conn.execute(&format!("ALTER TABLE negative_export_items ADD COLUMN {col} {ty}"), [])?;
+  }
+ }
+ Ok(())
 }
 pub fn begin(conn: &Connection, started_at: i64, format: &str, options_json: &str) -> rusqlite::Result<i64> {
  if !matches!(format, "tiff16" | "png8") || serde_json::from_str::<serde_json::Value>(options_json).is_err() {
@@ -193,6 +220,59 @@ mod tests {
   let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
   assert!(begin(&conn,0,"invalid","{}").is_err());
   assert!(begin(&conn,0,"tiff16","bad json").is_err());
+ }
+
+ #[test]
+ fn migrates_legacy_table_and_records_identity() {
+  let conn = Connection::open_in_memory().unwrap();
+  conn.execute_batch(
+   "CREATE TABLE negative_export_runs (
+     id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL,
+     completed_at INTEGER, format TEXT NOT NULL, status TEXT NOT NULL,
+     options_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE negative_export_items (
+     id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES negative_export_runs(id) ON DELETE CASCADE,
+     source_path TEXT NOT NULL, output_path TEXT,
+     status TEXT NOT NULL CHECK(status IN ('saved','skipped','failed')),
+     error TEXT, width INTEGER, height INTEGER, bit_depth INTEGER
+    );
+    INSERT INTO negative_export_runs(id,started_at,completed_at,format,status) VALUES(1,10,11,'tiff16','completed');
+    INSERT INTO negative_export_items(run_id,source_path,status) VALUES(1,'old.CR2','saved');"
+  ).unwrap();
+  migrate(&conn).unwrap();
+  migrate(&conn).unwrap();
+  let run = begin(&conn, 20, "tiff16", "{}").unwrap();
+  let item = ExportItem {
+   source_path: "new.ARW".into(),
+   output_path: Some("new-positiv.tiff".into()),
+   status: "saved".into(),
+   error: None,
+   width: Some(6000),
+   height: Some(4000),
+   bit_depth: Some(16),
+  };
+  let src = super::super::negative_export_identity::SourceIdentity {
+   file_id: 42,
+   root_id: 1,
+   rel_path: "roll/new.ARW".into(),
+   file_name: "new.ARW".into(),
+   size: 12345,
+   mtime: 1700000000,
+  };
+  record_with_identity(&conn, run, &item, &src, std::path::Path::new("/photos/roll/new.ARW")).unwrap();
+  let old_id: Option<i64> = conn.query_row(
+   "SELECT source_file_id FROM negative_export_items WHERE source_path='old.CR2'",
+   [],
+   |r| r.get(0),
+  ).unwrap();
+  assert_eq!(old_id, None);
+  let new_id: Option<i64> = conn.query_row(
+   "SELECT source_file_id FROM negative_export_items WHERE source_path='new.ARW'",
+   [],
+   |r| r.get(0),
+  ).unwrap();
+  assert_eq!(new_id, Some(42));
  }
 }
 

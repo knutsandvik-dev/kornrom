@@ -2393,11 +2393,14 @@ async function removeRoot(root: RootInfo): Promise<void> {
 
 
 
+let refreshLibrarySeq = 0;
 async function refreshLibrary(): Promise<void> {
+  const seq = ++refreshLibrarySeq;
 
 
 
   const roots = await api.libraryOverview();
+  if (seq !== refreshLibrarySeq) return;
 
 
 
@@ -2430,6 +2433,7 @@ async function refreshLibrary(): Promise<void> {
 
 
   );
+  if (seq !== refreshLibrarySeq) return;
 
 
 
@@ -2489,7 +2493,9 @@ async function refreshLibrary(): Promise<void> {
 
 
 
+let refreshFilesSeq = 0;
 async function refreshFiles(resetScroll: boolean): Promise<void> {
+  const seq = ++refreshFilesSeq;
 
 
 
@@ -2546,6 +2552,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
 
         : await api.listFiles(sel.rootId, sel.folder, state.recursive, state.sort);
+    if (seq !== refreshFilesSeq) return;
 
 
 

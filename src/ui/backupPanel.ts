@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { listCatalogBackups, getRestoreStatus, previewCatalogRestore, getRestoreWorkflow, getRestoreAudit, cancelPendingCatalogRestore } from "../api";
 
 // UI1-POLISH: rolig oppsummering øverst, lesbare datoer, tekniske detaljer skjult.
@@ -71,8 +72,10 @@ export class BackupPanel {
     this.overlay.addEventListener("click", (event) => {
       if (event.target === this.overlay) this.close();
     });
-    this.overlay.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") this.close();
+    document.addEventListener("keydown", (event) => {
+      if (this.overlay.hidden || event.key !== "Escape") return;
+      if (document.querySelector("dialog.backup-dialog[open]")) return;
+      this.close();
     });
   }
 
@@ -95,7 +98,9 @@ export class BackupPanel {
       const latestValid = sorted.find((b) => b.valid);
       const latestDate = latestValid ? backupDate(latestValid.name) : null;
       const pending = audit.requestExists;
-      const healthy = !pending && !!latestValid;
+      const hasBlocking = audit.blockingReasons.length > 0;
+      const hasArtifacts = audit.blockingReasons.some((r) => r.includes("artifacts"));
+      const healthy = !pending && !audit.stateExists && !hasBlocking && !!latestValid;
 
       // ---- Oppsummering ----
       const summary = el("div", `backup-summary ${healthy ? "is-ok" : "is-warn"}`);
@@ -103,7 +108,14 @@ export class BackupPanel {
       const dot = el("span", "backup-dot");
       dot.setAttribute("aria-hidden", "true");
       const summaryText = el("div");
-      const lead = el("strong", undefined, pending ? "En gjenoppretting venter" : latestValid ? "Katalogen er sikret" : "Ingen gyldig sikkerhetskopi");
+      const leadText = pending
+        ? "En gjenoppretting venter"
+        : hasBlocking || audit.stateExists
+          ? "Gjenopprettingstilstand krever kontroll"
+          : latestValid
+            ? "Katalogen er sikret"
+            : "Ingen gyldig sikkerhetskopi";
+      const lead = el("strong", undefined, leadText);
       const sub = el("span", "backup-sub",
         latestValid
           ? `Siste gyldige kopi: ${latestDate ? dateFormat.format(latestDate) : latestValid.name}`
@@ -111,17 +123,21 @@ export class BackupPanel {
       summaryText.append(lead, sub);
       summary.append(dot, summaryText);
 
-      if (pending && !audit.stateExists) {
+      if (pending && !audit.stateExists && !hasArtifacts) {
         const cancelButton = el("button", "backup-action", "Avbryt ventende gjenoppretting");
         cancelButton.type = "button";
         cancelButton.addEventListener("click", async () => {
-          if (!window.confirm("Vil du fjerne forespørselen om gjenoppretting? Ingen databasefiler blir endret.")) return;
+          const ok = await ask("Vil du fjerne forespørselen om gjenoppretting? Ingen databasefiler blir endret.", {
+            title: "Avbryt gjenoppretting",
+            kind: "warning",
+          });
+          if (!ok) return;
           cancelButton.disabled = true;
           try {
             await cancelPendingCatalogRestore();
             await this.refresh();
           } catch (error) {
-            window.alert(`Kunne ikke avbryte: ${String(error)}`);
+            summaryText.append(el("span", "backup-sub is-error", `Kunne ikke avbryte: ${String(error)}`));
             cancelButton.disabled = false;
           }
         });
@@ -194,7 +210,7 @@ export class BackupPanel {
             document.body.append(dialog);
             dialog.showModal();
           } catch (error) {
-            window.alert(`Kunne ikke kontrollere: ${String(error)}`);
+            text.append(el("span", "backup-sub is-error", `Kunne ikke kontrollere: ${String(error)}`));
           } finally {
             previewButton.disabled = !backup.valid;
           }

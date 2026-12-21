@@ -390,16 +390,16 @@ pub fn recovery_recommendation(
 ) -> &'static str {
     match assessment {
         RecoveryAssessment::Ready =>
-            "Databasene er klargjort. Kontroller at Kornrom er avsluttet f?r videre behandling.",
+            "Databasene er klargjort. Kontroller at Kornrom er avsluttet før videre behandling.",
 
         RecoveryAssessment::Interrupted =>
             "Gjenopprettingen kan ha blitt avbrutt. Kontroller databasefilene og sikkerhetskopien manuelt.",
 
         RecoveryAssessment::Completed =>
-            "Gjenopprettingen ser fullf?rt ut. Kontroller katalogen f?r normal bruk.",
+            "Gjenopprettingen ser fullført ut. Kontroller katalogen før normal bruk.",
 
         RecoveryAssessment::ManualReview =>
-            "Manuell kontroll er n?dvendig. Ingen databasefiler skal erstattes automatisk.",
+            "Manuell kontroll er nødvendig. Ingen databasefiler skal erstattes automatisk.",
     }
 }
 

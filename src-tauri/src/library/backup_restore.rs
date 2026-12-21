@@ -424,7 +424,7 @@ pub fn prepare_restored_catalog(
     destination: &Path,
 ) -> Result<(), String> {
     if backup_path == destination {
-        return Err("Kilde og m?l kan ikke v?re samme fil".into());
+        return Err("Kilde og mål kan ikke være samme fil".into());
     }
 
     validate_backup(backup_path)?;
@@ -648,7 +648,7 @@ pub fn prepare_catalog_swap(
         || backup == prepared
         || safety == prepared
     {
-        return Err("Kilde- og m?lfilene m? v?re forskjellige".into());
+        return Err("Kilde- og målfilene må være forskjellige".into());
     }
 
     check_restore_sidecars(active)?;

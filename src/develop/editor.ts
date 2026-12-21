@@ -402,6 +402,18 @@ export class Editor {
     void this.flushSave();
     this._active = false;
     this.loadToken++; // ignorer pågående lasting
+    if (this.rawReloadTimer !== null) {
+      clearTimeout(this.rawReloadTimer);
+      this.rawReloadTimer = null;
+    }
+    if (this.autoDetailTimer !== null) {
+      clearTimeout(this.autoDetailTimer);
+      this.autoDetailTimer = null;
+    }
+    if (this.frame) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
     this.endDrag();
     this.el.view.hidden = true;
     this.crop?.reset();
@@ -650,6 +662,10 @@ export class Editor {
     if (this.preview && Math.max(this.preview.width, this.preview.height) >= 4096) return;
     const maxSize = Math.min(4096, pipeline.maxTextureSize);
     if (maxSize <= 2048) return;
+    if (this.rawReloadTimer !== null) {
+      clearTimeout(this.rawReloadTimer);
+      this.rawReloadTimer = null;
+    }
     const token = ++this.loadToken;
     this.rawDetailInFlight = true;
     this.cb.onStatus("Laster detaljvisning for RAW …");
@@ -1174,6 +1190,9 @@ export class Editor {
         if (this.file?.id === file.id) {
           this.dirty = true; // prøv igjen ved neste endring
           this.panel.setSaveState("Ikke lagret", true);
+        } else {
+          this.cb.onStatus(`ADVARSEL: endringer for ${file.fileName} gikk ikke gjennom (${errorText(err)})`, true);
+          return;
         }
         this.cb.onStatus(`Kunne ikke lagre redigeringer for ${file.fileName}: ${errorText(err)}`, true);
       }

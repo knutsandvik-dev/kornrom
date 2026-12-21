@@ -303,12 +303,12 @@ controls.append(balanceDiagnostic);
       if (oldGeometry.mirrorX !== geometry.mirrorX || oldGeometry.mirrorY !== geometry.mirrorY) {
         geometry.straighten = -geometry.straighten;
         straighten.value = String(geometry.straighten);
-        straightenOut.textContent = `${geometry.straighten.toFixed(1)}Â°`;
+        straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`;
       }
       if (source && visualRect && cropMode === 'visual') {
         const moved = remapCropAfterGeometry(visualRect, oldGeometry, geometry, source.width, source.height);
         if (moved) visualRect = moved;
-        else status.textContent = 'Kunne ikke flytte utsnitt sikkert. Kontroller beskjÃ¦ringen.';
+        else status.textContent = 'Kunne ikke flytte utsnitt sikkert. Kontroller beskjæringen.';
       }
       schedule();
     }); geomControls.append(b); return b;
@@ -377,10 +377,10 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropButton('Manuell kant', () => { cropMode = 'manual'; schedule(); });
   cropButton('Finjuster utsnitt', () => {
     if (cropMode !== 'visual' || !visualRect) {
-      cropInfo.textContent = 'Ingen aktiv filmrute. KjÃ¸r Smart konvertering fÃ¸rst.';
+      cropInfo.textContent = 'Ingen aktiv filmrute. Kjør Smart konvertering først.';
       return;
     }
-    const input = window.prompt('Ekstra beskjÃ¦ring i prosent av eksisterende filmrute (0â€“10):', '1');
+    const input = window.prompt('Ekstra beskjæring i prosent av eksisterende filmrute (0–10):', '1');
     if (input === null) return;
     const pct = Number(input.replace(',', '.'));
     if (!Number.isFinite(pct) || pct < 0 || pct > 10) {
@@ -402,7 +402,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     }
     visualRect = next;
     cropMode = 'visual';
-    cropInfo.textContent = `${pct} % ekstra beskjÃ¦ring av filmruten`;
+    cropInfo.textContent = `${pct} % ekstra beskjæring av filmruten`;
     schedule();
   });
   cropButton('Vis hele', () => { cropMode = 'none'; schedule(); });
@@ -590,7 +590,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   const convertPositiveButton = document.createElement('button');
   convertPositiveButton.type = 'button';
   convertPositiveButton.textContent = 'Konverter til positiv';
-  convertPositiveButton.title = 'Vis positiv med gjeldende filmbase, fargeinnstillinger, oppretting og beskjÃ¦ring.';
+  convertPositiveButton.title = 'Vis positiv med gjeldende filmbase, fargeinnstillinger, oppretting og beskjæring.';
   // KR-SMARTBASE-V4-DIAG: Diagnostic only, never silently changes film base.
   // KR-SMARTBASE-V6: propose robust film-base from both long film windows.
   const autoBaseV6Button = document.createElement('button');
@@ -604,7 +604,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   negativeResetButton.textContent = 'Nullstill til negativ';
   const averageButton = document.createElement('button');
   averageButton.type = 'button';
-  averageButton.textContent = 'GjennomsnittsmÃ¥ling (test)';
+  averageButton.textContent = 'Gjennomsnittsmåling (test)';
   const resetAll = document.createElement('button'); resetAll.type = 'button';
   resetAll.textContent = 'Nullstill alle justeringer';
   resetAll.title = 'Nullstill alt: fargebehandling, RAW-valg, referanseprofil, UltraMax-oppsett, eksponering, gamma, RGB, filmbase, geometri og beskjæring. Kan angres.';
@@ -612,7 +612,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   const resetAdjustments = document.createElement('button');
   resetAdjustments.type = 'button';
   resetAdjustments.textContent = 'Nullstill justeringer (behold filmbase)';
-  resetAdjustments.title = 'Nullstill eksponering, gamma, automatisk fargebalanse og RGB-mellomtoner. Behold filmbase, oppretting og beskjÃ¦ring.';
+  resetAdjustments.title = 'Nullstill eksponering, gamma, automatisk fargebalanse og RGB-mellomtoner. Behold filmbase, oppretting og beskjæring.';
   const undoReset = document.createElement('button'); undoReset.type = 'button';
   undoReset.textContent = 'Angre nullstilling'; undoReset.disabled = true;
   // KR-SMART-CONVERT-V1: one transaction; V6 + frame geometry + UltraMax.
@@ -672,7 +672,7 @@ smartConvertButton.addEventListener('click', () => {
     };
     const top = summarize(upper), bottom = summarize(lower);
     if (!top || !bottom || top.some((v,c) => Math.abs(v - bottom[c]) > 9)) {
-      status.textContent = `V6: Ingen sikker felles filmbase (Ã¸vre ${upper.length}, nedre ${lower.length} prÃ¸ver). Bruk manuell mÃ¥ling.`;
+      status.textContent = `V6: Ingen sikker felles filmbase (øvre ${upper.length}, nedre ${lower.length} prøver). Bruk manuell måling.`;
       return null;
     }
     const proposed = [0,1,2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
@@ -682,7 +682,7 @@ smartConvertButton.addEventListener('click', () => {
     const proposedBase = rollBase ?? proposeBase();
     if (!proposedBase) return;
     // KR-GEOMETRY-V2: detect the frame in untouched source pixels, never in rotated canvas.
-    // KR-SMART-AUTOCROP-FIX-V2: Same crop path as the working Auto beskjÃ¦r button.
+    // KR-SMART-AUTOCROP-FIX-V2: Same crop path as the working Auto beskjær button.
 const frame = analyzeFilmFrame(source!);
 if (!frame || frame.confidence < 0.30) {
   status.textContent = 'Usikker filmramme i originalnegativet. Ingen endring.';
@@ -697,7 +697,7 @@ if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) return;
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (Smart konvertering)`;
     geometry.straighten = proposedAngle;
 straighten.value = String(geometry.straighten);
-straightenOut.textContent = `${geometry.straighten.toFixed(1)}Â°`;
+straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`;
 visualRect = null;
 autoCrop = null;
 cropMode = 'auto';
@@ -728,7 +728,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
   // SMARTANALYSE-TEST-1: Explicit, non-destructive geometry suggestion.
  // Never guesses film base and never runs during library scanning.
  const smartAnalyse = geoButton('Smart analyse (test)', () => {
-   if (!source) { status.textContent = 'Ã…pne et negativ fÃ¸rst.'; return; }
+   if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
    const frame = analyzeFilmFrame(source);
    if (!frame || frame.confidence < 0.65) {
      status.textContent = 'Usikker filmramme. Ingen automatisk endring.';
@@ -751,7 +751,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
    drawGeometry(geoCtx, srcCanvas, proposedGeometry);
    const cropFrame = analyzeFilmFrame(geoCtx.getImageData(0, 0, geoCanvas.width, geoCanvas.height));
    if (!cropFrame || cropFrame.confidence < 0.65) {
-     status.textContent = 'Oppretting beregnet, men beskjÃ¦ring usikker. Ingen endring.';
+     status.textContent = 'Oppretting beregnet, men beskjæring usikker. Ingen endring.';
      return;
    }
    const proposedCrop = {
@@ -765,7 +765,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
      return;
    }
    // SMARTANALYSE-BASE-3: Test top/bottom unexposed film border in ORIGINAL pixels.
-   // Use the identical 9x9 median sampler as manual "MÃ¥l filmbase".
+   // Use the identical 9x9 median sampler as manual "Mål filmbase".
    const img = source;
    const candidates: RGB[] = [];
    const width = img.width, height = img.height;
@@ -810,8 +810,8 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
      }
    }
    const message = proposedBase
-     ? `Bruke oppretting, beskjÃ¦ring og mÃ¥lt filmbase RGB ${proposedBase.join(' / ')}? Sammenlign med manuell mÃ¥ling.`
-     : 'Bruke oppretting og beskjÃ¦ring? Ingen sikker filmbase funnet; filmbasen beholdes uendret.';
+     ? `Bruke oppretting, beskjæring og målt filmbase RGB ${proposedBase.join(' / ')}? Sammenlign med manuell måling.`
+     : 'Bruke oppretting og beskjæring? Ingen sikker filmbase funnet; filmbasen beholdes uendret.';
    if (!window.confirm(message)) return;
    if (proposedBase) {
      base = [...proposedBase] as RGB;
@@ -819,12 +819,12 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
    }
    geometry.straighten = proposedAngle;
    straighten.value = String(proposedAngle);
-   straightenOut.textContent = `${proposedAngle.toFixed(1)}Â°`;
+   straightenOut.textContent = `${proposedAngle.toFixed(1)}°`;
    visualRect = proposedCrop;
    cropMode = 'visual';
-   status.textContent = `Smart analyse: ${proposedAngle.toFixed(1)}Â° og utsnitt foreslÃ¥tt. Kontroller resultatet.`;
+   status.textContent = `Smart analyse: ${proposedAngle.toFixed(1)}° og utsnitt foreslått. Kontroller resultatet.`;
  });
- smartAnalyse.title = 'Test: finner filmramme, retter opp og beskjÃ¦rer. Endrer ikke filmbase.';
+ smartAnalyse.title = 'Test: finner filmramme, retter opp og beskjærer. Endrer ikke filmbase.';
   // KORNROM-AUTO-OPEN-V1: Conservative film-base measurement before first positive render.
   // Uses the same 9x9 sampleBase() as manual measurement. No guessing from scene colors.
   const measureInitialBase = (img: ImageData): RGB | null => {
@@ -959,9 +959,9 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
         canvas.width = cut.width; canvas.height = cut.height;
         negCtx.drawImage(cut, 0, 0);
         cropInfo.textContent = `Utsnitt ${cut.width} Ã— ${cut.height}`;
-      } else if (cropMode === 'none') cropInfo.textContent = 'BeskjÃ¦ring av';
+      } else if (cropMode === 'none') cropInfo.textContent = 'Beskjæring av';
       showSelection();
-      status.textContent = 'Viser negativ med oppretting og beskjÃ¦ring.';
+      status.textContent = 'Viser negativ med oppretting og beskjæring.';
       return;
     }
     if (!source) return;
@@ -1348,8 +1348,8 @@ canvas.addEventListener('click', ev => {
     };
     let beforeUi: ExtraUi | null = null;
   resetAdjustments.addEventListener('click', () => {
-    if (!source) { status.textContent = 'Ã…pne et negativ fÃ¸rst.'; return; }
-    if (!window.confirm('Nullstille eksponering, gamma og fargejusteringer, men beholde filmbase, oppretting og beskjÃ¦ring?')) return;
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
+    if (!window.confirm('Nullstille eksponering, gamma og fargejusteringer, men beholde filmbase, oppretting og beskjæring?')) return;
     beforeReset = snapshot();
     beforeExcludeTop = excludeTopBox.checked;
     beforeUi = uiState();
@@ -1358,7 +1358,7 @@ canvas.addEventListener('click', ev => {
     status.textContent = 'Justeringer nullstilt. Filmbase og geometri beholdt.';
   });
   autoBaseV6Button.addEventListener('click', () => {
-    if (!source) { status.textContent = 'Ã…pne et negativ fÃ¸rst.'; return; }
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     const img = source;
     const frame = analyzeFilmFrame(img);
     if (!frame || frame.confidence < 0.6) {
@@ -1407,11 +1407,11 @@ canvas.addEventListener('click', ev => {
     };
     const top = summarize(upper), bottom = summarize(lower);
     if (!top || !bottom || top.some((v,c) => Math.abs(v - bottom[c]) > 9)) {
-      status.textContent = `V6: Ingen sikker felles filmbase (Ã¸vre ${upper.length}, nedre ${lower.length} prÃ¸ver). Bruk manuell mÃ¥ling.`;
+      status.textContent = `V6: Ingen sikker felles filmbase (øvre ${upper.length}, nedre ${lower.length} prøver). Bruk manuell måling.`;
       return;
     }
     const proposed = [0,1,2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
-    if (!window.confirm(`V6 foreslÃ¥r filmbase RGB ${proposed.join(' / ')}. Ã˜vre: ${top.join(' / ')}, nedre: ${bottom.join(' / ')}. Bruke mÃ¥lingen og vise positiv?`)) return;
+    if (!window.confirm(`V6 foreslår filmbase RGB ${proposed.join(' / ')}. Øvre: ${top.join(' / ')}, nedre: ${bottom.join(' / ')}. Bruke målingen og vise positiv?`)) return;
     base = proposed;
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (Auto V6)`;
     showOriginalNegative = false;
@@ -1419,10 +1419,10 @@ canvas.addEventListener('click', ev => {
     schedule();
   });
   diagnoseBaseButton.addEventListener('click', () => {
-    if (!source) { status.textContent = 'Ã…pne et negativ fÃ¸rst.'; return; }
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     const img = source;
     const frame = analyzeFilmFrame(img);
-    if (!frame) { status.textContent = 'Ingen sikker filmramme funnet. Bruk manuell filmbasemÃ¥ling.'; return; }
+    if (!frame) { status.textContent = 'Ingen sikker filmramme funnet. Bruk manuell filmbasemåling.'; return; }
     const points: { x: number; y: number; rgb: RGB; spread: number }[] = [];
     for (const t of [0.25, 0.375, 0.5, 0.625, 0.75]) {
       for (const d of [0.115, 0.135, 0.155, 0.175]) { // KR-SMARTBASE-V5
@@ -1444,7 +1444,7 @@ canvas.addEventListener('click', ev => {
     modal.style.cssText = 'max-width:min(95vw,960px);max-height:90vh;overflow:auto;background:#222;color:#fff;border:1px solid #777;padding:16px';
     const title = document.createElement('h3'); title.textContent = 'Diagnose filmbase V5';
     const explanation = document.createElement('p');
-    explanation.textContent = `Ramme: ${frame.confidence.toFixed(2)} sikkerhet. Punktene ligger nÃ¥ lenger ut, mot de avlange filmÃ¥pningene. Klikk pÃ¥ et punkt for RGB. Velg Bruk punkt for Ã¥ bruke samme mÃ¥ling som MÃ¥l filmbase.`;
+    explanation.textContent = `Ramme: ${frame.confidence.toFixed(2)} sikkerhet. Punktene ligger nå lenger ut, mot de avlange filmåpningene. Klikk på et punkt for RGB. Velg Bruk punkt for å bruke samme måling som Mål filmbase.`;
     const preview = document.createElement('canvas');
     const scale = Math.min(1, 850 / Math.max(img.width, img.height));
     preview.width = Math.max(1, Math.round(img.width * scale));
@@ -1462,7 +1462,7 @@ canvas.addEventListener('click', ev => {
       pctx.fillStyle = p.spread <= 10 ? '#00baff' : '#ffb000'; pctx.fill();
     }
     const info = document.createElement('p'); info.setAttribute('aria-live','polite');
-    info.textContent = `${points.length} punkter. Turkis: jevnt omrÃ¥de. Gult: ujevnt omrÃ¥de.`;
+    info.textContent = `${points.length} punkter. Turkis: jevnt område. Gult: ujevnt område.`;
     let chosen: RGB | null = null;
     preview.addEventListener('click', ev => {
       const r = preview.getBoundingClientRect();
@@ -1476,7 +1476,7 @@ canvas.addEventListener('click', ev => {
     });
     const use = document.createElement('button'); use.type = 'button'; use.textContent = 'Bruk valgt punkt';
     use.addEventListener('click', () => {
-      if (!chosen) { info.textContent = 'Velg fÃ¸rst et mÃ¥lepunkt i bildet.'; return; }
+      if (!chosen) { info.textContent = 'Velg først et målepunkt i bildet.'; return; }
       base = [...chosen] as RGB;
       baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (V4 valgt punkt)`;
       modal.close(); modal.remove(); schedule();
@@ -1487,7 +1487,7 @@ canvas.addEventListener('click', ev => {
     document.body.append(modal); modal.showModal();
   });
   convertPositiveButton.addEventListener('click', () => {
-    if (!source) { status.textContent = 'Ã…pne et negativ fÃ¸rst.'; return; }
+    if (!source) { status.textContent = 'Åpne et negativ først.'; return; }
     showOriginalNegative = false;
     negativeViewButton.textContent = 'Vis originalnegativ';
     schedule();
@@ -1496,8 +1496,8 @@ canvas.addEventListener('click', ev => {
 allNegativeButton.type = 'button';
 const updateDefaultViewLabel = () => {
   allNegativeButton.textContent = localStorage.getItem(defaultNegativeKey) === '1'
-    ? 'Alle bilder: Ã¥pne som positiv'
-    : 'Alle bilder: Ã¥pne som negativ';
+    ? 'Alle bilder: åpne som positiv'
+    : 'Alle bilder: åpne som negativ';
 };
 updateDefaultViewLabel();
 allNegativeButton.addEventListener('click', () => {
@@ -1528,7 +1528,7 @@ negativeViewButton.addEventListener('click', () => {
     undoReset.disabled = false;
     showOriginalNegative = true;
     negativeViewButton.textContent = 'Vis positiv';
-    baseText.textContent = 'Filmbase: nÃ¸ytral';
+    baseText.textContent = 'Filmbase: nøytral';
     render();
   });
   averageButton.addEventListener('click', () => {
@@ -1542,7 +1542,7 @@ negativeViewButton.addEventListener('click', () => {
       for (let c = 0; c < 3; c++) sums[c] += source.data[i + c];
       count++;
     }
-    if (!count) { status.textContent = 'Ingen piksler Ã¥ mÃ¥le.'; return; }
+    if (!count) { status.textContent = 'Ingen piksler å måle.'; return; }
     const avg = sums.map(v => Math.round(v / count)) as RGB;
     if (!window.confirm(`Gjennomsnitt RGB ${avg.join(' / ')}. Dette er ikke filmbase. Bruke som eksperimentell referanse?`)) return;
     base = avg.map(v => Math.max(8, v)) as RGB;

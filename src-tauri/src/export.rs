@@ -439,7 +439,9 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
     let photo = source_meta(source, kind);
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
     let file_name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{file_name}.kornrom-tmp-{}", std::process::id()));
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{file_name}.kornrom-tmp-{}-{seq}", std::process::id()));
 
     let written = match meta.format {
         ExportFormat::Jpeg => encode_jpeg(meta, pixels, &photo).and_then(|(bytes, exif)| {
@@ -461,13 +463,25 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
         }
     };
     // Noen andre kan ha laget samme filnavn mens vi skrev – aldri overskriv.
-    if target.exists() {
-        let _ = fs::remove_file(&tmp);
-        return Err("Målfilen ble opprettet av noe annet underveis – prøv igjen".into());
-    }
-    if let Err(e) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Kunne ikke lagre {}: {e}", target.display()));
+    match fs::hard_link(&tmp, &target) {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&tmp);
+            return Err("Målfilen ble opprettet av noe annet underveis – prøv igjen".into());
+        }
+        Err(_) => {
+            // Filsystemet støtter kanskje ikke hardlenker (f.eks. exFAT/FAT32): fall tilbake med sjekk.
+            if target.exists() {
+                let _ = fs::remove_file(&tmp);
+                return Err("Målfilen ble opprettet av noe annet underveis – prøv igjen".into());
+            }
+            if let Err(e) = fs::rename(&tmp, &target) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Kunne ikke lagre {}: {e}", target.display()));
+            }
+        }
     }
     let bytes = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     Ok(ExportResult { path: target.to_string_lossy().into_owned(), file_name, bytes, exif })
