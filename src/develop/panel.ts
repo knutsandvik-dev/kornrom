@@ -30,6 +30,7 @@ export interface PanelHandlers {
   onPresetHover(preset: Preset | null): void;
   onPresetSave(name: string): Promise<void>;
   onPresetDelete(preset: Preset): void;
+  onWbPickToggle?(): void;
 }
 
 interface SliderParts {
@@ -50,6 +51,7 @@ export class DevelopPanel {
   private readonly presetForm: HTMLFormElement;
   private readonly presetName: HTMLInputElement;
   private readonly presetSaveButton: HTMLButtonElement;
+  private readonly wbPickButton: HTMLButtonElement;
   private readonly lutSelect: HTMLSelectElement;
   private readonly filmSelect: HTMLSelectElement;
   private readonly lutImport: HTMLButtonElement;
@@ -165,8 +167,16 @@ export class DevelopPanel {
     this.lutImport.addEventListener("click", () => this.h.onLutImport());
 
 
+    this.wbPickButton = button("Pipette (nøytral grå)", "small kr-wb-pick-btn");
+    this.wbPickButton.setAttribute("aria-pressed", "false");
+    this.wbPickButton.title = "Klikk på et nøytralt grått punkt i bildet for å sette hvitbalansen";
+    this.wbPickButton.addEventListener("click", () => this.h.onWbPickToggle?.());
+
     for (const group of SLIDER_GROUPS) {
       const s = section(group.title);
+      if (group.title === "Hvitbalanse") {
+        s.append(this.wbPickButton);
+      }
       if (group.extra === "curve") {
         const row = document.createElement("div");
         row.className = "curve-row";
@@ -218,7 +228,7 @@ export class DevelopPanel {
     frag.append(actions, helpBtn);
     container.replaceChildren(frag);
     applyWorkflowLayout(container);
-    this.controls.push(this.presetSaveButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
+    this.controls.push(this.presetSaveButton, this.wbPickButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
     this.renderLuts();
   }
 
@@ -313,6 +323,11 @@ export class DevelopPanel {
   setSaveState(text: string, isError = false): void {
     this.saveState.textContent = text;
     this.saveState.classList.toggle("error", isError);
+  }
+
+  setWbPickActive(active: boolean): void {
+    this.wbPickButton.setAttribute("aria-pressed", String(active));
+    this.wbPickButton.textContent = active ? "Klikk i bildet … (Esc)" : "Pipette (nøytral grå)";
   }
 
   /** Slår av kontrollene (f.eks. mens bildet lastes eller hvis redigeringene ikke kunne leses). */

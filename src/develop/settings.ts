@@ -14,6 +14,8 @@ export interface DevelopSettings extends HslSettings {
   contrast: number;
   highlights: number;
   shadows: number;
+  whites: number;
+  blacks: number;
   /** Tonekurve (fra presets), i perseptuelt rom. Identitet = ingen endring. */
   curve: CurvePoint[];
   saturation: number;
@@ -84,6 +86,8 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   contrast: 0,
   highlights: 0,
   shadows: 0,
+  whites: 0,
+  blacks: 0,
   curve: IDENTITY_CURVE.map((p): CurvePoint => [p[0], p[1]]),
   saturation: 0,
   vibrance: 0,
@@ -199,6 +203,8 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: "contrast", label: "Kontrast", min: -100, max: 100, step: 1, format: pct },
       { key: "highlights", label: "Høylys", min: -100, max: 100, step: 1, format: pct },
       { key: "shadows", label: "Skygger", min: -100, max: 100, step: 1, format: pct },
+      { key: "whites", label: "Hvitt punkt", min: -100, max: 100, step: 1, format: pct },
+      { key: "blacks", label: "Svart punkt", min: -100, max: 100, step: 1, format: pct },
     ],
   },
   { title: "Kurve", extra: "curve", sliders: [] },

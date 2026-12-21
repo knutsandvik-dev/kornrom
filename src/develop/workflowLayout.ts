@@ -3,6 +3,8 @@
 import './workflowLayout.css';
 
 const KEY = 'kornrom.ui31.open.v1';
+const MODE_KEY = 'kornrom.ui31.mode.v1';
+const SIMPLE_GROUPS = new Set<string>(['basic', 'film', 'geometry']);
 const GROUPS = [
   { id: 'basic', title: 'Lys og farge', defaultOpen: true, match: /eksponering|lys|farge|hvitbalanse|hsl|tone|kurve/i },
   { id: 'film', title: 'Filmlook', defaultOpen: false, match: /preset|film|korn|lut|halation|split|vignett/i },
@@ -66,6 +68,41 @@ export function applyWorkflowLayout(container: HTMLElement): void {
     if (!bins.get(id)?.childElementCount) d.hidden = true;
   }
   if (!otherBody.childElementCount) other.hidden = true;
+
+  // Enkel / Avansert-bryter øverst i redigeringspanelet.
+  let mode: 'simple' | 'advanced' = 'simple';
+  try {
+    const saved = localStorage.getItem(MODE_KEY);
+    if (saved === 'simple' || saved === 'advanced') mode = saved;
+  } catch { /* optional preference */ }
+  const modeBar = document.createElement('div');
+  modeBar.className = 'kr-mode-switch';
+  modeBar.setAttribute('role', 'group');
+  modeBar.setAttribute('aria-label', 'Redigeringsnivå');
+  const simpleBtn = document.createElement('button');
+  simpleBtn.type = 'button';
+  simpleBtn.textContent = 'Enkel';
+  const advBtn = document.createElement('button');
+  advBtn.type = 'button';
+  advBtn.textContent = 'Avansert';
+  const applyMode = (next: 'simple' | 'advanced', save: boolean): void => {
+    mode = next;
+    simpleBtn.setAttribute('aria-pressed', String(mode === 'simple'));
+    advBtn.setAttribute('aria-pressed', String(mode === 'advanced'));
+    for (const [id, d] of details) {
+      const hasContent = Boolean(bins.get(id)?.childElementCount);
+      d.hidden = !hasContent || (mode === 'simple' && !SIMPLE_GROUPS.has(id));
+    }
+    other.hidden = !otherBody.childElementCount || mode === 'simple';
+    if (save) {
+      try { localStorage.setItem(MODE_KEY, mode); } catch { /* optional preference */ }
+    }
+  };
+  simpleBtn.addEventListener('click', () => applyMode('simple', true));
+  advBtn.addEventListener('click', () => applyMode('advanced', true));
+  modeBar.append(simpleBtn, advBtn);
+  applyMode(mode, false);
+
   // Insert at original position, before action buttons, preserving all handlers.
-  container.prepend(wrapper);
+  container.prepend(modeBar, wrapper);
 }

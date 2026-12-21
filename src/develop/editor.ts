@@ -143,6 +143,7 @@ export class Editor {
   /** Trinn 16: delt før/etter. */
   private compare!: CompareSplit;
   /** Trinn 15: angre / gjør om. */
+  private wbPicking = false;
   private readonly history = new EditHistory<DevelopSettings>(() => this.settings, cloneSettings);
   /** Sant mens et angre-steg settes inn (skal ikke bli et nytt steg). */
   private restoring = false;
@@ -192,6 +193,7 @@ export class Editor {
       onPresetHover: (preset) => this.hoverPreset(preset),
       onPresetSave: (name) => this.savePreset(name),
       onPresetDelete: (preset) => void this.deletePreset(preset),
+      onWbPickToggle: () => this.setWbPicking(!this.wbPicking),
     });
     void this.loadLibraries();
 
@@ -407,6 +409,7 @@ export class Editor {
     this.setBypass(false);
     this.preview = null;
     this.setGrainTest(false);
+    this.setWbPicking(false);
     this.crop?.reset();
     this.local?.reset();
     this.grainSeed = grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName);
@@ -479,6 +482,11 @@ export class Editor {
     switch (ev.key) {
       case "Escape":
         ev.preventDefault();
+        if (this.wbPicking) {
+          this.setWbPicking(false);
+          this.cb.onStatus("Hvitbalanse-pipette avbrutt.");
+          return;
+        }
         if (this.local.stopPainting()) return;
         if (this.crop.active) this.crop.exit();
         else this.close();
@@ -1366,8 +1374,87 @@ export class Editor {
 
   // ---------- Mus ----------
 
+  private setWbPicking(on: boolean): void {
+    if (this.wbPicking === on) return;
+    if (on && (this.editsLocked || !this.preview || this.grainTest)) return;
+    this.wbPicking = on;
+    this.panel.setWbPickActive(on);
+    this.el.canvas.style.cursor = on ? "crosshair" : "";
+    if (on) {
+      if (this.crop.active) this.crop.exit();
+      this.cb.onStatus("Hvitbalanse-pipette: klikk på et nøytralt grått eller hvitt område (Esc avbryter).");
+    }
+  }
+
+  private sampleWbAt(ev: PointerEvent): void {
+    const img = this.preview;
+    if (!img || !this.viewport.hasImage) return;
+    const rect = this.el.canvas.getBoundingClientRect();
+    const dpr = this.dpr();
+    const cx = (ev.clientX - rect.left) * dpr;
+    const cy = (ev.clientY - rect.top) * dpr;
+    const g = this.currentGeometry();
+    if (!g) {
+      this.setWbPicking(false);
+      return;
+    }
+    const vx = (cx - this.viewport.offsetX) / this.viewport.scale;
+    const vy = (cy - this.viewport.offsetY) / this.viewport.scale;
+    // Exact affine mapping from viewport output pixel -> source preview pixel.
+    const m = g.m;
+    const px = Math.round(m[0] * vx + m[1] * vy + m[2]);
+    const py = Math.round(m[3] * vx + m[4] * vy + m[5]);
+    if (px < 0 || py < 0 || px >= img.width || py >= img.height) {
+      this.setWbPicking(false);
+      return;
+    }
+    const f16 = (bits: number): number => {
+      const sign = bits & 0x8000 ? -1 : 1;
+      const exp = (bits >>> 10) & 0x1f;
+      const frac = bits & 0x03ff;
+      if (exp === 0) return sign * 2 ** -14 * (frac / 1024);
+      if (exp === 31) return frac === 0 ? sign * Infinity : 0;
+      return sign * 2 ** (exp - 15) * (1 + frac / 1024);
+    };
+    let sr = 0, sg = 0, sb = 0, count = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      const y = py + dy;
+      if (y < 0 || y >= img.height) continue;
+      for (let dx = -2; dx <= 2; dx++) {
+        const x = px + dx;
+        if (x < 0 || x >= img.width) continue;
+        const i = (y * img.width + x) * 4;
+        const r = f16(img.data[i]!), gr = f16(img.data[i + 1]!), b = f16(img.data[i + 2]!);
+        if (Number.isFinite(r) && Number.isFinite(gr) && Number.isFinite(b) && r > 1e-4 && gr > 1e-4 && b > 1e-4) {
+          sr += r; sg += gr; sb += b; count++;
+        }
+      }
+    }
+    this.setWbPicking(false);
+    if (!count) {
+      this.cb.onStatus("For mørkt eller ugyldig punkt for hvitbalanse.", true);
+      return;
+    }
+    const mr = sr / count, mg = sg / count, mb = sb / count;
+    // Exact inverse of whiteBalanceGains (TEMP_EV = 0.6, TINT_EV = 0.4).
+    const tempEv = 0.5 * Math.log2(mb / mr);
+    const tintEv = Math.log2(mg / Math.sqrt(mr * mb));
+    const clamp100 = (n: number) => Math.max(-100, Math.min(100, Math.round(n)));
+    this.hoverSettings = null;
+    this.settings.temperature = clamp100((tempEv / 0.6) * 100);
+    this.settings.tint = clamp100((tintEv / 0.4) * 100);
+    this.commit(true);
+    this.cb.onStatus(`Hvitbalanse satt: Temp ${this.settings.temperature}, Tint ${this.settings.tint}`);
+  }
+
   private onPointerDown(ev: PointerEvent): void {
     if (ev.button !== 0 || !this.viewport.hasImage) return;
+    if (this.wbPicking) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.sampleWbAt(ev);
+      return;
+    }
     this.el.canvas.setPointerCapture(ev.pointerId);
     this.drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: false };
   }

@@ -145,18 +145,17 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   {
     id: 'builtin:ilford-hp5',
     name: 'Ilford HP5+ (S/H)',
-    description: 'Nøytral kontrastkurve som utgangspunkt for svart-hvitt-negativer.',
+    description: 'Ren luminans-konvertering for svart-hvitt-negativer – ingen fargestikk og bevart kornstruktur.',
     builtin: true,
     values: {
       ...BASE_VALUES,
-      colorMode: 'rawlinear',
+      colorMode: 'bw',
       exposure: 0.1,
-      gamma: 1.12,
+      gamma: 1.1,
       autoBalance: 0,
-      rawRoiCheck: true,
-      rawToneCheck: true,
-      rawToneStrength: 60,
-      useMotifBox: true,
+      rawRoiCheck: false,
+      rawToneCheck: false,
+      useMotifBox: false,
     },
   },
   {
@@ -187,7 +186,7 @@ function clampNum(v: unknown, fallback: number, min: number, max: number): numbe
 export function sanitizePresetValues(input: Partial<NegativeSettings & FilmPresetValues>): FilmPresetValues {
   const mode = input.colorMode;
   const colorMode: NegativeColorMode =
-    mode === 'classic' || mode === 'natural' || mode === 'density' || mode === 'rawlinear'
+    mode === 'classic' || mode === 'natural' || mode === 'density' || mode === 'rawlinear' || mode === 'bw'
       ? mode
       : 'classic';
   const rawRgb = Array.isArray(input.rgbMidtones) ? input.rgbMidtones : [0, 0, 0];

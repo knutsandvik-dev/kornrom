@@ -255,6 +255,42 @@ output,
 }
 
 /* UX-1: Rene valg for RAW-høylys og RAW-hvitbalanse + snarveiknapp */
+.kr-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+}
+.kr-mode-switch button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.kr-mode-switch button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: #f0d7ae;
+  font-weight: 600;
+}
+.kr-wb-pick-btn {
+  width: 100%;
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.kr-wb-pick-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: #f0d7ae;
+  font-weight: 600;
+}
 .kr-raw-select-row {
   display: flex;
   align-items: center;

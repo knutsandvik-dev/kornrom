@@ -30,7 +30,7 @@ export interface CopyGroup {
 export const COPY_GROUPS: readonly CopyGroup[] = [
   { id: "wb", label: "Hvitbalanse", keys: ["temperature", "tint"], defaultOn: true },
   { id: "exposure", label: "Eksponering", keys: ["exposure"], defaultOn: true },
-  { id: "tone", label: "Kontrast, høylys og skygger", keys: ["contrast", "highlights", "shadows"], defaultOn: true },
+  { id: "tone", label: "Kontrast, høylys, skygger, hvitt/svart", keys: ["contrast", "highlights", "shadows", "whites", "blacks"], defaultOn: true },
   { id: "curve", label: "Kurve", keys: ["curve"], defaultOn: true },
   { id: "color", label: "Metning og vibrance", keys: ["saturation", "vibrance"], defaultOn: true },
   { id: "hsl", label: "HSL-farger", keys: HSL_KEYS, defaultOn: true },

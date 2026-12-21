@@ -42,6 +42,7 @@ function float16ToNumber(bits: number): number {
 }
 
 import { api } from '../api';
+import { EditHistory } from '../develop/history';
 import { parsePreview } from '../develop/previewData';
 import { parseQuick } from '../develop/quickPreview';
 
@@ -116,6 +117,96 @@ export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma =
   return new ImageData(output, src.width, src.height);
 }
 
+/** Pure luminance B&W negative inversion (zero color cast, soft highlight shoulder, preserves natural grain). */
+function convertBwNegative(
+  src: ImageData,
+  linear: LinearRgb | null,
+  ev: number,
+  gamma: number,
+): ImageData {
+  const n = src.width * src.height;
+  const gain = Math.pow(2, clamp(ev, -3, 3));
+  const invGamma = 1 / clamp(gamma, 0.4, 2.5);
+  const out = new Uint8ClampedArray(n * 4);
+  if (linear && linear.width === src.width && linear.height === src.height) {
+    const D_MAX = 4;
+    const BINS = 4096;
+    const NEG_INV_LN10 = -Math.LOG10E;
+    const d = linear.data;
+    const hist = new Uint32Array(BINS);
+    const step = Math.max(1, Math.floor(Math.sqrt(n / 200000)));
+    let count = 0;
+    for (let y = 0; y < src.height; y += step) {
+      for (let x = 0; x < src.width; x += step) {
+        const k = (y * src.width + x) * 3;
+        const lum = 0.2126 * d[k]! + 0.7152 * d[k + 1]! + 0.0722 * d[k + 2]!;
+        const dens = lum <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(lum) * NEG_INV_LN10));
+        hist[Math.min(BINS - 1, (dens / D_MAX * (BINS - 1) + 0.5) | 0)]++;
+        count++;
+      }
+    }
+    const pct = (p: number): number => {
+      const target = Math.max(1, Math.ceil(count * p));
+      let sum = 0;
+      for (let i = 0; i < BINS; i++) {
+        sum += hist[i]!;
+        if (sum >= target) return (i / (BINS - 1)) * D_MAX;
+      }
+      return D_MAX;
+    };
+    const lo = pct(0.01);
+    const hi = Math.max(lo + 0.05, pct(0.99));
+    const invRange = 1 / (hi - lo);
+    const lut = new Uint8Array(BINS);
+    for (let i = 0; i < BINS; i++) {
+      const dens = (i / (BINS - 1)) * D_MAX;
+      let x = Math.max(0, (dens - lo) * invRange * gain);
+      if (x > 0.82) x = 0.82 + 0.18 * (1 - Math.exp(-(x - 0.82) / 0.18));
+      lut[i] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
+    }
+    const scale = (BINS - 1) / D_MAX;
+    for (let i = 0; i < n; i++) {
+      const s = i * 3, o = i * 4;
+      const lum = 0.2126 * d[s]! + 0.7152 * d[s + 1]! + 0.0722 * d[s + 2]!;
+      const dens = lum <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(lum) * NEG_INV_LN10));
+      const v = lut[(dens * scale + 0.5) | 0]!;
+      out[o] = v; out[o + 1] = v; out[o + 2] = v; out[o + 3] = 255;
+    }
+    return new ImageData(out, src.width, src.height);
+  }
+  const sd = src.data;
+  const hist = new Uint32Array(256);
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const k = i * 4;
+    if (sd[k + 3]! < 128) continue;
+    const inv = 255 - Math.round(0.2126 * sd[k]! + 0.7152 * sd[k + 1]! + 0.0722 * sd[k + 2]!);
+    hist[inv]++; total++;
+  }
+  const pct = (p: number): number => {
+    if (!total) return p * 255;
+    const target = Math.max(1, Math.ceil(total * p));
+    let sum = 0;
+    for (let i = 0; i < 256; i++) { sum += hist[i]!; if (sum >= target) return i; }
+    return 255;
+  };
+  const lo = pct(0.01) / 255;
+  const hi = Math.max(lo + 0.05, pct(0.99) / 255);
+  const invRange = 1 / (hi - lo);
+  const lut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    let x = Math.max(0, (v / 255 - lo) * invRange * gain);
+    if (x > 0.82) x = 0.82 + 0.18 * (1 - Math.exp(-(x - 0.82) / 0.18));
+    lut[v] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
+  }
+  for (let k = 0; k < sd.length; k += 4) {
+    const inv = 255 - Math.round(0.2126 * sd[k]! + 0.7152 * sd[k + 1]! + 0.0722 * sd[k + 2]!);
+    const v = lut[inv]!;
+    out[k] = v; out[k + 1] = v; out[k + 2] = v; out[k + 3] = sd[k + 3]!;
+  }
+  return new ImageData(out, src.width, src.height);
+}
+
 export function openNegativeConverterFromArw(fileId: number, fileName: string): void {
   openNegativeConverter({ fileId, fileName });
 }
@@ -150,7 +241,7 @@ balanceDiagnostic.textContent = 'Fargebalanse: venter på rendering';
   const balanceStrength = slider('Automatisk fargebalanse', '0', '100', '5', '35');
 const modeLabel = document.createElement('label'); modeLabel.textContent = 'Fargebehandling ';
 const colorMode = document.createElement('select');
-for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig'], ['density', 'Tetthet'], ['rawlinear', 'RAW lineær']]) {
+for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig'], ['density', 'Tetthet'], ['rawlinear', 'RAW lineær'], ['bw', 'Svart-hvitt']]) {
   const option = document.createElement('option'); option.value = value; option.textContent = name;
   colorMode.append(option);
 }
@@ -590,6 +681,29 @@ dialog.addEventListener('keydown', ev => {
     ev.preventDefault();
     negativeViewButton.click();
     return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+    const k = ev.key.toLowerCase();
+    if (k === 'z' && !ev.shiftKey) {
+      ev.preventDefault();
+      const prev = negHistory.undo();
+      if (prev) {
+        applyingHistory = true;
+        try { applySettings(prev); } finally { applyingHistory = false; }
+        status.textContent = 'Angret siste endring.';
+      }
+      return;
+    }
+    if ((k === 'z' && ev.shiftKey) || (k === 'y' && !ev.shiftKey)) {
+      ev.preventDefault();
+      const next = negHistory.redo();
+      if (next) {
+        applyingHistory = true;
+        try { applySettings(next); } finally { applyingHistory = false; }
+        status.textContent = 'Gjorde om endring.';
+      }
+      return;
+    }
   }
   if (!ev.ctrlKey || ev.metaKey) return;
   let button: HTMLButtonElement | undefined;
@@ -1178,6 +1292,13 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
     schedule();
   };
   let job = 0;
+  let applyingHistory = false;
+  const negHistory = new EditHistory<NegativeSettings>(
+    () => snapshot(),
+    (s) => sanitizeNegativeSettings(JSON.parse(JSON.stringify(s))),
+    350,
+    50,
+  );
   let imageTransform = new DOMMatrix();
   let activeCrop: CropRect | null = null;
   const scratch = document.createElement('canvas');
@@ -1230,6 +1351,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
       // NEGATIVLAB6C-CONTROLS: blend two conversions before existing color balance.
 // NEGATIVLAB7B-LINEAR
 let linearResult: { image: ImageData; info: string } | null = null;
+const isBwMode = colorMode.value === 'bw';
 if (colorMode.value === 'rawlinear') {
   linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
     ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
@@ -1247,8 +1369,12 @@ if (colorMode.value === 'rawlinear') {
           : undefined)
     : null;
   linearInfo = linearResult ? linearResult.info : ' · RAW lineær: ikke tilgjengelig for dette bildet – viser Klassisk';
-} else linearInfo = '';
-const classicConverted = linearResult ? linearResult.image : convertNegative(source, base, Number(exposure.value), Number(gamma.value));
+} else linearInfo = isBwMode ? ' · Svart-hvitt luminansmodus (ingen fargestikk)' : '';
+const classicConverted = isBwMode
+  ? convertBwNegative(source, rawLinear, Number(exposure.value), Number(gamma.value))
+  : linearResult
+    ? linearResult.image
+    : convertNegative(source, base, Number(exposure.value), Number(gamma.value));
 let converted = classicConverted;
 if (colorMode.value === 'density') {
   const densityConverted = convertDensityNegative(source, base, Number(exposure.value), Number(gamma.value), Number(densityHighlights.value) / 100);
@@ -1282,8 +1408,8 @@ if (colorMode.value === 'density') {
         motifSample = analysisCtx.getImageData(x, y, w, h);
       }
       // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
-const usedBalance = (rollCheck.checked && colorMode.value === 'rawlinear') ? 0 : Number(balanceStrength.value) / 100;
-const autoBalanced = balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
+const usedBalance = (isBwMode || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+const autoBalanced = isBwMode ? converted : balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
 const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
 // NEGATIVLAB8E-ROLL: statistics from the marked frame, applied before RGB midtones.
@@ -1308,7 +1434,7 @@ if (rollCheck.checked && colorMode.value === 'rawlinear' && linearResult) {
     }
   } else linearInfo += ' \u00b7 rullprofil: marker filmruta f\u00f8rst';
 }
-const balanced = adjustRgbMidtones(rollInput, rgbShifts);
+const balanced = isBwMode ? rollInput : adjustRgbMidtones(rollInput, rgbShifts);
 // Sample channel differences before RGB midtone controls, without modifying image pixels.
 let changedChannels = 0;
 let maxDelta = 0;
@@ -1429,6 +1555,9 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
   }
   function schedule() {
     window.clearTimeout(job); job = window.setTimeout(render, 35);
+    if (source && !applyingStored && !applyingHistory) {
+      negHistory.touched();
+    }
     if (raw && sidecarEnabled && !applyingStored) {
       window.clearTimeout(sidecarTimer);
       sidecarStatus.textContent = 'Innstillinger: venter på lagring…';
@@ -1543,6 +1672,7 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
             sidecarEnabled = false; // do not overwrite a damaged sidecar
           } finally { applyingStored = false; }
           if (!dialog.open) return;
+          negHistory.reset(snapshot());
           render();
           if (quickDone) {
             const totalMs = Math.round(performance.now() - t0);
@@ -1565,7 +1695,7 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
         rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
     updateDropHint();
       base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral. Klikk på filmkanten.';
-      exportButton.disabled = false; render();
+      exportButton.disabled = false; negHistory.reset(snapshot()); render();
     } catch (err) { status.textContent = `Kunne ikke lese bildet: ${String(err)}`; }
   });
     // UI3-NEGATIVE-DROP: empty state and drag/drop reuse existing file input handler.
