@@ -70,8 +70,116 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   work.append(sections.image);
   main.append(sidebar, work);
   sections.actions.classList.add('kr-negative-lab-actions');
+
+  // Ryddig bunnlinje: kun viktigste knapper på én linje, sekundære i «Flere valg ▾».
+  const moreWrap = document.createElement('div');
+  moreWrap.className = 'kr-neg-more';
+  const moreToggle = document.createElement('button');
+  moreToggle.type = 'button';
+  moreToggle.className = 'kr-neg-more-toggle';
+  moreToggle.textContent = 'Flere valg ▾';
+  moreToggle.setAttribute('aria-haspopup', 'menu');
+  moreToggle.setAttribute('aria-expanded', 'false');
+  const moreMenu = document.createElement('div');
+  moreMenu.className = 'kr-neg-more-menu';
+  moreMenu.setAttribute('role', 'menu');
+  moreMenu.hidden = true;
+  moreWrap.append(moreToggle, moreMenu);
+
+  const setMoreOpen = (open: boolean): void => {
+    moreMenu.hidden = !open;
+    moreToggle.setAttribute('aria-expanded', String(open));
+  };
+  moreToggle.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    setMoreOpen(moreMenu.hidden);
+  });
+  moreMenu.addEventListener('click', (ev) => {
+    if ((ev.target as HTMLElement).closest('button')) setMoreOpen(false);
+  });
+  document.addEventListener('click', (ev) => {
+    if (!moreMenu.hidden && !moreWrap.contains(ev.target as Node)) setMoreOpen(false);
+  });
+  dialog.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && !moreMenu.hidden) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMoreOpen(false);
+      moreToggle.focus();
+    }
+  });
+
+  const leftGroup = document.createElement('div');
+  leftGroup.className = 'kr-neg-actions-left';
+  const rightGroup = document.createElement('div');
+  rightGroup.className = 'kr-neg-actions-right';
   const toolbarLabel = document.createElement('span');
   toolbarLabel.className = 'kr-negative-lab-actions-label';
   toolbarLabel.textContent = 'Negativlab';
-  sections.actions.prepend(toolbarLabel);
+  leftGroup.append(toolbarLabel);
+
+  const classifyButton = (btn: HTMLButtonElement): 'left' | 'right' | 'more' => {
+    const t = (btn.textContent ?? '').trim().toLowerCase();
+    if (t === 'eksporter png') {
+      btn.classList.add('is-primary');
+      return 'right';
+    }
+    if (t === 'lukk' || t === 'lagre kopi i bibliotek') return 'right';
+    if (
+      t.startsWith('mål filmbase') ||
+      t.startsWith('avbryt måling') ||
+      t.startsWith('vis positiv') ||
+      t.startsWith('vis originalnegativ') ||
+      t.startsWith('smart konvertering')
+    ) {
+      return 'left';
+    }
+    return 'more';
+  };
+
+  const arrangeActions = (): void => {
+    const nodes = Array.from(sections.actions.children).filter(
+      (n) => n !== leftGroup && n !== rightGroup && n !== moreWrap,
+    );
+    if (nodes.length === 0) return;
+    let statusOut: Element | null = null;
+    const leftBtns: HTMLButtonElement[] = [];
+    const rightBtns: HTMLButtonElement[] = [];
+    for (const node of nodes) {
+      if (node instanceof HTMLOutputElement) {
+        statusOut = node;
+      } else if (node instanceof HTMLButtonElement) {
+        const slot = classifyButton(node);
+        if (slot === 'left') leftBtns.push(node);
+        else if (slot === 'right') rightBtns.push(node);
+        else moreMenu.append(node);
+      }
+    }
+    for (const b of leftBtns) leftGroup.append(b);
+    if (!leftGroup.contains(moreWrap)) leftGroup.append(moreWrap);
+    // Stabil rekkefølge til høyre: status · Lagre kopi i bibliotek · Eksporter PNG · Lukk
+    if (statusOut) rightGroup.append(statusOut);
+    rightBtns.sort((a, b) => {
+      const rank = (btn: HTMLButtonElement) => {
+        const t = (btn.textContent ?? '').toLowerCase();
+        if (t.includes('lagre kopi')) return 0;
+        if (t.includes('eksporter png')) return 1;
+        return 2;
+      };
+      return rank(a) - rank(b);
+    });
+    for (const b of rightBtns) rightGroup.append(b);
+    if (!sections.actions.contains(leftGroup)) sections.actions.append(leftGroup, rightGroup);
+  };
+
+  arrangeActions();
+  // Fanger opp knapper som legges til rett etter installNegativeLabLayout (f.eks. filmrull-filmbase / standardvisning).
+  const mo = new MutationObserver(() => {
+    const hasLoose = Array.from(sections.actions.children).some(
+      (n) => n !== leftGroup && n !== rightGroup,
+    );
+    if (hasLoose) arrangeActions();
+  });
+  mo.observe(sections.actions, { childList: true });
+  dialog.addEventListener('close', () => mo.disconnect(), { once: true });
 }
