@@ -7,7 +7,8 @@ use rusqlite::{backup::Backup, Connection, OpenFlags};
 use tauri::Manager;
 use super::backup_list::BackupInfo;
 use super::backup_restore::{
-    backup_kind, check_sqlite_integrity, queue_restore, sync_parent_dir, validate_backup,
+    backup_kind, check_sqlite_integrity, queue_restore, resolve_backup, sync_parent_dir,
+    validate_backup,
 };
 use super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED;
 use super::startup_restore::RestorePaths;
@@ -196,6 +197,52 @@ pub async fn export_catalog_backup(
     .map_err(|e| e.to_string())?
 }
 
+fn delete_manual_in_dir(backup_dir: &Path, data_dir: &Path, name: &str) -> Result<(), String> {
+    if !name.starts_with("katalog-manuell-") {
+        return Err("Bare manuelle sikkerhetskopier kan slettes herfra".into());
+    }
+    let resolved = resolve_backup(backup_dir, name)?;
+    let paths = RestorePaths::in_dir(data_dir);
+    if paths.request.is_file() {
+        if let Ok(req) = std::fs::read_to_string(&paths.request) {
+            let queued = PathBuf::from(req.trim());
+            if queued == resolved || queued.file_name() == resolved.file_name() {
+                return Err("Kan ikke slette en kopi som ligger i kø for gjenoppretting".into());
+            }
+        }
+    }
+    std::fs::remove_file(&resolved).map_err(|e| e.to_string())?;
+    sync_parent_dir(&resolved)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_backup_folder(app: tauri::AppHandle) -> Result<(), String> {
+    let backup_dir = app
+        .path()
+        .document_dir()
+        .map_err(|e| e.to_string())?
+        .join("Kornrom-backup")
+        .join("automatisk");
+    std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+    super::commands::open_in_file_manager(&backup_dir)
+        .map_err(|e| format!("Kunne ikke åpne backup-mappe: {e}"))
+}
+
+#[tauri::command]
+pub async fn delete_manual_catalog_backup(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    let backup_dir = app
+        .path()
+        .document_dir()
+        .map_err(|e| e.to_string())?
+        .join("Kornrom-backup")
+        .join("automatisk");
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || delete_manual_in_dir(&backup_dir, &data_dir, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn queue_catalog_restore(app: tauri::AppHandle, name: String) -> Result<(), String> {
     let backup_dir = app
@@ -283,6 +330,36 @@ mod tests {
         let val: i64 = check.query_row("SELECT id FROM photos", [], |r| r.get(0)).unwrap();
         assert_eq!(val, 99);
         drop(check);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_manual_only_and_protects_queued() {
+        let root = temp_root("delete");
+        let backup_dir = root.join("backups");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let active = data_dir.join("katalog.sqlite");
+        let db = Connection::open(&active).unwrap();
+        db.execute_batch("CREATE TABLE photos(id INTEGER); INSERT INTO photos VALUES(1);").unwrap();
+        drop(db);
+
+        let auto_path = backup_dir.join("katalog-auto-1.sqlite");
+        create_snapshot(&active, &auto_path).unwrap();
+        assert!(delete_manual_in_dir(&backup_dir, &data_dir, "katalog-auto-1.sqlite").is_err());
+        assert!(auto_path.exists());
+
+        let manual = create_manual_in_dir(&active, &backup_dir).unwrap();
+        queue_restore_checked(&backup_dir, &data_dir, &manual.name).unwrap();
+        assert!(delete_manual_in_dir(&backup_dir, &data_dir, &manual.name).is_err());
+        assert!(backup_dir.join(&manual.name).exists());
+
+        std::fs::remove_file(data_dir.join("pending-catalog-restore.txt")).unwrap();
+        delete_manual_in_dir(&backup_dir, &data_dir, &manual.name).unwrap();
+        assert!(!backup_dir.join(&manual.name).exists());
 
         let _ = std::fs::remove_dir_all(root);
     }

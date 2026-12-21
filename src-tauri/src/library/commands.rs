@@ -217,7 +217,7 @@ async fn stop_scan_of(state: &LibraryState, root_id: i64) {
     }
 }
 
-fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
+pub(crate) fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
     let program = if cfg!(target_os = "windows") {
         "explorer"
     } else if cfg!(target_os = "macos") {

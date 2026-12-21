@@ -3,6 +3,8 @@ import {
   listCatalogBackups,
   createManualCatalogBackup,
   exportCatalogBackup,
+  openBackupFolder,
+  deleteManualCatalogBackup,
   queueCatalogRestore,
   getRestoreStatus,
   previewCatalogRestore,
@@ -114,7 +116,17 @@ export class BackupPanel {
     this.exportBtn.type = "button";
     this.exportBtn.addEventListener("click", () => void this.handleExportBackup());
 
-    actionsBar.append(this.backupNowBtn, this.exportBtn);
+    const openFolderBtn = el("button", "backup-action", "Åpne mappe");
+    openFolderBtn.type = "button";
+    openFolderBtn.addEventListener("click", async () => {
+      try {
+        await openBackupFolder();
+      } catch (error) {
+        this.setNotice(`Kunne ikke åpne mappe: ${String(error)}`, "error");
+      }
+    });
+
+    actionsBar.append(this.backupNowBtn, this.exportBtn, openFolderBtn);
 
     this.notice = el("p", "backup-notice");
     this.notice.setAttribute("aria-live", "polite");
@@ -374,6 +386,29 @@ export class BackupPanel {
         });
 
         btnGroup.append(previewButton, restoreButton);
+        if (badgeInfo.cls === "is-manual") {
+          const deleteButton = el("button", "backup-action is-danger", "Slett");
+          deleteButton.type = "button";
+          deleteButton.title = "Sletter denne manuelle sikkerhetskopien permanent.";
+          deleteButton.addEventListener("click", async () => {
+            const label = date ? dateFormat.format(date) : backup.name;
+            const ok = await ask(`Vil du slette den manuelle sikkerhetskopien fra ${label} permanent?`, {
+              title: "Slett manuell kopi",
+              kind: "warning",
+            });
+            if (!ok) return;
+            deleteButton.disabled = true;
+            try {
+              await deleteManualCatalogBackup(backup.name);
+              this.setNotice(`Manuell sikkerhetskopi fra ${label} er slettet.`, "ok");
+              await this.refresh(false);
+            } catch (error) {
+              this.setNotice(`Kunne ikke slette kopi: ${String(error)}`, "error");
+              deleteButton.disabled = false;
+            }
+          });
+          btnGroup.append(deleteButton);
+        }
         item.append(text, btnGroup);
         this.content.append(item);
       }

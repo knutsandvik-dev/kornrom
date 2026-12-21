@@ -235,6 +235,14 @@ export function exportCatalogBackup(destination: string): Promise<string> {
   return invoke<string>("export_catalog_backup", { destination });
 }
 
+export function openBackupFolder(): Promise<void> {
+  return invoke<void>("open_backup_folder");
+}
+
+export function deleteManualCatalogBackup(name: string): Promise<void> {
+  return invoke<void>("delete_manual_catalog_backup", { name });
+}
+
 export function queueCatalogRestore(name: string): Promise<void> {
   return invoke<void>("queue_catalog_restore", { name });
 }

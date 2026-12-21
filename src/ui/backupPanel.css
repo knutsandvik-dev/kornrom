@@ -128,6 +128,8 @@
 .backup-action.is-primary { background: var(--accent-soft); border-color: var(--accent-ring); color: #f0d7ae; font-weight: 600; }
 .backup-action.is-primary:hover:not(:disabled) { background: rgba(201, 162, 107, 0.28); border-color: var(--accent); }
 .backup-action.is-restore { border-color: var(--accent-ring); }
+.backup-action.is-danger { border-color: rgba(224, 122, 106, 0.42); color: #f0b8af; }
+.backup-action.is-danger:hover:not(:disabled) { border-color: #e07a6a; background: rgba(224, 122, 106, 0.14); }
 .backup-notice { margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radius-md); font-size: 13px; border: 1px solid var(--border-subtle); background: var(--surface-1); }
 .backup-notice.is-ok { border-color: #3f7a48; background: rgba(95, 179, 106, 0.12); color: #ccead0; }
 .backup-notice.is-error { border-color: #8c4840; background: rgba(224, 122, 106, 0.12); color: #f4cdc7; }

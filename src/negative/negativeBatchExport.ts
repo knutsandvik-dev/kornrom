@@ -95,7 +95,12 @@ export function openNegativeBatchExport(
   };
   scope.addEventListener('change',update);
   close.addEventListener('click',() => { if (!busy) dialog.close(); });
-  cancel.addEventListener('click',() => { stop = true; cancel.disabled = true; output.textContent = 'Avbryter etter gjeldende bilde…'; });
+  cancel.addEventListener('click',() => {
+    stop = true;
+    cancel.disabled = true;
+    output.textContent = 'Avbryter …';
+    void invoke('cancel_negative_batch_tiff').catch(() => {});
+  });
   start.addEventListener('click',async () => {
     const files = targets(); if (busy || files.length < 1 || files.length > 100) return;
     if (!(await ask(`Eksportere ${files.length} gjennomgåtte RAW-negativer som TIFF-kopier? Originalene beholdes.`, { title: 'Eksporter 16-bit TIFF', kind: 'info' }))) return;
@@ -143,6 +148,13 @@ export function openNegativeBatchExport(
       try {
         const results = await invoke<Result[]>('export_negative_batch_tiff', { items:[item], existing:existing.value });
         const r = results[0];
+        if (r?.error === 'Avbrutt av bruker' || stop) {
+          if (r?.error === 'Avbrutt av bruker') {
+            lines.push(`${f.fileName}: avbrutt`);
+            await historyRecord(f, 'skipped', null, 'avbrutt av bruker');
+            break;
+          }
+        }
         if (r?.error || !r?.path) { failed++; lines.push(`${f.fileName}: ${r?.error ?? 'Ukjent feil'}`); }
         else if (r.skipped) skipped++;
         else saved++;

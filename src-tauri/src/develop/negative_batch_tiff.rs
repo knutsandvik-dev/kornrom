@@ -251,7 +251,20 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     Ok((width,height,img.into_raw()))
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static BATCH_CANCEL: AtomicBool = AtomicBool::new(false);
+
+fn check_cancelled() -> Result<(), String> {
+    if BATCH_CANCEL.load(Ordering::Relaxed) {
+        Err("Avbrutt av bruker".into())
+    } else {
+        Ok(())
+    }
+}
+
 fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->Result<(String,bool),String>{
+    check_cancelled()?;
     let ext=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !crate::formats::RAW_EXTENSIONS.contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
     if !path.is_file(){return Err("Originalen er ikke tilgjengelig".into());}
@@ -262,10 +275,12 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     // KR_PROFILE_V47C4: wall-clock timings and estimated live buffer sizes.
     let profile_start = std::time::Instant::now();
     let img=raw::decode_file(path,&DecodeOptions::default()).map_err(|e|e.to_string())?;
+    check_cancelled()?;
     let decode_ms = profile_start.elapsed().as_millis();
     let raw_mib = (img.data.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
     let process_start = std::time::Instant::now();
     let (w,h,rgb)=process_rgb(&img.data,img.width,img.height,item)?;
+    check_cancelled()?;
     let process_ms = process_start.elapsed().as_millis();
     let output_mib = (rgb.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
     if std::env::var_os("KORNROM_PROFILE_TIFF").is_some() {
@@ -274,6 +289,7 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     // v47c3: release decoded RAW buffer before TIFF encoder duplicates/output allocations.
     drop(img);
     for n in 0..1000 {
+        check_cancelled()?;
         let suffix=if n==0 {String::new()}else{format!("-{n}")};
         let out=dir.join(format!("{stem}-positiv{suffix}.tiff"));
         if out.exists(){continue;}
@@ -293,10 +309,16 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
 }
 
 #[tauri::command]
+pub fn cancel_negative_batch_tiff() {
+    BATCH_CANCEL.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
 pub async fn export_negative_batch_tiff(library:State<'_,LibraryState>,items:Vec<NegativeBatchItem>,existing:Option<String>)->Result<Vec<NegativeBatchResult>,String>{
     if items.is_empty()||items.len()>100 {return Err("Velg 1–100 bilder".into());}
     let mode=existing.unwrap_or_else(||"copy".into());
     if mode!="skip"&&mode!="copy" {return Err("Ugyldig filvalg".into());}
+    BATCH_CANCEL.store(false, Ordering::SeqCst);
     let resolved={
         let conn=library.lock_db();
         items.into_iter().map(|item| {
