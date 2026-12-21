@@ -28,6 +28,14 @@ interface BrushState {
 }
 const brushStates = new WeakMap<WebGL2RenderingContext, BrushState>();
 
+export function disposeBrushState(gl: WebGL2RenderingContext): void {
+  const state = brushStates.get(gl);
+  if (state) {
+    if (gl.isTexture(state.tex)) gl.deleteTexture(state.tex);
+    brushStates.delete(gl);
+  }
+}
+
 function brushState(gl: WebGL2RenderingContext, w: number, h: number): BrushState | null {
   const old = brushStates.get(gl);
   if (old && old.w === w && old.h === h && gl.isTexture(old.tex)) return old;

@@ -1,4 +1,6 @@
 import { initPhotoImportDialog } from "./import/photoImportDialog";
+import { RAW_EXTENSIONS } from "./library/query";
+const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
 import { inspectNegativeFrames } from './negative/negativeBatchAnalyse';
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
@@ -3226,7 +3228,7 @@ negativeButton.textContent = 'Negativ…';
 negativeButton.title = 'Konverter skannet negativ til positiv (beta)';
 negativeButton.addEventListener('click', () => {
   const file = selectedFiles()[0] ?? state.selectedFile;
-  if (file && /\.(arw|cr2|cr3|raf|dng)$/i.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
+  if (file && RAW_NAME_RE.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
   else openNegativeConverter();
 });
 el('library-view').querySelector('.toolbar')?.append(negativeButton);
@@ -3238,7 +3240,7 @@ pasteNegativeButton.addEventListener('click', async () => {
   const selected = selectedFiles();
   const targets = selected.length ? selected : (state.selectedFile ? [state.selectedFile] : []);
   if (!targets.length) { setStatus('Velg ett eller flere negativer først.', true); return; }
-  const arw = targets.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  const arw = targets.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!arw.length) { setStatus('Ingen støttede RAW-filer i utvalget.', true); return; }
   if (!window.confirm(`Lagre kopierte negativinnstillinger som sidecar for ${arw.length} RAW-bilder? Eksisterende sidecar-filer kan erstattes.`)) return;
   try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
@@ -3250,7 +3252,7 @@ pasteAllNegativeButton.type = 'button'; pasteAllNegativeButton.className = 'smal
 pasteAllNegativeButton.textContent = 'Til alle negativer';
 pasteAllNegativeButton.title = 'Bruk på alle ARW-bilder i gjeldende bibliotekvisning';
 pasteAllNegativeButton.addEventListener('click', async () => {
-  const files = state.allFiles.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus('Ingen støttede RAW-filer i gjeldende visning.', true); return; }
   if (!window.confirm(`Lagre sidecar til alle ${files.length} RAW-bildene i denne visningen? Eksisterende sidecar-filer kan erstattes.`)) return;
   try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
@@ -3263,13 +3265,17 @@ const pasteBaseButton = document.createElement('button');
 pasteBaseButton.type = 'button'; pasteBaseButton.className = 'small';
 pasteBaseButton.textContent = 'Lim inn bare filmbase';
 pasteBaseButton.addEventListener('click', async () => {
-  const selected = selectedFiles().filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
   const base = getRollFilmBase();
   if (!base) { setStatus('Mål filmbase og klikk Kopier filmbase for filmrull først.', true); return; }
   if (!selected.length) { setStatus('Velg RAW-bilder i biblioteket først.', true); return; }
   if (!window.confirm(`Kopiere bare filmbase RGB ${base.join(' / ')} til ${selected.length} valgte RAW-bilder? Eksisterende sidecar-filer oppdateres.`)) return;
-  const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(`Filmbase ${done}/${total}`));
-  setStatus(`${result.saved} oppdatert, ${result.failed} feil. ${result.errors.slice(0,2).join(' | ')}`, result.failed > 0);
+  try {
+    const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(`Filmbase ${done}/${total}`));
+    setStatus(`${result.saved} oppdatert, ${result.failed} feil. ${result.errors.slice(0,2).join(' | ')}`, result.failed > 0);
+  } catch (err) {
+    setStatus(`Kunne ikke lime inn filmbase: ${errorText(err)}`, true);
+  }
 });
 el('library-view').querySelector('.toolbar')?.append(pasteBaseButton);
 
@@ -3278,7 +3284,7 @@ const inspectBatchButton = document.createElement('button');
 inspectBatchButton.type = 'button'; inspectBatchButton.className = 'small';
 inspectBatchButton.textContent = 'Smart analyse valgte (forhåndsvisning)';
 inspectBatchButton.addEventListener('click', async () => {
-  const files = selectedFiles().filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  const files = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus('Velg RAW-bilder først.', true); return; }
   if (files.length > 10) { setStatus('Velg maksimalt 10 bilder i denne testen.', true); return; }
   inspectBatchButton.disabled = true;
@@ -3315,7 +3321,7 @@ filmrollButton.className = 'small';
 filmrollButton.textContent = 'Behandle filmrull…';
 filmrollButton.title = 'Se utvalg og start eksisterende Negativlab-trinn kontrollert';
 filmrollButton.addEventListener('click', () => {
-  const selected = selectedFiles().filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
   if (!selected.length) { setStatus('Velg RAW-negativer i biblioteket først (Ctrl/Shift).', true); return; }
   if (selected.length > 100) { setStatus('Maksimalt 100 bilder per filmrull.', true); return; }
   const dialog = document.createElement('dialog');

@@ -1,9 +1,11 @@
 import './negativeRoll.css';
 import { invoke } from '@tauri-apps/api/core'; // NEGATIVLAB8J-PREFETCH
+import { RAW_EXTENSIONS } from '../library/query';
+const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
 let roll: RollPhoto[] = [];
 export function setNegativeRoll(files: RollPhoto[]): void {
-  roll = files.filter(f => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName));
+  roll = files.filter(f => RAW_RE.test(f.fileName));
 }
 export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number, beforeNavigate?: () => Promise<boolean>): void {
   if (activeId === undefined || roll.length < 2) return;

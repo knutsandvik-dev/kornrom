@@ -30,49 +30,70 @@ pub struct CropRect { x: f32, y: f32, w: f32, h: f32 }
 pub struct NegativeBatchResult { pub file_id: i64, pub path: Option<String>, pub error: Option<String>, pub skipped: bool }
 
 
-/// Rotate a 16-bit RGB image around its center, preserving output dimensions.
-/// Black corner triangles are automatically removed by a conservative centered crop.
-/// Uses bilinear sampling without quantizing to 8-bit.
+fn srgb_to_linear(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// Rotate a 16-bit RGB image around its center using bilinear sampling without quantizing to 8-bit.
+/// When `expand_canvas` is true, output dimensions expand identically to frontend `drawGeometry()`
+/// so crop coordinates expressed relative to the expanded canvas match pixel-for-pixel.
 fn rotate_rgb16_bilinear(
-    src: &ImageBuffer<Rgb<u16>, Vec<u16>>, degrees: f32,
+    src: &ImageBuffer<Rgb<u16>, Vec<u16>>, degrees: f32, expand_canvas: bool,
 ) -> ImageBuffer<Rgb<u16>, Vec<u16>> {
-    let (w,h) = src.dimensions();
-    if w == 0 || h == 0 { return src.clone(); }
+    let (sw, sh) = src.dimensions();
+    if sw == 0 || sh == 0 { return src.clone(); }
     let theta = degrees.to_radians();
     let (sin, cos) = theta.sin_cos();
-    let cx = (w as f32 - 1.0) * 0.5;
-    let cy = (h as f32 - 1.0) * 0.5;
-    let mut dst = ImageBuffer::from_pixel(w,h,Rgb([0u16;3]));
-    for y in 0..h {
-        for x in 0..w {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let sx = cos * dx + sin * dy + cx;
-            let sy = -sin * dx + cos * dy + cy;
-            if sx < 0.0 || sy < 0.0 || sx > (w-1) as f32 || sy > (h-1) as f32 { continue; }
+    let (dst_w, dst_h) = if expand_canvas {
+        let ew = (sw as f32 * cos.abs() + sh as f32 * sin.abs()).ceil().max(1.0) as u32;
+        let eh = (sw as f32 * sin.abs() + sh as f32 * cos.abs()).ceil().max(1.0) as u32;
+        (ew, eh)
+    } else {
+        (sw, sh)
+    };
+    let scx = (sw as f32 - 1.0) * 0.5;
+    let scy = (sh as f32 - 1.0) * 0.5;
+    let dcx = (dst_w as f32 - 1.0) * 0.5;
+    let dcy = (dst_h as f32 - 1.0) * 0.5;
+    let mut dst = ImageBuffer::from_pixel(dst_w, dst_h, Rgb([0u16; 3]));
+    for y in 0..dst_h {
+        for x in 0..dst_w {
+            let dx = x as f32 - dcx;
+            let dy = y as f32 - dcy;
+            let sx = cos * dx + sin * dy + scx;
+            let sy = -sin * dx + cos * dy + scy;
+            if sx < 0.0 || sy < 0.0 || sx > (sw - 1) as f32 || sy > (sh - 1) as f32 { continue; }
             let x0 = sx.floor() as u32; let y0 = sy.floor() as u32;
-            let x1 = (x0+1).min(w-1); let y1 = (y0+1).min(h-1);
-            let fx = sx-x0 as f32; let fy = sy-y0 as f32;
-            let p00=src.get_pixel(x0,y0); let p10=src.get_pixel(x1,y0);
-            let p01=src.get_pixel(x0,y1); let p11=src.get_pixel(x1,y1);
-            let mut out=[0u16;3];
+            let x1 = (x0 + 1).min(sw - 1); let y1 = (y0 + 1).min(sh - 1);
+            let fx = sx - x0 as f32; let fy = sy - y0 as f32;
+            let p00 = src.get_pixel(x0, y0); let p10 = src.get_pixel(x1, y0);
+            let p01 = src.get_pixel(x0, y1); let p11 = src.get_pixel(x1, y1);
+            let mut out = [0u16; 3];
             for c in 0..3 {
-                let top=p00[c] as f32*(1.0-fx)+p10[c] as f32*fx;
-                let bottom=p01[c] as f32*(1.0-fx)+p11[c] as f32*fx;
-                out[c]=(top*(1.0-fy)+bottom*fy).round().clamp(0.0,65535.0) as u16;
+                let top = p00[c] as f32 * (1.0 - fx) + p10[c] as f32 * fx;
+                let bottom = p01[c] as f32 * (1.0 - fx) + p11[c] as f32 * fx;
+                out[c] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 65535.0) as u16;
             }
-            dst.put_pixel(x,y,Rgb(out));
+            dst.put_pixel(x, y, Rgb(out));
         }
     }
-    // Largest simple centered axis-aligned rectangle inside the rotated original.
-    // Conservative choice: preserves the center, may crop more than necessary.
-    let a=theta.abs();
-    let shrink=(a.sin().abs() * (w.max(h) as f32)).ceil() as u32;
-    let margin_x=shrink.min(w.saturating_sub(1)/3);
-    let margin_y=shrink.min(h.saturating_sub(1)/3);
-    let crop_w=w.saturating_sub(2*margin_x).max(1);
-    let crop_h=h.saturating_sub(2*margin_y).max(1);
-    imageops::crop_imm(&dst,margin_x,margin_y,crop_w,crop_h).to_image()
+    if expand_canvas {
+        return dst;
+    }
+    // No explicit crop: trim black corner triangles conservatively.
+    let a = theta.abs();
+    let shrink = (a.sin().abs() * (sw.max(sh) as f32)).ceil() as u32;
+    let margin_x = shrink.min(sw.saturating_sub(1) / 3);
+    let margin_y = shrink.min(sh.saturating_sub(1) / 3);
+    let crop_w = sw.saturating_sub(2 * margin_x).max(1);
+    let crop_h = sh.saturating_sub(2 * margin_y).max(1);
+    imageops::crop_imm(&dst, margin_x, margin_y, crop_w, crop_h).to_image()
 }
 
 fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(u32,u32,Vec<u16>),String> {
@@ -81,7 +102,8 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let exp = if s.exposure.is_finite() { s.exposure.clamp(-5.0,5.0) } else {0.0};
     let gamma = if s.gamma.is_finite() { s.gamma.clamp(0.1,5.0) } else {1.0};
     let balance = if s.auto_balance.is_finite() { (s.auto_balance/100.0).clamp(0.0,1.0) } else {0.0};
-    let base = s.film_base.map(|v| (v.max(1) as f32)/255.0);
+    // Frontend film_base is sRGB-encoded (0..255); linearize before dividing linear RAW values.
+    let base = s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6));
     // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
     // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
     let mut inverted = Vec::with_capacity(input.len());
@@ -112,7 +134,8 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     for &v in &inverted {
         let normalized = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
         let exposed = (normalized * 2.0_f32.powf(exp)).clamp(0.0, 1.0);
-        pixels.push(exposed.powf(1.0 / gamma));
+        // Encode to sRGB before gamma/auto-balance/midtones to match the preview color space.
+        pixels.push(linear_to_srgb(exposed).powf(1.0 / gamma));
     }
     // Match the existing PNG RGB auto-balance concept: independent 1/99%
     // channel percentiles on the developed image, blending by strength.
@@ -159,7 +182,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     if s.mirror_y { img=imageops::flip_vertical(&img); }
     if !s.straighten.is_finite() { return Err("Ugyldig opprettingsvinkel".into()); }
     if s.straighten.abs() > 0.05 {
-        img = rotate_rgb16_bilinear(&img, s.straighten.clamp(-8.0, 8.0));
+        img = rotate_rgb16_bilinear(&img, s.straighten.clamp(-8.0, 8.0), s.crop.is_some());
     }
     if let Some(c)=&s.crop {
         if [c.x,c.y,c.w,c.h].iter().any(|v|!v.is_finite()) {return Err("Ugyldig utsnitt".into());}
@@ -177,7 +200,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
 
 fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->Result<(String,bool),String>{
     let ext=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
-    if !["arw","cr2","cr3","raf","dng"].contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
+    if !crate::formats::RAW_EXTENSIONS.contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
     if !path.is_file(){return Err("Originalen er ikke tilgjengelig".into());}
     let stem=path.file_stem().and_then(|s|s.to_str()).ok_or("Ugyldig filnavn")?;
     let dir=path.parent().ok_or("Mangler bildemappe")?;
@@ -290,6 +313,19 @@ mod tests {
         let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None};
         let (w,h,buf)=process_rgb(&[0,32768,65535,65535,0,0],2,1,&item).unwrap();
         assert_eq!((w,h,buf.len()),(1,2,6));
+    }
+
+    #[test]
+    fn film_base_linearizes_srgb_and_straighten_expands_for_crop() {
+        // sRGB 0.5 corresponds to ~0.214 linear, not 0.5 linear.
+        assert!((srgb_to_linear(128.0 / 255.0) - 0.21586).abs() < 0.005);
+        assert!((linear_to_srgb(srgb_to_linear(0.5)) - 0.5).abs() < 0.001);
+
+        let src = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_pixel(100, 60, Rgb([32768; 3]));
+        let expanded = rotate_rgb16_bilinear(&src, 5.0, true);
+        assert!(expanded.width() > 100 && expanded.height() > 60);
+        let cropped = rotate_rgb16_bilinear(&src, 5.0, false);
+        assert!(cropped.width() < 100 && cropped.height() < 60);
     }
 }
 

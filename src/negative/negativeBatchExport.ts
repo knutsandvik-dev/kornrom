@@ -1,11 +1,13 @@
 import { installNegativeHistoryButton } from './negativeHistoryPanel';
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
+import { RAW_EXTENSIONS } from '../library/query';
 import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import './negativeBatchExport.css';
 export interface BatchFile { id: number; fileName: string }
 interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
-const isRaw = (f: BatchFile): boolean => /\.(arw|cr2|cr3|raf|dng)$/i.test(f.fileName);
+const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
+const isRaw = (f: BatchFile): boolean => RAW_RE.test(f.fileName);
 
 export function openNegativeBatchExport(
   selected: readonly BatchFile[], visible: readonly BatchFile[],
@@ -14,7 +16,7 @@ export function openNegativeBatchExport(
   const dialog = document.createElement('dialog'); dialog.className = 'kr-neg-batch';
   const title = document.createElement('h2'); title.textContent = 'Lagre konverterte negativer';
   const note = document.createElement('p');
-  note.textContent = '16-bit TIFF fra original RAW. Farger kan avvike noe fra 8-bit PNG. Manuell oppretting i vilkårlig vinkel støttes ikke ennå.';
+  note.textContent = '16-bit TIFF fra original RAW (sRGB-kodet uten ICC-profil). Manuell oppretting og beskjæring matcher forhåndsvisningen.';
   const scope = document.createElement('select'); scope.setAttribute('aria-label', 'Velg bilder');
   scope.add(new Option('Markerte med negativinnstillinger', 'selected'));
   scope.add(new Option('Alle gjennomgåtte i visningen', 'reviewed'));
@@ -110,11 +112,14 @@ export function openNegativeBatchExport(
       let s: NegativeSettings | null;
       try { s = await readSidecar(f.id); }
       catch (err) {
-        failed++; lines.push(`${f.fileName}: sidecar kunne ikke leses (${String(err)})`);
+        const msg = `sidecar kunne ikke leses (${String(err)})`;
+        failed++; lines.push(`${f.fileName}: ${msg}`);
+        await historyRecord(f, 'failed', null, msg);
         progress.value++; continue;
       }
       if (!s) {
         skipped++; lines.push(`${f.fileName}: mangler negativ-sidecar`);
+        await historyRecord(f, 'skipped', null, 'mangler negativ-sidecar');
         progress.value++; continue;
       }
       const item = { fileId:f.id, filmBase:s.filmBase.map(v=>Math.round(v)), rgbMidtones:s.rgbMidtones,
@@ -134,7 +139,7 @@ export function openNegativeBatchExport(
     }
       if (historyId !== null) {
         try { await invoke<void>('negative_history_finish', {
-          runId: historyId, endedAt: Math.floor(Date.now()/1000), status: stop ? 'cancelled' : failed ? 'completed' : 'completed',
+          runId: historyId, endedAt: Math.floor(Date.now()/1000), status: stop ? 'cancelled' : (failed > 0 && saved === 0 && skipped === 0) ? 'failed' : 'completed',
         }); } catch (err) { historyWarning = `Historikkavslutning feilet: ${String(err)}`; }
       }
     output.replaceChildren();

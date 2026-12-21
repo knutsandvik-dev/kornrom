@@ -164,6 +164,16 @@ export class Histogram {
     return b;
   }
 
+  dispose(): void {
+    if (this.fboGl && this.fbo) this.fboGl.deleteFramebuffer(this.fbo);
+    if (this.fboGl && this.tex) this.fboGl.deleteTexture(this.tex);
+    this.fbo = null;
+    this.tex = null;
+    this.fboGl = null;
+    this.fboW = 0;
+    this.fboH = 0;
+  }
+
   private ensureTarget(gl: WebGL2RenderingContext, w: number, h: number): boolean {
     const valid = this.fboGl === gl && this.fbo !== null && gl.isFramebuffer(this.fbo);
     if (valid && this.fboW === w && this.fboH === h) return true;

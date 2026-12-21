@@ -64,7 +64,7 @@ const PREVIEW_SIZE = 2048;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [lensCorrectionPass, detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
+  linear: [detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };
@@ -931,8 +931,11 @@ export class Editor {
         throw new Error(`Fargeprofilen «${this.luts.name(settings.lut)}» kunne ikke lastes: ${errorText(err)}`);
       }
     }
-    // Korn og halation er definert i forhåndsvisningens piksler – skaler til eksportstørrelsen.
-    const pixelScale = Math.max(img.width, img.height) / Math.max(preview.width, preview.height);
+    // Korn og halation er definert i standard forhåndsvisning (2048 px) – ikke i 4096 px detaljvisning.
+    const imgLong = Math.max(img.width, img.height);
+    const srcLong = Math.max(file.width ?? 0, file.height ?? 0, imgLong);
+    const previewLong = Math.max(1, Math.min(PREVIEW_SIZE, pipeline.maxTextureSize, srcLong));
+    const pixelScale = imgLong / previewLong;
     const input: RenderInput = {
       settings,
       sourceIsRaw: img.sourceIsRaw,

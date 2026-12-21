@@ -877,6 +877,17 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
     quarterTurns: geometry.quarterTurns, mirrorX: geometry.mirrorX,
     mirrorY: geometry.mirrorY, straighten: geometry.straighten,
     crop: (cropMode === 'visual' || (measuringBase && modeBeforeMeasure === 'visual')) && visualRect ? { ...visualRect } : null, // 8H
+    colorMode: (colorMode.value as NegativeSettings['colorMode']) ?? 'classic',
+    densityStrength: Number(densityStrength.value),
+    densityHighlights: Number(densityHighlights.value),
+    densityColor: Number(densityColor.value),
+    rawRoiCheck: rawRoiCheck.checked,
+    rawToneCheck: rawToneCheck.checked,
+    rawToneStrength: Number(rawToneStrength.value),
+    rawChannelBalance: Number(rawChannelBalance.value),
+    useMotifBox: useMotifBox.checked,
+    excludeTopBox: excludeTopBox.checked,
+    rollCheck: rollCheck.checked,
   });
   // KR-ROLL-BASE-V1: Separate from copying all negative settings.
   const copyBaseOnly = document.createElement('button');
@@ -897,6 +908,20 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`;
     exposure.value = String(v.exposure); gamma.value = String(v.gamma);
     balanceStrength.value = String(v.autoBalance);
+    if (v.colorMode !== undefined) {
+      colorMode.value = v.colorMode;
+      updateDensityControls();
+    }
+    if (v.densityStrength !== undefined) densityStrength.value = String(v.densityStrength);
+    if (v.densityHighlights !== undefined) densityHighlights.value = String(v.densityHighlights);
+    if (v.densityColor !== undefined) densityColor.value = String(v.densityColor);
+    if (v.rawRoiCheck !== undefined) rawRoiCheck.checked = v.rawRoiCheck;
+    if (v.rawToneCheck !== undefined) rawToneCheck.checked = v.rawToneCheck;
+    if (v.rawToneStrength !== undefined) rawToneStrength.value = String(v.rawToneStrength);
+    if (v.rawChannelBalance !== undefined) rawChannelBalance.value = String(v.rawChannelBalance);
+    if (v.useMotifBox !== undefined) useMotifBox.checked = v.useMotifBox;
+    if (v.excludeTopBox !== undefined) excludeTopBox.checked = v.excludeTopBox;
+    if (v.rollCheck !== undefined) rollCheck.checked = v.rollCheck;
     controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(input => {
       const output = input.parentElement?.querySelector('output');
       if (output) output.textContent = input.value;
@@ -1237,7 +1262,6 @@ balanceDiagnostic.textContent = diagnosticText + linearInfo;
             sidecarEnabled = false; // do not overwrite a damaged sidecar
           } finally { applyingStored = false; }
           render();
-        render();
       } catch (err) { status.textContent = `Kunne ikke dekode ARW: ${String(err)}`; }
     })();
   }

@@ -86,7 +86,9 @@ function link(gl: WebGL2RenderingContext, fragment: string): WebGLProgram {
   gl.deleteShader(vs);
   gl.deleteShader(fs);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(`Halation-lenkefeil: ${gl.getProgramInfoLog(program) ?? "ukjent feil"}`);
+    const log = gl.getProgramInfoLog(program) ?? "ukjent feil";
+    gl.deleteProgram(program);
+    throw new Error(`Halation-lenkefeil: ${log}`);
   }
   return program;
 }
@@ -133,6 +135,14 @@ export class HalationRenderer {
 
   invalidate(): void {
     this.key = "";
+  }
+
+  dispose(): void {
+    this.deleteTargets();
+    this.gl.deleteTexture(this.empty);
+    this.gl.deleteVertexArray(this.vao);
+    this.gl.deleteProgram(this.extract);
+    this.gl.deleteProgram(this.blur);
   }
 
   /**
@@ -224,7 +234,11 @@ export class HalationRenderer {
     const gl = this.gl;
     const tex = gl.createTexture();
     const fbo = gl.createFramebuffer();
-    if (!tex || !fbo) throw new Error("Kunne ikke opprette halation-buffer");
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      throw new Error("Kunne ikke opprette halation-buffer");
+    }
     gl.bindTexture(gl.TEXTURE_2D, tex);
     if (this.floatTargets) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);

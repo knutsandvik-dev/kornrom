@@ -1,10 +1,11 @@
 /** Negativstatus v4.6B. Reads existing sidecars, never modifies images. */
 import { invoke } from '@tauri-apps/api/core';
+import { RAW_EXTENSIONS } from '../library/query';
 import './negativeStatus.css';
 
 export interface NegativeStatusFile { id: number; fileName: string; }
 export type NegativeState = 'untreated' | 'ready' | 'exported' | 'unknown';
-const RAW = /\.(arw|cr2|cr3|raf|dng)$/i;
+const RAW = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 const CACHE_MS = 15000;
 const cache = new Map<number, { at: number; value: NegativeState }>();
 export function isNegativeCandidate(name: string): boolean { return RAW.test(name); }
