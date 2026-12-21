@@ -4,7 +4,9 @@ import "./filmRolls.css";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 
-import type { FileEntry } from "../api";
+import { thumbUrl, type FileEntry } from "../api";
+import { openNegativeConverter, openNegativeConverterFromArw } from "../negative/negativeConverter";
+import { setNegativeRoll } from "../negative/negativeRoll";
 import { showContextMenu } from "./contextMenu";
 
 export interface FilmRollInfo {
@@ -122,6 +124,7 @@ export class FilmRollsPanel {
 
     this.root.append(head, this.rows);
     after.after(this.root);
+    window.addEventListener("kornrom:film-rolls-changed", () => void this.refresh());
     void this.refresh();
   }
 
@@ -213,6 +216,7 @@ export class FilmRollsPanel {
           ev.preventDefault();
           const hasSel = this.host.selected().length > 0;
           const items = [
+            { label: "Åpne i Negativlab", disabled: false, action: () => void this.openInNegativeLab(roll) },
             { label: "Legg til valgte bilder", disabled: !hasSel, action: () => void this.addSelected(roll) },
             { label: "Rediger filmrull…", action: () => this.openDialog(roll) },
           ];
@@ -227,6 +231,22 @@ export class FilmRollsPanel {
         return row;
       }),
     );
+  }
+
+  private async openInNegativeLab(roll: FilmRollInfo): Promise<void> {
+    try {
+      const files = await listFilmRollFiles(roll.id, "name");
+      const metaParts = [roll.name, roll.filmStock, roll.iso ? `ISO ${roll.iso}` : ""].filter(Boolean);
+      setNegativeRoll(
+        files.map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })),
+        metaParts.join(" · "),
+      );
+      const firstRaw = files.find((f) => /\.(arw|cr2|cr3|nef|nrw|raf|dng|orf|rw2|pef|srw)$/i.test(f.fileName));
+      if (firstRaw) openNegativeConverterFromArw(firstRaw.id, firstRaw.fileName);
+      else openNegativeConverter();
+    } catch (err) {
+      this.host.status(`Kunne ikke åpne filmrull i Negativlab: ${errorText(err)}`, true);
+    }
   }
 
   private async addSelected(roll: FilmRollInfo): Promise<void> {

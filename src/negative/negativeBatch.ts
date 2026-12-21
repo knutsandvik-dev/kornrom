@@ -2,6 +2,7 @@
  * Stored per file ID, and applied when each negative opens.
  */
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw';
+import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
 
 export interface NegativeSettings {
   filmBase: [number, number, number];
@@ -25,6 +26,7 @@ export interface NegativeSettings {
   useMotifBox?: boolean;
   excludeTopBox?: boolean;
   rollCheck?: boolean;
+  healSpots?: HealSpot[];
 }
 const PREFIX = 'kornrom.negative.settings.v1.';
 const COPY = 'kornrom.negative.copied.v1';
@@ -64,6 +66,7 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     ...(typeof o.useMotifBox === 'boolean' ? { useMotifBox: o.useMotifBox } : {}),
     ...(typeof o.excludeTopBox === 'boolean' ? { excludeTopBox: o.excludeTopBox } : {}),
     ...(typeof o.rollCheck === 'boolean' ? { rollCheck: o.rollCheck } : {}),
+    ...(Array.isArray(o.healSpots) && o.healSpots.length > 0 ? { healSpots: sanitizeHealSpots(o.healSpots) } : {}),
   };
 }
 export function getCopiedNegativeSettings(): NegativeSettings | null {

@@ -4,10 +4,15 @@ import { RAW_EXTENSIONS } from '../library/query';
 const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
 let roll: RollPhoto[] = [];
+let rollMetaLabel: string | null = null;
 let prefetchTimer = 0;
 let prefetchGeneration = 0;
-export function setNegativeRoll(files: RollPhoto[]): void {
+export function setNegativeRoll(files: RollPhoto[], metaLabel?: string | null): void {
   roll = files.filter(f => RAW_RE.test(f.fileName));
+  rollMetaLabel = metaLabel ? metaLabel.trim() : null;
+}
+export function getNegativeRollMeta(): string | null {
+  return rollMetaLabel;
 }
 export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number, beforeNavigate?: () => Promise<boolean>): void {
   if (activeId === undefined || roll.length < 2) return;

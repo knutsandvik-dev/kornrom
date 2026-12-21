@@ -1,4 +1,5 @@
-import { installNegativeRoll } from './negativeRoll';
+import { getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
+import { applyHealSpots, sanitizeHealSpots, type HealSpot } from './negativeHeal';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
@@ -225,7 +226,9 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const dialog = document.createElement('dialog');
   dialog.id = 'kr-negative-dialog';
   dialog.tabIndex = -1;
-  const heading = document.createElement('h2'); heading.textContent = 'Negativkonvertering · Beta';
+  const heading = document.createElement('h2');
+  const rollMeta = getNegativeRollMeta();
+  heading.textContent = rollMeta ? `Negativkonvertering · ${rollMeta}` : 'Negativkonvertering · Beta';
   const info = document.createElement('p'); info.textContent = 'Åpne en skannet negativfil, klikk på en ubelyst filmkant, juster og eksporter positiv PNG.';
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
   input.setAttribute('aria-label', 'Velg negativbilde');
@@ -688,6 +691,12 @@ dialog.addEventListener('keydown', ev => {
     return;
   }
   if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    if (healingActive) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setHealingActive(false);
+      return;
+    }
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !document.querySelector('dialog:modal')) {
       ev.preventDefault();
@@ -1069,10 +1078,77 @@ cropMode = 'auto';
 
   presetBox.append(presetSelect, presetDesc, presetActions, clipRow);
 
+  // UX-4.1: Ikke-destruktiv støv- og flekkfjerning
+  let healSpots: HealSpot[] = [];
+  let healingActive = false;
+  const healBox = document.createElement('div');
+  healBox.className = 'kr-neg-heal';
+  const healToggle = document.createElement('button');
+  healToggle.type = 'button';
+  healToggle.textContent = 'Støvfjerning: av';
+  healToggle.setAttribute('aria-pressed', 'false');
+  const healRadiusRow = document.createElement('label');
+  healRadiusRow.textContent = 'Størrelse';
+  const healRadius = document.createElement('input');
+  healRadius.type = 'range';
+  healRadius.min = '0.004';
+  healRadius.max = '0.035';
+  healRadius.step = '0.002';
+  healRadius.value = '0.01';
+  const healRadiusOut = document.createElement('output');
+  healRadiusOut.textContent = '10';
+  healRadius.addEventListener('input', () => {
+    healRadiusOut.textContent = String(Math.round(Number(healRadius.value) * 1000));
+  });
+  healRadiusRow.append(healRadius, healRadiusOut);
+  const healInfo = document.createElement('span');
+  healInfo.className = 'kr-neg-heal-info';
+  healInfo.textContent = '0 flekker';
+  const healUndo = document.createElement('button');
+  healUndo.type = 'button';
+  healUndo.textContent = 'Angre siste';
+  healUndo.disabled = true;
+  const healClear = document.createElement('button');
+  healClear.type = 'button';
+  healClear.textContent = 'Tøm alle';
+  healClear.disabled = true;
+  const healActions = document.createElement('div');
+  healActions.className = 'kr-neg-preset-row';
+  healActions.append(healUndo, healClear);
+  const updateHealUi = (): void => {
+    healInfo.textContent = healSpots.length === 1 ? '1 flekk' : `${healSpots.length} flekker`;
+    healUndo.disabled = healSpots.length === 0;
+    healClear.disabled = healSpots.length === 0;
+  };
+  const setHealingActive = (on: boolean): void => {
+    healingActive = on;
+    healToggle.setAttribute('aria-pressed', String(on));
+    healToggle.classList.toggle('is-primary', on);
+    healToggle.textContent = on ? 'Støvfjerning: på (Esc)' : 'Støvfjerning: av';
+    if (on) {
+      if (measuringBase) endMeasure();
+      status.textContent = 'Støvfjerning aktiv: klikk på støv eller flekk for å fjerne (Esc avslutter).';
+    }
+  };
+  healToggle.addEventListener('click', () => setHealingActive(!healingActive));
+  healUndo.addEventListener('click', () => {
+    if (healSpots.length === 0) return;
+    healSpots = healSpots.slice(0, -1);
+    updateHealUi();
+    schedule();
+  });
+  healClear.addEventListener('click', () => {
+    if (healSpots.length === 0) return;
+    healSpots = [];
+    updateHealUi();
+    schedule();
+  });
+  healBox.append(healToggle, healRadiusRow, healInfo, healActions);
+
   dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
     presets: presetBox,
-    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
+    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar, heal: healBox,
     actions, image: cropWrap,
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
@@ -1254,6 +1330,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
     useMotifBox: useMotifBox.checked,
     excludeTopBox: excludeTopBox.checked,
     rollCheck: rollCheck.checked,
+    ...(healSpots.length > 0 ? { healSpots: healSpots.map(s => ({ ...s })) } : {}),
   });
   // KR-ROLL-BASE-V1: Separate from copying all negative settings.
   const copyBaseOnly = document.createElement('button');
@@ -1289,6 +1366,8 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
     if (v.useMotifBox !== undefined) useMotifBox.checked = v.useMotifBox;
     if (v.excludeTopBox !== undefined) excludeTopBox.checked = v.excludeTopBox;
     if (v.rollCheck !== undefined) rollCheck.checked = v.rollCheck;
+    healSpots = sanitizeHealSpots(v.healSpots);
+    updateHealUi();
     controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(input => {
       const output = input.parentElement?.querySelector('output');
       if (output) output.textContent = input.value;
@@ -1474,7 +1553,8 @@ const diagnosticText = `Brukt fargebalanse: ${Math.round(usedBalance * 100)} % �
       scratch.width = source.width; scratch.height = source.height;
       const scratchCtx = scratch.getContext('2d');
       if (!scratchCtx) throw new Error('Canvas er ikke tilgjengelig');
-      scratchCtx.putImageData(balanced, 0, 0);
+      const healed = healSpots.length > 0 ? applyHealSpots(balanced, healSpots) : balanced;
+      scratchCtx.putImageData(healed, 0, 0);
       imageTransform = drawGeometry(ctx, scratch, geometry);
       // Keep original geometry transform for film-base sampling, and track crop offset.
       // Only duplicate the rendered canvas when a crop actually needs to cut from it.
@@ -1768,6 +1848,16 @@ canvas.addEventListener('click', ev => {
     const original = new DOMPoint(px + (activeCrop?.x ?? 0), py + (activeCrop?.y ?? 0)).matrixTransform(imageTransform.inverse());
     const x = Math.max(0, Math.min(source.width - 1, Math.floor(original.x + source.width / 2)));
     const y = Math.max(0, Math.min(source.height - 1, Math.floor(original.y + source.height / 2)));
+    if (healingActive && !measuringBase) {
+      healSpots = sanitizeHealSpots([
+        ...healSpots,
+        { x: x / source.width, y: y / source.height, r: Number(healRadius.value) },
+      ]);
+      updateHealUi();
+      status.textContent = `Flekk fjernet (${healSpots.length} totalt).`;
+      schedule();
+      return;
+    }
     // Sample from ORIGINAL, not the already-converted canvas.
     base = sampleBase(source.data, source.width, source.height, x, y);
     baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`;

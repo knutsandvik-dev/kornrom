@@ -6,6 +6,7 @@ import "./photoImportDialog.css";
 type Candidate = { relativePath: string; size: number };
 type Outcome = { relativePath: string; copied: boolean; message: string };
 type DuplicateInfo = { relativePath: string; sameSize: boolean; existingSize: number };
+type RollOption = { id: number; name: string; filmStock: string };
 
 const THUMB_CONCURRENCY = 4;
 
@@ -47,6 +48,48 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const destText = document.createElement("p");
   destText.className = "kr22-path";
 
+  const rollRow = document.createElement("div");
+  rollRow.className = "kr22-roll-row";
+  const rollLabel = document.createElement("label");
+  rollLabel.htmlFor = "kr22-roll-select";
+  rollLabel.textContent = "Filmrull (valgfritt)";
+  const rollSelect = document.createElement("select");
+  rollSelect.id = "kr22-roll-select";
+  const newRollWrap = document.createElement("div");
+  newRollWrap.className = "kr22-new-roll";
+  newRollWrap.hidden = true;
+  const newRollName = document.createElement("input");
+  newRollName.type = "text";
+  newRollName.maxLength = 80;
+  newRollName.placeholder = "Navn på ny filmrull";
+  const newRollStock = document.createElement("input");
+  newRollStock.type = "text";
+  newRollStock.maxLength = 120;
+  newRollStock.placeholder = "Filmtype (valgfritt, f.eks. Portra 400)";
+  newRollWrap.append(newRollName, newRollStock);
+  rollSelect.addEventListener("change", () => {
+    newRollWrap.hidden = rollSelect.value !== "__new__";
+    if (!newRollWrap.hidden) newRollName.focus();
+  });
+  rollRow.append(rollLabel, rollSelect, newRollWrap);
+
+  const loadRolls = async (): Promise<void> => {
+    const prev = rollSelect.value;
+    try {
+      const rolls = await invoke<RollOption[]>("list_film_rolls");
+      const opts = [
+        new Option("Ingen filmrull", ""),
+        ...rolls.map((r) => new Option(r.filmStock ? `${r.name} · ${r.filmStock}` : r.name, String(r.id))),
+        new Option("+ Ny filmrull…", "__new__"),
+      ];
+      rollSelect.replaceChildren(...opts);
+      rollSelect.value = opts.some((o) => o.value === prev) ? prev : "";
+      newRollWrap.hidden = rollSelect.value !== "__new__";
+    } catch {
+      rollSelect.replaceChildren(new Option("Ingen filmrull", ""), new Option("+ Ny filmrull…", "__new__"));
+    }
+  };
+
   const choose = document.createElement("div");
   choose.className = "kr22-choose";
   const all = document.createElement("button");
@@ -79,7 +122,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   foot.className = "kr22-actions";
   foot.append(copy, close);
 
-  dialog.append(title, sourceBtn, sourceText, destBtn, destText, choose, list, summary, foot);
+  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, choose, list, summary, foot);
   document.body.append(dialog);
 
   let source = "";
@@ -339,11 +382,48 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         destination,
         files: files.filter((f) => selected.has(f.relativePath)).map((f) => ({ relativePath: f.relativePath })),
       });
-      const copied = results.filter((r) => r.copied).length;
+      const copiedItems = results.filter((r) => r.copied);
+      const copied = copiedItems.length;
       if (copied) await register(destination);
+      let rollNote = "";
+      if (copied && rollSelect.value) {
+        try {
+          let rollId: number | null = null;
+          if (rollSelect.value === "__new__") {
+            const name = newRollName.value.trim();
+            if (name) {
+              const created = await invoke<RollOption>("create_film_roll", {
+                input: { name, filmStock: newRollStock.value.trim() },
+              });
+              rollId = created.id;
+              newRollName.value = "";
+              newRollStock.value = "";
+              rollNote = ` · opprettet filmrull «${created.name}»`;
+            }
+          } else {
+            const parsed = Number(rollSelect.value);
+            if (Number.isInteger(parsed) && parsed > 0) rollId = parsed;
+          }
+          if (rollId !== null) {
+            const rels = copiedItems.map((r) => r.relativePath);
+            // Gi skanneren et kort øyeblikk hvis mappen er helt ny.
+            let linked = await invoke<number>("film_roll_add_by_paths", { rollId, destination, relativePaths: rels });
+            if (linked === 0) {
+              await new Promise((r) => window.setTimeout(r, 900));
+              linked = await invoke<number>("film_roll_add_by_paths", { rollId, destination, relativePaths: rels });
+            }
+            window.dispatchEvent(new CustomEvent("kornrom:film-rolls-changed"));
+            if (linked > 0) rollNote += ` (${linked} lagt i filmrull)`;
+            else rollNote += " (knytt bildene til filmrullen når skanningen er ferdig)";
+          }
+        } catch (err) {
+          rollNote = ` · filmrull ikke oppdatert (${String(err)})`;
+        }
+      }
       await refreshDuplicates(false);
+      await loadRolls();
       render(false);
-      summary.textContent = `${copied} bilder kopiert og verifisert. ${results.length - copied} hoppet over. ${copied ? "Målmappe sendt til bibliotekskanning." : ""}`;
+      summary.textContent = `${copied} bilder kopiert og verifisert. ${results.length - copied} hoppet over. ${copied ? "Målmappe sendt til bibliotekskanning." : ""}${rollNote}`;
     } catch (e) {
       summary.textContent = `Importfeil: ${String(e)}. Kontroller målmappe før nytt forsøk.`;
     } finally {
@@ -355,6 +435,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => clearThumbs());
   trigger.addEventListener("click", () => {
+    void loadRolls();
     if (files.length > 0 && thumbUrls.size === 0) render(false);
     else update();
     dialog.showModal();

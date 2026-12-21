@@ -121,6 +121,7 @@ pub fn run() {
             film_rolls::update_film_roll,
             film_rolls::delete_film_roll,
             film_rolls::film_roll_add,
+            film_rolls::film_roll_add_by_paths,
             film_rolls::film_roll_remove,
             film_rolls::list_film_roll_files,
             search::list_all_files,

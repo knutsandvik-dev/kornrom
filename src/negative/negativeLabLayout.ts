@@ -4,7 +4,7 @@ import './negativeLabLayout.css';
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   presets?: HTMLElement;
   controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
-  crop: HTMLElement; actions: HTMLElement; image: HTMLElement;
+  crop: HTMLElement; heal?: HTMLElement; actions: HTMLElement; image: HTMLElement;
   advanced?: HTMLElement[];
 }): void {
   dialog.classList.add('kr-negative-lab');
@@ -58,6 +58,9 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   group('color', 'Lys og farge', true, [sections.controls, sections.rgb]);
   group('geometry', 'Rotasjon og speiling', true, [sections.geometry]);
   group('crop', 'Beskjæring', true, [sections.crop]);
+  if (sections.heal) {
+    group('heal', 'Støv og flekkfjerning', false, [sections.heal]);
+  }
   if (sections.advanced && sections.advanced.length > 0) {
     const advBox = document.createElement('div');
     advBox.className = 'kr-neg-advanced';

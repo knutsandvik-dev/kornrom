@@ -131,12 +131,15 @@
 .kr-neg-preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .kr-neg-preset-row button { flex: 1 1 auto; min-width: 0; padding: 5px 8px; font-size: 12px; }
 .kr-neg-preset-row button.is-primary,
+.kr-neg-heal button.is-primary,
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions button.is-primary {
   background: var(--accent-soft, rgba(201,162,107,0.16));
   border-color: var(--accent-ring, rgba(201,162,107,0.5));
   color: #f0d7ae;
   font-weight: 600;
 }
+.kr-neg-heal { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.kr-neg-heal-info { font-size: 11px; color: var(--muted, #9a9a9a); font-variant-numeric: tabular-nums; }
 .kr-neg-preset-dialog { width: min(360px, 90vw); padding: 18px; }
 .kr-neg-preset-dialog h3 { margin: 0 0 10px; font-size: 15px; }
 .kr-neg-preset-dialog input[type="text"] { width: 100%; box-sizing: border-box; padding: 7px 10px; margin-bottom: 12px; font-size: 13px; }

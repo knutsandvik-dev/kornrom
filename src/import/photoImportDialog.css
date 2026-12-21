@@ -41,6 +41,30 @@
   color: var(--muted);
 }
 .kr22-choose { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.kr22-roll-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  font-size: 12px;
+}
+.kr22-roll-row label { color: var(--muted); }
+.kr22-roll-row select,
+.kr22-new-roll input {
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong, var(--panel-border));
+  background: var(--surface-1, #141416);
+  color: var(--text);
+  font-size: 12px;
+}
+.kr22-new-roll { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 260px; }
+.kr22-new-roll input { flex: 1 1 140px; min-width: 0; }
+.kr22-new-roll[hidden] { display: none; }
 .kr22-summary {
   margin: 0;
   font-size: 12px;

@@ -348,6 +348,48 @@ pub async fn film_roll_add(library: State<'_, LibraryState>, id: i64, file_ids: 
 }
 
 #[tauri::command]
+pub async fn film_roll_add_by_paths(
+    library: State<'_, LibraryState>,
+    roll_id: i64,
+    destination: String,
+    relative_paths: Vec<String>,
+) -> Result<usize, String> {
+    if relative_paths.len() > MAX_IDS {
+        return Err("For mange bilder på én gang".into());
+    }
+    let dest = std::fs::canonicalize(&destination)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or(destination);
+    let mut conn = library.lock_db();
+    let root_id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM library_roots WHERE path = ?1",
+            [&dest],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(root_id) = root_id else {
+        return Ok(0);
+    };
+    let mut file_ids = Vec::with_capacity(relative_paths.len());
+    {
+        let mut st = conn
+            .prepare_cached("SELECT id FROM files WHERE root_id = ?1 AND rel_path = ?2")
+            .map_err(db_err)?;
+        for rel in &relative_paths {
+            let norm = rel.replace('\\', "/");
+            if let Ok(fid) = st.query_row(params![root_id, norm], |r| r.get::<_, i64>(0)) {
+                file_ids.push(fid);
+            }
+        }
+    }
+    if file_ids.is_empty() {
+        return Ok(0);
+    }
+    add_to_roll(&mut conn, roll_id, &file_ids).map_err(db_err)
+}
+
+#[tauri::command]
 pub async fn film_roll_remove(library: State<'_, LibraryState>, id: i64, file_ids: Vec<i64>) -> Result<usize, String> {
     if file_ids.len() > MAX_IDS {
         return Err("For mange bilder på én gang".into());
