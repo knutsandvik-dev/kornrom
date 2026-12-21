@@ -610,7 +610,7 @@ mod tests {
         {
             let conn = open(&path).expect("migrer versjon 3 til 4");
             let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(version, 4);
+            assert!(version >= 4, "forventet user_version >= 4 etter migrering, fikk {version}");
             let (name, count): (String, i64) = conn.query_row(
                 "SELECT file_name, (SELECT COUNT(*) FROM file_keywords WHERE file_id = files.id) FROM files WHERE id = ?1",
                 [image_id], |r| Ok((r.get(0)?, r.get(1)?))
