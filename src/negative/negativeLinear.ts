@@ -37,12 +37,15 @@ export function convertLinearNegative(
   const chHist = [new Uint32Array(BINS), new Uint32Array(BINS), new Uint32Array(BINS)];
   const step = Math.max(1, Math.floor(Math.sqrt(n / 250000)));
   let count = 0;
+  const m = region?.matrix;
+  const hw = width / 2, hh = height / 2;
   for (let y = 0; y < height; y += step) {
     for (let x = 0; x < width; x += step) {
       // Exclude all pixels outside the marked frame when an analysis region exists.
-      if (region) {
-        const pt = new DOMPoint(x - width / 2, y - height / 2).matrixTransform(region.matrix);
-        const u = pt.x / region.outputWidth, v = pt.y / region.outputHeight;
+      if (region && m) {
+        const dx = x - hw, dy = y - hh;
+        const u = (m.a * dx + m.c * dy + m.e) / region.outputWidth;
+        const v = (m.b * dx + m.d * dy + m.f) / region.outputHeight;
         const r = region.rect;
         if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
       }

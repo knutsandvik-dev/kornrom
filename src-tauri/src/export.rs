@@ -70,6 +70,11 @@ pub struct ExportResult {
 // ---------- Forespørsel ----------
 
 pub fn parse_body(body: &[u8]) -> Result<(ExportMeta, &[u8]), String> {
+    let (meta, offset) = parse_header(body)?;
+    Ok((meta, &body[offset..]))
+}
+
+fn parse_header(body: &[u8]) -> Result<(ExportMeta, usize), String> {
     let len_bytes: [u8; 4] = body
         .get(0..4)
         .and_then(|b| b.try_into().ok())
@@ -78,11 +83,11 @@ pub fn parse_body(body: &[u8]) -> Result<(ExportMeta, &[u8]), String> {
     if len == 0 || len > MAX_HEADER_BYTES {
         return Err("Ugyldig eksporthode".into());
     }
-    let json = body.get(4..4 + len).ok_or("Avkortet eksportforespørsel")?;
+    let end = 4usize.checked_add(len).ok_or("Ugyldig eksporthode")?;
+    let json = body.get(4..end).ok_or("Avkortet eksportforespørsel")?;
     let meta: ExportMeta = serde_json::from_slice(json).map_err(|e| format!("Ugyldig eksporthode: {e}"))?;
-    let pixels = &body[4 + len..];
-    validate(&meta, pixels.len())?;
-    Ok((meta, pixels))
+    validate(&meta, body.len().saturating_sub(end))?;
+    Ok((meta, end))
 }
 
 fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
@@ -109,7 +114,7 @@ fn validate(meta: &ExportMeta, len: usize) -> Result<(), String> {
         }
     }
     if !(1..=100).contains(&meta.quality) {
-        return Err("JPEG-kvalitet må være 1–100".into());
+        return Err("Kvalitet må være 1–100".into());
     }
     let expected = (meta.width as usize)
         .checked_mul(meta.height as usize)
@@ -495,7 +500,7 @@ pub async fn export_write(library: State<'_, LibraryState>, request: Request<'_>
         InvokeBody::Raw(bytes) => bytes.clone(),
         _ => return Err("Forventet binære bildedata".into()),
     };
-    let (meta, _) = parse_body(&body)?;
+    let (meta, pixel_offset) = parse_header(&body)?;
     let location = {
         let conn = library.lock_db();
         db::file_location(&conn, meta.file_id)
@@ -504,8 +509,7 @@ pub async fn export_write(library: State<'_, LibraryState>, request: Request<'_>
     };
     let dir = PathBuf::from(&meta.dir);
     tauri::async_runtime::spawn_blocking(move || {
-        let (meta, pixels) = parse_body(&body)?;
-        write_export(&meta, pixels, &location.abs_path, location.kind, &dir)
+        write_export(&meta, &body[pixel_offset..], &location.abs_path, location.kind, &dir)
     })
     .await
     .map_err(|e| format!("Eksporten ble avbrutt: {e}"))?

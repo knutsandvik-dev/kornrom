@@ -1640,8 +1640,10 @@ saveCopy.addEventListener('click', async () => {
     try {
       const blob = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
-      const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-      const path = await invoke<string>('save_negative_copy', { fileId: raw.fileId, bytes });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const path = await invoke<string>('save_negative_copy', bytes, {
+        headers: { 'x-file-id': String(raw.fileId) },
+      });
       status.textContent = `Kopi lagret: ${path}. Skann mappen på nytt i biblioteket for å vise bildet.`;
     } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
     finally { saveCopy.disabled = false; }

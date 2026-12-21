@@ -141,22 +141,35 @@ struct Meta {
     bits: u8,
 }
 
-fn parse(body: &[u8]) -> Result<(Meta, &[u8]), String> {
-    let len_bytes: [u8; 4] = body.get(0..4).and_then(|b| b.try_into().ok()).ok_or("Tom forespørsel")?;
+fn parse_with_offset(body: &[u8]) -> Result<(Meta, usize), String> {
+    let len_bytes: [u8; 4] = body
+        .get(0..4)
+        .and_then(|b| b.try_into().ok())
+        .ok_or("Tom forespørsel")?;
     let len = u32::from_le_bytes(len_bytes) as usize;
     if len == 0 || len > MAX_HEADER_BYTES {
         return Err("Ugyldig hode".into());
     }
-    let json = body.get(4..4 + len).ok_or("Avkortet forespørsel")?;
+    let end = 4usize.checked_add(len).ok_or("Ugyldig hode")?;
+    let json = body.get(4..end).ok_or("Avkortet forespørsel")?;
     let meta: Meta = serde_json::from_slice(json).map_err(|e| format!("Ugyldig hode: {e}"))?;
     if meta.bits != 8 || meta.width == 0 || meta.height == 0 || meta.width > MAX_SIDE || meta.height > MAX_SIDE {
         return Err("Ugyldig bildestørrelse".into());
     }
-    let pixels = &body[4 + len..];
-    if pixels.len() != meta.width as usize * meta.height as usize * 3 {
+    let expected = (meta.width as usize)
+        .checked_mul(meta.height as usize)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or("Bildet er for stort")?;
+    if body.len().saturating_sub(end) != expected {
         return Err("Feil datamengde".into());
     }
-    Ok((meta, pixels))
+    Ok((meta, end))
+}
+
+#[cfg(test)]
+fn parse(body: &[u8]) -> Result<(Meta, &[u8]), String> {
+    let (meta, offset) = parse_with_offset(body)?;
+    Ok((meta, &body[offset..]))
 }
 
 // ---------- Kommandoer ----------
@@ -168,7 +181,7 @@ pub async fn save_edited_thumb(library: State<'_, LibraryState>, request: Reques
         InvokeBody::Raw(bytes) => bytes.clone(),
         _ => return Err("Forventet binære bildedata".into()),
     };
-    let (meta, _) = parse(&body)?;
+    let (meta, pixel_offset) = parse_with_offset(&body)?;
     let doc: Value = serde_json::from_str(&meta.edit).map_err(|e| format!("Ugyldige redigeringer: {e}"))?;
     let Some(shash) = settings_hash(&doc) else { return Ok(false) };
     let loc = {
@@ -183,8 +196,7 @@ pub async fn save_edited_thumb(library: State<'_, LibraryState>, request: Reques
         if sidecar_settings_hash(&loc.abs_path).as_deref() != Some(shash.as_str()) {
             return Ok(false);
         }
-        let (meta, pixels) = parse(&body)?;
-        store(&cache_dir, &loc, &shash, meta.width, meta.height, pixels)?;
+        store(&cache_dir, &loc, &shash, meta.width, meta.height, &body[pixel_offset..])?;
         Ok(true)
     })
     .await
