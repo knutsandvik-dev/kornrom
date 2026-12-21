@@ -7,7 +7,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   advanced?: HTMLElement[];
 }): void {
   dialog.classList.add('kr-negative-lab');
-  const key = 'kornrom.negativeLab.open.v1';
+  const key = 'kornrom.negativeLab.open.v2';
   let saved: Record<string, boolean> = {};
   try { saved = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, boolean>; } catch { /* defaults */ }
 
@@ -42,25 +42,29 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     details.className = 'kr-negative-lab-group';
     const summary = document.createElement('summary'); summary.textContent = title;
     details.append(summary, ...nodes);
+    let ready = false;
+    queueMicrotask(() => { ready = true; });
     details.addEventListener('toggle', () => {
+      if (!ready) return;
       saved[id] = details.open;
       try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* optional persistence */ }
     });
     sidebar.append(details);
   };
   group('color', 'Lys og farge', true, [sections.controls, sections.rgb]);
-  group('geometry', 'Rotasjon og speiling', false, [sections.geometry]);
-  group('crop', 'Beskjæring', false, [sections.crop]);
+  group('geometry', 'Rotasjon og speiling', true, [sections.geometry]);
+  group('crop', 'Beskjæring', true, [sections.crop]);
   if (sections.advanced && sections.advanced.length > 0) {
     const advBox = document.createElement('div');
     advBox.className = 'kr-neg-advanced';
     advBox.append(...sections.advanced);
     group('advanced', 'Avansert / Diagnose', false, [advBox]);
   }
+  const main = document.createElement('div'); main.className = 'kr-negative-lab-main';
   const work = document.createElement('div'); work.className = 'kr-negative-lab-work';
-  sections.image.parentElement?.insertBefore(work, sections.image);
+  sections.image.parentElement?.insertBefore(main, sections.image);
   work.append(sections.image);
-  work.insertAdjacentElement('afterend', sidebar);
+  main.append(sidebar, work);
   sections.actions.classList.add('kr-negative-lab-actions');
   const toolbarLabel = document.createElement('span');
   toolbarLabel.className = 'kr-negative-lab-actions-label';
