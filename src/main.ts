@@ -12,7 +12,7 @@ import { thumbUrl } from './api';
 import { setNegativeRoll } from './negative/negativeRoll';
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
 import { openNegativeBatchExport } from './negative/negativeBatchExport';
-import { openNegativeConverter } from "./negative/negativeConverter";
+import { closeNegativeConverter, openNegativeConverter } from "./negative/negativeConverter";
 import { getRollFilmBase, pasteRollFilmBase } from './negative/negativeRollFilmBase';
 import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
 import { SeriesPicker } from "./library/seriesPicker";
@@ -1059,26 +1059,15 @@ function setMode(mode: Mode): void {
 
 
   const lib = el<HTMLButtonElement>("mode-library");
-
-
-
   const dev = el<HTMLButtonElement>("mode-develop");
-
-
-
-  lib.classList.toggle("active", !develop);
-
-
-
-  dev.classList.toggle("active", develop);
-
-
-
-  lib.setAttribute("aria-pressed", String(!develop));
-
-
-
-  dev.setAttribute("aria-pressed", String(develop));
+  const neg = document.getElementById("mode-negative") as HTMLButtonElement | null;
+  const negOpen = document.body.classList.contains("kr-negative-mode");
+  lib.classList.toggle("active", !develop && !negOpen);
+  dev.classList.toggle("active", develop && !negOpen);
+  neg?.classList.toggle("active", negOpen);
+  lib.setAttribute("aria-pressed", String(!develop && !negOpen));
+  dev.setAttribute("aria-pressed", String(develop && !negOpen));
+  neg?.setAttribute("aria-pressed", String(negOpen));
 
 
 
@@ -2920,26 +2909,43 @@ void syncCatalogSettings();
 
 
 
-  el("mode-library").addEventListener("click", () => editor.close());
+  const syncModeTabs = (): void => {
+    const negOpen = document.body.classList.contains("kr-negative-mode");
+    const develop = state.mode === "develop";
+    const lib = el<HTMLButtonElement>("mode-library");
+    const dev = el<HTMLButtonElement>("mode-develop");
+    const neg = document.getElementById("mode-negative") as HTMLButtonElement | null;
+    lib.classList.toggle("active", !develop && !negOpen);
+    dev.classList.toggle("active", develop && !negOpen);
+    neg?.classList.toggle("active", negOpen);
+    lib.setAttribute("aria-pressed", String(!develop && !negOpen));
+    dev.setAttribute("aria-pressed", String(develop && !negOpen));
+    neg?.setAttribute("aria-pressed", String(negOpen));
+  };
 
+  window.addEventListener("kornrom:negative-opened", syncModeTabs);
+  window.addEventListener("kornrom:negative-closed", syncModeTabs);
 
+  el("mode-library").addEventListener("click", () => {
+    closeNegativeConverter();
+    editor.close();
+    syncModeTabs();
+  });
 
   el("mode-develop").addEventListener("click", () => {
-
-
-
-    if (state.mode === "develop") return;
-
-
-
+    closeNegativeConverter();
+    if (state.mode === "develop") { syncModeTabs(); return; }
     if (state.selectedFile) openEditor(state.selectedFile);
-
-
-
     else setStatus("Velg et bilde i biblioteket først");
+    syncModeTabs();
+  });
 
-
-
+  document.getElementById("mode-negative")?.addEventListener("click", () => {
+    if (document.body.classList.contains("kr-negative-mode")) return;
+    setNegativeRoll(state.allFiles.map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
+    const file = selectedFiles()[0] ?? state.selectedFile;
+    if (file && RAW_NAME_RE.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
+    else openNegativeConverter();
   });
 
 
@@ -2992,6 +2998,7 @@ void syncCatalogSettings();
 
 
 
+    if (document.body.classList.contains("kr-negative-mode")) return;
     if (state.mode === "develop") editor.handleKey(ev);
 
 

@@ -211,10 +211,20 @@ export function openNegativeConverterFromArw(fileId: number, fileName: string): 
   openNegativeConverter({ fileId, fileName });
 }
 
+export function closeNegativeConverter(): void {
+  const existing = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
+  if (existing?.open) existing.close();
+}
+
 export function openNegativeConverter(raw?: { fileId: number; fileName: string }): void {
   const old = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
-  if (old) { old.remove(); }
-  const dialog = document.createElement('dialog'); dialog.id = 'kr-negative-dialog';
+  if (old) {
+    if (old.open) old.close();
+    old.remove();
+  }
+  const dialog = document.createElement('dialog');
+  dialog.id = 'kr-negative-dialog';
+  dialog.tabIndex = -1;
   const heading = document.createElement('h2'); heading.textContent = 'Negativkonvertering · Beta';
   const info = document.createElement('p'); info.textContent = 'Åpne en skannet negativfil, klikk på en ubelyst filmkant, juster og eksporter positiv PNG.';
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
@@ -676,6 +686,14 @@ dialog.addEventListener('keydown', ev => {
     if (ev.key === 'Enter') { ev.preventDefault(); confirmVisual(); }
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelVisual(); }
     return;
+  }
+  if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    const tag = (ev.target as HTMLElement | null)?.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !document.querySelector('dialog:modal')) {
+      ev.preventDefault();
+      dialog.close();
+      return;
+    }
   }
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === '\\') {
     ev.preventDefault();
@@ -2066,5 +2084,13 @@ saveCopy.addEventListener('click', async () => {
     } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
     finally { saveCopy.disabled = false; }
   });
-  dialog.showModal();
+  dialog.addEventListener('close', () => {
+    document.body.classList.remove('kr-negative-mode');
+    window.dispatchEvent(new CustomEvent('kornrom:negative-closed'));
+    dialog.remove();
+  }, { once: true });
+  document.body.classList.add('kr-negative-mode');
+  window.dispatchEvent(new CustomEvent('kornrom:negative-opened'));
+  dialog.show();
+  dialog.focus({ preventScroll: true });
 }
