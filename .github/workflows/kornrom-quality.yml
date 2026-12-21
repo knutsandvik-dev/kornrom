@@ -1,4 +1,4 @@
-name: Kornrom quality checks
+name: LUMORA quality checks
 on:
   workflow_dispatch:
   push:

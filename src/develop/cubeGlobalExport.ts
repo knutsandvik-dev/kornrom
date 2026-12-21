@@ -126,7 +126,7 @@ export function generateGlobalCube(settings: DevelopSettings, size = 33): string
       }
     }
     let cursor = 0;
-    return generateCube(() => values[cursor++], { size, title: 'Kornrom Global Color' });
+    return generateCube(() => values[cursor++], { size, title: 'LUMORA Global Color' });
   } finally {
     if (targetFbo) gl.deleteFramebuffer(targetFbo);
     if (targetTex) gl.deleteTexture(targetTex);
@@ -142,5 +142,5 @@ export function exportTestCube(exposure: number, contrast: number, saturation: n
   settings.contrast = contrast;
   settings.saturation = saturation;
   const content = generateGlobalCube(settings);
-  downloadCube(content, 'Kornrom-Global-Color.cube');
+  downloadCube(content, 'LUMORA-Global-Color.cube');
 }

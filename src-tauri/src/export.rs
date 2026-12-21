@@ -254,7 +254,7 @@ pub fn build_exif(m: &PhotoMeta) -> Result<Vec<u8>, exif::Error> {
         value: Value::Rational(vec![Rational { num, denom }]),
     };
     let mut fields = vec![
-        ascii(Tag::Software, "Kornrom"),
+        ascii(Tag::Software, "LUMORA"),
         Field { tag: Tag::Orientation, ifd_num: In::PRIMARY, value: Value::Short(vec![1]) },
     ];
     if let Some(v) = &m.make {
@@ -381,7 +381,7 @@ fn tiff_err(e: tiff::TiffError) -> String {
 macro_rules! write_tiff_tags {
     ($dir:expr, $m:expr) => {{
         let m: &PhotoMeta = $m;
-        $dir.write_tag(TiffTag::Software, "Kornrom").map_err(tiff_err)?;
+        $dir.write_tag(TiffTag::Software, "LUMORA").map_err(tiff_err)?;
         if let Some(v) = &m.make {
             $dir.write_tag(TiffTag::Unknown(271), v.as_str()).map_err(tiff_err)?;
         }

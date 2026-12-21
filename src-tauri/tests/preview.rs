@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use kornrom_lib::develop::preview::{build_preview, HEADER_LEN};
-use kornrom_lib::formats::{kind_for_path, FileKind};
+use lumora_lib::develop::preview::{build_preview, HEADER_LEN};
+use lumora_lib::formats::{kind_for_path, FileKind};
 
 fn find_test_raw() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("KORNROM_TEST_RAW") {

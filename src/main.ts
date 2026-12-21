@@ -2303,7 +2303,7 @@ async function removeRoot(root: RootInfo): Promise<void> {
 
 
 
-    `«${root.name}» fjernes fra Kornrom-biblioteket.\n\n` +
+    `«${root.name}» fjernes fra LUMORA-biblioteket.\n\n` +
 
 
 
@@ -3025,7 +3025,7 @@ initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 
 
 
-    setStatus(`Kornrom ${info.version} · klar`);
+    setStatus(`LUMORA ${info.version} · klar`);
       // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
       const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
       if (statusBarEl) statusBarEl.title = `LUMORA ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;

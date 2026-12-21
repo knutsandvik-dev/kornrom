@@ -1,4 +1,4 @@
-name: Kornrom installers (Windows, Linux, macOS)
+name: LUMORA installers (Windows, Linux, macOS)
 
 on:
   workflow_dispatch:
@@ -72,7 +72,7 @@ jobs:
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
-          name: kornrom-${{ matrix.name }}
+          name: lumora-${{ matrix.name }}
           path: |
             src-tauri/target/${{ matrix.target }}/release/bundle/**/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/**/*.exe

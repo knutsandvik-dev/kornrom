@@ -1,4 +1,4 @@
-# Bygger Kornrom for Windows, macOS (Apple Silicon + Intel) og Linux og legger
+# Bygger LUMORA for Windows, macOS (Apple Silicon + Intel) og Linux og legger
 # installasjonsfilene i et UTKAST til GitHub-release. Du publiserer selv når du har testet.
 #
 # Start: push en tag (git tag v0.1.0 && git push origin v0.1.0)
@@ -109,15 +109,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: "Kornrom v__VERSION__"
+          releaseName: "LUMORA v__VERSION__"
           releaseBody: |
-            Installasjonsfiler for Kornrom v__VERSION__.
+            Installasjonsfiler for LUMORA v__VERSION__.
 
             - **Windows:** `.msi` eller `-setup.exe`. Appen er ikke signert, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
             - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert – se README for hvordan du åpner den første gang.
             - **Linux:** `.deb` (Ubuntu/Pop!_OS), `.rpm` (Fedora) eller `.AppImage`.
 
-            Kornrom bruker LibRaw (CDDL 1.0) – se THIRD_PARTY_NOTICES.md.
+            LUMORA bruker LibRaw (CDDL 1.0) – se THIRD_PARTY_NOTICES.md.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}

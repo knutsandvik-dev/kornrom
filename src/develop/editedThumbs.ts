@@ -132,7 +132,7 @@ class EditedThumbs {
       }
     } finally {
       this.pumping = false;
-      if (done > 0) console.info(`Kornrom: ${done} redigerte miniatyrer oppdatert`);
+      if (done > 0) console.info(`LUMORA: ${done} redigerte miniatyrer oppdatert`);
     }
   }
 

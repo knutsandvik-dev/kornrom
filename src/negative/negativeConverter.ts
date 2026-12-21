@@ -1633,7 +1633,7 @@ exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = !source;
 });
 saveCopy.addEventListener('click', async () => {
     if (!source || raw?.fileId == null) {
-      status.textContent = 'Velg først et bilde fra Kornrom-biblioteket.';
+      status.textContent = 'Velg først et bilde fra LUMORA-biblioteket.';
       return;
     }
     saveCopy.disabled = true;

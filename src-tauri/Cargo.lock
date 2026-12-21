@@ -2134,31 +2134,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kornrom"
-version = "0.3.0-beta.1"
-dependencies = [
- "anyhow",
- "cc",
- "half",
- "image",
- "kamadak-exif",
- "libheif-rs",
- "notify-debouncer-mini",
- "ravif",
- "rayon",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "thiserror 2.0.21",
- "tiff 0.9.1",
- "walkdir",
-]
-
-[[package]]
 name = "kqueue"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2323,6 +2298,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
+]
+
+[[package]]
+name = "lumora"
+version = "0.3.0-beta.1"
+dependencies = [
+ "anyhow",
+ "cc",
+ "half",
+ "image",
+ "kamadak-exif",
+ "libheif-rs",
+ "notify-debouncer-mini",
+ "ravif",
+ "rayon",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "thiserror 2.0.21",
+ "tiff 0.9.1",
+ "walkdir",
 ]
 
 [[package]]

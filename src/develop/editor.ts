@@ -1265,7 +1265,7 @@ export class Editor {
      button.disabled = true;
      try {
        const cube = generateGlobalCube(this.settings);
-       downloadCube(cube, "Kornrom-Global-Color.cube");
+       downloadCube(cube, "LUMORA-Global-Color.cube");
        this.cb.onStatus("CUBE LUT klargjort for nedlasting (33³, 8-bit GPU-avlesning)");
      } catch (error) {
        this.cb.onStatus(`CUBE-eksport feilet: ${String(error)}`, true);

@@ -1,6 +1,6 @@
 ﻿{
     "$schema":  "https://schema.tauri.app/config/2",
-    "productName":  "Kornrom E7 Test",
+    "productName":  "LUMORA E7 Test",
     "version":  "0.3.0-beta.1",
     "identifier":  "no.kornrom.e7test",
     "build":  {
@@ -13,7 +13,7 @@
                 "windows":  [
                                 {
                                     "label":  "main",
-                                    "title":  "Kornrom E7 Test",
+                                    "title":  "LUMORA E7 Test",
                                     "width":  1400,
                                     "height":  900,
                                     "minWidth":  960,
@@ -39,7 +39,7 @@
                             ],
                    "publisher":  "Knut Sandvik",
                    "copyright":  "© 2026 Knut Sandvik",
-                   "longDescription":  "Kornrom er en enkel, Lightroom-inspirert fotoeditor for RAW og vanlige bildeformater, med filmpresets, korn, halation og ikke-destruktiv redigering.",
+                   "longDescription":  "LUMORA er en enkel, Lightroom-inspirert fotoeditor for RAW og vanlige bildeformater, med filmpresets, korn, halation og ikke-destruktiv redigering.",
                    "resources":  [
                                      "THIRD_PARTY_NOTICES.md"
                                  ],

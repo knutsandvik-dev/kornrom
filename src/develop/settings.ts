@@ -381,7 +381,7 @@ export function fromSidecar(json: string): DevelopSettings {
     throw new Error(`Ukjent format «${String(record.format)}»`);
   }
   if (typeof record.version === "number" && record.version > SIDECAR_VERSION) {
-    throw new Error(`Redigeringene er laget med en nyere versjon av Kornrom (v${record.version})`);
+    throw new Error(`Redigeringene er laget med en nyere versjon av LUMORA (v${record.version})`);
   }
   const settings = record.settings;
   if (typeof settings !== "object" || settings === null) return result;
