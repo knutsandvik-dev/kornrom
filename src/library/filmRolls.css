@@ -90,3 +90,32 @@
 @media (max-width: 520px) {
   .kr-roll-grid { grid-template-columns: 1fr; }
 }
+
+.kr-roll-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 14px;
+  margin: 0;
+  background: rgba(201, 162, 107, 0.06);
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  font-size: 12px;
+}
+.kr-roll-banner[hidden] { display: none; }
+.kr-roll-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.kr-roll-banner-meta { color: var(--text, #e8e6e2); font-variant-numeric: tabular-nums; }
+.kr-roll-banner-notes { color: var(--muted, #9a9a9a); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 68ch; }
+.kr-roll-banner-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.kr-roll-banner-actions button.is-primary {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
+  color: #f0d7ae;
+  font-weight: 600;
+}

@@ -75,6 +75,7 @@ export class FilmRollsPanel {
   private readonly root: HTMLElement;
   private readonly rows: HTMLDivElement;
   private readonly heading: HTMLHeadingElement;
+  private banner: HTMLDivElement | null = null;
   private dialog: HTMLDialogElement | null = null;
   private editingId: number | null = null;
 
@@ -136,6 +137,65 @@ export class FilmRollsPanel {
     return this.list.find((r) => r.id === this._activeId)?.name ?? "";
   }
 
+  get activeRoll(): FilmRollInfo | null {
+    return this.list.find((r) => r.id === this._activeId) ?? null;
+  }
+
+  mountBanner(before: Element): void {
+    if (this.banner) return;
+    this.banner = document.createElement("div");
+    this.banner.className = "kr-roll-banner";
+    this.banner.hidden = true;
+    before.before(this.banner);
+    this.renderBanner();
+  }
+
+  private renderBanner(): void {
+    if (!this.banner) return;
+    const roll = this.activeRoll;
+    if (!roll) {
+      this.banner.hidden = true;
+      return;
+    }
+    const meta = [
+      roll.filmStock,
+      roll.iso ? `ISO ${roll.iso}` : "",
+      roll.camera,
+      roll.lens,
+      roll.shotDate,
+      roll.devDate ? `Fremkalt ${roll.devDate}` : "",
+      roll.devMethod,
+      roll.scanMethod,
+    ].filter(Boolean);
+    const left = document.createElement("div");
+    left.className = "kr-roll-banner-text";
+    const metaLine = document.createElement("span");
+    metaLine.className = "kr-roll-banner-meta";
+    metaLine.textContent = meta.length > 0 ? meta.join(" · ") : "Ingen metadata registrert ennå.";
+    left.append(metaLine);
+    if (roll.notes) {
+      const notes = document.createElement("span");
+      notes.className = "kr-roll-banner-notes";
+      notes.textContent = roll.notes;
+      left.append(notes);
+    }
+    const btns = document.createElement("div");
+    btns.className = "kr-roll-banner-actions";
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "small";
+    editBtn.textContent = "Rediger";
+    editBtn.addEventListener("click", () => this.openDialog(roll));
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "small is-primary";
+    openBtn.textContent = "Åpne i Negativlab";
+    openBtn.addEventListener("click", () => void this.openInNegativeLab(roll));
+    btns.append(editBtn, openBtn);
+    this.banner.replaceChildren(left, btns);
+    this.banner.hidden = false;
+  }
+
   deactivate(): void {
     if (this._activeId === null) return;
     this._activeId = null;
@@ -155,6 +215,7 @@ export class FilmRollsPanel {
   }
 
   private render(): void {
+    this.renderBanner();
     if (this.list.length === 0) {
       const p = document.createElement("p");
       p.className = "collections-hint muted";

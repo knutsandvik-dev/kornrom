@@ -880,6 +880,7 @@ const filmRolls = new FilmRollsPanel(el("tree"), {
   onContentChanged: () => void refreshFiles(false),
   status: (text, isError) => setStatus(text, isError),
 });
+filmRolls.mountBanner(el("grid"));
 
 // ---------- Trinn 11: filter og merking ----------
 

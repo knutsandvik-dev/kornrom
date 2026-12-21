@@ -546,6 +546,10 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropBar.append(inset, insetText, cropInfo);
   // Interactive crop is drawn over the FULL image. Export only changes on confirmation.
   const cropWrap = document.createElement('div'); cropWrap.className = 'kr-visual-crop-wrap';
+  const healOverlay = document.createElement('div');
+  healOverlay.className = 'kr-neg-heal-overlay';
+  healOverlay.setAttribute('aria-hidden', 'true');
+  healOverlay.hidden = true;
   const overlay = document.createElement('div'); overlay.className = 'kr-visual-crop-overlay';
   overlay.hidden = true;
   cropWrap.append(canvas, overlay);
@@ -705,6 +709,12 @@ dialog.addEventListener('keydown', ev => {
       dialog.close();
       return;
     }
+  }
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === '[' || ev.key === ']') && healPanel.isActive()) {
+    ev.preventDefault();
+    const size = healPanel.adjustRadius(ev.key === ']' ? 0.002 : -0.002);
+    status.textContent = `Støvfjerning størrelse: ${size}`;
+    return;
   }
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === '\\') {
     ev.preventDefault();
@@ -1086,11 +1096,42 @@ cropMode = 'auto';
   presetBox.append(presetSelect, presetDesc, presetActions, clipRow);
 
   // UX-4.1: Ikke-destruktiv støv- og flekkfjerning
+  const renderHealOverlay = (): void => {
+    const spots = healPanel.getSpots();
+    if (!healPanel.isActive() || !source || spots.length === 0 || !canvas.width || !canvas.height) {
+      healOverlay.hidden = true;
+      healOverlay.replaceChildren();
+      return;
+    }
+    const long = Math.max(source.width, source.height);
+    const cropX = activeCrop?.x ?? 0;
+    const cropY = activeCrop?.y ?? 0;
+    const nodes: HTMLSpanElement[] = [];
+    for (const s of spots) {
+      const pt = new DOMPoint(s.x * source.width - source.width / 2, s.y * source.height - source.height / 2)
+        .matrixTransform(imageTransform);
+      const px = pt.x - cropX;
+      const py = pt.y - cropY;
+      if (px < -10 || py < -10 || px > canvas.width + 10 || py > canvas.height + 10) continue;
+      const d = Math.max(4, s.r * long * 2);
+      const marker = document.createElement('span');
+      marker.className = 'kr-neg-heal-marker';
+      marker.style.left = `${(px / canvas.width) * 100}%`;
+      marker.style.top = `${(py / canvas.height) * 100}%`;
+      marker.style.width = `${(d / canvas.width) * 100}%`;
+      marker.style.height = `${(d / canvas.height) * 100}%`;
+      nodes.push(marker);
+    }
+    healOverlay.replaceChildren(...nodes);
+    healOverlay.hidden = nodes.length === 0;
+  };
   const healPanel = createHealPanel({
     onBeforeActivate: () => { if (measuringBase) endMeasure(); },
-    onSpotsChange: () => schedule(),
+    onSpotsChange: () => { renderHealOverlay(); schedule(); },
     onStatus: (text) => { status.textContent = text; },
   });
+  healPanel.onActiveChange = () => renderHealOverlay();
+  cropWrap.append(healOverlay);
 
   // UX-4.3: Klikkbart redigeringshistorikk-panel i Negativlab
   const historyList = document.createElement('div');
@@ -1582,6 +1623,7 @@ if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
       showSelection();
       status.textContent = `Konvertert ${source.width} × ${source.height} piksler`;
 balanceDiagnostic.textContent = diagnosticText + linearInfo;
+renderHealOverlay();
     } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
   };
   // Serialize writes so an older autosave cannot overwrite a newer snapshot.

@@ -8,6 +8,8 @@ export interface HealPanelController {
   getSpots(): HealSpot[];
   setSpots(spots: unknown): void;
   addSpotAt(xNorm: number, yNorm: number): number;
+  adjustRadius(delta: number): number;
+  onActiveChange?: (active: boolean) => void;
 }
 
 export function createHealPanel(opts: {
@@ -72,8 +74,9 @@ export function createHealPanel(opts: {
     toggle.textContent = on ? 'Støvfjerning: på (Esc)' : 'Støvfjerning: av';
     if (on) {
       opts.onBeforeActivate();
-      opts.onStatus('Støvfjerning aktiv: klikk på støv eller flekk for å fjerne (Esc avslutter).');
+      opts.onStatus('Støvfjerning aktiv: klikk på støv eller flekk ([ / ] endrer størrelse, Esc avslutter).');
     }
+    controller.onActiveChange?.(on);
   };
 
   toggle.addEventListener('click', () => setActive(!active));
@@ -92,7 +95,7 @@ export function createHealPanel(opts: {
 
   root.append(toggle, radiusRow, info, actions);
 
-  return {
+  const controller: HealPanelController = {
     root,
     isActive: () => active,
     setActive,
@@ -107,5 +110,12 @@ export function createHealPanel(opts: {
       opts.onSpotsChange();
       return spots.length;
     },
+    adjustRadius: (delta) => {
+      const next = Math.min(0.035, Math.max(0.004, Number(radius.value) + delta));
+      radius.value = String(Number(next.toFixed(3)));
+      radiusOut.textContent = String(Math.round(next * 1000));
+      return Math.round(next * 1000);
+    },
   };
+  return controller;
 }
