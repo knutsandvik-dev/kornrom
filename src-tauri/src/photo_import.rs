@@ -1,12 +1,20 @@
 //! UI-22 stage 1. Source read-only; destination write-only, never overwrites.
+use image::codecs::jpeg::JpegEncoder;
+use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use tauri::ipc::Response;
 use walkdir::WalkDir;
 
+use crate::formats::FileKind;
+use crate::raw::{self, EmbeddedPreview};
+
 const MAX_FILES: usize = 100_000;
+const THUMB_MAX_SIDE: u32 = 240;
+const RAW_FAST_JPEG_MAX_BYTES: usize = 450 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +35,14 @@ pub struct CopyOutcome {
     pub relative_path: String,
     pub copied: bool,
     pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDuplicate {
+    pub relative_path: String,
+    pub same_size: bool,
+    pub existing_size: u64,
 }
 
 fn safe_relative(value: &str) -> Result<PathBuf, String> {
@@ -128,6 +144,120 @@ pub async fn copy_import_files(
     }).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn check_import_duplicates(
+    source: String,
+    destination: String,
+    files: Vec<CopyRequest>,
+) -> Result<Vec<ImportDuplicate>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if files.len() > MAX_FILES {
+            return Err("For mange filer".into());
+        }
+        let source_root = fs::canonicalize(&source).map_err(|e| e.to_string())?;
+        let dest_root = match fs::canonicalize(&destination) {
+            Ok(p) if p.is_dir() => p,
+            _ => return Ok(Vec::new()),
+        };
+        let mut duplicates = Vec::new();
+        for item in files {
+            let Ok(rel) = safe_relative(&item.relative_path) else {
+                continue;
+            };
+            let to = dest_root.join(&rel);
+            let Ok(dest_meta) = fs::symlink_metadata(&to) else {
+                continue;
+            };
+            if !dest_meta.is_file() {
+                continue;
+            }
+            let existing_size = dest_meta.len();
+            let same_size = fs::metadata(source_root.join(&rel))
+                .map(|m| m.len() == existing_size)
+                .unwrap_or(false);
+            duplicates.push(ImportDuplicate {
+                relative_path: item.relative_path,
+                same_size,
+                existing_size,
+            });
+        }
+        Ok(duplicates)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn encode_jpeg_thumb(img: image::DynamicImage) -> Result<Vec<u8>, String> {
+    let thumb = if img.width().max(img.height()) > THUMB_MAX_SIDE {
+        img.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE)
+    } else {
+        img
+    };
+    let rgb = thumb.to_rgb8();
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 74)
+        .encode(rgb.as_raw(), rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
+        .map_err(|e| format!("Kunne ikke kode miniatyr: {e}"))?;
+    Ok(out)
+}
+
+fn apply_raw_flip(img: image::DynamicImage, flip: i32) -> image::DynamicImage {
+    match flip {
+        3 => img.rotate180(),
+        5 => img.rotate270(),
+        6 => img.rotate90(),
+        _ => img,
+    }
+}
+
+fn build_import_thumb(path: &Path, kind: FileKind) -> Result<Vec<u8>, String> {
+    match kind {
+        FileKind::Raw => {
+            let preview = raw::extract_preview(path).map_err(|e| e.to_string())?;
+            let flip = preview.metadata.flip;
+            match preview.preview {
+                Some(EmbeddedPreview::Jpeg(bytes)) => {
+                    if flip == 0 && bytes.len() <= RAW_FAST_JPEG_MAX_BYTES {
+                        return Ok(bytes);
+                    }
+                    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+                    encode_jpeg_thumb(apply_raw_flip(img, flip))
+                }
+                Some(EmbeddedPreview::Rgb8 { width, height, data }) => {
+                    let buf = image::RgbImage::from_raw(width, height, data)
+                        .ok_or_else(|| "Ugyldig innebygd RGB-buffer".to_string())?;
+                    encode_jpeg_thumb(apply_raw_flip(image::DynamicImage::ImageRgb8(buf), flip))
+                }
+                None => Ok(Vec::new()),
+            }
+        }
+        FileKind::Raster => {
+            let img = image::open(path).map_err(|e| e.to_string())?;
+            encode_jpeg_thumb(img)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn import_preview_thumb(source: String, relative_path: String) -> Result<Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let source_root = fs::canonicalize(&source).map_err(|e| e.to_string())?;
+        let rel = safe_relative(&relative_path)?;
+        let from = source_root.join(&rel);
+        let canonical = fs::canonicalize(&from).map_err(|e| e.to_string())?;
+        if !canonical.starts_with(&source_root) || !canonical.is_file() {
+            return Err("Ugyldig bildefil".into());
+        }
+        let Some(kind) = crate::formats::kind_for_path(&canonical) else {
+            return Ok(Vec::new());
+        };
+        build_import_thumb(&canonical, kind)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Response::new(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +298,48 @@ mod tests {
         assert_eq!(fs::read(&copy).unwrap(), bytes);
         assert_eq!(fs::read(&original).unwrap(), bytes);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn detects_duplicates_and_size_diff() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-ui24-dup-{}-{nonce}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("same.jpg"), b"123456").unwrap();
+        fs::write(dst.join("same.jpg"), b"123456").unwrap();
+        fs::write(src.join("diff.jpg"), b"123456").unwrap();
+        fs::write(dst.join("diff.jpg"), b"1234").unwrap();
+        fs::write(src.join("new.jpg"), b"999").unwrap();
+        let req = vec![
+            CopyRequest { relative_path: "same.jpg".into() },
+            CopyRequest { relative_path: "diff.jpg".into() },
+            CopyRequest { relative_path: "new.jpg".into() },
+        ];
+        let dups = tauri::async_runtime::block_on(check_import_duplicates(
+            src.to_string_lossy().into_owned(),
+            dst.to_string_lossy().into_owned(),
+            req,
+        ))
+        .unwrap();
+        assert_eq!(dups.len(), 2);
+        assert_eq!(dups[0].relative_path, "same.jpg");
+        assert!(dups[0].same_size);
+        assert_eq!(dups[1].relative_path, "diff.jpg");
+        assert!(!dups[1].same_size);
+        assert_eq!(dups[1].existing_size, 4);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn rejects_traversal_for_preview_thumb() {
+        let res = tauri::async_runtime::block_on(import_preview_thumb(
+            std::env::temp_dir().to_string_lossy().into_owned(),
+            "../secret.jpg".into(),
+        ));
+        assert!(res.is_err());
     }
 }

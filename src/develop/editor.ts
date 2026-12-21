@@ -183,6 +183,7 @@ export class Editor {
       onLutImport: () => void this.importLut(),
       onLutHover: (id) => this.hoverLut(id),
       onFilmSelect: (id) => { this.hoverSettings = null; this.settings.filmStock = id; void this.ensureFilm(id); this.commit(true); },
+      onFilmHover: (id) => this.hoverFilm(id),
       onPresetApply: (preset) => {
         this.hoverSettings = null;
         this.settings = applyLook(this.settings, preset.look);
@@ -407,6 +408,7 @@ export class Editor {
     this.panel.setEnabled(false);
     this.panel.setSaveState("");
     this.setBypass(false);
+    this.panel.setPreview(null, STAGES);
     this.preview = null;
     this.setGrainTest(false);
     this.setWbPicking(false);
@@ -645,6 +647,7 @@ export class Editor {
       if (token !== this.loadToken) return;
       const img = parsePreview(buf);
       this.preview = img;
+      this.panel.setPreview(img, STAGES);
       this.showImage(img, pipeline);
       this.placeholder.clear();
       const ms = Math.round(performance.now() - t0);
@@ -690,6 +693,7 @@ export class Editor {
       if (token !== this.loadToken || this.file?.id !== file.id) return;
       const img = parsePreview(buf);
       this.preview = img;
+      this.panel.setPreview(img, STAGES);
       if (!this.grainTest) this.showImage(img, pipeline);
       this.cb.onStatus("RAW-fremkalling oppdatert");
     } catch (err) {
@@ -730,6 +734,7 @@ export class Editor {
       const centerY = old ? (cy - this.viewport.offsetY) / Math.max(oldScale * old.height, 1) : 0.5;
       const scale = old ? oldScale * old.width / img.width : 1;
       this.preview = img;
+      this.panel.setPreview(img, STAGES);
       this.showImage(img, pipeline);
       this.viewport.zoomTo(scale, cx, cy);
       this.viewport.panBy(cx - centerX * img.width * this.viewport.scale - this.viewport.offsetX,
@@ -849,6 +854,19 @@ export class Editor {
   }
 
   /** UI-12: forhåndsvis en LUT ved hover (`null` = avslutt, `""` = uten LUT). Lagres aldri. */
+  private hoverFilm(id: string | null): void {
+    if (this.editsLocked || !this.pipeline?.hasImage) return;
+    if (id === null) {
+      this.hoverSettings = null;
+    } else {
+      const s = cloneSettings(this.settings);
+      s.filmStock = id;
+      this.hoverSettings = s;
+      if (id) void this.ensureFilm(id);
+    }
+    this.requestRender();
+  }
+
   private hoverLut(id: string | null): void {
     if (this.editsLocked || !this.pipeline?.hasImage) return;
     if (id === null) {

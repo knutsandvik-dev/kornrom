@@ -1,4 +1,7 @@
 import { installLutAdmin, readHiddenLuts } from "./lutAdmin";
+import { FilmLooksPanel } from "./filmLooksPanel";
+import type { PassStages } from "../gl/pass";
+import type { PreviewImage } from "./previewData";
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
 import { applyWorkflowLayout } from "./workflowLayout";
@@ -25,6 +28,7 @@ export interface PanelHandlers {
   /** UI-12: midlertidig LUT-forhåndsvisning (`null` = avslutt). */
   onLutHover?(id: string | null): void;
   onFilmSelect(id: string): void;
+  onFilmHover?(id: string | null): void;
   onPresetApply(preset: Preset): void;
   /** Midlertidig forhåndsvisning ved hover (`null` = avslutt). */
   onPresetHover(preset: Preset | null): void;
@@ -54,6 +58,7 @@ export class DevelopPanel {
   private readonly wbPickButton: HTMLButtonElement;
   private readonly lutSelect: HTMLSelectElement;
   private readonly filmSelect: HTMLSelectElement;
+  private readonly filmLooks: FilmLooksPanel;
   private readonly lutImport: HTMLButtonElement;
   private readonly curvePath: SVGPolylineElement;
   private readonly curveInfo: HTMLSpanElement;
@@ -159,6 +164,18 @@ export class DevelopPanel {
     this.filmSelect.setAttribute("aria-label", "Filmsimulering");
     for (const [id, label] of [["", "Ingen"], ["portra160", "Kodak Portra 160"], ["portra400", "Kodak Portra 400"], ["portra800", "Kodak Portra 800"], ["gold200", "Kodak Gold 200"], ["ektar100", "Kodak Ektar 100"], ["kodachrome64", "Kodak Kodachrome 64"], ["pro400h", "Fujifilm Pro 400H"], ["velvia100", "Fujifilm Velvia 100"], ["provia100f", "Fujifilm Provia 100F"]]) this.filmSelect.append(option(id, label));
     this.filmSelect.addEventListener("change", () => this.h.onFilmSelect(this.filmSelect.value));
+    this.filmLooks = new FilmLooksPanel({
+      onFilmSelect: (id) => this.h.onFilmSelect(id),
+      onFilmHover: (id) => this.h.onFilmHover?.(id),
+      onPresetApply: (p) => this.h.onPresetApply(p),
+      onPresetHover: (p) => this.h.onPresetHover(p),
+      onLutClear: () => this.h.onLutSelect(""),
+      onStrengthChange: (key, value) => {
+        const parts = this.sliders.get(key);
+        if (parts) this.show(parts, value);
+        this.h.onChange(key, value);
+      },
+    });
     this.lutSelect = document.createElement("select");
     this.lutSelect.id = "lut-select";
     this.lutSelect.setAttribute("aria-label", "Fargeprofil (LUT)");
@@ -187,7 +204,8 @@ export class DevelopPanel {
         row.append(this.curveHost, side);
         s.append(row);
       } else if (group.extra === "film") {
-        const row = document.createElement("div"); row.className = "lut-row"; row.append(this.filmSelect); s.append(row);
+        this.filmSelect.hidden = true;
+        s.append(this.filmLooks.root, this.filmSelect);
       } else if (group.extra === "lut") {
         const row = document.createElement("div");
         row.className = "lut-row";
@@ -205,7 +223,9 @@ export class DevelopPanel {
         if (def.key === "rawHighlight" || def.key === "rawWhiteBalance") {
           s.append(this.createRawSelect(def));
         } else {
-          s.append(this.createSlider(def));
+          const row = this.createSlider(def);
+          if (def.key === "filmStrength") row.hidden = true;
+          s.append(row);
         }
       }
       frag.append(s);
@@ -267,6 +287,7 @@ export class DevelopPanel {
   setValues(settings: DevelopSettings): void {
     this.current = settings;
     this.filmSelect.value = settings.filmStock;
+    this.filmLooks.sync(settings, this.sourceIsRaw);
     for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
     for (const [key, sel] of this.rawSelects) {
       const val = key === "rawHighlight" && settings[key] === 2 ? 1 : settings[key];
@@ -278,8 +299,17 @@ export class DevelopPanel {
     this.markActivePreset();
   }
 
+  private sourceIsRaw = false;
+
+  setPreview(preview: PreviewImage | null, stages: PassStages): void {
+    this.sourceIsRaw = Boolean(preview?.sourceIsRaw);
+    this.filmLooks.setPreview(preview, stages);
+    this.filmLooks.sync(this.current, this.sourceIsRaw);
+  }
+
   setPresets(presets: Preset[]): void {
     this.presets = presets;
+    this.filmLooks.setPresets(presets);
     const frag = document.createDocumentFragment();
     for (const p of presets) {
       const item = document.createElement("div");
@@ -337,6 +367,7 @@ export class DevelopPanel {
     for (const c of this.controls) c.disabled = !enabled;
     this.presetList.classList.toggle("disabled", !enabled);
     for (const b of this.presetList.querySelectorAll("button")) b.disabled = !enabled;
+    this.filmLooks.setEnabled(enabled);
     this.lib.setEnabled(enabled);
     if (!enabled) {
       this.presetForm.hidden = true;

@@ -79,6 +79,8 @@ pub fn run() {
             ui23_metadata::save_photo_metadata,
         photo_import::scan_import_source,
         photo_import::copy_import_files,
+        photo_import::check_import_duplicates,
+        photo_import::import_preview_thumb,
             library::commands::library_overview,
         library::backup_list::list_catalog_backups,
         library::manual_backup::create_manual_catalog_backup,

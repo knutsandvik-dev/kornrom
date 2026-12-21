@@ -1,10 +1,23 @@
-// UI-22 stage 2: safe copy-only preview; metadata and sidecars arrive in stage 3.
+// UI-22 + UX-2.4: trygg kopiering med miniatyrbilder og duplikatindikator.
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./photoImportDialog.css";
 
 type Candidate = { relativePath: string; size: number };
 type Outcome = { relativePath: string; copied: boolean; message: string };
+type DuplicateInfo = { relativePath: string; sameSize: boolean; existingSize: number };
+
+const THUMB_CONCURRENCY = 4;
+
+function formatMiB(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+  return `${(bytes / 1048576).toFixed(1)} MiB`;
+}
+
+function fileNameOnly(rel: string): string {
+  const idx = rel.lastIndexOf("/");
+  return idx >= 0 ? rel.slice(idx + 1) : rel;
+}
 
 export function initPhotoImportDialog(register: (path: string) => Promise<void>): void {
   if (document.getElementById("kr22-import-open")) return;
@@ -16,82 +29,335 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   trigger.className = "small";
   trigger.textContent = "Importer bilder…";
   add.insertAdjacentElement("afterend", trigger);
+
   const dialog = document.createElement("dialog");
   dialog.className = "kr22-dialog";
   dialog.setAttribute("aria-label", "Importer bilder");
-  const title = document.createElement("h2"); title.textContent = "Importer bilder";
-  const sourceBtn = document.createElement("button"); sourceBtn.type = "button"; sourceBtn.textContent = "Velg kilde (mappe eller minnekort)…";
-  const sourceText = document.createElement("p"); sourceText.className = "kr22-path";
-  const destBtn = document.createElement("button"); destBtn.type = "button"; destBtn.textContent = "Velg målmappe…";
-  const destText = document.createElement("p"); destText.className = "kr22-path";
-  const choose = document.createElement("div"); choose.className = "kr22-choose";
-  const all = document.createElement("button"); all.type = "button"; all.textContent = "Velg alle";
-  const none = document.createElement("button"); none.type = "button"; none.textContent = "Fjern alle";
-  const list = document.createElement("div"); list.className = "kr22-list"; list.setAttribute("aria-label", "Bilder som kan importeres");
-  const summary = document.createElement("p"); summary.setAttribute("aria-live", "polite");
-  const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Kopier og registrer";
-  const close = document.createElement("button"); close.type = "button"; close.textContent = "Lukk";
-  const foot = document.createElement("div"); foot.className = "kr22-actions"; foot.append(copy, close);
-  choose.append(all, none);
+
+  const title = document.createElement("h2");
+  title.textContent = "Importer bilder";
+  const sourceBtn = document.createElement("button");
+  sourceBtn.type = "button";
+  sourceBtn.textContent = "Velg kilde (mappe eller minnekort)…";
+  const sourceText = document.createElement("p");
+  sourceText.className = "kr22-path";
+  const destBtn = document.createElement("button");
+  destBtn.type = "button";
+  destBtn.textContent = "Velg målmappe…";
+  const destText = document.createElement("p");
+  destText.className = "kr22-path";
+
+  const choose = document.createElement("div");
+  choose.className = "kr22-choose";
+  const all = document.createElement("button");
+  all.type = "button";
+  all.textContent = "Velg alle";
+  const onlyNew = document.createElement("button");
+  onlyNew.type = "button";
+  onlyNew.textContent = "Velg bare nye";
+  const none = document.createElement("button");
+  none.type = "button";
+  none.textContent = "Fjern alle";
+  choose.append(all, onlyNew, none);
+
+  const list = document.createElement("div");
+  list.className = "kr22-list kr22-grid";
+  list.setAttribute("aria-label", "Bilder som kan importeres");
+
+  const summary = document.createElement("p");
+  summary.className = "kr22-summary";
+  summary.setAttribute("aria-live", "polite");
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "is-primary";
+  copy.textContent = "Kopier og registrer";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Lukk";
+  const foot = document.createElement("div");
+  foot.className = "kr22-actions";
+  foot.append(copy, close);
+
   dialog.append(title, sourceBtn, sourceText, destBtn, destText, choose, list, summary, foot);
   document.body.append(dialog);
-  let source = "", destination = "";
+
+  let source = "";
+  let destination = "";
   let files: Candidate[] = [];
+  let duplicates = new Map<string, DuplicateInfo>();
   const selected = new Set<string>();
+  const thumbUrls = new Map<string, string>();
+  const thumbRequested = new Set<string>();
+  let thumbQueue: Array<{ rel: string; img: HTMLImageElement; placeholder: HTMLSpanElement }> = [];
+  let activeThumbs = 0;
+  let thumbEpoch = 0;
+  let observer: IntersectionObserver | null = null;
   let busy = false;
+
+  const clearThumbs = (): void => {
+    thumbEpoch++;
+    observer?.disconnect();
+    observer = null;
+    thumbQueue = [];
+    thumbRequested.clear();
+    for (const url of thumbUrls.values()) URL.revokeObjectURL(url);
+    thumbUrls.clear();
+  };
+
+  const pumpThumbs = (epoch: number): void => {
+    while (activeThumbs < THUMB_CONCURRENCY && thumbQueue.length > 0 && epoch === thumbEpoch) {
+      const job = thumbQueue.shift()!;
+      activeThumbs++;
+      const currentSource = source;
+      invoke<ArrayBuffer>("import_preview_thumb", { source: currentSource, relativePath: job.rel })
+        .then((buf) => {
+          if (epoch !== thumbEpoch || source !== currentSource) return;
+          if (!buf || buf.byteLength === 0) {
+            job.placeholder.textContent = "Ingen forhåndsvisning";
+            return;
+          }
+          const url = URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
+          thumbUrls.set(job.rel, url);
+          job.img.src = url;
+          job.img.hidden = false;
+          job.placeholder.hidden = true;
+        })
+        .catch(() => {
+          if (epoch === thumbEpoch) job.placeholder.textContent = "—";
+        })
+        .finally(() => {
+          activeThumbs--;
+          if (epoch === thumbEpoch) pumpThumbs(epoch);
+        });
+    }
+  };
+
   const update = (): void => {
-    const size = files.filter(f => selected.has(f.relativePath)).reduce((sum,f) => sum + f.size,0);
-    summary.textContent = `${selected.size} av ${files.length} bilder valgt · ${(size/1048576).toFixed(1)} MiB`;
+    const size = files.filter((f) => selected.has(f.relativePath)).reduce((sum, f) => sum + f.size, 0);
+    const dupCount = duplicates.size;
+    const dupPart = dupCount > 0 ? ` · ${dupCount} finnes allerede` : "";
+    summary.textContent = `${selected.size} av ${files.length} bilder valgt · ${formatMiB(size)}${dupPart}`;
     copy.disabled = busy || !source || !destination || selected.size === 0;
+    onlyNew.disabled = busy || files.length === 0 || dupCount === 0;
+    all.disabled = busy || files.length === 0;
+    none.disabled = busy || files.length === 0;
     sourceBtn.disabled = destBtn.disabled = busy;
     close.disabled = busy;
   };
-  const render = (): void => {
-    list.replaceChildren();
-    for (const f of files) {
-      const label = document.createElement("label");
-      const check = document.createElement("input"); check.type = "checkbox";
-      check.checked = selected.has(f.relativePath);
-      check.addEventListener("change", () => { if (check.checked) selected.add(f.relativePath); else selected.delete(f.relativePath); update(); });
-      const name = document.createElement("span"); name.textContent = f.relativePath;
-      label.append(check,name); list.append(label);
+
+  const render = (resetThumbs = false): void => {
+    if (resetThumbs) clearThumbs();
+    else {
+      observer?.disconnect();
+      observer = null;
     }
+    const epoch = thumbEpoch;
+    list.replaceChildren();
+    if (files.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "kr22-empty";
+      empty.textContent = source ? "Ingen støttede bildefiler funnet i kilden." : "Velg en kildemappe for å se forhåndsvisninger.";
+      list.append(empty);
+      update();
+      return;
+    }
+    const pendingJobs = new Map<Element, { rel: string; img: HTMLImageElement; placeholder: HTMLSpanElement }>();
+    observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const job = pendingJobs.get(entry.target);
+          if (!job) continue;
+          observer?.unobserve(entry.target);
+          if (thumbRequested.has(job.rel)) continue;
+          thumbRequested.add(job.rel);
+          thumbQueue.push(job);
+        }
+        pumpThumbs(epoch);
+      },
+      { root: list, rootMargin: "120px" },
+    );
+
+    const frag = document.createDocumentFragment();
+    for (const f of files) {
+      const dup = duplicates.get(f.relativePath);
+      const card = document.createElement("label");
+      card.className = "kr22-card";
+      if (dup) card.classList.add(dup.sameSize ? "is-duplicate" : "is-duplicate-diff");
+      card.title = dup
+        ? `${f.relativePath}\n${dup.sameSize ? "Finnes allerede i målmappe (samme størrelse)" : `Finnes i målmappe (${formatMiB(dup.existingSize)} vs ${formatMiB(f.size)})`}`
+        : f.relativePath;
+
+      const media = document.createElement("div");
+      media.className = "kr22-thumb";
+      const placeholder = document.createElement("span");
+      placeholder.className = "kr22-thumb-ph";
+      placeholder.textContent = "…";
+      const img = document.createElement("img");
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      const cached = thumbUrls.get(f.relativePath);
+      if (cached) {
+        img.src = cached;
+        img.hidden = false;
+        placeholder.hidden = true;
+      } else {
+        img.hidden = true;
+        pendingJobs.set(card, { rel: f.relativePath, img, placeholder });
+        observer.observe(card);
+      }
+      media.append(placeholder, img);
+
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.className = "kr22-check";
+      check.checked = selected.has(f.relativePath);
+      check.addEventListener("change", () => {
+        if (check.checked) selected.add(f.relativePath);
+        else selected.delete(f.relativePath);
+        card.classList.toggle("is-selected", check.checked);
+        update();
+      });
+      card.classList.toggle("is-selected", check.checked);
+      media.append(check);
+
+      if (dup) {
+        const badge = document.createElement("span");
+        badge.className = dup.sameSize ? "kr22-dup-badge" : "kr22-dup-badge diff";
+        badge.textContent = dup.sameSize ? "Finnes" : "Annen str.";
+        media.append(badge);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "kr22-meta";
+      const name = document.createElement("span");
+      name.className = "kr22-name";
+      name.textContent = fileNameOnly(f.relativePath);
+      const sizeEl = document.createElement("span");
+      sizeEl.className = "kr22-size";
+      sizeEl.textContent = formatMiB(f.size);
+      meta.append(name, sizeEl);
+
+      card.append(media, meta);
+      frag.append(card);
+    }
+    list.append(frag);
     update();
   };
+
+  const refreshDuplicates = async (autoUncheckExact: boolean): Promise<void> => {
+    if (!source || !destination || files.length === 0) {
+      duplicates = new Map();
+      return;
+    }
+    try {
+      const found = await invoke<DuplicateInfo[]>("check_import_duplicates", {
+        source,
+        destination,
+        files: files.map((f) => ({ relativePath: f.relativePath })),
+      });
+      duplicates = new Map(found.map((d) => [d.relativePath, d]));
+      if (autoUncheckExact) {
+        for (const d of found) {
+          if (d.sameSize) selected.delete(d.relativePath);
+        }
+      }
+    } catch {
+      duplicates = new Map();
+    }
+  };
+
   const pick = async (): Promise<string | null> => {
-    const result = await open({ directory:true, multiple:false, title:"Velg bildemappe" });
+    const result = await open({ directory: true, multiple: false, title: "Velg bildemappe" });
     return typeof result === "string" ? result : null;
   };
+
   sourceBtn.addEventListener("click", async () => {
-    const path = await pick(); if (!path) return;
-    busy = true; update();
+    const path = await pick();
+    if (!path) return;
+    busy = true;
+    update();
     try {
-      const found = await invoke<Candidate[]>("scan_import_source", {source:path});
-      source = path; files = found; selected.clear(); found.forEach(f => selected.add(f.relativePath));
-      sourceText.textContent = path; render();
-    } catch (e) { summary.textContent = `Kunne ikke skanne: ${String(e)}`; }
-    finally { busy = false; update(); }
+      const found = await invoke<Candidate[]>("scan_import_source", { source: path });
+      source = path;
+      files = found;
+      selected.clear();
+      found.forEach((f) => selected.add(f.relativePath));
+      sourceText.textContent = path;
+      await refreshDuplicates(true);
+      render(true);
+    } catch (e) {
+      summary.textContent = `Kunne ikke skanne: ${String(e)}`;
+    } finally {
+      busy = false;
+      update();
+    }
   });
+
   destBtn.addEventListener("click", async () => {
-    const path = await pick(); if (!path) return;
-    destination = path; destText.textContent = path; update();
+    const path = await pick();
+    if (!path) return;
+    destination = path;
+    destText.textContent = path;
+    busy = true;
+    update();
+    try {
+      await refreshDuplicates(true);
+      render(false);
+    } finally {
+      busy = false;
+      update();
+    }
   });
-  all.addEventListener("click", () => { files.forEach(f => selected.add(f.relativePath)); render(); });
-  none.addEventListener("click", () => { selected.clear(); render(); });
+
+  all.addEventListener("click", () => {
+    files.forEach((f) => selected.add(f.relativePath));
+    render(false);
+  });
+  onlyNew.addEventListener("click", () => {
+    selected.clear();
+    files.forEach((f) => {
+      if (!duplicates.has(f.relativePath)) selected.add(f.relativePath);
+    });
+    render(false);
+  });
+  none.addEventListener("click", () => {
+    selected.clear();
+    render(false);
+  });
+
   copy.addEventListener("click", async () => {
     if (busy || !source || !destination || !selected.size) return;
-    busy = true; update(); summary.textContent = "Kopierer og verifiserer SHA-256…";
+    busy = true;
+    update();
+    summary.textContent = "Kopierer og verifiserer SHA-256…";
     try {
       const results = await invoke<Outcome[]>("copy_import_files", {
-        source, destination, files:files.filter(f => selected.has(f.relativePath)).map(f => ({relativePath:f.relativePath})),
+        source,
+        destination,
+        files: files.filter((f) => selected.has(f.relativePath)).map((f) => ({ relativePath: f.relativePath })),
       });
-      const copied = results.filter(r => r.copied).length;
+      const copied = results.filter((r) => r.copied).length;
       if (copied) await register(destination);
-      summary.textContent = `${copied} bilder kopiert og verifisert. ${results.length-copied} hoppet over. ${copied ? "Målmappe sendt til bibliotekskanning." : ""}`;
-    } catch (e) { summary.textContent = `Importfeil: ${String(e)}. Kontroller målmappe før nytt forsøk.`; }
-    finally { busy = false; update(); }
+      await refreshDuplicates(false);
+      render(false);
+      summary.textContent = `${copied} bilder kopiert og verifisert. ${results.length - copied} hoppet over. ${copied ? "Målmappe sendt til bibliotekskanning." : ""}`;
+    } catch (e) {
+      summary.textContent = `Importfeil: ${String(e)}. Kontroller målmappe før nytt forsøk.`;
+    } finally {
+      busy = false;
+      update();
+    }
   });
+
   close.addEventListener("click", () => dialog.close());
-  trigger.addEventListener("click", () => { update(); dialog.showModal(); });
-  update();
+  dialog.addEventListener("close", () => clearThumbs());
+  trigger.addEventListener("click", () => {
+    if (files.length > 0 && thumbUrls.size === 0) render(false);
+    else update();
+    dialog.showModal();
+  });
+  render(false);
 }
