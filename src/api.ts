@@ -54,6 +54,7 @@ export interface PhotoInfo {
   orientation: string | null; bitDepth: string | null;
   title: string; description: string; photographer: string; copyright: string;
   collections: string[];
+  filmRolls: string[];
 }
 export type SortMode = "date" | "name";
 

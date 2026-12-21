@@ -14,6 +14,7 @@ pub struct PhotoInfo {
     color_space: Option<String>, orientation: Option<String>, bit_depth: Option<String>,
     title: String, description: String, photographer: String, copyright: String,
     collections: Vec<String>,
+    film_rolls: Vec<String>,
 }
 fn tag(exif: &exif::Exif, t: exif::Tag) -> Option<String> {
     let field = exif.get_field(t, exif::In::PRIMARY)?;
@@ -22,7 +23,7 @@ fn tag(exif: &exif::Exif, t: exif::Tag) -> Option<String> {
 }
 #[tauri::command]
 pub async fn get_photo_info(library: State<'_, LibraryState>, file_id: i64) -> Result<PhotoInfo, String> {
-    let (location, lens, fields, collections) = {
+    let (location, lens, fields, collections, film_rolls) = {
         let conn = library.lock_db();
         let location = db::file_location(&conn, file_id).map_err(|e| e.to_string())?.ok_or("Ukjent bilde-ID")?;
         let lens: Option<String> = conn.query_row("SELECT lens FROM files WHERE id = ?1", [file_id], |r| r.get(0)).map_err(|e| e.to_string())?;
@@ -30,7 +31,9 @@ pub async fn get_photo_info(library: State<'_, LibraryState>, file_id: i64) -> R
             .optional().map_err(|e| e.to_string())?.unwrap_or_default();
         let mut stmt = conn.prepare("SELECT c.name FROM collections c JOIN collection_files cf ON cf.collection_id = c.id WHERE cf.file_id = ?1 ORDER BY c.name COLLATE NOCASE").map_err(|e| e.to_string())?;
         let collections = stmt.query_map([file_id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?;
-        (location, lens, fields, collections)
+        let mut roll_stmt = conn.prepare("SELECT r.name FROM film_rolls r JOIN film_roll_files rf ON rf.roll_id = r.id WHERE rf.file_id = ?1 ORDER BY r.name COLLATE NOCASE").map_err(|e| e.to_string())?;
+        let film_rolls = roll_stmt.query_map([file_id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?;
+        (location, lens, fields, collections, film_rolls)
     };
     let path = location.abs_path;
     let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
@@ -46,7 +49,7 @@ pub async fn get_photo_info(library: State<'_, LibraryState>, file_id: i64) -> R
         flash: get(exif::Tag::Flash), white_balance: get(exif::Tag::WhiteBalance),
         color_space: get(exif::Tag::ColorSpace), orientation: get(exif::Tag::Orientation),
         bit_depth: get(exif::Tag::BitsPerSample),
-        title: fields.0, description: fields.1, photographer: fields.2, copyright: fields.3, collections,
+        title: fields.0, description: fields.1, photographer: fields.2, copyright: fields.3, collections, film_rolls,
     })
 }
 #[tauri::command]

@@ -512,7 +512,8 @@ function showInfo(file: FileEntry | null): void {
       ui23Group("Organisering", [["Stjerner", String(file.rating)],
         ["Flagg", file.flag === 1 ? "Valgt" : file.flag === -1 ? "Forkastet" : "Ingen"],
         ["Farge", file.label || "Ingen"], ["Nøkkelord", file.keywords.join(", ")],
-        ["Samlinger", m.collections.join(", ")]]),
+        ["Samlinger", m.collections.join(", ")],
+        ["Filmruller", (m.filmRolls ?? []).join(", ")]]),
       ui23Group("Redigering", [["Status", file.hasEdit ? "Har redigeringer" : "Ingen registrerte redigeringer"],
         ["Sidecar", file.hasEdit ? "Redigeringer registrert" : null]])
     ];

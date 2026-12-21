@@ -2132,31 +2132,140 @@ negativeViewButton.addEventListener('click', () => {
   });
   reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral'; render(); });
   // UI3B-BUTTON-FEEDBACK: report download initiation, not disk-write confirmation.
-exportButton.addEventListener('click', () => {
-if (!source || exportButton.disabled) return;
-exportButton.disabled = true;
-exportButton.textContent = 'Forbereder PNG …';
-status.textContent = 'Forbereder PNG …';
-try {
-canvas.toBlob(blob => {
-try {
-if (!blob) throw new Error('PNG-koding feilet');
-const url = URL.createObjectURL(blob); const a = document.createElement('a');
-a.href = url; a.download = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ') /* NEGATIVLAB8E-FILENAME */.replace(/\.[^.]+$/, '') + '-positiv.png';
-a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-status.textContent = 'PNG er klargjort for nedlasting. Kontroller at filen ble lagret.';
-exportButton.textContent = 'Nedlasting startet ✓';
-} catch (err) {
-status.textContent = `Kunne ikke starte PNG-nedlasting: ${String(err)}`;
-exportButton.textContent = 'Eksport feilet';
-} finally {
-window.setTimeout(() => { exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = !source; }, 1500);
-}
-}, 'image/png');
-} catch (err) {
-status.textContent = `PNG-eksport feilet: ${String(err)}`;
-exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = !source;
-}
+  const canvasToPngBlob = (c: HTMLCanvasElement): Promise<Blob> =>
+    new Promise<Blob>((resolve, reject) =>
+      c.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
+
+  // UX-4.6: Full-oppløsnings eksport/kopi for RAW-negativer (forhåndsvisning forblir rask på 2400 px).
+  const renderFullResPngBlob = async (): Promise<{ blob: Blob; width: number; height: number; fullRes: boolean }> => {
+    if (!source || raw?.fileId == null) {
+      return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
+    }
+    try {
+      const decoded = parsePreview(await api.loadExportSource(raw.fileId, 8192));
+      const width = decoded.width, height = decoded.height;
+      if (width < 1 || height < 1 || width * height > 60_000_000) {
+        throw new Error('Ugyldig eksportstørrelse');
+      }
+      if (width <= source.width && height <= source.height) {
+        return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: true };
+      }
+      const n = width * height;
+      const pixels = decoded.data;
+      const fullLinData = new Float32Array(n * 3);
+      const fullBytes = new Uint8ClampedArray(n * 4);
+      const SRGB_N = 4096;
+      const srgbLut = new Uint8Array(SRGB_N);
+      for (let k = 0; k < SRGB_N; k++) {
+        const linear = k / (SRGB_N - 1);
+        const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
+        srgbLut[k] = Math.round(srgb * 255);
+      }
+      for (let i = 0; i < n; i++) {
+        const si = i * 4, li = i * 3;
+        for (let c = 0; c < 3; c++) {
+          const v = float16ToNumber(pixels[si + c]);
+          if (Number.isFinite(v) && v > 0) {
+            fullLinData[li + c] = v;
+            fullBytes[si + c] = srgbLut[v >= 1 ? SRGB_N - 1 : (v * (SRGB_N - 1) + 0.5) | 0];
+          }
+        }
+        fullBytes[si + 3] = 255;
+      }
+      const fullSrc = new ImageData(fullBytes, width, height);
+      const fullLin: LinearRgb = { width, height, data: fullLinData };
+      const isBw = colorMode.value === 'bw';
+      const ev = Number(exposure.value);
+      const gam = Number(gamma.value);
+      const linearRes = (!isBw && colorMode.value === 'rawlinear')
+        ? convertLinearNegativeToneBalanced(
+            Number(rawChannelBalance.value) / 100,
+            rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0,
+            fullLin,
+            base,
+            ev,
+            gam,
+          )
+        : null;
+      const basePos = isBw
+        ? convertBwNegative(fullSrc, fullLin, ev, gam)
+        : linearRes
+          ? linearRes.image
+          : convertNegative(fullSrc, base, ev, gam);
+      let conv = basePos;
+      if (colorMode.value === 'density') {
+        const dens = convertDensityNegative(fullSrc, base, ev, gam, Number(densityHighlights.value) / 100);
+        const mix = Number(densityStrength.value) / 100;
+        if (mix >= 1) conv = dens;
+        else if (mix > 0) {
+          const px = new Uint8ClampedArray(basePos.data);
+          for (let i = 0; i < px.length; i += 4) {
+            for (let c = 0; c < 3; c++) px[i + c] = Math.round(basePos.data[i + c] * (1 - mix) + dens.data[i + c] * mix);
+          }
+          conv = new ImageData(px, width, height);
+        }
+      }
+      const usedBal = (isBw || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+      const autoBal = isBw ? conv : balancePositive(conv, usedBal, excludeTopBox.checked ? 0.12 : 0.03);
+      const toned = colorMode.value === 'natural' ? naturalPositive(autoBal) : autoBal;
+      const tuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
+      const bal = isBw ? tuned : adjustRgbMidtones(tuned, rgbShifts);
+      const spots = healPanel.getSpots();
+      const healed = spots.length > 0 ? applyHealSpots(bal, spots) : bal;
+
+      const srcC = document.createElement('canvas');
+      srcC.width = width; srcC.height = height;
+      const srcCtx = srcC.getContext('2d');
+      if (!srcCtx) throw new Error('Canvas utilgjengelig');
+      srcCtx.putImageData(healed, 0, 0);
+
+      const geoC = document.createElement('canvas');
+      const geoCtx = geoC.getContext('2d');
+      if (!geoCtx) throw new Error('Canvas utilgjengelig');
+      drawGeometry(geoCtx, srcC, geometry);
+
+      let outC = geoC;
+      const fW = geoC.width, fH = geoC.height;
+      let cropRect: CropRect | null = null;
+      if (cropMode === 'manual') cropRect = insetRect(fW, fH, Number(inset.value) / 100);
+      else if (cropMode === 'visual' && visualRect) {
+        const x = Math.floor(visualRect.x * fW), y = Math.floor(visualRect.y * fH);
+        cropRect = {
+          x,
+          y,
+          w: Math.max(1, Math.min(fW - x, Math.round(visualRect.w * fW))),
+          h: Math.max(1, Math.min(fH - y, Math.round(visualRect.h * fH))),
+        };
+      }
+      if (cropRect) outC = cropCanvas(geoC, cropRect);
+      const blob = await canvasToPngBlob(outC);
+      return { blob, width: outC.width, height: outC.height, fullRes: true };
+    } catch {
+      return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
+    }
+  };
+
+exportButton.addEventListener('click', async () => {
+  if (!source || exportButton.disabled) return;
+  exportButton.disabled = true;
+  exportButton.textContent = raw?.fileId != null ? 'Eksporterer full oppl. …' : 'Forbereder PNG …';
+  status.textContent = raw?.fileId != null ? 'Dekoder og konverterer i full oppløsning …' : 'Forbereder PNG …';
+  try {
+    const { blob, width, height, fullRes } = await renderFullResPngBlob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    status.textContent = `PNG eksportert (${width} × ${height}${fullRes ? ', full oppløsning' : ''}).`;
+    exportButton.textContent = 'Nedlasting startet ✓';
+  } catch (err) {
+    status.textContent = `Kunne ikke starte PNG-nedlasting: ${String(err)}`;
+    exportButton.textContent = 'Eksport feilet';
+  } finally {
+    window.setTimeout(() => { exportButton.textContent = 'Eksporter PNG'; exportButton.disabled = !source; }, 1500);
+  }
 });
 saveCopy.addEventListener('click', async () => {
     if (!source || raw?.fileId == null) {
@@ -2164,15 +2273,15 @@ saveCopy.addEventListener('click', async () => {
       return;
     }
     saveCopy.disabled = true;
+    status.textContent = 'Konverterer og lagrer i full oppløsning …';
     try {
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
+      const { blob, width, height } = await renderFullResPngBlob();
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const path = await invoke<string>('save_negative_copy', bytes, {
         headers: { 'x-file-id': String(raw.fileId) },
       });
       window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path } }));
-      status.textContent = `Kopi lagret: ${path}. Biblioteket oppdateres automatisk.`;
+      status.textContent = `Kopi lagret (${width} × ${height}): ${path}. Biblioteket oppdateres automatisk.`;
     } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
     finally { saveCopy.disabled = false; }
   });
@@ -2182,10 +2291,9 @@ saveCopy.addEventListener('click', async () => {
       return;
     }
     openInEditorBtn.disabled = true;
-    status.textContent = 'Lagrer positivkopi og åpner i Rediger…';
+    status.textContent = 'Konverterer i full oppløsning og åpner i Rediger …';
     try {
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
+      const { blob } = await renderFullResPngBlob();
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const path = await invoke<string>('save_negative_copy', bytes, {
         headers: { 'x-file-id': String(raw.fileId) },

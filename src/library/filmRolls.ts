@@ -75,6 +75,8 @@ export class FilmRollsPanel {
   private readonly root: HTMLElement;
   private readonly rows: HTMLDivElement;
   private readonly heading: HTMLHeadingElement;
+  private readonly searchInput: HTMLInputElement;
+  private searchQuery = "";
   private banner: HTMLDivElement | null = null;
   private dialog: HTMLDialogElement | null = null;
   private editingId: number | null = null;
@@ -118,12 +120,31 @@ export class FilmRollsPanel {
     head.append(this.heading, add);
     head.classList.add("kr12-keep");
 
+    this.searchInput = document.createElement("input");
+    this.searchInput.type = "search";
+    this.searchInput.className = "film-roll-search";
+    this.searchInput.placeholder = "Søk i filmruller (film, kamera, C-41 …)";
+    this.searchInput.setAttribute("aria-label", "Søk i filmruller og metadata");
+    this.searchInput.addEventListener("input", () => {
+      this.searchQuery = this.searchInput.value.trim().toLowerCase();
+      this.render();
+    });
+    this.searchInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        this.searchInput.value = "";
+        this.searchQuery = "";
+        this.render();
+        this.searchInput.blur();
+      }
+    });
+
     this.rows = document.createElement("div");
     this.rows.className = "collections-rows";
     this.rows.setAttribute("role", "listbox");
     this.rows.setAttribute("aria-label", "Filmruller");
 
-    this.root.append(head, this.rows);
+    this.root.append(head, this.searchInput, this.rows);
     after.after(this.root);
     window.addEventListener("kornrom:film-rolls-changed", () => void this.refresh());
     void this.refresh();
@@ -216,6 +237,7 @@ export class FilmRollsPanel {
 
   private render(): void {
     this.renderBanner();
+    this.searchInput.hidden = this.list.length < 2 && this.searchQuery === "";
     if (this.list.length === 0) {
       const p = document.createElement("p");
       p.className = "collections-hint muted";
@@ -223,8 +245,35 @@ export class FilmRollsPanel {
       this.rows.replaceChildren(p);
       return;
     }
+    const q = this.searchQuery;
+    const visible = q
+      ? this.list.filter((r) =>
+          [
+            r.name,
+            r.filmStock,
+            r.iso ? `iso ${r.iso}` : "",
+            r.camera,
+            r.lens,
+            r.shotDate,
+            r.devDate,
+            r.devMethod,
+            r.scanMethod,
+            r.notes,
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(q),
+        )
+      : this.list;
+    if (visible.length === 0) {
+      const p = document.createElement("p");
+      p.className = "collections-hint muted";
+      p.textContent = `Ingen filmruller matcher «${this.searchQuery}».`;
+      this.rows.replaceChildren(p);
+      return;
+    }
     this.rows.replaceChildren(
-      ...this.list.map((roll) => {
+      ...visible.map((roll) => {
         const row = document.createElement("div");
         row.className = "collection-row film-roll-row";
         row.classList.toggle("active", roll.id === this._activeId);

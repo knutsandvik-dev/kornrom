@@ -7,6 +7,20 @@
   flex: none;
 }
 .film-roll-row .film-roll-pick { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; }
+.film-roll-search {
+  width: calc(100% - 28px);
+  margin: 0 14px 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--panel-border, #333);
+  background: var(--surface-1, #18181a);
+  color: var(--text, #eee);
+  font: inherit;
+  font-size: 11px;
+  box-sizing: border-box;
+}
+.film-roll-search[hidden] { display: none; }
+.film-roll-search:focus-visible { outline: 2px solid var(--accent, #c9a26b); outline-offset: 0; }
 .film-roll-info {
   flex: 1 1 auto;
   min-width: 0;
