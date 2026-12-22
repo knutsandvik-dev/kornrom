@@ -1,0 +1,21 @@
+{
+  "id": "sh-nouvelle-vague",
+  "name": "Fransk Ny Bølge",
+  "description": "Stilistisk S/H inspirert av 1960-tallets franske film: myke sølvgrå toner og lett løftet sort.",
+  "look": {
+    "curve": [[0, 0.045], [0.22, 0.21], [0.5, 0.51], [0.78, 0.77], [1, 0.94]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 8,
+    "halationRadius": 28,
+    "halationThreshold": 68,
+    "vignetteAmount": -12,
+    "vignetteMidpoint": 52,
+    "grainAmount": 32,
+    "grainSize": 1.35,
+    "grainRoughness": 0.55,
+    "grainColor": 0
+  }
+}

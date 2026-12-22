@@ -1,0 +1,21 @@
+{
+  "id": "cine-nordic",
+  "name": "Nordisk Kino",
+  "description": "Avdempet, kjølig skiferblå filmkarakter med rolig kontrast og naturlige mellomtoner.",
+  "look": {
+    "curve": [[0, 0.03], [0.25, 0.23], [0.5, 0.49], [0.75, 0.76], [1, 0.95]],
+    "saturation": -22,
+    "splitShadowHue": 212,
+    "splitShadowSat": 16,
+    "splitHighlightHue": 48,
+    "splitHighlightSat": 6,
+    "lut": "",
+    "halationAmount": 0,
+    "vignetteAmount": -12,
+    "vignetteMidpoint": 52,
+    "grainAmount": 24,
+    "grainSize": 1.35,
+    "grainRoughness": 0.46,
+    "grainColor": 0.14
+  }
+}

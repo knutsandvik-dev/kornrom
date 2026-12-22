@@ -1,0 +1,24 @@
+{
+  "id": "cine-still-400d",
+  "name": "CineStill 400D",
+  "description": "Stilistisk dagslys-film med myk kontrast, varme høylys og diskret rød glød i sterke lyskilder.",
+  "look": {
+    "curve": [[0, 0.03], [0.25, 0.24], [0.5, 0.51], [0.76, 0.78], [1, 0.97]],
+    "saturation": 8,
+    "splitShadowHue": 200,
+    "splitShadowSat": 6,
+    "splitHighlightHue": 38,
+    "splitHighlightSat": 16,
+    "lut": "builtin:hverdag",
+    "lutStrength": 70,
+    "halationAmount": 28,
+    "halationRadius": 36,
+    "halationThreshold": 62,
+    "vignetteAmount": -10,
+    "vignetteMidpoint": 54,
+    "grainAmount": 28,
+    "grainSize": 1.45,
+    "grainRoughness": 0.48,
+    "grainColor": 0.22
+  }
+}

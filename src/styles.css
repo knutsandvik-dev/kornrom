@@ -178,12 +178,29 @@ button.link {
 .toolbar .title #view-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .opt { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 select {
-  background: #262626;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--surface-3);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='%23969696' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
   color: var(--text);
-  border: 1px solid var(--panel-border);
-  border-radius: 4px;
-  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 5px 28px 5px 9px;
   font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--ease), background-color var(--ease);
+}
+select:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.24);
+  background-color: var(--surface-4);
+}
+select:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+  border-color: var(--accent);
 }
 input[type="checkbox"] { accent-color: var(--accent); }
 
@@ -333,10 +350,45 @@ button:disabled { cursor: not-allowed; }
 .develop-left .preset-item { min-height:28px; }
 .develop-left .preset-item.active { box-shadow:inset 3px 0 var(--accent); }
 
-/* UI-23: expanded metadata panel */
-#info .ui23-group { border: 1px solid var(--panel-border); border-radius: 6px; margin: 8px 0; overflow: hidden; }
-#info .ui23-group > summary { padding: 9px 10px; cursor: pointer; color: var(--accent); font-weight: 600; background: #292520; }
-#info .ui23-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* UI-23: expanded metadata panel — samkjørt med felles LUMORA-trekkspillstil */
+#info .ui23-group {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.025);
+  margin: 8px 0;
+  overflow: clip;
+}
+#info .ui23-group > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 8px 12px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  background: transparent;
+  transition: background-color var(--ease);
+}
+#info .ui23-group > summary::-webkit-details-marker { display: none; }
+#info .ui23-group > summary::after {
+  content: "⌄";
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  transform: rotate(-90deg);
+  transition: transform var(--ease);
+}
+#info .ui23-group[open] > summary {
+  background: rgba(255, 255, 255, 0.035);
+  border-bottom: 1px solid var(--border-subtle);
+}
+#info .ui23-group[open] > summary::after { transform: rotate(0deg); }
+#info .ui23-group > summary:hover { background: rgba(255, 255, 255, 0.05); }
+#info .ui23-group > summary:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
 #info .ui23-group dl { padding: 10px; grid-template-columns: minmax(70px, 42%) minmax(0, 1fr); }
 #info .ui23-group dd { overflow-wrap: anywhere; }
 #info .ui23-form { padding: 10px; display: grid; gap: 10px; }

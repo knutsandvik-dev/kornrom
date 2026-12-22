@@ -78,6 +78,12 @@ export class Placeholder {
     img.src = src;
   }
 
+  /** Nullstill størrelsesterskel ved bytte til nytt bilde, men behold gammelt bilde synlig til det nye er ferdig dekodet. */
+  resetForNewPhoto(): void {
+    this.generation++;
+    this.currentSize = 0;
+  }
+
   clear(): void {
     this.generation++;
     for (const img of this.stage.querySelectorAll(".placeholder-img")) img.remove();

@@ -1,0 +1,21 @@
+{
+  "id": "sh-trix-3200",
+  "name": "Tri-X @ 3200",
+  "description": "Stilistisk S/H inspirert av Tri-X 400 pushet +3 trinn: knallhard kontrast og grovt, rått korn.",
+  "look": {
+    "curve": [[0, 0], [0.18, 0.055], [0.45, 0.44], [0.74, 0.91], [1, 1]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 10,
+    "halationRadius": 30,
+    "halationThreshold": 64,
+    "vignetteAmount": -24,
+    "vignetteMidpoint": 42,
+    "grainAmount": 78,
+    "grainSize": 2.4,
+    "grainRoughness": 0.86,
+    "grainColor": 0
+  }
+}

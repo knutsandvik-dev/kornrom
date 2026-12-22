@@ -2,6 +2,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 pub mod decode;
+pub mod contact_sheet;
 pub mod develop;
 pub mod edited_thumbs;
 pub mod export;
@@ -10,6 +11,7 @@ pub mod heif;
 pub mod library;
 pub mod organize;
 pub mod film_rolls;
+pub mod virtual_copies;
 pub mod search;
 pub mod marks;
 pub mod photo_import;
@@ -124,6 +126,14 @@ pub fn run() {
             film_rolls::film_roll_add_by_paths,
             film_rolls::film_roll_remove,
             film_rolls::list_film_roll_files,
+            contact_sheet::export_film_roll_contact_sheet,
+            virtual_copies::list_virtual_copies,
+            virtual_copies::list_all_virtual_copies,
+            virtual_copies::create_virtual_copy,
+            virtual_copies::create_virtual_copies_bulk,
+            virtual_copies::update_virtual_copy,
+            virtual_copies::rename_virtual_copy,
+            virtual_copies::delete_virtual_copy,
             search::list_all_files,
             develop::commands::load_preview,
             develop::commands::prefetch_preview,

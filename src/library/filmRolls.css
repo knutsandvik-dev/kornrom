@@ -69,6 +69,7 @@
   color: var(--muted, #aaa);
 }
 .kr-roll-form input,
+.kr-roll-form select,
 .kr-roll-form textarea {
   padding: 6px 8px;
   border-radius: 6px;

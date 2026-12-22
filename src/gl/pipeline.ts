@@ -138,6 +138,7 @@ export class Pipeline {
   private texture: WebGLTexture | null = null;
  private textureWidth = 0;
  private textureHeight = 0;
+  private background: [number, number, number] = [...BACKGROUND];
   private uniforms = new Map<string, WebGLUniformLocation | null>();
   private image: { width: number; height: number; data: Uint16Array } | null = null;
   /** Økes ved hvert nytt bilde – brukes som nøkkel for halation-cachen. */
@@ -266,6 +267,9 @@ export class Pipeline {
   }
 
   hasFilmTable(id: string): boolean { return this.filmData.has(id); }
+  setBackground(r: number, g: number, b: number): void {
+    this.background = [r, g, b];
+  }
   setFilmTable(id: string, film: FilmTable): void { this.filmData.set(id, film); const t = this.filmTextures.get(id); if (t) this.gl.deleteTexture(t); this.filmTextures.delete(id); }
   private upload(img: { width: number; height: number; data: Uint16Array }): void {
     const gl = this.gl;
@@ -381,7 +385,7 @@ export class Pipeline {
     if (!this.image || !this.texture) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, outFbo);
       gl.viewport(0, 0, outW, outH);
-      gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1);
+      gl.clearColor(this.background[0], this.background[1], this.background[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return;
     }
@@ -428,7 +432,7 @@ export class Pipeline {
     gl.uniform2f(this.loc("uOffset"), view.offsetX, view.offsetY);
     gl.uniform1i(this.loc("uBypass"), bypass ? 1 : 0);
     gl.uniform1f(this.loc("uSplitX"), target ? -1 : (input.splitX ?? -1));
-    gl.uniform3f(this.loc("uBackground"), BACKGROUND[0], BACKGROUND[1], BACKGROUND[2]);
+    gl.uniform3f(this.loc("uBackground"), this.background[0], this.background[1], this.background[2]);
     for (const pass of [...this.stages.linear, this.stages.tone, ...this.stages.display]) {
       pass.setUniforms(gl, this.loc, ctx);
     }

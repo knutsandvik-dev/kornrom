@@ -1,0 +1,19 @@
+{
+  "id": "sh-hp5-1600",
+  "name": "HP5+ @ 1600",
+  "description": "Stilistisk S/H inspirert av Ilford HP5+ pushet +2 trinn: rik mellomtone-kontrast og organisk korn.",
+  "look": {
+    "curve": [[0, 0.01], [0.2, 0.135], [0.5, 0.52], [0.78, 0.865], [1, 0.985]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 0,
+    "vignetteAmount": -14,
+    "vignetteMidpoint": 48,
+    "grainAmount": 56,
+    "grainSize": 1.8,
+    "grainRoughness": 0.72,
+    "grainColor": 0
+  }
+}

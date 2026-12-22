@@ -1,0 +1,19 @@
+{
+  "id": "sh-trix-800",
+  "name": "Tri-X @ 800",
+  "description": "Stilistisk S/H inspirert av Tri-X 400 pushet +1 trinn: stram sort og markant korn.",
+  "look": {
+    "curve": [[0, 0], [0.2, 0.13], [0.5, 0.52], [0.8, 0.88], [1, 0.99]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 0,
+    "vignetteAmount": -12,
+    "vignetteMidpoint": 50,
+    "grainAmount": 46,
+    "grainSize": 1.5,
+    "grainRoughness": 0.68,
+    "grainColor": 0
+  }
+}

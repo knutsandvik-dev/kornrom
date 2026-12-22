@@ -73,6 +73,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 5 {
         conn.execute_batch(crate::film_rolls::SCHEMA_V5)?;
     }
+    if version < 6 {
+        conn.execute_batch(crate::virtual_copies::SCHEMA_V6)?;
+    }
     Ok(())
 }
 

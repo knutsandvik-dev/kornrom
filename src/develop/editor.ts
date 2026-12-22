@@ -51,6 +51,7 @@ import { CurveEditor } from "./curveEditor";
 import { CompareSplit } from "./compare";
 import { EditHistory } from "./history";
 import { editedThumbs } from "./editedThumbs";
+import { VirtualCopiesBar } from "./virtualCopiesBar";
 import { CropTool } from "./cropTool";
 import { geometryFor, type Geometry } from "./geometry";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
@@ -144,6 +145,8 @@ export class Editor {
   private compare!: CompareSplit;
   /** Trinn 15: angre / gjør om. */
   private wbPicking = false;
+  private virtualCopies!: VirtualCopiesBar;
+  private primarySettings: DevelopSettings = cloneDefaults();
   private readonly history = new EditHistory<DevelopSettings>(() => this.settings, cloneSettings);
   /** Sant mens et angre-steg settes inn (skal ikke bli et nytt steg). */
   private restoring = false;
@@ -152,6 +155,10 @@ export class Editor {
   private crop!: CropTool;
   private geomKey = "";
   private readonly placeholder: Placeholder;
+  private zoomPill: HTMLDivElement | null = null;
+  private zoomPillPct: HTMLSpanElement | null = null;
+  private zoomPillFitBtn: HTMLButtonElement | null = null;
+  private zoomPill100Btn: HTMLButtonElement | null = null;
   private neighborProvider: ((file: FileEntry) => FileEntry[]) | null = null;
 
   constructor(
@@ -225,6 +232,12 @@ export class Editor {
         const saved = localStorage.getItem(PROOF_KEY);
         if (saved === "dark" || saved === "gray" || saved === "light") current = saved;
       } catch { /* optional preference */ }
+      const proofColors: Record<string, [number, number, number]> = {
+        dark: [0x0e / 255, 0x0e / 255, 0x0f / 255],
+        gray: [0x77 / 255, 0x77 / 255, 0x77 / 255],
+        light: [0xeb / 255, 0xe9 / 255, 0xe4 / 255],
+      };
+      this.proofBg = proofColors[current] ?? proofColors.dark!;
       el.stage.dataset.proof = current;
       const bar = document.createElement("div");
       bar.className = "kr-proofing-toggle";
@@ -241,6 +254,9 @@ export class Editor {
           ev.stopPropagation();
           current = value;
           el.stage.dataset.proof = value;
+          this.proofBg = proofColors[value] ?? proofColors.dark!;
+          this.pipeline?.setBackground(this.proofBg[0], this.proofBg[1], this.proofBg[2]);
+          this.requestRender();
           for (let i = 0; i < buttons.length; i++) {
             buttons[i]!.setAttribute("aria-pressed", String(modes[i]![0] === value));
           }
@@ -251,9 +267,97 @@ export class Editor {
       }
       el.stage.append(bar);
     }
+    if (!el.stage.querySelector(".kr-zoom-pill")) {
+      const pill = document.createElement("div");
+      pill.className = "kr-zoom-pill";
+      pill.setAttribute("role", "group");
+      pill.setAttribute("aria-label", "Zoom");
+      pill.hidden = true;
+      const stop = (ev: Event): void => ev.stopPropagation();
+      pill.addEventListener("pointerdown", stop);
+      pill.addEventListener("pointerup", stop);
+      pill.addEventListener("click", stop);
+
+      const mkBtn = (text: string, title: string, onClick: () => void): HTMLButtonElement => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.title = title;
+        b.setAttribute("aria-label", title);
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          onClick();
+        });
+        return b;
+      };
+
+      const minusBtn = mkBtn("−", "Zoom ut (−)", () => {
+        if (!this.viewport.hasImage) return;
+        this.viewport.zoomStep(-1);
+        this.afterViewChange();
+      });
+      const pct = document.createElement("span");
+      pct.className = "kr-zoom-pill-pct";
+      pct.title = "Gjeldende forstørrelse (rullehjul for å zoome)";
+      const plusBtn = mkBtn("+", "Zoom inn (+)", () => {
+        if (!this.viewport.hasImage) return;
+        this.viewport.zoomStep(1);
+        this.afterViewChange();
+      });
+      const fitBtn = mkBtn("Tilpass", "Tilpass hele bildet (0)", () => {
+        if (!this.viewport.hasImage) return;
+        this.viewport.applyFit();
+        this.afterViewChange();
+      });
+      const z100Btn = mkBtn("100 %", "Vis i 100 % (Z)", () => {
+        if (!this.viewport.hasImage) return;
+        this.viewport.zoom100();
+        this.afterViewChange();
+        void this.loadRawDetail();
+      });
+
+      pill.append(minusBtn, pct, plusBtn, fitBtn, z100Btn);
+      el.stage.append(pill);
+      this.zoomPill = pill;
+      this.zoomPillPct = pct;
+      this.zoomPillFitBtn = fitBtn;
+      this.zoomPill100Btn = z100Btn;
+    }
     mountHslTabs(this.panel.hslSlot);
+    this.virtualCopies = new VirtualCopiesBar({
+      currentJson: () => toSidecar(this.settings),
+      onSelect: (copy) => {
+        if (this.editsLocked) return;
+        void this.flushSave();
+        this.hoverSettings = null;
+        try {
+          this.settings = copy ? fromSidecar(copy.settingsJson) : cloneSettings(this.primarySettings);
+          this.ensureLut(this.settings.lut);
+          this.panel.setValues(this.settings);
+          this.history.reset(this.settings);
+          this.requestRender();
+          this.panel.setSaveState(copy ? `Kopi: ${copy.name}` : "Redigeringer lastet");
+        } catch (err) {
+          this.cb.onStatus(`Kunne ikke åpne kopi: ${errorText(err)}`, true);
+        }
+      },
+      onPromote: (copy) => {
+        if (this.editsLocked) return;
+        try {
+          const next = fromSidecar(copy.settingsJson);
+          this.primarySettings = cloneSettings(next);
+          this.settings = next;
+          this.ensureLut(this.settings.lut);
+          this.commit(true);
+          this.cb.onStatus(`Bruker «${copy.name}» som hovedredigering`);
+        } catch (err) {
+          this.cb.onStatus(`Kunne ikke bruke kopi: ${errorText(err)}`, true);
+        }
+      },
+      onStatus: (text, isError) => this.cb.onStatus(text, isError),
+    });
     const histoHost = document.createElement("div");
-    el.panel.prepend(histoHost);
+    el.panel.prepend(this.virtualCopies.root, histoHost);
     this.histo = new Histogram(histoHost, () => this.pipeline, () => this.toggleClipWarn());
     this.local = new LocalTool(el.stage, this.panel.localSlot, {
       settings: () => this.settings,
@@ -393,6 +497,7 @@ export class Editor {
     }
 
     if (this.file && this.file.id !== file.id) void this.flushSave();
+    const wasActive = this._active;
     this._active = true;
     // UI-25H: Vis Juster når et bilde åpnes direkte.
     document.getElementById("kr20-tab-adjust")?.click();
@@ -422,11 +527,13 @@ export class Editor {
 
     const pipeline = this.ensurePipeline();
     if (!pipeline) return;
-    pipeline.clearImage();
-    this.viewport.setImage(0, 0);
+    if (!wasActive) {
+      pipeline.clearImage();
+      this.viewport.setImage(0, 0);
+      this.requestRender();
+    }
     this.updateZoomLabel();
-    this.requestRender();
-    void this.load(file, pipeline);
+    void this.load(file, pipeline, wasActive);
   }
 
   close(): void {
@@ -446,6 +553,10 @@ export class Editor {
     void this.flushSave();
     this._active = false;
     this.loadToken++; // ignorer pågående lasting
+    if (this.placeholderTimer !== null) {
+      clearTimeout(this.placeholderTimer);
+      this.placeholderTimer = null;
+    }
     if (this.rawReloadTimer !== null) {
       clearTimeout(this.rawReloadTimer);
       this.rawReloadTimer = null;
@@ -586,6 +697,8 @@ export class Editor {
 
   // ---------- Lasting ----------
 
+  private proofBg: [number, number, number] = [0x0e / 255, 0x0e / 255, 0x0f / 255];
+
   private ensurePipeline(): Pipeline | null {
     if (this.pipeline) return this.pipeline;
     if (this.pipelineError) {
@@ -593,8 +706,10 @@ export class Editor {
       return null;
     }
     try {
-      this.pipeline = new Pipeline(this.el.canvas, STAGES);
-      return this.pipeline;
+      const p = new Pipeline(this.el.canvas, STAGES);
+      p.setBackground(this.proofBg[0], this.proofBg[1], this.proofBg[2]);
+      this.pipeline = p;
+      return p;
     } catch (err) {
       this.pipelineError =
         `Redigering krever WebGL2, men det kunne ikke startes:\n${errorText(err)}\n\n` +
@@ -605,10 +720,16 @@ export class Editor {
     }
   }
 
-  private async load(file: FileEntry, pipeline: Pipeline): Promise<void> {
+  private placeholderTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private async load(file: FileEntry, pipeline: Pipeline, keepCurrentFrame = false): Promise<void> {
     if (this.rawReloadTimer !== null) {
       clearTimeout(this.rawReloadTimer);
       this.rawReloadTimer = null;
+    }
+    if (this.placeholderTimer !== null) {
+      clearTimeout(this.placeholderTimer);
+      this.placeholderTimer = null;
     }
     const token = ++this.loadToken;
     this.el.loading.hidden = false;
@@ -617,14 +738,24 @@ export class Editor {
     // Export still uses the original full-resolution path.
     const maxSize = Math.min(PREVIEW_SIZE, pipeline.maxTextureSize);
 
-    // Plassholder: miniatyr med en gang, deretter kameraets innebygde JPEG (RAW).
-    this.placeholder.clear();
-    this.placeholder.show(thumbUrl(file), 0, false);
+    // Plassholder: utsett litt ved blaing slik at bufrede bilder bytter uten blink eller uskarpt mellomtrinn.
+    let previewReady = false;
+    if (!keepCurrentFrame) {
+      this.placeholder.clear();
+      this.placeholder.show(thumbUrl(file), 0, false);
+    } else {
+      this.placeholder.resetForNewPhoto();
+      this.placeholderTimer = setTimeout(() => {
+        this.placeholderTimer = null;
+        if (token !== this.loadToken || previewReady) return;
+        this.placeholder.show(thumbUrl(file), 0, false);
+      }, 90);
+    }
     let quickMs: number | null = null;
     api
       .loadQuickPreview(file.id)
       .then((buf) => {
-        if (token !== this.loadToken || this.el.loading.hidden) return;
+        if (token !== this.loadToken || previewReady || this.el.loading.hidden) return;
         const quick = parseQuick(buf);
         if (!quick) return;
         quickMs = Math.round(performance.now() - t0);
@@ -645,10 +776,17 @@ export class Editor {
       this.applyEdits(file, edits.ok ? edits.json : null, edits.ok ? null : edits.err);
       const buf = await api.loadPreview(file.id, maxSize, this.settings.rawHighlight, this.settings.rawWhiteBalance);
       if (token !== this.loadToken) return;
+      previewReady = true;
+      if (this.placeholderTimer !== null) {
+        clearTimeout(this.placeholderTimer);
+        this.placeholderTimer = null;
+      }
       const img = parsePreview(buf);
       this.preview = img;
       this.panel.setPreview(img, STAGES);
       this.showImage(img, pipeline);
+      // Tegn det nye WebGL-bildet synkront FØR plassholderen fjernes → ingen blank/blinkende rute!
+      this.renderNow();
       this.placeholder.clear();
       const ms = Math.round(performance.now() - t0);
       if (edits.ok) {
@@ -660,6 +798,11 @@ export class Editor {
       void this.prefetchNeighbors(file, maxSize, token);
     } catch (err) {
       if (token !== this.loadToken) return;
+      previewReady = true;
+      if (this.placeholderTimer !== null) {
+        clearTimeout(this.placeholderTimer);
+        this.placeholderTimer = null;
+      }
       this.placeholder.clear();
       this.showError(`Kunne ikke åpne bildet:\n${errorText(err)}`);
       this.cb.onStatus(`Kunne ikke åpne ${file.fileName}`, true);
@@ -805,13 +948,19 @@ export class Editor {
     try {
       if (loadError !== null) throw loadError;
       this.settings = json ? fromSidecar(json) : cloneDefaults();
+      this.primarySettings = cloneSettings(this.settings);
       this.editsLocked = false;
       this.panel.setEnabled(true);
+      this.virtualCopies.setEnabled(true);
+      void this.virtualCopies.setFile(file.id, file.virtualCopyId ?? null);
       this.panel.setSaveState(json ? "Redigeringer lastet" : "");
     } catch (err) {
       this.settings = cloneDefaults();
+      this.primarySettings = cloneSettings(this.settings);
       this.editsLocked = true;
       this.panel.setEnabled(false);
+      this.virtualCopies.setEnabled(false);
+      void this.virtualCopies.setFile(null);
       this.panel.setSaveState("Låst", true);
       this.cb.onStatus(
         `Kunne ikke lese redigeringene for ${file.fileName}: ${errorText(err)} – filen er ikke endret, redigering er låst`,
@@ -1244,6 +1393,24 @@ export class Editor {
     if (!this.dirty || this.editsLocked || !file) return this.saveChain;
     this.dirty = false;
     const snapshot: DevelopSettings = cloneSettings(this.settings);
+    const copyId = this.virtualCopies.activeCopyId;
+    if (copyId !== null) {
+      const json = toSidecar(snapshot);
+      this.saveChain = this.saveChain.then(async () => {
+        try {
+          await this.virtualCopies.saveActive(json);
+          if (this.file?.id === file.id) this.panel.setSaveState("Kopi lagret");
+        } catch (err) {
+          if (this.file?.id === file.id) {
+            this.dirty = true;
+            this.panel.setSaveState("Ikke lagret", true);
+          }
+          this.cb.onStatus(`Kunne ikke lagre virtuell kopi: ${errorText(err)}`, true);
+        }
+      });
+      return this.saveChain;
+    }
+    this.primarySettings = cloneSettings(snapshot);
     const hasEdit = !isDefault(snapshot);
     const thumbPreview = this.preview;
 
@@ -1314,6 +1481,15 @@ export class Editor {
 
   private updateZoomLabel(): void {
     this.el.zoom.textContent = this.viewport.label();
+    if (!this.zoomPill || !this.zoomPillPct || !this.zoomPillFitBtn || !this.zoomPill100Btn) return;
+    this.zoomPill.hidden = !this.viewport.hasImage;
+    if (!this.viewport.hasImage) return;
+    const pct = Math.round(this.viewport.scale * 100);
+    this.zoomPillPct.textContent = `${pct} %`;
+    const isFit = this.viewport.fit;
+    const is100 = !isFit && Math.abs(this.viewport.scale - 1) < 0.015;
+    this.zoomPillFitBtn.setAttribute("aria-pressed", String(isFit));
+    this.zoomPill100Btn.setAttribute("aria-pressed", String(is100));
   }
 
   private cubeExportInstalled = false;
@@ -1340,27 +1516,34 @@ export class Editor {
    });
    this.el.panel.append(button);
  }
- private requestRender(): void {
-  this.installCubeExportButton();
-    if (this.frame || !this._active) return;
-    this.frame = requestAnimationFrame(() => {
+  private renderNow(): void {
+    this.installCubeExportButton();
+    if (this.frame) {
+      cancelAnimationFrame(this.frame);
       this.frame = 0;
-      this.syncGeometryView();
-      if (this.settings.filmStock && !this.pipeline?.hasFilmTable(this.settings.filmStock)) void this.ensureFilm(this.settings.filmStock);
-      const input: RenderInput = {
-        settings: this.hoverSettings ?? this.settings,
-        sourceIsRaw: this.sourceIsRaw,
-        grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
-        grainCoordScale: 1,
-        pixelScale: 1,
-        geometry: this.currentGeometry(),
-        splitX: this.compare?.active ? this.compare.fraction * this.el.canvas.width : -1,
-        maskView: this.local?.maskViewIndex() ?? -1,
-        clipWarn: this.clipWarn,
-      };
-      this.pipeline?.render(this.viewport, input, this.bypass);
-      this.histo?.schedule(input, this.bypass);
-    });
+    }
+    if (!this._active) return;
+    this.syncGeometryView();
+    if (this.settings.filmStock && !this.pipeline?.hasFilmTable(this.settings.filmStock)) void this.ensureFilm(this.settings.filmStock);
+    const input: RenderInput = {
+      settings: this.hoverSettings ?? this.settings,
+      sourceIsRaw: this.sourceIsRaw,
+      grainSeed: this.grainTest ? GRAIN_TEST_SEED : this.grainSeed,
+      grainCoordScale: 1,
+      pixelScale: 1,
+      geometry: this.currentGeometry(),
+      splitX: this.compare?.active ? this.compare.fraction * this.el.canvas.width : -1,
+      maskView: this.local?.maskViewIndex() ?? -1,
+      clipWarn: this.clipWarn,
+    };
+    this.pipeline?.render(this.viewport, input, this.bypass);
+    this.histo?.schedule(input, this.bypass);
+  }
+
+  private requestRender(): void {
+    this.installCubeExportButton();
+    if (this.frame || !this._active) return;
+    this.frame = requestAnimationFrame(() => this.renderNow());
   }
 
   private toggleBypass(): void {

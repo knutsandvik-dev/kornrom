@@ -1,0 +1,53 @@
+/* Virtuelle kopier i Rediger */
+.kr-vc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
+.kr-vc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.kr-vc-pill,
+.kr-vc-add {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+  background: transparent;
+  color: var(--muted, #aaa);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kr-vc-pill:hover:not(:disabled),
+.kr-vc-add:hover:not(:disabled) {
+  color: var(--text, #eee);
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.28));
+  background: rgba(255, 255, 255, 0.05);
+}
+.kr-vc-pill[aria-pressed="true"] {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
+  color: #f0d7ae;
+  font-weight: 600;
+}
+.kr-vc-add {
+  flex: 0 0 auto;
+  color: var(--text, #dedede);
+  border-style: dashed;
+}
+.kr-vc-pill:disabled,
+.kr-vc-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

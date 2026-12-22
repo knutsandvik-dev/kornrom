@@ -44,6 +44,9 @@ export interface FileEntry {
   label: string;
   /** Trinn 24: nøkkelord. */
   keywords: string[];
+  /** Frontend-only: satt når raden er en virtuell kopi side ved side med originalen. */
+  virtualCopyId?: number;
+  virtualCopyName?: string;
 }
 
 export interface PhotoInfo {

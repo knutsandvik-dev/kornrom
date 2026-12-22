@@ -1,4 +1,5 @@
 import { initPhotoImportDialog } from "./import/photoImportDialog";
+import { invoke } from "@tauri-apps/api/core";
 import { syncCatalogSettings } from "./util/catalogSettings";
 import { RAW_EXTENSIONS } from "./library/query";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
@@ -64,6 +65,7 @@ import { FilmRollsPanel, listFilmRollFiles } from "./library/filmRolls";
 import { Marking } from "./library/marks";
 
 import { VirtualGrid } from "./library/grid";
+import type { VirtualCopy } from "./develop/virtualCopiesBar";
 
 import { ScanStatus } from "./library/scanStatus";
 
@@ -931,6 +933,123 @@ pairToggle.className = "small kr-pair-toggle";
 pairToggle.textContent = "Grupper RAW+JPG: av";
 pairToggle.title = "Vis sikre RAW+JPG-par som én rute (bare i én bibliotekrot uten filtre).";
 pairToggle.setAttribute("aria-pressed", "false");
+const virtualCopiesByFile = new Map<number, VirtualCopy[]>();
+
+function expandWithVirtualCopies(list: FileEntry[]): FileEntry[] {
+  if (virtualCopiesByFile.size === 0) return list;
+  const out: FileEntry[] = [];
+  for (const f of list) {
+    out.push(f);
+    const copies = virtualCopiesByFile.get(f.id);
+    if (copies) {
+      for (const c of copies) {
+        out.push({ ...f, virtualCopyId: c.id, virtualCopyName: c.name, hasEdit: true });
+      }
+    }
+  }
+  return out;
+}
+
+async function refreshVirtualCopiesMap(): Promise<void> {
+  try {
+    const all = await invoke<VirtualCopy[]>("list_all_virtual_copies");
+    virtualCopiesByFile.clear();
+    for (const c of all) {
+      const arr = virtualCopiesByFile.get(c.fileId);
+      if (arr) arr.push(c);
+      else virtualCopiesByFile.set(c.fileId, [c]);
+    }
+  } catch {
+    /* stille */
+  }
+}
+
+async function createVirtualCopiesForSelected(): Promise<void> {
+  const ids = grid.selectedIds();
+  if (ids.length === 0) {
+    setStatus("Velg ett eller flere bilder i biblioteket først.");
+    return;
+  }
+  try {
+    const created = await invoke<VirtualCopy[]>("create_virtual_copies_bulk", {
+      fileIds: ids,
+      namePrefix: "Kopi",
+    });
+    await refreshVirtualCopiesMap();
+    state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
+    grid.setFiles(state.files, false);
+    setStatus(
+      created.length === 1
+        ? `Opprettet 1 virtuell kopi side ved side med originalen.`
+        : `Opprettet ${created.length} virtuelle kopier side ved side med originalene.`,
+    );
+  } catch (err) {
+    setStatus(`Kunne ikke lage virtuelle kopier: ${errorText(err)}`, true);
+  }
+}
+
+const vcButton = document.createElement("button");
+vcButton.type = "button";
+vcButton.className = "small";
+vcButton.textContent = "+ Virtuell kopi";
+vcButton.title = "Lag virtuelle kopier av valgte bilder (side ved side med originalen)";
+vcButton.addEventListener("click", () => void createVirtualCopiesForSelected());
+el("library-view").querySelector(".toolbar")?.append(vcButton);
+
+window.addEventListener("kornrom:virtual-copies-changed", () => {
+  void refreshVirtualCopiesMap().then(() => {
+    state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
+    grid.setFiles(state.files, false);
+  });
+});
+
+el("grid").addEventListener("contextmenu", (ev) => {
+  const cell = (ev.target as HTMLElement).closest<HTMLElement>(".cell");
+  if (!cell?.dataset.index) return;
+  const idx = Number(cell.dataset.index);
+  const target = state.files[idx];
+  if (!target) return;
+  ev.preventDefault();
+  const selEntries = grid.selectedEntries();
+  const selCount = grid.selectedIds().length;
+  const items: Array<{ label: string; disabled?: boolean; action: () => void }> = [];
+  if (selCount > 0) {
+    items.push({
+      label: selCount === 1 ? "Lag virtuell kopi" : `Lag virtuelle kopier (${selCount} bilder)`,
+      action: () => void createVirtualCopiesForSelected(),
+    });
+  }
+  if (target.virtualCopyId !== undefined) {
+    const vcId = target.virtualCopyId;
+    const vcName = target.virtualCopyName ?? "Kopi";
+    items.push({
+      label: `Slett virtuell kopi «${vcName}»`,
+      action: () => {
+        void ask(`Slette den virtuelle kopien «${vcName}»?\n\nOriginalbildet påvirkes ikke.`, {
+          title: "Slett virtuell kopi?",
+          kind: "warning",
+          okLabel: "Slett",
+          cancelLabel: "Avbryt",
+        }).then(async (ok) => {
+          if (!ok) return;
+          try {
+            await invoke("delete_virtual_copy", { id: vcId });
+            await refreshVirtualCopiesMap();
+            state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
+            grid.setFiles(state.files, false);
+            setStatus(`Slettet virtuell kopi «${vcName}».`);
+          } catch (err) {
+            setStatus(`Kunne ikke slette virtuell kopi: ${errorText(err)}`, true);
+          }
+        });
+      },
+    });
+  } else if (selEntries.length <= 1) {
+    items.push({ label: "Åpne i Rediger", action: () => openEditor(target) });
+  }
+  if (items.length > 0) showContextMenu(ev.clientX, ev.clientY, items);
+});
+
 pairToggle.addEventListener("click", () => {
   groupRawJpeg = !groupRawJpeg;
   pairToggle.textContent = `Grupper RAW+JPG: ${groupRawJpeg ? "på" : "av"}`;
@@ -946,7 +1065,7 @@ function applyFilter(resetScroll: boolean): void {
 
   const selectedId = grid.selectedFileId;
 
-  state.files = filterBar.apply(state.allFiles);
+  state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
   grid.setPairingAllowed(canGroupRawJpeg()); // UI6B-GRID-PAIRING
 
   grid.setFiles(state.files, resetScroll);
@@ -1113,7 +1232,7 @@ function onMarked(file: FileEntry): void {
 
   const index = state.files.findIndex((f) => f.id === file.id);
 
-  state.files = filterBar.apply(state.allFiles);
+  state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
   grid.setPairingAllowed(canGroupRawJpeg()); // UI6B-GRID-PAIRING
 
   grid.setFiles(state.files, false);
@@ -1357,9 +1476,10 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
     void editedThumbs.ensure(files);
 
+    await refreshVirtualCopiesMap();
     filterBar.setSource(files);
 
-    state.files = filterBar.apply(files);
+    state.files = expandWithVirtualCopies(filterBar.apply(files));
     grid.setPairingAllowed(canGroupRawJpeg()); // UI6B-GRID-PAIRING
 
     grid.setFiles(state.files, resetScroll);

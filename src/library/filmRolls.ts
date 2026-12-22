@@ -2,7 +2,7 @@
 import "./filmRolls.css";
 
 import { invoke } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 import { thumbUrl, type FileEntry } from "../api";
 import { openNegativeConverter, openNegativeConverterFromArw } from "../negative/negativeConverter";
@@ -207,12 +207,17 @@ export class FilmRollsPanel {
     editBtn.className = "small";
     editBtn.textContent = "Rediger";
     editBtn.addEventListener("click", () => this.openDialog(roll));
+    const sheetBtn = document.createElement("button");
+    sheetBtn.type = "button";
+    sheetBtn.className = "small";
+    sheetBtn.textContent = "Kontaktark (PDF)";
+    sheetBtn.addEventListener("click", () => this.openContactSheetDialog(roll));
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "small is-primary";
     openBtn.textContent = "Åpne i Negativlab";
     openBtn.addEventListener("click", () => void this.openInNegativeLab(roll));
-    btns.append(editBtn, openBtn);
+    btns.append(editBtn, sheetBtn, openBtn);
     this.banner.replaceChildren(left, btns);
     this.banner.hidden = false;
   }
@@ -327,6 +332,7 @@ export class FilmRollsPanel {
           const hasSel = this.host.selected().length > 0;
           const items = [
             { label: "Åpne i Negativlab", disabled: false, action: () => void this.openInNegativeLab(roll) },
+            { label: "Lag PDF-kontaktark…", disabled: roll.count === 0, action: () => this.openContactSheetDialog(roll) },
             { label: "Legg til valgte bilder", disabled: !hasSel, action: () => void this.addSelected(roll) },
             { label: "Rediger filmrull…", action: () => this.openDialog(roll) },
           ];
@@ -341,6 +347,108 @@ export class FilmRollsPanel {
         return row;
       }),
     );
+  }
+
+  private openContactSheetDialog(roll: FilmRollInfo): void {
+    const d = document.createElement("dialog");
+    d.className = "kr-roll-dialog";
+    const h = document.createElement("h2");
+    h.textContent = `PDF-kontaktark · ${roll.name}`;
+    const form = document.createElement("form");
+    form.className = "kr-roll-form";
+
+    const layoutLbl = document.createElement("label");
+    layoutLbl.append(Object.assign(document.createElement("span"), { textContent: "Rutenett (A4)" }));
+    const layoutSel = document.createElement("select");
+    layoutSel.append(
+      new Option("36 ruter (6 × 6 — klassisk 135-film)", "6x6"),
+      new Option("20 ruter (5 × 4 — større bilder)", "5x4"),
+    );
+    layoutSel.value = roll.count > 20 ? "6x6" : "5x4";
+    layoutLbl.append(layoutSel);
+
+    const themeLbl = document.createElement("label");
+    themeLbl.append(Object.assign(document.createElement("span"), { textContent: "Utseende" }));
+    const themeSel = document.createElement("select");
+    themeSel.append(
+      new Option("Arkiv hvit (printvennlig)", "paper"),
+      new Option("Mørkerom mørk", "darkroom"),
+    );
+    themeLbl.append(themeSel);
+
+    const ratingLbl = document.createElement("label");
+    ratingLbl.style.flexDirection = "row";
+    ratingLbl.style.alignItems = "center";
+    ratingLbl.style.gap = "8px";
+    const ratingCheck = document.createElement("input");
+    ratingCheck.type = "checkbox";
+    ratingCheck.checked = true;
+    ratingLbl.append(ratingCheck, document.createTextNode("Vis stjernevurdering (* ved filnavn)"));
+
+    const hint = document.createElement("p");
+    hint.className = "kr-roll-hint";
+    hint.textContent = "Inkluderer filmtype, ISO, kamera, objektiv, fremkalling og notater i topplinjen. Bruker redigerte miniatyrer der de finnes.";
+
+    const err = document.createElement("p");
+    err.className = "kr-roll-error";
+    err.hidden = true;
+
+    const actions = document.createElement("div");
+    actions.className = "kr-roll-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Avbryt";
+    cancel.addEventListener("click", () => d.close());
+    const go = document.createElement("button");
+    go.type = "submit";
+    go.className = "is-primary";
+    go.textContent = "Lagre PDF…";
+    actions.append(cancel, go);
+
+    form.append(layoutLbl, themeLbl, ratingLbl, hint, err, actions);
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      err.hidden = true;
+      const safeName = roll.name
+        .replace(/[^a-zA-Z0-9æøåÆØÅ _-]+/g, "-")
+        .replace(/\s+/g, " ")
+        .trim() || "filmrull";
+      const dest = await saveDialog({
+        title: "Lagre PDF-kontaktark",
+        defaultPath: `${safeName}-kontaktark.pdf`,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (!dest) return;
+      go.disabled = true;
+      go.textContent = "Lager PDF…";
+      try {
+        const res = await invoke<{ path: string; pages: number; frames: number; skipped: number }>(
+          "export_film_roll_contact_sheet",
+          {
+            rollId: roll.id,
+            outputPath: dest,
+            layout: layoutSel.value,
+            theme: themeSel.value,
+            includeRatings: ratingCheck.checked,
+          },
+        );
+        const skipNote = res.skipped > 0 ? ` (${res.skipped} hoppet over)` : "";
+        this.host.status(`Kontaktark lagret (${res.pages} side(r), ${res.frames} bilder${skipNote}): ${res.path}`);
+        d.close();
+      } catch (e) {
+        err.textContent = errorText(e);
+        err.hidden = false;
+      } finally {
+        go.disabled = false;
+        go.textContent = "Lagre PDF…";
+      }
+    });
+
+    d.addEventListener("close", () => d.remove(), { once: true });
+    d.addEventListener("click", (ev) => { if (ev.target === d) d.close(); });
+    d.append(h, form);
+    document.body.append(d);
+    d.showModal();
   }
 
   private async openInNegativeLab(roll: FilmRollInfo): Promise<void> {

@@ -5,6 +5,20 @@ import hverdag200 from "./hverdag-200.json";
 import kunstlys800 from "./kunstlys-800.json";
 import portrett400 from "./portrett-400.json";
 import sh400 from "./sh-400-push.json";
+import shNouvelleVague from "./sh-nouvelle-vague.json";
+import shFilmNoir from "./sh-film-noir.json";
+import shTrix800 from "./sh-trix-800.json";
+import shTrix1600 from "./sh-trix-1600.json";
+import shTrix3200 from "./sh-trix-3200.json";
+import shHp5800 from "./sh-hp5-800.json";
+import shHp51600 from "./sh-hp5-1600.json";
+import shHp53200 from "./sh-hp5-3200.json";
+import cineStill800t from "./cine-still-800t.json";
+import cineStill400d from "./cine-still-400d.json";
+import cineWongKarWai from "./cine-wong-kar-wai.json";
+import cineNordic from "./cine-nordic.json";
+import cineTealOrange from "./cine-teal-orange.json";
+import cine70sWarm from "./cine-70s-warm.json";
 
 export interface Preset {
   id: string;
@@ -39,7 +53,27 @@ function fromJson(raw: unknown, builtin: boolean): Preset | null {
   };
 }
 
-export const BUILTIN_PRESETS: readonly Preset[] = [portrett400, hverdag200, kunstlys800, sh400, dias100]
+export const BUILTIN_PRESETS: readonly Preset[] = [
+  portrett400,
+  hverdag200,
+  kunstlys800,
+  dias100,
+  sh400,
+  shNouvelleVague,
+  shFilmNoir,
+  shTrix800,
+  shTrix1600,
+  shTrix3200,
+  shHp5800,
+  shHp51600,
+  shHp53200,
+  cineStill800t,
+  cineStill400d,
+  cineWongKarWai,
+  cineNordic,
+  cineTealOrange,
+  cine70sWarm,
+]
   .map((p) => fromJson(p, true))
   .filter((p): p is Preset => p !== null);
 

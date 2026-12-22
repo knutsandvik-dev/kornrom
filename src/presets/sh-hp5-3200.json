@@ -1,0 +1,21 @@
+{
+  "id": "sh-hp5-3200",
+  "name": "HP5+ @ 3200",
+  "description": "Stilistisk S/H inspirert av Ilford HP5+ pushet +3 trinn: kraftig korn med mykere høylysrulling.",
+  "look": {
+    "curve": [[0, 0.005], [0.2, 0.1], [0.48, 0.49], [0.76, 0.88], [1, 0.975]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 6,
+    "halationRadius": 26,
+    "halationThreshold": 68,
+    "vignetteAmount": -20,
+    "vignetteMidpoint": 44,
+    "grainAmount": 72,
+    "grainSize": 2.2,
+    "grainRoughness": 0.82,
+    "grainColor": 0
+  }
+}

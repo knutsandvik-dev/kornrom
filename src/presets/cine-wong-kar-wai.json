@@ -1,0 +1,24 @@
+{
+  "id": "cine-wong-kar-wai",
+  "name": "Kino Grønn & Gull",
+  "description": "Stilistisk stemning inspirert av 90-tallets asiatiske kino: smaragdgrønne skygger, gyldne høylys og myk glød.",
+  "look": {
+    "curve": [[0, 0.04], [0.24, 0.2], [0.52, 0.52], [0.78, 0.79], [1, 0.95]],
+    "saturation": -4,
+    "splitShadowHue": 152,
+    "splitShadowSat": 26,
+    "splitHighlightHue": 44,
+    "splitHighlightSat": 22,
+    "lut": "builtin:kunstlys",
+    "lutStrength": 50,
+    "halationAmount": 34,
+    "halationRadius": 40,
+    "halationThreshold": 56,
+    "vignetteAmount": -22,
+    "vignetteMidpoint": 45,
+    "grainAmount": 38,
+    "grainSize": 1.75,
+    "grainRoughness": 0.58,
+    "grainColor": 0.28
+  }
+}

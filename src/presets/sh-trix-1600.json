@@ -1,0 +1,21 @@
+{
+  "id": "sh-trix-1600",
+  "name": "Tri-X @ 1600",
+  "description": "Stilistisk S/H inspirert av Tri-X 400 pushet +2 trinn: høy kontrast, dype skygger og grovere korn.",
+  "look": {
+    "curve": [[0, 0], [0.18, 0.09], [0.48, 0.5], [0.76, 0.89], [1, 1]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 6,
+    "halationRadius": 24,
+    "halationThreshold": 70,
+    "vignetteAmount": -18,
+    "vignetteMidpoint": 46,
+    "grainAmount": 62,
+    "grainSize": 1.9,
+    "grainRoughness": 0.78,
+    "grainColor": 0
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "sh-hp5-800",
+  "name": "HP5+ @ 800",
+  "description": "Stilistisk S/H inspirert av Ilford HP5+ pushet +1 trinn: åpnere skygger og myk kontrast.",
+  "look": {
+    "curve": [[0, 0.015], [0.22, 0.17], [0.5, 0.51], [0.78, 0.84], [1, 0.98]],
+    "saturation": -100,
+    "splitShadowSat": 0,
+    "splitHighlightSat": 0,
+    "lut": "",
+    "halationAmount": 0,
+    "vignetteAmount": -8,
+    "vignetteMidpoint": 54,
+    "grainAmount": 40,
+    "grainSize": 1.4,
+    "grainRoughness": 0.62,
+    "grainColor": 0
+  }
+}

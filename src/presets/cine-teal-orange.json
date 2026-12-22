@@ -1,0 +1,24 @@
+{
+  "id": "cine-teal-orange",
+  "name": "Kino Cyan & Varm",
+  "description": "Klassisk, avstemt filmlook med kjølige cyan-skygger og varme gyldne høylys.",
+  "look": {
+    "curve": [[0, 0.015], [0.22, 0.18], [0.5, 0.51], [0.78, 0.82], [1, 0.98]],
+    "saturation": 6,
+    "splitShadowHue": 196,
+    "splitShadowSat": 22,
+    "splitHighlightHue": 34,
+    "splitHighlightSat": 18,
+    "lut": "builtin:portrett",
+    "lutStrength": 55,
+    "halationAmount": 12,
+    "halationRadius": 28,
+    "halationThreshold": 68,
+    "vignetteAmount": -14,
+    "vignetteMidpoint": 50,
+    "grainAmount": 20,
+    "grainSize": 1.25,
+    "grainRoughness": 0.42,
+    "grainColor": 0.18
+  }
+}

@@ -127,7 +127,7 @@ dialog button:hover:not(:disabled) {
 dialog input[type="text"],
 dialog input[type="search"],
 dialog select {
-  background: var(--surface-1);
+  background-color: var(--surface-1);
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -217,8 +217,25 @@ dialog select {
 }
 #kr-negative-dialog .kr-negative-lab-group {
   background: rgba(255, 255, 255, 0.025);
-  border-color: var(--border-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+  overflow: clip;
+}
+#kr-negative-dialog .kr-negative-lab-group > summary {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  transition: background-color var(--ease);
+}
+#kr-negative-dialog .kr-negative-lab-group > summary:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+#kr-negative-dialog .kr-negative-lab-group[open] > summary {
+  background: rgba(255, 255, 255, 0.035);
+  border-bottom: 1px solid var(--border-subtle);
 }
 #kr-negative-dialog .kr-negative-lab-work {
   background: var(--surface-0);
@@ -243,6 +260,31 @@ dialog select {
   margin: 12px 0 16px;
 }
 
+.cell[data-virtual-copy="true"] .frame {
+  border-color: rgba(201, 162, 107, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(201, 162, 107, 0.25);
+}
+.cell[data-virtual-copy="true"] .name {
+  color: #f0d7ae;
+}
+#editor-size {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.editor-toolbar .title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+#editor-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* UX-1: Instrumentpresisjon – jevne siffer på alle tall og verdier */
 output,
 .kr17-value,
@@ -300,10 +342,10 @@ output,
   font-size: 12px;
 }
 .kr-raw-select-row select {
-  padding: 4px 8px;
+  padding: 5px 28px 5px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
-  background: var(--surface-1);
+  background-color: var(--surface-1);
   color: var(--text);
   font-size: 12px;
 }
@@ -350,6 +392,56 @@ output,
   background: var(--accent-soft);
   color: #f0d7ae;
   font-weight: 600;
+}
+
+/* Enkle og alltid synlige zoom-kontroller nederst til venstre over bildet */
+.kr-zoom-pill {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+}
+.kr-zoom-pill button {
+  padding: 3px 8px;
+  font-size: 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #cfcfcf;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kr-zoom-pill button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f2f2f2;
+}
+.kr-zoom-pill button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: #f0d7ae;
+  font-weight: 600;
+}
+.kr-zoom-pill-pct {
+  min-width: 44px;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  user-select: none;
+}
+/* Skjul dupliserte zoom-knapper i topplinjen når skjermen er smal så ingenting klippes */
+@media (max-width: 1280px) {
+  .editor-toolbar .zoom-controls {
+    display: none;
+  }
 }
 
 /* UX-1: Diskret backup-statusprikk i bunnlinjen */

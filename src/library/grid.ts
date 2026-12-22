@@ -32,6 +32,8 @@ interface CellParts {
   pairLabel: HTMLSpanElement;
 }
 
+const entryKey = (f: FileEntry): number => (f.virtualCopyId ? -f.virtualCopyId : f.id);
+
 export class VirtualGrid {
   private files: FileEntry[] = [];
   private originalFiles: FileEntry[] = [];
@@ -107,13 +109,13 @@ export class VirtualGrid {
     }
     if (resetScroll) this.viewport.scrollTop = 0;
     if (this.selection.size > 0) {
-      const present = new Set(files.map((f) => f.id));
+      const present = new Set(files.map(entryKey));
       for (const id of [...this.selection]) if (!present.has(id)) this.selection.delete(id);
       if (this.anchorId !== null && !present.has(this.anchorId)) this.anchorId = null;
     }
     if (this.selectedId !== null && !this.selection.has(this.selectedId)) {
-      const fallback = this.files.find((f) => this.selection.has(f.id));
-      this.selectedId = fallback?.id ?? null;
+      const fallback = this.files.find((f) => this.selection.has(entryKey(f)));
+      this.selectedId = fallback ? entryKey(fallback) : null;
       this.cb.onSelect(fallback ?? null);
     }
     this.notifyCount();
@@ -122,7 +124,7 @@ export class VirtualGrid {
 
   /** Velger ett bilde ut fra ID (f.eks. gjenoppretting ved oppstart). Returnerer om det fantes. */
   selectById(id: number): boolean {
-    const index = this.files.findIndex((f) => f.id === id);
+    const index = this.files.findIndex((f) => !f.virtualCopyId && f.id === id);
     if (index < 0) return false;
     this.select(index);
     return true;
@@ -132,10 +134,16 @@ export class VirtualGrid {
     return this.selectedId;
   }
 
-  /** Valgte bilder i visningsrekkefølge. */
+  /** Valgte bilder i visningsrekkefølge (ekte fil-IDer, uten duplikater). */
   selectedIds(): number[] {
     if (this.selection.size === 0) return [];
-    return this.files.filter((f) => this.selection.has(f.id)).map((f) => f.id);
+    return [...new Set(this.files.filter((f) => this.selection.has(entryKey(f))).map((f) => f.id))];
+  }
+
+  /** Valgte rader i rutenettet inkl. virtuelle kopier. */
+  selectedEntries(): FileEntry[] {
+    if (this.selection.size === 0) return [];
+    return this.files.filter((f) => this.selection.has(entryKey(f)));
   }
 
   get selectionCount(): number {
@@ -144,7 +152,7 @@ export class VirtualGrid {
 
   selectAll(): void {
     if (this.files.length === 0) return;
-    for (const f of this.files) this.selection.add(f.id);
+    for (const f of this.files) this.selection.add(entryKey(f));
     if (this.selectedId === null) this.setPrimary(this.files[0] ?? null);
     this.anchorId ??= this.selectedId;
     this.afterSelection();
@@ -153,7 +161,7 @@ export class VirtualGrid {
   // ---------- Utvalg ----------
 
   private setPrimary(file: FileEntry | null): void {
-    const id = file?.id ?? null;
+    const id = file ? entryKey(file) : null;
     if (id === this.selectedId) return;
     this.selectedId = id;
     this.cb.onSelect(file);
@@ -163,9 +171,10 @@ export class VirtualGrid {
   private select(index: number): void {
     const file = this.files[index];
     if (!file) return;
+    const key = entryKey(file);
     this.selection.clear();
-    this.selection.add(file.id);
-    this.anchorId = file.id;
+    this.selection.add(key);
+    this.anchorId = key;
     this.setPrimary(file);
     this.ensureVisible(index);
     this.afterSelection();
@@ -174,17 +183,18 @@ export class VirtualGrid {
   private toggle(index: number): void {
     const file = this.files[index];
     if (!file) return;
-    if (this.selection.has(file.id)) {
-      this.selection.delete(file.id);
-      if (this.selectedId === file.id) {
-        const next = this.files.find((f) => this.selection.has(f.id)) ?? null;
+    const key = entryKey(file);
+    if (this.selection.has(key)) {
+      this.selection.delete(key);
+      if (this.selectedId === key) {
+        const next = this.files.find((f) => this.selection.has(entryKey(f))) ?? null;
         this.setPrimary(next);
       }
     } else {
-      this.selection.add(file.id);
+      this.selection.add(key);
       this.setPrimary(file);
     }
-    this.anchorId = file.id;
+    this.anchorId = key;
     this.afterSelection();
   }
 
@@ -192,7 +202,7 @@ export class VirtualGrid {
   private extendTo(index: number, keep: boolean): void {
     const file = this.files[index];
     if (!file) return;
-    const anchorIndex = this.anchorId === null ? -1 : this.files.findIndex((f) => f.id === this.anchorId);
+    const anchorIndex = this.anchorId === null ? -1 : this.files.findIndex((f) => entryKey(f) === this.anchorId);
     if (anchorIndex < 0) {
       this.select(index);
       return;
@@ -201,7 +211,7 @@ export class VirtualGrid {
     const [a, b] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex];
     for (let i = a; i <= b; i++) {
       const f = this.files[i];
-      if (f) this.selection.add(f.id);
+      if (f) this.selection.add(entryKey(f));
     }
     this.setPrimary(file);
     this.ensureVisible(index);
@@ -379,10 +389,13 @@ export class VirtualGrid {
     cell.style.width = `${this.cellW}px`;
     cell.style.height = `${this.cellH}px`;
     cell.dataset.index = String(index);
-    const inSelection = this.selection.has(file.id);
+    const key = entryKey(file);
+    const inSelection = this.selection.has(key);
     cell.classList.toggle("selected", inSelection);
-    cell.classList.toggle("primary", inSelection && this.selection.size > 1 && file.id === this.selectedId);
+    cell.classList.toggle("primary", inSelection && this.selection.size > 1 && key === this.selectedId);
     cell.setAttribute("aria-selected", String(inSelection));
+    const isVc = file.virtualCopyId !== undefined;
+    cell.dataset.virtualCopy = isVc ? "true" : "false";
 
     const src = thumbUrl(file);
     if (cell.dataset.src !== src) {
@@ -390,15 +403,14 @@ export class VirtualGrid {
       cell.classList.remove("failed");
       cell.classList.add("loading");
       parts.img.src = src;
-      parts.name.textContent = file.fileName;
-      cell.title = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     }
-    parts.badge.hidden = !file.hasEdit;
+    parts.name.textContent = isVc ? `VK · ${file.virtualCopyName ?? "Kopi"} · ${file.fileName}` : file.fileName;
+    parts.badge.hidden = isVc || !file.hasEdit;
     // UI6B-GRID-PAIRING: badge is independent of edit status and survives cell reuse.
-    cell.dataset.rawJpegPair = this.pairedRawIds.has(file.id) ? "true" : "false";
-    parts.pairLabel.hidden = !this.pairedRawIds.has(file.id);
-    cell.dataset.filetype = file.fileName.split('.').pop()?.toUpperCase() ?? '';
-    cell.title = `${file.fileName} · ${file.rating ?? 0} stjerner${file.flag === 1 ? ' · Valgt' : file.flag === -1 ? ' · Forkastet' : ''}`;
+    cell.dataset.rawJpegPair = !isVc && this.pairedRawIds.has(file.id) ? "true" : "false";
+    parts.pairLabel.hidden = isVc || !this.pairedRawIds.has(file.id);
+    cell.dataset.filetype = isVc ? "VK" : (file.fileName.split('.').pop()?.toUpperCase() ?? '');
+    cell.title = `${isVc ? `Virtuell kopi: ${file.virtualCopyName ?? "Kopi"} · ` : ""}${file.fileName} · ${file.rating ?? 0} stjerner${file.flag === 1 ? ' · Valgt' : file.flag === -1 ? ' · Forkastet' : ''}`;
     renderCellMarks(cell, file);
   }
 
@@ -409,7 +421,7 @@ export class VirtualGrid {
   }
 
   private selectedIndex(): number {
-    return this.selectedId === null ? -1 : this.files.findIndex((f) => f.id === this.selectedId);
+    return this.selectedId === null ? -1 : this.files.findIndex((f) => entryKey(f) === this.selectedId);
   }
 
   private ensureVisible(index: number): void {
