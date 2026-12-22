@@ -52,12 +52,6 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
   },
   { id: "lens", label: "Objektivkorrigering", keys: ["lensDistortion", "lensVignette", "lensCA"], defaultOn: true },
   { id: "grain", label: "Korn", keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
-  {
-    id: "negGpu",
-    label: "Negativ (GPU)",
-    keys: ["negInvert", "negGamma", "negBaseR", "negBaseG", "negBaseB"],
-    defaultOn: false,
-  },
   { id: "local", label: "Lokale justeringer", keys: ["masks"], defaultOn: false },
   {
     id: "geometry",
@@ -296,6 +290,10 @@ export class SettingsClipboard {
     }
   }
 
+  get clipFrom(): string {
+    return this.clip?.from ?? "";
+  }
+
   async copy(): Promise<void> {
     if (this.busy) return;
     const file = this.host.source();
@@ -303,9 +301,15 @@ export class SettingsClipboard {
       this.host.status("Velg et bilde å kopiere fra", true);
       return;
     }
+    await this.copyFrom(file);
+  }
+
+  async copyFrom(file: FileEntry): Promise<void> {
+    if (this.busy) return;
     let settings: DevelopSettings;
     try {
-      settings = (this.host.mode() === "develop" ? this.host.editorSettings() : null) ?? (await this.read(file));
+      const editorNow = this.host.mode() === "develop" && this.host.source()?.id === file.id ? this.host.editorSettings() : null;
+      settings = editorNow ?? (await this.read(file));
     } catch (err) {
       this.host.status(`Kunne ikke lese redigeringene til ${file.fileName}: ${errorText(err)}`, true);
       return;
@@ -321,7 +325,7 @@ export class SettingsClipboard {
     if (this.busy) return;
     const clip = this.clip;
     if (!clip) {
-      this.host.status("Ingenting kopiert ennå – trykk Ctrl+Shift+C på et redigert bilde først", true);
+      this.host.status("Ingenting kopiert ennå – høyreklikk eller trykk Ctrl+Shift+C på et bilde først", true);
       return;
     }
     if (this.host.mode() === "develop") {
@@ -329,13 +333,23 @@ export class SettingsClipboard {
       else this.host.status("Bildet er ikke klart for redigering ennå", true);
       return;
     }
+    await this.pasteTo(this.host.targets());
+  }
+
+  async pasteTo(explicitTargets: FileEntry[]): Promise<void> {
+    if (this.busy) return;
+    const clip = this.clip;
+    if (!clip) {
+      this.host.status("Ingenting kopiert ennå – høyreklikk eller trykk Ctrl+Shift+C på et bilde først", true);
+      return;
+    }
     // UI8E-BATCH-UX: source image must never be counted as a paste target.
     const sourceId = clip.sourceId;
-    const targets = [...new Map(this.host.targets()
+    const targets = [...new Map(explicitTargets
       .filter((file) => file.id !== sourceId)
       .map((file) => [file.id, file] as const)).values()];
     if (targets.length === 0) {
-      this.host.status("Velg bildene du vil lime inn på (Ctrl/Shift+klikk eller Ctrl+A)", true);
+      this.host.status("Velg bildene du vil lime inn på (huk av eller Ctrl/Shift+klikk)", true);
       return;
     }
     // UI8: forhåndsvisning og dialog for flere bilder; ett bilde limes inn direkte (kan angres med Ctrl+Shift+Z).

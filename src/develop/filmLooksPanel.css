@@ -71,7 +71,51 @@
 .kr-looks-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.kr-looks-grid.is-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
   gap: 6px;
+  padding-bottom: 4px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+.kr-looks-grid.is-strip .kr-look-card {
+  flex: 0 0 104px;
+  scroll-snap-align: start;
+}
+.kr-looks-grid.is-capped {
+  max-height: 236px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+.kr-looks-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.kr-looks-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.kr-looks-chip:hover {
+  color: var(--text);
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.25));
+}
+.kr-looks-chip[aria-pressed="true"] {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.18));
+  border-color: var(--accent, #c9a26b);
+  color: #f0d7ae;
+  font-weight: 600;
 }
 .kr-looks-grid.is-raw-inactive { opacity: 0.55; }
 

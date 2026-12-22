@@ -1,13 +1,70 @@
-.hsl-tabs { display: flex; gap: 2px; margin-bottom: 10px; border-bottom: 1px solid var(--panel-border, #2a2a2a); }
+/* Kompakt HSL-fargemikser: fargeprikker (én farge om gangen) + valgfri Alle-visning */
+.hsl-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.hsl-dot-bar { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+.hsl-dot {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--dot-color, #888);
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.hsl-dot:hover { transform: scale(1.1); }
+.hsl-dot.active {
+  border-color: #f5f5f5;
+  box-shadow: 0 0 0 2px var(--accent, #c9a26b);
+}
+.hsl-dot.changed::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--accent, #c9a26b);
+}
+.hsl-dot:focus-visible { outline: 2px solid var(--accent, #c9a26b); outline-offset: 2px; }
+.hsl-mode-all {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--panel-border, #2a2a2a);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #8a8a8a);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hsl-mode-all:hover { color: var(--text, #d8d8d8); border-color: var(--accent, #c9a26b); }
+.hsl-mode-all[aria-pressed="true"] {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.18));
+  border-color: var(--accent, #c9a26b);
+  color: #f0d7ae;
+}
+.hsl-color-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted, #8a8a8a);
+  letter-spacing: 0.02em;
+  margin-top: 2px;
+}
+.hsl-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--panel-border, #2a2a2a); }
 .hsl-tab {
   flex: 1;
-  padding: 5px 4px;
+  padding: 4px 4px;
   border: none;
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--muted, #8a8a8a);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   cursor: pointer;
 }
 .hsl-tab:hover { color: var(--text, #d8d8d8); }

@@ -55,48 +55,135 @@ export const HSL_SLIDERS: SliderDef[] = HSL_CHANNELS.flatMap((ch) =>
 );
 
 const TAB_KEY = "kornrom.hslTab.v1";
+const COLOR_KEY = "kornrom.hslColor.v1";
+const MODE_KEY = "kornrom.hslView.v1";
 
-/** Faneknapper over HSL-gliderne. Kalles etter at panelet er bygget. */
+/** Kompakt fargeprikk-velger over HSL-gliderne (3 glidere for én farge, eller klassisk Alle-visning). */
 export function mountHslTabs(slot: HTMLElement): void {
   const section = slot.closest(".develop-group");
   if (!section) return;
-  slot.className = "hsl-tabs";
-  slot.setAttribute("role", "tablist");
-  let current: HslChannel = "Sat";
+  slot.className = "hsl-controls";
+
+  let viewMode: "single" | "all" = "single";
+  let currentColor: HslColorId = "Orange";
+  let currentChannel: HslChannel = "Sat";
   try {
-    const saved = localStorage.getItem(TAB_KEY);
-    if (saved === "Hue" || saved === "Sat" || saved === "Lum") current = saved;
-  } catch {
-    /* standard */
-  }
-  const buttons = HSL_CHANNELS.map((ch) => {
+    const m = localStorage.getItem(MODE_KEY);
+    if (m === "single" || m === "all") viewMode = m;
+    const c = localStorage.getItem(COLOR_KEY) as HslColorId | null;
+    if (c && HSL_COLORS.some((x) => x.id === c)) currentColor = c;
+    const ch = localStorage.getItem(TAB_KEY);
+    if (ch === "Hue" || ch === "Sat" || ch === "Lum") currentChannel = ch;
+  } catch { /* standard */ }
+
+  const dotBar = document.createElement("div");
+  dotBar.className = "hsl-dot-bar";
+  dotBar.setAttribute("role", "radiogroup");
+  dotBar.setAttribute("aria-label", "Velg fargeområde");
+
+  const dots = HSL_COLORS.map((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "hsl-dot";
+    b.title = c.name;
+    b.setAttribute("aria-label", c.name);
+    b.style.setProperty("--dot-color", c.css);
+    b.addEventListener("click", () => {
+      currentColor = c.id;
+      viewMode = "single";
+      try {
+        localStorage.setItem(COLOR_KEY, currentColor);
+        localStorage.setItem(MODE_KEY, viewMode);
+      } catch { /* optional */ }
+      show();
+    });
+    dotBar.append(b);
+    return { b, def: c };
+  });
+
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "hsl-mode-all";
+  allBtn.textContent = "Alle";
+  allBtn.title = "Bytt mellom kompakt én-farge-visning og alle 8 glidere";
+  allBtn.addEventListener("click", () => {
+    viewMode = viewMode === "single" ? "all" : "single";
+    try { localStorage.setItem(MODE_KEY, viewMode); } catch { /* optional */ }
+    show();
+  });
+  dotBar.append(allBtn);
+
+  const colorName = document.createElement("div");
+  colorName.className = "hsl-color-name";
+
+  const tabBar = document.createElement("div");
+  tabBar.className = "hsl-tabs";
+  tabBar.setAttribute("role", "tablist");
+  const tabButtons = HSL_CHANNELS.map((ch) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "hsl-tab";
     b.textContent = ch.label;
     b.setAttribute("role", "tab");
     b.addEventListener("click", () => {
-      current = ch.id;
-      try {
-        localStorage.setItem(TAB_KEY, current);
-      } catch {
-        /* bare en bekvemmelighet */
-      }
+      currentChannel = ch.id;
+      try { localStorage.setItem(TAB_KEY, currentChannel); } catch { /* optional */ }
       show();
     });
+    tabBar.append(b);
     return { b, id: ch.id };
   });
-  const show = (): void => {
-    for (const { b, id } of buttons) {
-      b.classList.toggle("active", id === current);
-      b.setAttribute("aria-selected", String(id === current));
-    }
-    for (const row of section.querySelectorAll<HTMLElement>(".slider-row")) {
-      const id = row.querySelector("input")?.id ?? "";
-      if (!id.startsWith("slider-hsl")) continue;
-      row.hidden = !id.endsWith(current);
+
+  const rows = [...section.querySelectorAll<HTMLElement>(".slider-row")]
+    .map((row) => ({ row, input: row.querySelector<HTMLInputElement>("input"), label: row.querySelector<HTMLLabelElement>("label") }))
+    .filter((r): r is { row: HTMLElement; input: HTMLInputElement; label: HTMLLabelElement | null } => Boolean(r.input?.id.startsWith("slider-hsl")));
+
+  // Husk opprinnelig fargenavn på hver label så vi kan bytte til «Fargetone/Metning/Lysstyrke» i én-farge-modus.
+  const origLabels = new Map<HTMLElement, string>();
+  for (const r of rows) {
+    if (r.label) origLabels.set(r.label, r.label.textContent ?? "");
+  }
+
+  const updateChangedDots = (): void => {
+    for (const { b, def } of dots) {
+      const changed = rows.some((r) => r.input.id.startsWith(`slider-hsl${def.id}`) && Math.abs(Number(r.input.value)) > 0.01);
+      b.classList.toggle("changed", changed);
     }
   };
-  slot.replaceChildren(...buttons.map((x) => x.b));
+
+  const show = (): void => {
+    const isSingle = viewMode === "single";
+    allBtn.setAttribute("aria-pressed", String(!isSingle));
+    tabBar.hidden = isSingle;
+    colorName.hidden = !isSingle;
+    const def = HSL_COLORS.find((c) => c.id === currentColor);
+    colorName.textContent = def ? def.name : currentColor;
+    for (const { b, def: c } of dots) {
+      const active = isSingle && c.id === currentColor;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-checked", String(active));
+    }
+    for (const { b, id } of tabButtons) {
+      b.classList.toggle("active", id === currentChannel);
+      b.setAttribute("aria-selected", String(id === currentChannel));
+    }
+    for (const r of rows) {
+      const id = r.input.id;
+      if (isSingle) {
+        const matchColor = id.startsWith(`slider-hsl${currentColor}`);
+        r.row.hidden = !matchColor;
+        if (matchColor && r.label) {
+          r.label.textContent = id.endsWith("Hue") ? "Fargetone" : id.endsWith("Sat") ? "Metning" : "Lysstyrke";
+        }
+      } else {
+        r.row.hidden = !id.endsWith(currentChannel);
+        if (r.label) r.label.textContent = origLabels.get(r.label) ?? r.label.textContent;
+      }
+    }
+    updateChangedDots();
+  };
+
+  section.addEventListener("input", () => updateChangedDots());
+  slot.replaceChildren(dotBar, colorName, tabBar);
   show();
 }

@@ -63,6 +63,9 @@
   border-color: #e07a6a;
   background: rgba(224, 122, 106, 0.22);
 }
+.kr-spot-heal-marker.is-stroke {
+  border-radius: 999px;
+}
 .editor-stage canvas.spot-heal-active {
   cursor: crosshair;
 }

@@ -22,7 +22,7 @@ import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceP
 import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { darkPrompt } from '../ui/darkDialogs';
-import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeColorMode, type NegativeSettings } from './negativeBatch';
 import {
   BUILTIN_FILM_PRESETS,
   deleteUserFilmPreset,
@@ -122,8 +122,13 @@ export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma =
   return new ImageData(output, src.width, src.height);
 }
 
-export function openNegativeConverterFromArw(fileId: number, fileName: string): void {
-  openNegativeConverter({ fileId, fileName });
+export interface NegativeOpenOptions {
+  /** Forvalgt modus når bildet ikke har lagrede sidecar-innstillinger ennå (arvet fra filmrull). */
+  initialMode?: NegativeColorMode;
+}
+
+export function openNegativeConverterFromArw(fileId: number, fileName: string, opts?: NegativeOpenOptions): void {
+  openNegativeConverter({ fileId, fileName }, opts);
 }
 
 export function closeNegativeConverter(): void {
@@ -131,7 +136,7 @@ export function closeNegativeConverter(): void {
   if (existing?.open) existing.close();
 }
 
-export function openNegativeConverter(raw?: { fileId: number; fileName: string }): void {
+export function openNegativeConverter(raw?: { fileId: number; fileName: string }, opts?: NegativeOpenOptions): void {
   const old = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
   if (old) {
     if (old.open) old.close();
@@ -1779,17 +1784,28 @@ renderHealOverlay();
               : getNegativeSettings(raw.fileId);
             if (stored) applySettings(stored);
             else if (source) {
+              if (opts?.initialMode) {
+                colorMode.value = opts.initialMode;
+                updateDensityControls();
+              }
               const autoBase = measureInitialBase(source);
-              if (autoBase) {
+              if (autoBase && opts?.initialMode !== 'slide') {
                 base = autoBase;
                 baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (automatisk ved åpning)`;
-                status.textContent = 'Automatisk filmbase foreslått. Kontroller mot manuell måling.';
+                status.textContent = opts?.initialMode === 'bw'
+                  ? 'Svart-hvitt-modus arvet fra filmrull. Kontroller eksponering og kontrast.'
+                  : 'Automatisk filmbase foreslått. Kontroller mot manuell måling.';
+              } else if (opts?.initialMode === 'slide') {
+                baseText.textContent = 'Filmbase: ikke brukt i Dias / Positiv-modus';
+                status.textContent = 'Dias / Positiv-modus arvet fra filmrull.';
               } else {
                 baseText.textContent = 'Filmbase: nøytral (ingen sikker automatisk måling).';
               }
             }
-              // NEGATIVLAB8G-RESET: stored EV/gamma must not override a remembered UltraMax preset.
-              try { if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') applyUltramaxPreset(); } catch { /* ignore */ }
+              // NEGATIVLAB8G-RESET: stored EV/gamma must not override a remembered UltraMax preset (men ikke overstyr arvet S/H eller Dias fra filmrull).
+              try {
+                if (!opts?.initialMode && localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') applyUltramaxPreset();
+              } catch { /* ignore */ }
             sidecarStatus.textContent = sidecar ? 'Innstillinger: lastet' : 'Innstillinger: klar (lokale innstillinger beholdt)';
             sidecarEnabled = true;
           } catch (err) {

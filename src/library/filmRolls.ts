@@ -6,6 +6,7 @@ import { ask, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 import { thumbUrl, type FileEntry } from "../api";
 import { openNegativeConverter, openNegativeConverterFromArw } from "../negative/negativeConverter";
+import { inferColorModeFromRoll } from "../negative/negativeRollMode";
 import { setNegativeRoll } from "../negative/negativeRoll";
 import { showContextMenu } from "./contextMenu";
 
@@ -459,9 +460,10 @@ export class FilmRollsPanel {
         files.map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })),
         metaParts.join(" · "),
       );
+      const initialMode = inferColorModeFromRoll(roll.devMethod, roll.filmStock) ?? undefined;
       const firstRaw = files.find((f) => /\.(arw|cr2|cr3|nef|nrw|raf|dng|orf|rw2|pef|srw)$/i.test(f.fileName));
-      if (firstRaw) openNegativeConverterFromArw(firstRaw.id, firstRaw.fileName);
-      else openNegativeConverter();
+      if (firstRaw) openNegativeConverterFromArw(firstRaw.id, firstRaw.fileName, { initialMode });
+      else openNegativeConverter(undefined, { initialMode });
     } catch (err) {
       this.host.status(`Kunne ikke åpne filmrull i Negativlab: ${errorText(err)}`, true);
     }

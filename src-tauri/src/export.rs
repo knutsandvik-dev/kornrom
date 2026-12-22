@@ -658,6 +658,144 @@ pub fn insert_exif_avif(avif: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
 
 // ---------- Koding og skriving ----------
 
+fn srgb_icc_profile() -> Vec<u8> {
+    // Minimal, spec-compliant sRGB IEC61966-2.1 ICC v2.1 profile (D50 PCS, Bradford-adapted primaries).
+    let s15f16 = |v: f64| -> [u8; 4] { ((v * 65536.0).round() as i32).to_be_bytes() };
+    let xyz_tag = |x: f64, y: f64, z: f64| -> Vec<u8> {
+        let mut b = Vec::with_capacity(20);
+        b.extend_from_slice(b"XYZ ");
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b.extend_from_slice(&s15f16(x));
+        b.extend_from_slice(&s15f16(y));
+        b.extend_from_slice(&s15f16(z));
+        b
+    };
+    let text_tag = |s: &str| -> Vec<u8> {
+        let mut b = Vec::with_capacity(8 + s.len() + 1);
+        b.extend_from_slice(b"text");
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b.extend_from_slice(s.as_bytes());
+        b.push(0);
+        b
+    };
+    let desc_tag = |s: &str| -> Vec<u8> {
+        let ascii_len = (s.len() + 1) as u32;
+        let mut b = Vec::with_capacity(90 + s.len());
+        b.extend_from_slice(b"desc");
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b.extend_from_slice(&ascii_len.to_be_bytes());
+        b.extend_from_slice(s.as_bytes());
+        b.push(0);
+        b.extend_from_slice(&0u32.to_be_bytes()); // unicode lang code
+        b.extend_from_slice(&0u32.to_be_bytes()); // unicode count
+        b.extend_from_slice(&0u16.to_be_bytes()); // script code
+        b.push(0); // mac count
+        b.extend_from_slice(&[0u8; 67]); // mac name
+        b
+    };
+    let srgb_trc_tag = || -> Vec<u8> {
+        let n = 256u32;
+        let mut b = Vec::with_capacity(12 + n as usize * 2);
+        b.extend_from_slice(b"curv");
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b.extend_from_slice(&n.to_be_bytes());
+        for i in 0..n {
+            let x = i as f64 / (n - 1) as f64;
+            let lin = if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+            let v = (lin * 65535.0).round().clamp(0.0, 65535.0) as u16;
+            b.extend_from_slice(&v.to_be_bytes());
+        }
+        b
+    };
+
+    let trc = srgb_trc_tag();
+    let tags: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"desc", desc_tag("sRGB IEC61966-2.1")),
+        (b"cprt", text_tag("Public Domain")),
+        (b"wtpt", xyz_tag(0.95047, 1.0, 1.08883)),
+        (b"rXYZ", xyz_tag(0.43607, 0.22250, 0.01393)),
+        (b"gXYZ", xyz_tag(0.38506, 0.71688, 0.09710)),
+        (b"bXYZ", xyz_tag(0.14308, 0.06062, 0.71417)),
+        (b"rTRC", trc.clone()),
+        (b"gTRC", trc.clone()),
+        (b"bTRC", trc),
+    ];
+
+    let tag_table_size = 4 + tags.len() * 12;
+    let mut data_offset = 128 + tag_table_size;
+    let mut table = Vec::with_capacity(tag_table_size);
+    table.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    let mut body = Vec::new();
+    for (sig, payload) in &tags {
+        table.extend_from_slice(*sig);
+        table.extend_from_slice(&(data_offset as u32).to_be_bytes());
+        table.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        body.extend_from_slice(payload);
+        let pad = (4 - (payload.len() % 4)) % 4;
+        body.extend(std::iter::repeat_n(0u8, pad));
+        data_offset += payload.len() + pad;
+    }
+
+    let mut hdr = vec![0u8; 128];
+    let total_size = (128 + table.len() + body.len()) as u32;
+    hdr[0..4].copy_from_slice(&total_size.to_be_bytes());
+    hdr[8..12].copy_from_slice(&[2, 0x10, 0, 0]); // ICC v2.1.0
+    hdr[12..16].copy_from_slice(b"mntr");
+    hdr[16..20].copy_from_slice(b"RGB ");
+    hdr[20..24].copy_from_slice(b"XYZ ");
+    hdr[36..40].copy_from_slice(b"acsp");
+    hdr[68..72].copy_from_slice(&s15f16(0.9642));
+    hdr[72..76].copy_from_slice(&s15f16(1.0));
+    hdr[76..80].copy_from_slice(&s15f16(0.8249));
+    hdr.extend_from_slice(&table);
+    hdr.extend_from_slice(&body);
+    hdr
+}
+
+fn insert_icc_jpeg(jpeg: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
+    if jpeg.len() < 4 || jpeg[0..2] != [0xFF, 0xD8] || icc.len() + 16 > 0xFFFF {
+        return None;
+    }
+    let mut pos = 2;
+    while pos + 4 <= jpeg.len() && jpeg[pos] == 0xFF && (jpeg[pos + 1] == 0xE0 || jpeg[pos + 1] == 0xE1) {
+        pos += 2 + u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]) as usize;
+    }
+    let seg_len = (2 + 14 + icc.len()) as u16;
+    let mut out = Vec::with_capacity(jpeg.len() + seg_len as usize + 2);
+    out.extend_from_slice(&jpeg[..pos]);
+    out.extend_from_slice(&[0xFF, 0xE2]);
+    out.extend_from_slice(&seg_len.to_be_bytes());
+    out.extend_from_slice(b"ICC_PROFILE\0\x01\x01");
+    out.extend_from_slice(icc);
+    out.extend_from_slice(&jpeg[pos..]);
+    Some(out)
+}
+
+fn insert_srgb_chunk_png(png: &[u8]) -> Option<Vec<u8>> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if png.len() < SIG.len() + 25 || !png.starts_with(SIG) {
+        return None;
+    }
+    // Insert right after IHDR (must precede IDAT per PNG spec).
+    let ihdr_len = u32::from_be_bytes([png[8], png[9], png[10], png[11]]) as usize;
+    let insert_at = SIG.len() + 12 + ihdr_len;
+    if insert_at > png.len() {
+        return None;
+    }
+    let mut chunk = Vec::with_capacity(13);
+    chunk.extend_from_slice(&1u32.to_be_bytes());
+    chunk.extend_from_slice(b"sRGB");
+    chunk.push(0); // Perceptual rendering intent
+    let crc = crc32(&chunk[4..]);
+    chunk.extend_from_slice(&crc.to_be_bytes());
+
+    let mut out = Vec::with_capacity(png.len() + chunk.len());
+    out.extend_from_slice(&png[..insert_at]);
+    out.extend_from_slice(&chunk);
+    out.extend_from_slice(&png[insert_at..]);
+    Some(out)
+}
+
 fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(Vec<u8>, bool), String> {
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, meta.quality)
@@ -670,10 +808,15 @@ fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(V
             None
         }
     };
-    match exif.as_deref().and_then(|t| insert_exif(&out, t)) {
-        Some(with) => Ok((with, true)),
-        None => Ok((out, false)),
+    let (mut bytes, has_exif) = match exif.as_deref().and_then(|t| insert_exif(&out, t)) {
+        Some(with) => (with, true),
+        None => (out, false),
+    };
+    let icc = srgb_icc_profile();
+    if let Some(with_icc) = insert_icc_jpeg(&bytes, &icc) {
+        bytes = with_icc;
     }
+    Ok((bytes, has_exif))
 }
 
 fn build_exif_opt(photo: &PhotoMeta) -> Option<Vec<u8>> {
@@ -702,14 +845,15 @@ fn write_png(path: &Path, meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -
             if meta.bits == 16 { ExtendedColorType::Rgb16 } else { ExtendedColorType::Rgb8 },
         )
         .map_err(|e| format!("PNG-koding feilet: {e}"))?;
-    let exif = build_exif_opt(photo).and_then(|t| insert_exif_png(&out, &t));
+    let with_srgb = insert_srgb_chunk_png(&out).unwrap_or(out);
+    let exif = build_exif_opt(photo).and_then(|t| insert_exif_png(&with_srgb, &t));
     match exif {
         Some(with) => {
             write_atomic_bytes(path, &with)?;
             Ok(true)
         }
         None => {
-            write_atomic_bytes(path, &out)?;
+            write_atomic_bytes(path, &with_srgb)?;
             Ok(false)
         }
     }
@@ -773,6 +917,8 @@ macro_rules! write_tiff_tags {
         if let Some(v) = &m.datetime {
             $dir.write_tag(TiffTag::Unknown(306), v.as_str()).map_err(tiff_err)?;
         }
+        let icc = srgb_icc_profile();
+        $dir.write_tag(TiffTag::Unknown(34675), icc.as_slice()).map_err(tiff_err)?;
     }};
 }
 
@@ -1054,6 +1200,37 @@ mod tests {
         let avif_bytes = fs::read(&avif_path).expect("les avif");
         let avif_exif = exif::Reader::new().read_from_container(&mut Cursor::new(&avif_bytes)).expect("les avif exif");
         assert!(avif_exif.get_field(Tag::Model, In::PRIMARY).expect("model").display_value().to_string().contains("X-Pro1"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn embeds_srgb_icc_in_jpeg_png_and_tiff() {
+        let dir = tmpdir("icc");
+        let photo = PhotoMeta::default();
+        let pixels = vec![128u8; 4 * 4 * 3];
+
+        let jpeg_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 90, width: 4, height: 4, bits: 8 };
+        let (jpeg, _) = encode_jpeg(&jpeg_meta, &pixels, &photo).expect("jpeg");
+        assert!(jpeg.windows(12).any(|w| w == b"ICC_PROFILE\0"), "JPEG skal ha APP2 ICC_PROFILE");
+        assert!(jpeg.windows(4).any(|w| w == b"acsp"), "ICC-profil skal inneholde acsp-signatur");
+        assert_eq!(image::load_from_memory(&jpeg).expect("gyldig jpeg").width(), 4);
+
+        let png_path = dir.join("out.png");
+        let png_meta = ExportMeta { format: ExportFormat::Png, ..jpeg_meta.clone() };
+        write_png(&png_path, &png_meta, &pixels, &photo).expect("png");
+        let png = fs::read(&png_path).expect("les png");
+        let srgb_pos = png.windows(4).position(|w| w == b"sRGB").expect("PNG skal ha sRGB-chunk");
+        let idat_pos = png.windows(4).position(|w| w == b"IDAT").expect("PNG skal ha IDAT-chunk");
+        assert!(srgb_pos < idat_pos, "sRGB-chunk må komme før IDAT");
+        assert_eq!(image::load_from_memory(&png).expect("gyldig png").width(), 4);
+
+        let tif_path = dir.join("out.tif");
+        let tif_meta = ExportMeta { format: ExportFormat::Tiff, ..jpeg_meta };
+        write_tiff(&tif_path, &tif_meta, &pixels, &photo).expect("tiff");
+        let tif = fs::read(&tif_path).expect("les tiff");
+        assert!(tif.windows(4).any(|w| w == b"acsp"), "TIFF skal ha InterColorProfile med acsp");
+        assert_eq!(image::load_from_memory(&tif).expect("gyldig tiff").width(), 4);
 
         let _ = fs::remove_dir_all(&dir);
     }

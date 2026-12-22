@@ -1,4 +1,5 @@
-// UI-kontroller og overlegg for ikke-destruktiv støv-/flekkfjerning i Rediger.
+// UI-kontroller og overlegg for ikke-destruktiv støv-, hår- og ripefjerning i Rediger.
+// Klikk for rundt punkt, eller klikk-og-dra for linjestrøk (riper / hår).
 import "./spotHealUi.css";
 import type { Geometry } from "./geometry";
 import { MAX_SPOT_HEALS, type SpotHeal } from "./spotHeals";
@@ -16,7 +17,8 @@ export interface SpotHealHost {
 
 export class SpotHealTool {
   private _active = false;
-  private brushRadius = 0.014; // 1.4 % av lengste side
+  private brushRadius = 0.014;
+  private dragStart: { x: number; y: number; id: number } | null = null;
   private readonly root: HTMLDivElement;
   private readonly overlay: HTMLDivElement;
   private readonly toggleBtn: HTMLButtonElement;
@@ -39,7 +41,7 @@ export class SpotHealTool {
     this.toggleBtn.type = "button";
     this.toggleBtn.className = "small kr-spot-heal-toggle";
     this.toggleBtn.textContent = "Støvfjerning";
-    this.toggleBtn.title = "Klikk på støv eller flekker i bildet for å fjerne dem ([ og ] endrer størrelse)";
+    this.toggleBtn.title = "Klikk for støvpunkt, eller dra en strek for hår/ripe ([ og ] endrer størrelse)";
     this.toggleBtn.setAttribute("aria-pressed", "false");
     this.toggleBtn.addEventListener("click", () => this.toggle());
 
@@ -47,14 +49,14 @@ export class SpotHealTool {
     this.undoBtn.type = "button";
     this.undoBtn.className = "small";
     this.undoBtn.textContent = "Angre";
-    this.undoBtn.title = "Fjern siste støvpunkt";
+    this.undoBtn.title = "Fjern siste støv-/ripepunkt";
     this.undoBtn.addEventListener("click", () => this.undoLast());
 
     this.clearBtn = document.createElement("button");
     this.clearBtn.type = "button";
     this.clearBtn.className = "small";
     this.clearBtn.textContent = "Tøm";
-    this.clearBtn.title = "Fjern alle støvpunkter på dette bildet";
+    this.clearBtn.title = "Fjern alle støv-/ripepunkter på dette bildet";
     this.clearBtn.addEventListener("click", () => this.clearAll());
     row.append(this.toggleBtn, this.undoBtn, this.clearBtn);
 
@@ -105,16 +107,18 @@ export class SpotHealTool {
       return;
     }
     this._active = on;
+    this.dragStart = null;
     this.toggleBtn.setAttribute("aria-pressed", String(on));
     this.host.canvas().classList.toggle("spot-heal-active", on);
     if (on) {
-      this.host.status("Støvfjerning aktiv: klikk på støv/flekker · [ / ] endrer størrelse · Esc avslutter");
+      this.host.status("Støvfjerning: klikk for støv · dra en strek for hår/ripe · [ / ] størrelse · Esc avslutter");
     }
     this.layout();
   }
 
   reset(): void {
     this._active = false;
+    this.dragStart = null;
     this.toggleBtn.setAttribute("aria-pressed", "false");
     this.host.canvas().classList.remove("spot-heal-active");
     this.overlay.hidden = true;
@@ -142,14 +146,9 @@ export class SpotHealTool {
     return false;
   }
 
-  addAtClientPoint(clientX: number, clientY: number): void {
+  private clientToNormalized(clientX: number, clientY: number): { x: number; y: number } | null {
     const src = this.host.source();
-    if (!src || this.host.locked()) return;
-    const spots = this.host.spots();
-    if (spots.length >= MAX_SPOT_HEALS) {
-      this.host.status(`Maks ${MAX_SPOT_HEALS} støvpunkter per bilde.`, true);
-      return;
-    }
+    if (!src) return null;
     const rect = this.host.canvas().getBoundingClientRect();
     const v = this.host.view();
     const fx = (clientX - rect.left) * v.dpr;
@@ -157,14 +156,54 @@ export class SpotHealTool {
     const ox = (fx - v.offsetX) / v.scale;
     const oy = (fy - v.offsetY) / v.scale;
     const g = this.host.geometry();
-    // out -> src (same affine transform as fragment shader)
     const sx = g ? g.m[0] * ox + g.m[1] * oy + g.m[2] : ox;
     const sy = g ? g.m[3] * ox + g.m[4] * oy + g.m[5] : oy;
-    if (sx < 0 || sy < 0 || sx >= src.w || sy >= src.h) return;
-    const nx = Math.round((sx / src.w) * 1e4) / 1e4;
-    const ny = Math.round((sy / src.h) * 1e4) / 1e4;
+    if (sx < 0 || sy < 0 || sx >= src.w || sy >= src.h) return null;
+    return {
+      x: Math.round((sx / src.w) * 1e4) / 1e4,
+      y: Math.round((sy / src.h) * 1e4) / 1e4,
+    };
+  }
+
+  pointerDown(ev: PointerEvent): void {
+    const pt = this.clientToNormalized(ev.clientX, ev.clientY);
+    if (!pt || this.host.locked()) return;
+    if (this.host.spots().length >= MAX_SPOT_HEALS) {
+      this.host.status(`Maks ${MAX_SPOT_HEALS} støv-/ripepunkter per bilde.`, true);
+      return;
+    }
+    this.host.canvas().setPointerCapture(ev.pointerId);
+    this.dragStart = { x: pt.x, y: pt.y, id: ev.pointerId };
+  }
+
+  pointerUp(ev: PointerEvent): boolean {
+    const start = this.dragStart;
+    if (!start || start.id !== ev.pointerId) return false;
+    this.dragStart = null;
+    if (this.host.canvas().hasPointerCapture(ev.pointerId)) {
+      this.host.canvas().releasePointerCapture(ev.pointerId);
+    }
+    const end = this.clientToNormalized(ev.clientX, ev.clientY) ?? start;
     const nr = Math.round(this.brushRadius * 1e4) / 1e4;
-    this.host.update([...spots, { x: nx, y: ny, r: nr }]);
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    const spot: SpotHeal = dist > 0.004
+      ? { x: start.x, y: start.y, x2: end.x, y2: end.y, r: nr }
+      : { x: start.x, y: start.y, r: nr };
+    this.host.update([...this.host.spots(), spot]);
+    this.sync();
+    return true;
+  }
+
+  addAtClientPoint(clientX: number, clientY: number): void {
+    const pt = this.clientToNormalized(clientX, clientY);
+    if (!pt || this.host.locked()) return;
+    const spots = this.host.spots();
+    if (spots.length >= MAX_SPOT_HEALS) {
+      this.host.status(`Maks ${MAX_SPOT_HEALS} støv-/ripepunkter per bilde.`, true);
+      return;
+    }
+    const nr = Math.round(this.brushRadius * 1e4) / 1e4;
+    this.host.update([...spots, { x: pt.x, y: pt.y, r: nr }]);
     this.sync();
   }
 
@@ -187,8 +226,8 @@ export class SpotHealTool {
     this.undoBtn.disabled = n === 0 || this.host.locked();
     this.clearBtn.disabled = n === 0 || this.host.locked();
     this.meta.textContent = n === 0
-      ? `Ingen punkter (maks ${MAX_SPOT_HEALS}).`
-      : `${n} av ${MAX_SPOT_HEALS} støvpunkter · klikk på en markør for å fjerne`;
+      ? `Klikk eller dra en strek (maks ${MAX_SPOT_HEALS}).`
+      : `${n} av ${MAX_SPOT_HEALS} merker · klikk på en markør for å fjerne`;
     this.layout();
   }
 
@@ -202,7 +241,6 @@ export class SpotHealTool {
     }
     this.overlay.hidden = false;
     const g = this.host.geometry();
-    // Inverter utdata -> kilde affin transform: [a b tx; c d ty]
     const a = g ? g.m[0] : 1, b = g ? g.m[1] : 0, tx = g ? g.m[2] : 0;
     const c = g ? g.m[3] : 0, d = g ? g.m[4] : 1, ty = g ? g.m[5] : 0;
     const det = a * d - b * c;
@@ -212,24 +250,41 @@ export class SpotHealTool {
     }
     const v = this.host.view();
     const longSide = Math.max(src.w, src.h);
-    const els: HTMLButtonElement[] = [];
-    spots.forEach((s, idx) => {
-      const rx = s.x * src.w - tx;
-      const ry = s.y * src.h - ty;
+    const toScreen = (nx: number, ny: number): { x: number; y: number } => {
+      const rx = nx * src.w - tx;
+      const ry = ny * src.h - ty;
       const ox = (d * rx - b * ry) / det;
       const oy = (-c * rx + a * ry) / det;
-      const cx = (v.offsetX + ox * v.scale) / v.dpr;
-      const cy = (v.offsetY + oy * v.scale) / v.dpr;
+      return {
+        x: (v.offsetX + ox * v.scale) / v.dpr,
+        y: (v.offsetY + oy * v.scale) / v.dpr,
+      };
+    };
+    const els: HTMLButtonElement[] = [];
+    spots.forEach((s, idx) => {
+      const p1 = toScreen(s.x, s.y);
       const diam = Math.max(10, (s.r * longSide * 2 * v.scale) / v.dpr);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "kr-spot-heal-marker";
-      btn.style.left = `${cx}px`;
-      btn.style.top = `${cy}px`;
-      btn.style.width = `${diam}px`;
-      btn.style.height = `${diam}px`;
-      btn.title = `Fjern støvpunkt ${idx + 1}`;
-      btn.setAttribute("aria-label", `Fjern støvpunkt ${idx + 1}`);
+      if (s.x2 !== undefined && s.y2 !== undefined) {
+        const p2 = toScreen(s.x2, s.y2);
+        const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        btn.className = "kr-spot-heal-marker is-stroke";
+        btn.style.left = `${(p1.x + p2.x) / 2}px`;
+        btn.style.top = `${(p1.y + p2.y) / 2}px`;
+        btn.style.width = `${len + diam}px`;
+        btn.style.height = `${diam}px`;
+        btn.style.transform = `translate(-50%, -50%) rotate(${ang}rad)`;
+      } else {
+        btn.className = "kr-spot-heal-marker";
+        btn.style.left = `${p1.x}px`;
+        btn.style.top = `${p1.y}px`;
+        btn.style.width = `${diam}px`;
+        btn.style.height = `${diam}px`;
+      }
+      btn.title = `Fjern merke ${idx + 1}`;
+      btn.setAttribute("aria-label", `Fjern merke ${idx + 1}`);
       btn.addEventListener("pointerdown", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -237,8 +292,7 @@ export class SpotHealTool {
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (this.host.locked()) return;
-        const next = this.host.spots().filter((_, i) => i !== idx);
-        this.host.update(next);
+        this.host.update(this.host.spots().filter((_, i) => i !== idx));
         this.sync();
       });
       els.push(btn);

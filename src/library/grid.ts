@@ -80,8 +80,14 @@ export class VirtualGrid {
       if (ev.shiftKey) ev.preventDefault();
     });
     viewport.addEventListener("click", (ev) => {
+      if (ev.button !== 0) return;
       const index = this.indexFromEvent(ev);
       if (index === null) return;
+      if ((ev.target as HTMLElement).closest(".cell-check")) {
+        ev.stopPropagation();
+        this.toggle(index);
+        return;
+      }
       if (ev.shiftKey) this.extendTo(index, ev.ctrlKey || ev.metaKey);
       else if (ev.ctrlKey || ev.metaKey) this.toggle(index);
       else this.select(index);
@@ -148,6 +154,36 @@ export class VirtualGrid {
 
   get selectionCount(): number {
     return this.selection.size;
+  }
+
+  entryAt(index: number): FileEntry | null {
+    return this.files[index] ?? null;
+  }
+
+  ensureSelectedForContextMenu(index: number): FileEntry | null {
+    const file = this.files[index];
+    if (!file) return null;
+    if (!this.selection.has(entryKey(file))) {
+      this.select(index);
+    }
+    return file;
+  }
+
+  setSelectionIds(ids: readonly number[]): void {
+    const idSet = new Set(ids);
+    this.selection.clear();
+    let first: FileEntry | null = null;
+    for (const f of this.files) {
+      if (f.virtualCopyId === undefined && idSet.has(f.id)) {
+        this.selection.add(entryKey(f));
+        if (!first) first = f;
+      }
+    }
+    if (first && (this.selectedId === null || !this.selection.has(this.selectedId))) {
+      this.setPrimary(first);
+      this.anchorId = entryKey(first);
+    }
+    this.afterSelection();
   }
 
   selectAll(): void {
@@ -372,7 +408,13 @@ export class VirtualGrid {
     const badge = document.createElement("span");
     badge.className = "badge";
     badge.title = "Har redigeringer";
-    const pairLabel = document.createElement("span"); pairLabel.className = "kr-pair-label"; pairLabel.textContent = "RAW+JPG"; pairLabel.hidden = true; thumb.append(img, pairLabel);
+    const check = document.createElement("button");
+    check.type = "button";
+    check.className = "cell-check";
+    check.textContent = "✓";
+    check.title = "Velg / fjern fra flervalg (eller Ctrl/Shift+klikk)";
+    check.setAttribute("aria-label", "Velg bilde for flervalg");
+    const pairLabel = document.createElement("span"); pairLabel.className = "kr-pair-label"; pairLabel.textContent = "RAW+JPG"; pairLabel.hidden = true; thumb.append(img, pairLabel, check);
     cell.append(thumb, name, badge);
     this.parts.set(cell, { img, name, badge, pairLabel });
     this.viewport.append(cell);

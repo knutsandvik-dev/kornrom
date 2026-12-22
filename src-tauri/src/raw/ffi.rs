@@ -26,6 +26,7 @@ pub(super) struct KrMeta {
     pub model: [c_char; 64],
     pub lens: [c_char; 128],
     pub local_time: [i32; 6],
+    pub fuji_film_mode: i32,
 }
 
 #[repr(C)]

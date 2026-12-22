@@ -66,12 +66,6 @@ export interface DevelopSettings extends HslSettings {
   rawHighlight: number;
   /** RAW-hvitbalanse: 0 kamera, 1 auto. */
   rawWhiteBalance: number;
-  /** GPU-negativinvertering uten mellomfil: 0 av, 1 fargenegativ, 2 svart-hvitt. */
-  negInvert: number;
-  negGamma: number;
-  negBaseR: number;
-  negBaseG: number;
-  negBaseB: number;
   lensDistortion: number;
   lensVignette: number;
   lensCA: number;
@@ -130,11 +124,6 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   spotHeals: [],
   rawHighlight: 0,
   rawWhiteBalance: 0,
-  negInvert: 0,
-  negGamma: 1,
-  negBaseR: 0.92,
-  negBaseG: 0.72,
-  negBaseB: 0.5,
   lensDistortion: 0,
   lensVignette: 0,
   lensCA: 0,
@@ -235,13 +224,6 @@ export const SLIDER_GROUPS: SliderGroup[] = [
   { title: "RAW-fremkalling", sliders: [
     { key: "rawHighlight", label: "Høylys (0 av, 1 bland, 3 rekonstruer)", min: 0, max: 3, step: 1, format: (v) => String(v) },
     { key: "rawWhiteBalance", label: "RAW-hvitbalanse (0 kamera, 1 auto)", min: 0, max: 1, step: 1, format: (v) => String(v) },
-  ] },
-  { title: "Negativ (GPU)", sliders: [
-    { key: "negInvert", label: "Negativmodus", min: 0, max: 2, step: 1, format: (v) => String(v) },
-    { key: "negGamma", label: "Gamma", min: 0.4, max: 2.5, step: 0.05, format: (v) => plain(v, 2) },
-    { key: "negBaseR", label: "Filmbase R", min: 0.05, max: 1, step: 0.01, format: (v) => plain(v, 2) },
-    { key: "negBaseG", label: "Filmbase G", min: 0.05, max: 1, step: 0.01, format: (v) => plain(v, 2) },
-    { key: "negBaseB", label: "Filmbase B", min: 0.05, max: 1, step: 0.01, format: (v) => plain(v, 2) },
   ] },
   { title: "Objektivkorrigering", sliders: [
     { key: "lensDistortion", label: "Fortegning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },

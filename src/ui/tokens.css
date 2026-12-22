@@ -310,6 +310,26 @@ output,
 .kr-neg-mode-switch {
   grid-template-columns: 1fr 1fr 1fr;
 }
+.kr-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 8px;
+}
+.kr-quick-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.kr-quick-chip:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent, #c9a26b);
+  background: var(--accent-soft, rgba(201, 162, 107, 0.14));
+}
 .kr-mode-switch button {
   padding: 5px 8px;
   border: 0;

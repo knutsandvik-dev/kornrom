@@ -16,7 +16,6 @@ import { lensCorrectionPass } from "../gl/passes/lensCorrection";
 import { persistCatalogSetting } from "../util/catalogSettings";
 import { detailPass } from "../gl/passes/detail";
 import { spotHealPass } from "../gl/passes/spotHeal";
-import { negativeInvertPass } from "../gl/passes/negativeInvert";
 import { hslPass } from "../gl/passes/hsl";
 import { localDisplayPass, localLinearPass } from "../gl/passes/local";
 import { maskViewPass } from "../gl/passes/maskView";
@@ -58,6 +57,7 @@ import { VirtualCopiesBar } from "./virtualCopiesBar";
 import { CropTool } from "./cropTool";
 import { SpotHealTool } from "./spotHealUi";
 import { geometryFor, type Geometry } from "./geometry";
+import { computeAutoTone, decodeF16 } from "./autoTone";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
 import type { ExportWriteResult } from "../api";
 
@@ -69,7 +69,7 @@ const PREVIEW_SIZE = 2048;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [spotHealPass, negativeInvertPass, detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
+  linear: [spotHealPass, detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };
@@ -186,6 +186,19 @@ export class Editor {
         this.settings.curve = IDENTITY_CURVE.map((p): CurvePoint => [p[0], p[1]]);
         this.commit(true);
       },
+      onCurvePreset: (curve) => {
+        this.hoverSettings = null;
+        this.settings.curve = curve.map((p): CurvePoint => [p[0], p[1]]);
+        this.commit(true);
+      },
+      onSplitPreset: (sh, ss, hh, hs) => {
+        this.hoverSettings = null;
+        this.settings.splitShadowHue = sh;
+        this.settings.splitShadowSat = ss;
+        this.settings.splitHighlightHue = hh;
+        this.settings.splitHighlightSat = hs;
+        this.commit(true);
+      },
       onLutSelect: (id) => {
         this.hoverSettings = null;
         this.settings.lut = id;
@@ -207,6 +220,7 @@ export class Editor {
       onPresetSave: (name) => this.savePreset(name),
       onPresetDelete: (preset) => void this.deletePreset(preset),
       onWbPickToggle: () => this.setWbPicking(!this.wbPicking),
+      onAutoTone: () => this.applyAutoTone(),
     });
     void this.loadLibraries();
 
@@ -1620,36 +1634,38 @@ export class Editor {
     }
   }
 
-  private sampleWbAt(ev: PointerEvent): void {
+  private applyAutoTone(): void {
+    if (this.editsLocked || !this.preview) return;
+    const res = computeAutoTone(this.preview);
+    if (!res) {
+      this.cb.onStatus("Kunne ikke beregne auto-justering for dette bildet.", true);
+      return;
+    }
+    this.hoverSettings = null;
+    this.settings.exposure = res.exposure;
+    this.settings.whites = res.whites;
+    this.settings.blacks = res.blacks;
+    this.commit(true);
+    const fmtEv = `${res.exposure >= 0 ? "+" : "−"}${Math.abs(res.exposure).toFixed(2).replace(".", ",")} EV`;
+    this.cb.onStatus(`Auto: Eksponering ${fmtEv}, Hvit ${res.whites}, Svart ${res.blacks} (Ctrl+Z angrer)`);
+  }
+
+  private sampleLinearRgbAt(ev: PointerEvent): [number, number, number] | null {
     const img = this.preview;
-    if (!img || !this.viewport.hasImage) return;
+    if (!img || !this.viewport.hasImage) return null;
     const rect = this.el.canvas.getBoundingClientRect();
     const dpr = this.dpr();
     const cx = (ev.clientX - rect.left) * dpr;
     const cy = (ev.clientY - rect.top) * dpr;
     const g = this.currentGeometry();
-    if (!g) {
-      this.setWbPicking(false);
-      return;
-    }
+    if (!g) return null;
     const vx = (cx - this.viewport.offsetX) / this.viewport.scale;
     const vy = (cy - this.viewport.offsetY) / this.viewport.scale;
     // Exact affine mapping from viewport output pixel -> source preview pixel.
     const m = g.m;
     const px = Math.round(m[0] * vx + m[1] * vy + m[2]);
     const py = Math.round(m[3] * vx + m[4] * vy + m[5]);
-    if (px < 0 || py < 0 || px >= img.width || py >= img.height) {
-      this.setWbPicking(false);
-      return;
-    }
-    const f16 = (bits: number): number => {
-      const sign = bits & 0x8000 ? -1 : 1;
-      const exp = (bits >>> 10) & 0x1f;
-      const frac = bits & 0x03ff;
-      if (exp === 0) return sign * 2 ** -14 * (frac / 1024);
-      if (exp === 31) return frac === 0 ? sign * Infinity : 0;
-      return sign * 2 ** (exp - 15) * (1 + frac / 1024);
-    };
+    if (px < 0 || py < 0 || px >= img.width || py >= img.height) return null;
     let sr = 0, sg = 0, sb = 0, count = 0;
     for (let dy = -2; dy <= 2; dy++) {
       const y = py + dy;
@@ -1658,18 +1674,24 @@ export class Editor {
         const x = px + dx;
         if (x < 0 || x >= img.width) continue;
         const i = (y * img.width + x) * 4;
-        const r = f16(img.data[i]!), gr = f16(img.data[i + 1]!), b = f16(img.data[i + 2]!);
+        const r = decodeF16(img.data[i]!), gr = decodeF16(img.data[i + 1]!), b = decodeF16(img.data[i + 2]!);
         if (Number.isFinite(r) && Number.isFinite(gr) && Number.isFinite(b) && r > 1e-4 && gr > 1e-4 && b > 1e-4) {
           sr += r; sg += gr; sb += b; count++;
         }
       }
     }
+    if (!count) return null;
+    return [sr / count, sg / count, sb / count];
+  }
+
+  private sampleWbAt(ev: PointerEvent): void {
+    const rgb = this.sampleLinearRgbAt(ev);
     this.setWbPicking(false);
-    if (!count) {
+    if (!rgb) {
       this.cb.onStatus("For mørkt eller ugyldig punkt for hvitbalanse.", true);
       return;
     }
-    const mr = sr / count, mg = sg / count, mb = sb / count;
+    const [mr, mg, mb] = rgb;
     // Exact inverse of whiteBalanceGains (TEMP_EV = 0.6, TINT_EV = 0.4).
     const tempEv = 0.5 * Math.log2(mb / mr);
     const tintEv = Math.log2(mg / Math.sqrt(mr * mb));
@@ -1686,7 +1708,7 @@ export class Editor {
     if (this.spotHeal?.active) {
       ev.preventDefault();
       ev.stopPropagation();
-      this.spotHeal.addAtClientPoint(ev.clientX, ev.clientY);
+      this.spotHeal.pointerDown(ev);
       return;
     }
     if (this.wbPicking) {
@@ -1716,6 +1738,7 @@ export class Editor {
   }
 
   private onPointerUp(ev: PointerEvent): void {
+    if (this.spotHeal?.pointerUp(ev)) return;
     const d = this.drag;
     if (!d || d.id !== ev.pointerId) return;
     if (!d.moved) {

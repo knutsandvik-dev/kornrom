@@ -11,7 +11,7 @@ const GROUPS = [
   { id: 'film', title: 'Filmlook', defaultOpen: false, match: /preset|film|korn|lut|halation|split|vignett/i },
   { id: 'local', title: 'Lokale justeringer', defaultOpen: false, match: /lokale|maske|pensel|gradert|radielt/i },
   { id: 'detail', title: 'Detaljer', defaultOpen: false, match: /detalj|skarphet|støy/i },
-  { id: 'raw', title: 'Objektiv og RAW', defaultOpen: false, match: /objektiv|raw|fremkalling|negativ/i },
+  { id: 'raw', title: 'Objektiv og RAW', defaultOpen: false, match: /objektiv|raw|fremkalling/i },
   { id: 'geometry', title: 'Utsnitt og geometri', defaultOpen: false, match: /utsnitt|beskjær|geometri|rotasjon/i },
 ] as const;
 

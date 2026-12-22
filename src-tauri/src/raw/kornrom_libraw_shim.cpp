@@ -65,6 +65,7 @@ struct KrMeta {
     char model[64];
     char lens[128];
     int32_t local_time[6]; // år, måned (1–12), dag, time, minutt, sekund. år = 0 hvis ukjent.
+    int32_t fuji_film_mode; // Fujifilm MakerNote FilmMode (0xFFFF = ikke satt / ikke Fujifilm).
 };
 
 struct KrDecodeParams {
@@ -161,6 +162,7 @@ int kr_get_meta(void *p, KrMeta *out) {
         copy_str(out->make, sizeof(out->make), d.idata.make);
         copy_str(out->model, sizeof(out->model), d.idata.model);
         copy_str(out->lens, sizeof(out->lens), d.lens.Lens);
+        out->fuji_film_mode = static_cast<int32_t>(d.makernotes.fuji.FilmMode);
 
         std::tm t{};
         if (d.other.timestamp > 0 && to_local_tm(d.other.timestamp, t)) {

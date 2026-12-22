@@ -3,6 +3,9 @@
 .cell.primary { outline:3px solid #f2c46f; outline-offset:-3px; }
 .cell:focus-visible { outline:3px solid #f2c46f; outline-offset:-3px; }
 .cell[data-filetype]::after { content:attr(data-filetype); position:absolute; top:5px; left:6px; font-size:9px; font-weight:650; letter-spacing:.04em; padding:2px 4px; border-radius:3px; color:#eee; background:rgba(18,18,18,.78); pointer-events:none; }
+.cell-check { position:absolute; top:5px; right:6px; width:20px; height:20px; padding:0; border-radius:4px; border:1px solid rgba(255,255,255,.55); background:rgba(16,16,18,.72); color:transparent; font-size:12px; font-weight:700; line-height:18px; text-align:center; cursor:pointer; opacity:0; transition:opacity .12s ease, background .12s ease; }
+.cell:hover .cell-check, .cell.selected .cell-check { opacity:1; }
+.cell.selected .cell-check { background:#d7a858; border-color:#f2c46f; color:#181612; }
 .kr31d-help { display:flex; align-items:center; gap:8px; padding:3px 10px; border-bottom:1px solid #353535; font-size:11px; color:#aaa; }
 .kr31d-help button { background:transparent; border:1px solid #555; border-radius:4px; padding:3px 8px; color:#ddd; cursor:pointer; }
 .kr31d-help dialog { border:1px solid #555; border-radius:9px; background:#222; color:#eee; max-width:min(440px,90vw); padding:20px; }

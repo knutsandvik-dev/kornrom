@@ -15,6 +15,7 @@ pub struct PhotoInfo {
     title: String, description: String, photographer: String, copyright: String,
     collections: Vec<String>,
     film_rolls: Vec<String>,
+    film_simulation: Option<String>,
 }
 fn tag(exif: &exif::Exif, t: exif::Tag) -> Option<String> {
     let field = exif.get_field(t, exif::In::PRIMARY)?;
@@ -39,6 +40,11 @@ pub async fn get_photo_info(library: State<'_, LibraryState>, file_id: i64) -> R
     let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
     let format = path.extension().map(|x| x.to_string_lossy().to_uppercase());
     let exif = File::open(&path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
+    let film_simulation = if location.kind == crate::formats::FileKind::Raw {
+        crate::raw::read_metadata(&path).ok().and_then(|m| m.fuji_film_mode)
+    } else {
+        None
+    };
     let get = |t| exif.as_ref().and_then(|e| tag(e, t));
     Ok(PhotoInfo {
         path: Some(path.to_string_lossy().into_owned()), bytes, format,
@@ -50,6 +56,7 @@ pub async fn get_photo_info(library: State<'_, LibraryState>, file_id: i64) -> R
         color_space: get(exif::Tag::ColorSpace), orientation: get(exif::Tag::Orientation),
         bit_depth: get(exif::Tag::BitsPerSample),
         title: fields.0, description: fields.1, photographer: fields.2, copyright: fields.3, collections, film_rolls,
+        film_simulation,
     })
 }
 #[tauri::command]

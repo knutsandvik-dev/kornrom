@@ -512,7 +512,7 @@ function showInfo(file: FileEntry | null): void {
         ["ISO", m.iso], ["Blender", m.aperture], ["Lukkertid", m.shutter],
         ["Brennvidde", m.focalLength], ["EV-komp.", m.exposureBias], ["Blits", ui231Flash(m.flash)]], true),
       ui23Group("RAW og farger", [["Bitdybde", ui232Bits(m.bitDepth)], ["Hvitbalanse", ui232WhiteBalance(m.whiteBalance)],
-        ["Fargerom", m.colorSpace], ["Orientering", m.orientation]]),
+        ["Fargerom", m.colorSpace], ["Kameraprofil", m.filmSimulation ?? null], ["Orientering", m.orientation]]),
       ui23Group("Organisering", [["Stjerner", String(file.rating)],
         ["Flagg", file.flag === 1 ? "Valgt" : file.flag === -1 ? "Forkastet" : "Ingen"],
         ["Farge", file.label || "Ingen"], ["Nøkkelord", file.keywords.join(", ")],
@@ -531,7 +531,51 @@ function showInfo(file: FileEntry | null): void {
       const input = document.createElement("input"); input.type = "text"; input.maxLength = limit; input.value = value;
       wrap.append(input); form.append(wrap); inputs.push(input);
     }
-    const save = document.createElement("button"); save.type = "submit"; save.textContent = "Lagre metadata"; form.append(save);
+    const save = document.createElement("button"); save.type = "submit"; save.textContent = "Lagre metadata";
+    const metaActions = document.createElement("div"); metaActions.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:4px";
+    const copyMetaBtn = document.createElement("button"); copyMetaBtn.type = "button"; copyMetaBtn.className = "small"; copyMetaBtn.textContent = "Kopier info";
+    const pasteMetaBtn = document.createElement("button"); pasteMetaBtn.type = "button"; pasteMetaBtn.className = "small"; pasteMetaBtn.textContent = "Lim inn info";
+    pasteMetaBtn.disabled = !copiedMetadata;
+    const applyAllMetaBtn = document.createElement("button"); applyAllMetaBtn.type = "button"; applyAllMetaBtn.className = "small";
+    const selMetaIds = grid.selectedIds();
+    applyAllMetaBtn.textContent = `Bruk på valgte (${selMetaIds.length})`;
+    applyAllMetaBtn.hidden = selMetaIds.length <= 1;
+    copyMetaBtn.addEventListener("click", () => {
+      copiedMetadata = {
+        from: file.fileName,
+        title: inputs[0].value,
+        description: inputs[1].value,
+        photographer: inputs[2].value,
+        copyright: inputs[3].value,
+      };
+      pasteMetaBtn.disabled = false;
+      setStatus(`Kopiert info fra ${file.fileName} (Tittel / Beskrivelse / Fotograf / Copyright).`);
+    });
+    pasteMetaBtn.addEventListener("click", () => {
+      if (!copiedMetadata) return;
+      inputs[0].value = copiedMetadata.title;
+      inputs[1].value = copiedMetadata.description;
+      inputs[2].value = copiedMetadata.photographer;
+      inputs[3].value = copiedMetadata.copyright;
+      setStatus(`Info fra ${copiedMetadata.from} satt inn – klikk Lagre metadata eller Bruk på valgte.`);
+    });
+    applyAllMetaBtn.addEventListener("click", async () => {
+      const ids = grid.selectedIds();
+      if (!ids.length) return;
+      applyAllMetaBtn.disabled = true;
+      try {
+        await applyMetadataToFiles(ids, {
+          title: inputs[0].value,
+          description: inputs[1].value,
+          photographer: inputs[2].value,
+          copyright: inputs[3].value,
+        });
+      } finally {
+        applyAllMetaBtn.disabled = false;
+      }
+    });
+    metaActions.append(save, copyMetaBtn, pasteMetaBtn, applyAllMetaBtn);
+    form.append(metaActions);
     form.addEventListener("submit", async event => {
       event.preventDefault(); save.disabled = true;
       try { await api.savePhotoMetadata(file.id, inputs[0].value, inputs[1].value, inputs[2].value, inputs[3].value);
@@ -1017,16 +1061,83 @@ window.addEventListener("kornrom:virtual-copies-changed", () => {
   });
 });
 
+type CopiedMetadata = { from: string; title: string; description: string; photographer: string; copyright: string };
+let copiedMetadata: CopiedMetadata | null = null;
+
+async function copyMetadataFromFile(file: FileEntry): Promise<void> {
+  try {
+    const m = await api.getPhotoInfo(file.id);
+    copiedMetadata = {
+      from: file.fileName,
+      title: m.title,
+      description: m.description,
+      photographer: m.photographer,
+      copyright: m.copyright,
+    };
+    setStatus(`Kopiert info fra ${file.fileName} (Tittel / Beskrivelse / Fotograf / Copyright).`);
+  } catch (err) {
+    setStatus(`Kunne ikke lese metadata fra ${file.fileName}: ${errorText(err)}`, true);
+  }
+}
+
+async function applyMetadataToFiles(
+  ids: number[],
+  meta: { title: string; description: string; photographer: string; copyright: string },
+): Promise<void> {
+  const uniqueIds = [...new Set(ids)];
+  if (!uniqueIds.length) {
+    setStatus("Velg minst ett bilde først.", true);
+    return;
+  }
+  let ok = 0;
+  let failed = 0;
+  for (const id of uniqueIds) {
+    try {
+      await api.savePhotoMetadata(id, meta.title, meta.description, meta.photographer, meta.copyright);
+      ok++;
+    } catch {
+      failed++;
+    }
+  }
+  if (failed > 0) setStatus(`Info lagret på ${ok} bilder (${failed} feilet).`, true);
+  else setStatus(`Info lagret på ${ok} ${ok === 1 ? "bilde" : "bilder"}.`);
+}
+
 el("grid").addEventListener("contextmenu", (ev) => {
   const cell = (ev.target as HTMLElement).closest<HTMLElement>(".cell");
   if (!cell?.dataset.index) return;
   const idx = Number(cell.dataset.index);
-  const target = state.files[idx];
+  const target = grid.ensureSelectedForContextMenu(idx);
   if (!target) return;
   ev.preventDefault();
   const selEntries = grid.selectedEntries();
-  const selCount = grid.selectedIds().length;
+  const selIds = grid.selectedIds();
+  const selCount = selIds.length;
   const items: Array<{ label: string; disabled?: boolean; action: () => void }> = [];
+  items.push({
+    label: "Kopier innstillinger…",
+    action: () => void settingsClipboard.copyFrom(target),
+  });
+  if (settingsClipboard.hasClip) {
+    items.push({
+      label: selCount <= 1
+        ? `Lim inn innstillinger fra ${settingsClipboard.clipFrom}`
+        : `Lim inn innstillinger (${selCount} bilder)…`,
+      action: () => void settingsClipboard.pasteTo(selEntries),
+    });
+  }
+  items.push({
+    label: "Kopier info (metadata)",
+    action: () => void copyMetadataFromFile(target),
+  });
+  if (copiedMetadata) {
+    items.push({
+      label: selCount <= 1
+        ? `Lim inn info fra ${copiedMetadata.from}`
+        : `Lim inn info (${selCount} bilder)`,
+      action: () => void applyMetadataToFiles(selIds, copiedMetadata!),
+    });
+  }
   if (selCount > 0) {
     items.push({
       label: selCount === 1 ? "Lag virtuell kopi" : `Lag virtuelle kopier (${selCount} bilder)`,
@@ -1851,6 +1962,35 @@ if (krFilmstripContainer) {
       grid.setFiles(state.files, false);
     },
     status: (text, error) => setStatus(text, error),
+    onSelectionChanged: (ids) => {
+      grid.setSelectionIds(ids);
+    },
+    onContextMenu: (ev, file, selected) => {
+      const selIds = [...new Set(selected.map((f) => f.id))];
+      const selCount = selIds.length;
+      const items: Array<{ label: string; action: () => void }> = [
+        { label: "Kopier innstillinger…", action: () => void settingsClipboard.copyFrom(file) },
+      ];
+      if (settingsClipboard.hasClip) {
+        items.push({
+          label: selCount <= 1
+            ? `Lim inn innstillinger fra ${settingsClipboard.clipFrom}`
+            : `Lim inn innstillinger (${selCount} bilder)…`,
+          action: () => void settingsClipboard.pasteTo(selected),
+        });
+      }
+      items.push({ label: "Kopier info (metadata)", action: () => void copyMetadataFromFile(file) });
+      if (copiedMetadata) {
+        items.push({
+          label: selCount <= 1
+            ? `Lim inn info fra ${copiedMetadata.from}`
+            : `Lim inn info (${selCount} bilder)`,
+          action: () => void applyMetadataToFiles(selIds, copiedMetadata!),
+        });
+      }
+      items.push({ label: "Åpne i Rediger", action: () => { editor.open(file); filmstrip.sync(); } });
+      showContextMenu(ev.clientX, ev.clientY, items);
+    },
   });
   // Only refresh visible thumbnails while editing; no RAW decoding or repeated DOM rebuilds.
   window.setInterval(() => { if (editor.active) filmstrip.sync(); }, 500);

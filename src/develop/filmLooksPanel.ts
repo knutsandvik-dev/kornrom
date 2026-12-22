@@ -89,6 +89,8 @@ export class FilmLooksPanel {
   private readonly rawNote: HTMLParagraphElement;
   private readonly filmGrid: HTMLDivElement;
   private readonly presetGrid: HTMLDivElement;
+  private readonly filterButtons: Array<{ id: string; btn: HTMLButtonElement }> = [];
+  private activeCategory = "all";
 
   private readonly filmCards = new Map<string, { btn: HTMLButtonElement; canvas: HTMLCanvasElement }>();
   private readonly presetCards = new Map<string, { btn: HTMLButtonElement; canvas: HTMLCanvasElement }>();
@@ -153,12 +155,19 @@ export class FilmLooksPanel {
     this.rawNote.hidden = true;
 
     this.filmGrid = document.createElement("div");
-    this.filmGrid.className = "kr-looks-grid";
+    this.filmGrid.className = "kr-looks-grid is-strip";
     this.filmGrid.setAttribute("role", "list");
     this.filmGrid.addEventListener("mouseleave", () => this.h.onFilmHover(null));
+    // La vertikalt musehjul rulle filmen horisontalt når man peker over stripen.
+    this.filmGrid.addEventListener("wheel", (ev) => {
+      if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX) && this.filmGrid.scrollWidth > this.filmGrid.clientWidth) {
+        ev.preventDefault();
+        this.filmGrid.scrollLeft += ev.deltaY;
+      }
+    }, { passive: false });
     this.buildFilmCards();
 
-    // Seksjon 2: Stilistiske looks (Presets)
+    // Seksjon 2: Stilistiske looks (Presets) med kompakte filter-chips og maks høyde
     const presetHead = document.createElement("div");
     presetHead.className = "kr-looks-section-head";
     const presetTitle = document.createElement("span");
@@ -168,12 +177,37 @@ export class FilmLooksPanel {
     presetBadge.textContent = "Presets";
     presetHead.append(presetTitle, presetBadge);
 
+    const filterRow = document.createElement("div");
+    filterRow.className = "kr-looks-filters";
+    filterRow.setAttribute("role", "group");
+    filterRow.setAttribute("aria-label", "Filtrer looks");
+    for (const [id, label] of [
+      ["all", "Alle"],
+      ["color", "Farge"],
+      ["cine", "Kino"],
+      ["bw", "S/H"],
+      ["user", "Egne"],
+    ] as const) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "kr-looks-chip";
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", String(id === "all"));
+      btn.addEventListener("click", () => {
+        this.activeCategory = id;
+        for (const f of this.filterButtons) f.btn.setAttribute("aria-pressed", String(f.id === id));
+        this.applyPresetFilter();
+      });
+      this.filterButtons.push({ id, btn });
+      filterRow.append(btn);
+    }
+
     this.presetGrid = document.createElement("div");
-    this.presetGrid.className = "kr-looks-grid";
+    this.presetGrid.className = "kr-looks-grid is-capped";
     this.presetGrid.setAttribute("role", "list");
     this.presetGrid.addEventListener("mouseleave", () => this.h.onPresetHover(null));
 
-    this.root.append(this.strengthWrap, filmHead, this.rawNote, this.filmGrid, presetHead, this.presetGrid);
+    this.root.append(this.strengthWrap, filmHead, this.rawNote, this.filmGrid, presetHead, filterRow, this.presetGrid);
 
     // Rendre live miniatyrkort kun når panelet faktisk er synlig på skjermen.
     if (typeof IntersectionObserver !== "undefined") {
@@ -206,6 +240,27 @@ export class FilmLooksPanel {
       card.btn.addEventListener("blur", () => this.h.onFilmHover(null));
       this.filmCards.set(f.id, card);
       this.filmGrid.append(card.btn);
+    }
+  }
+
+  private presetCategory(p: Preset): "color" | "cine" | "bw" | "user" {
+    if (!p.builtin) return "user";
+    const key = `${p.id} ${p.name}`.toLowerCase();
+    if (key.includes("sh-") || key.includes("s/h") || key.includes("noir") || key.includes("tri-x") || key.includes("hp5") || key.includes("ny bølge")) {
+      return "bw";
+    }
+    if (key.includes("cine") || key.includes("kino") || key.includes("70-talls")) {
+      return "cine";
+    }
+    return "color";
+  }
+
+  private applyPresetFilter(): void {
+    const cat = this.activeCategory;
+    for (const p of this.presets) {
+      const card = this.presetCards.get(p.id);
+      if (!card) continue;
+      card.btn.hidden = cat !== "all" && this.presetCategory(p) !== cat;
     }
   }
 
@@ -243,6 +298,7 @@ export class FilmLooksPanel {
       frag.append(card.btn);
     }
     this.presetGrid.replaceChildren(frag);
+    this.applyPresetFilter();
     this.updateState();
     this.dirtyThumbs = true;
     this.scheduleThumbsIfVisible();

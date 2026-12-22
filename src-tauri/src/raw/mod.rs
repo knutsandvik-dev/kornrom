@@ -90,6 +90,8 @@ pub struct RawMetadata {
     /// LibRaw-flip: 0 = ingen, 3 = 180°, 5 = 90° mot klokka, 6 = 90° med klokka.
     pub flip: i32,
     pub camera_wb: [f32; 4],
+    /// Fujifilm MakerNote FilmMode (f.eks. «Provia / Standard», «Classic Chrome»), hvis tilgjengelig.
+    pub fuji_film_mode: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -215,7 +217,37 @@ fn positive(v: f32) -> Option<f32> {
     (v.is_finite() && v > 0.0).then_some(v)
 }
 
+pub fn decode_fuji_film_mode(code: i32) -> Option<String> {
+    let label = match code {
+        0x000 => "Provia / Standard",
+        0x100 => "Studio Portrait",
+        0x110 => "Studio Portrait Enhanced Skin Tone",
+        0x120 => "Astia / Soft",
+        0x130 => "Studio Portrait Increased Sharpness",
+        0x200 => "Fujichrome / Velvia",
+        0x300 => "Studio Portrait Ex",
+        0x400 => "Velvia / Vivid",
+        0x500 => "Pro Neg. Std",
+        0x501 => "Pro Neg. Hi",
+        0x600 => "Classic Chrome",
+        0x700 => "Eterna / Cinema",
+        0x800 => "Classic Negative",
+        0x900 => "Eterna Bleach Bypass",
+        0xA00 => "Nostalgic Neg.",
+        0xB00 => "Reala Ace",
+        _ => return None,
+    };
+    Some(label.to_string())
+}
+
 fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
+    let make = ffi::array_to_string(&m.make);
+    let is_fuji = make.to_ascii_uppercase().contains("FUJI");
+    let fuji_film_mode = if is_fuji && m.fuji_film_mode != 0xFFFF {
+        decode_fuji_film_mode(m.fuji_film_mode)
+    } else {
+        None
+    };
     let lens = ffi::array_to_string(&m.lens);
     let [y, mo, d, h, mi, s] = m.local_time;
     let timestamp = if y > 1900 {
@@ -231,7 +263,7 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
         None
     };
     RawMetadata {
-        make: ffi::array_to_string(&m.make),
+        make,
         model: ffi::array_to_string(&m.model),
         lens: (!lens.is_empty()).then_some(lens),
         iso: positive(m.iso),
@@ -245,6 +277,7 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
         raw_height: u32::try_from(m.raw_height).unwrap_or(0),
         flip: m.flip,
         camera_wb: m.cam_mul,
+        fuji_film_mode,
     }
 }
 

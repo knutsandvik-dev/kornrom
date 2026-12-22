@@ -23,6 +23,8 @@ export interface PanelHandlers {
   onChange(key: NumericKey, value: number): void;
   onReset(): void;
   onCurveReset(): void;
+  onCurvePreset?(curve: CurvePoint[]): void;
+  onSplitPreset?(shadowHue: number, shadowSat: number, highlightHue: number, highlightSat: number): void;
   onLutSelect(id: string): void;
   onLutImport(): void;
   /** UI-12: midlertidig LUT-forhåndsvisning (`null` = avslutt). */
@@ -35,6 +37,7 @@ export interface PanelHandlers {
   onPresetSave(name: string): Promise<void>;
   onPresetDelete(preset: Preset): void;
   onWbPickToggle?(): void;
+  onAutoTone?(): void;
 }
 
 interface SliderParts {
@@ -56,6 +59,7 @@ export class DevelopPanel {
   private readonly presetName: HTMLInputElement;
   private readonly presetSaveButton: HTMLButtonElement;
   private readonly wbPickButton: HTMLButtonElement;
+  private readonly autoToneButton: HTMLButtonElement;
   private readonly lutSelect: HTMLSelectElement;
   private readonly filmSelect: HTMLSelectElement;
   private readonly filmLooks: FilmLooksPanel;
@@ -189,10 +193,16 @@ export class DevelopPanel {
     this.wbPickButton.title = "Klikk på et nøytralt grått punkt i bildet for å sette hvitbalansen";
     this.wbPickButton.addEventListener("click", () => this.h.onWbPickToggle?.());
 
+    this.autoToneButton = button("Auto (lys og toner)", "small kr-wb-pick-btn");
+    this.autoToneButton.title = "Foreslå eksponering, hvitt og svart punkt ut fra bildet (Ctrl+Z for å angre)";
+    this.autoToneButton.addEventListener("click", () => this.h.onAutoTone?.());
+
     for (const group of SLIDER_GROUPS) {
       const s = section(group.title);
       if (group.title === "Hvitbalanse") {
         s.append(this.wbPickButton);
+      } else if (group.title === "Tone") {
+        s.append(this.autoToneButton);
       }
       if (group.extra === "curve") {
         const row = document.createElement("div");
@@ -202,7 +212,39 @@ export class DevelopPanel {
         side.append(this.curveInfo, this.curveReset);
         this.curveHost.append(svg);
         row.append(this.curveHost, side);
-        s.append(row);
+        const chips = document.createElement("div");
+        chips.className = "kr-quick-chips";
+        const presets: Array<[string, CurvePoint[]]> = [
+          ["Lineær", [[0, 0], [1, 1]]],
+          ["Myk S", [[0, 0], [0.25, 0.22], [0.5, 0.5], [0.75, 0.78], [1, 1]]],
+          ["Kontrast S", [[0, 0], [0.22, 0.16], [0.5, 0.5], [0.78, 0.84], [1, 1]]],
+          ["Matt løft", [[0, 0.06], [0.25, 0.24], [0.75, 0.76], [1, 0.95]]],
+        ];
+        for (const [label, pts] of presets) {
+          const b = button(label, "kr-quick-chip");
+          b.addEventListener("click", () => this.h.onCurvePreset?.(pts.map((p) => [p[0], p[1]])));
+          chips.append(b);
+          this.controls.push(b);
+        }
+        s.append(row, chips);
+      } else if (group.title === "Splitt-toning") {
+        const chips = document.createElement("div");
+        chips.className = "kr-quick-chips";
+        const presets: Array<[string, string, number, number, number, number]> = [
+          ["Av", "Nullstill fargetoning", 220, 0, 45, 0],
+          ["Kino", "Cyan skygger / varm gull høylys", 205, 28, 38, 26],
+          ["Varm", "Varm filmtoning", 30, 14, 48, 22],
+          ["Kjølig", "Sval nordisk tone", 222, 26, 200, 14],
+          ["Sepia", "Klassisk varm S/H-toning", 36, 30, 42, 16],
+        ];
+        for (const [label, tip, sh, ss, hh, hs] of presets) {
+          const b = button(label, "kr-quick-chip");
+          b.title = tip;
+          b.addEventListener("click", () => this.h.onSplitPreset?.(sh, ss, hh, hs));
+          chips.append(b);
+          this.controls.push(b);
+        }
+        s.append(chips);
       } else if (group.extra === "film") {
         this.filmSelect.hidden = true;
         s.append(this.filmLooks.root, this.filmSelect);
@@ -220,7 +262,7 @@ export class DevelopPanel {
         s.append(this.localSlot);
       }
       for (const def of group.sliders) {
-        if (def.key === "rawHighlight" || def.key === "rawWhiteBalance" || def.key === "negInvert") {
+        if (def.key === "rawHighlight" || def.key === "rawWhiteBalance") {
           s.append(this.createRawSelect(def));
         } else {
           const row = this.createSlider(def);
@@ -248,7 +290,7 @@ export class DevelopPanel {
     frag.append(actions, helpBtn);
     container.replaceChildren(frag);
     applyWorkflowLayout(container);
-    this.controls.push(this.presetSaveButton, this.wbPickButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
+    this.controls.push(this.presetSaveButton, this.wbPickButton, this.autoToneButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
     this.renderLuts();
   }
 
@@ -265,11 +307,6 @@ export class DevelopPanel {
     if (def.key === "rawHighlight") {
       label.textContent = "Høylysgjenvinning";
       for (const [val, text] of [["0", "Av"], ["1", "Bland"], ["3", "Rekonstruer"]]) {
-        select.append(option(val, text));
-      }
-    } else if (def.key === "negInvert") {
-      label.textContent = "Negativmodus";
-      for (const [val, text] of [["0", "Av (positiv)"], ["1", "Fargenegativ (C-41)"], ["2", "Svart-hvitt-negativ"]]) {
         select.append(option(val, text));
       }
     } else {
