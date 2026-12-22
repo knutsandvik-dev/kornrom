@@ -40,6 +40,7 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
     keys: ["splitShadowHue", "splitShadowSat", "splitHighlightHue", "splitHighlightSat"],
     defaultOn: true,
   },
+  { id: "film", label: "Filmsimulering", keys: ["filmStock", "filmStrength", "filmExposure"], defaultOn: true },
   { id: "lut", label: "Fargeprofil (LUT)", keys: ["lut", "lutStrength"], defaultOn: true },
   { id: "halation", label: "Halation", keys: ["halationAmount", "halationRadius", "halationThreshold"], defaultOn: true },
   { id: "vignette", label: "Vignett", keys: ["vignetteAmount", "vignetteMidpoint"], defaultOn: true },
@@ -51,6 +52,12 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
   },
   { id: "lens", label: "Objektivkorrigering", keys: ["lensDistortion", "lensVignette", "lensCA"], defaultOn: true },
   { id: "grain", label: "Korn", keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
+  {
+    id: "negGpu",
+    label: "Negativ (GPU)",
+    keys: ["negInvert", "negGamma", "negBaseR", "negBaseG", "negBaseB"],
+    defaultOn: false,
+  },
   { id: "local", label: "Lokale justeringer", keys: ["masks"], defaultOn: false },
   {
     id: "geometry",
