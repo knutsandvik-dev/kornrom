@@ -2,6 +2,7 @@
 //!
 //! - Nøkkelord: fritekst per bilde, uten skille mellom store og små bokstaver («Lofoten» = «lofoten»).
 //! - Samlinger: navngitte utvalg på tvers av mapper og rotmapper. Et bilde kan ligge i flere.
+//!
 //! Slettes et bilde fra katalogen (fil slettet, mappe fjernet), forsvinner også nøkkelord og
 //! samlingsmedlemskap (ON DELETE CASCADE). Filene på disk røres aldri.
 

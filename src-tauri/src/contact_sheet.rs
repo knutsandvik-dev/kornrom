@@ -160,7 +160,7 @@ pub fn build_contact_sheet_pdf(
 ) -> Vec<u8> {
     let (cols, rows) = layout.cols_rows();
     let per_page = cols * rows;
-    let total_pages = (frames.len().max(1) + per_page - 1) / per_page;
+    let total_pages = frames.len().max(1).div_ceil(per_page);
 
     let (bg, fg, muted, border, accent) = match theme {
         SheetTheme::Paper => (
@@ -184,15 +184,12 @@ pub fn build_contact_sheet_pdf(
     // 2: Pages
     // 3: Font Helvetica (F1)
     // 4: Font Helvetica-Bold (F2)
-    let mut objects: Vec<Vec<u8>> = Vec::new();
-    objects.push(Vec::new()); // placeholder 1: Catalog
-    objects.push(Vec::new()); // placeholder 2: Pages
-    objects.push(
+    let mut objects: Vec<Vec<u8>> = vec![
+        Vec::new(), // placeholder 1: Catalog
+        Vec::new(), // placeholder 2: Pages
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
-    );
-    objects.push(
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec(),
-    );
+    ];
 
     let meta_parts: Vec<String> = [
         roll.film_stock.clone(),
@@ -241,9 +238,9 @@ pub fn build_contact_sheet_pdf(
         let mut content = Vec::with_capacity(4096);
 
         // Bakgrunn
-        let _ = write!(
+        let _ = writeln!(
             content,
-            "{r:.3} {g:.3} {b:.3} rg 0 0 {PAGE_W:.2} {PAGE_H:.2} re f\n",
+            "{r:.3} {g:.3} {b:.3} rg 0 0 {PAGE_W:.2} {PAGE_H:.2} re f",
             r = bg.0,
             g = bg.1,
             b = bg.2,
@@ -272,9 +269,9 @@ pub fn build_contact_sheet_pdf(
             push_text(&mut content, "F1", 7.5, MARGIN_X, title_y - 29.0, muted, &note_line);
         }
         let rule_y = grid_top + 10.0;
-        let _ = write!(
+        let _ = writeln!(
             content,
-            "{r:.3} {g:.3} {b:.3} RG 0.6 w {MARGIN_X:.2} {rule_y:.2} m {rx:.2} {rule_y:.2} l S\n",
+            "{r:.3} {g:.3} {b:.3} RG 0.6 w {MARGIN_X:.2} {rule_y:.2} m {rx:.2} {rule_y:.2} l S",
             r = border.0,
             g = border.1,
             b = border.2,
@@ -290,9 +287,9 @@ pub fn build_contact_sheet_pdf(
             let box_y = y_top - img_box_h;
 
             // Ramme for ruten
-            let _ = write!(
+            let _ = writeln!(
                 content,
-                "{r:.3} {g:.3} {b:.3} RG 0.45 w {x0:.2} {box_y:.2} {cell_w:.2} {img_box_h:.2} re S\n",
+                "{r:.3} {g:.3} {b:.3} RG 0.45 w {x0:.2} {box_y:.2} {cell_w:.2} {img_box_h:.2} re S",
                 r = border.0,
                 g = border.1,
                 b = border.2,
@@ -327,9 +324,9 @@ pub fn build_contact_sheet_pdf(
             };
             let dx = x0 + (cell_w - dw) * 0.5;
             let dy = box_y + (img_box_h - dh) * 0.5;
-            let _ = write!(
+            let _ = writeln!(
                 content,
-                "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /{res_name} Do Q\n"
+                "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /{res_name} Do Q"
             );
 
             // Bildenummer + filnavn (+ evt. stjerner)
@@ -389,7 +386,7 @@ pub fn build_contact_sheet_pdf(
     offsets.push(0usize);
     for (idx, body) in objects.iter().enumerate() {
         offsets.push(pdf.len());
-        let _ = write!(pdf, "{} 0 obj\n", idx + 1);
+        let _ = writeln!(pdf, "{} 0 obj", idx + 1);
         pdf.extend_from_slice(body);
         pdf.extend_from_slice(b"\nendobj\n");
     }
@@ -397,7 +394,7 @@ pub fn build_contact_sheet_pdf(
     let _ = write!(pdf, "xref\n0 {}\n", objects.len() + 1);
     pdf.extend_from_slice(b"0000000000 65535 f \n");
     for off in offsets.iter().skip(1) {
-        let _ = write!(pdf, "{off:010} 00000 n \n");
+        let _ = writeln!(pdf, "{off:010} 00000 n ");
     }
     let _ = write!(
         pdf,
@@ -478,7 +475,7 @@ pub async fn export_film_roll_contact_sheet(
         }
         let pdf = build_contact_sheet_pdf(&roll, &frames, sheet_layout, sheet_theme, include_ratings);
         let (cols, rows) = sheet_layout.cols_rows();
-        let pages = (frames.len() + cols * rows - 1) / (cols * rows);
+        let pages = frames.len().div_ceil(cols * rows);
         let tmp = target.with_extension(format!("pdf.tmp-{}", std::process::id()));
         {
             let mut f = File::create(&tmp).map_err(|e| format!("Kunne ikke opprette PDF: {e}"))?;

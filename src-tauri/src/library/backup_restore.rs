@@ -58,7 +58,7 @@ pub fn validate_backup(path: &Path) -> Result<(), String> {
         "PRAGMA foreign_key_check",
         [],
         |row| row.get::<_, String>(0),
-    ).map_or(None, Some);
+    ).ok();
     if let Some(table) = fk_err {
         return Err(format!("SQLite foreign_key_check feilet i tabell: {table}"));
     }
