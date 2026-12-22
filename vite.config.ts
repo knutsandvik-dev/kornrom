@@ -15,5 +15,14 @@ export default defineConfig({
   build: {
     target: "es2021",
     sourcemap: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules")) return "vendor";
+          if (id.includes("/src/negative/") || id.includes("/src/library/") || id.includes("/src/import/")) return "catalog";
+          return undefined;
+        },
+      },
+    },
   },
 });

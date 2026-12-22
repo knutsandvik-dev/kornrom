@@ -1,5 +1,5 @@
 // Smart, ikke-destruktiv Auto-eksponering og hvitt/svart punkt beregnet fra lineær RGBA16F.
-// Bruker et raskt delutvalg (~16 000 piksler) for < 1 ms respons og trygg klemming.
+// Bruker et raskt delutvalg (~16 000 piksler) i Float32Array for rask respons og trygg klemming.
 
 export function decodeF16(bits: number): number {
   const sign = bits & 0x8000 ? -1 : 1;
@@ -24,7 +24,9 @@ export function computeAutoTone(
   const n = img.width * img.height;
   if (n === 0 || img.data.length < n * 4) return null;
   const step = Math.max(1, Math.floor(Math.sqrt(n / 16000)));
-  const lums: number[] = [];
+  const maxSamples = Math.ceil(img.height / step) * Math.ceil(img.width / step);
+  const rawLums = new Float32Array(maxSamples);
+  let count = 0;
   for (let y = 0; y < img.height; y += step) {
     for (let x = 0; x < img.width; x += step) {
       const i = (y * img.width + x) * 4;
@@ -32,13 +34,13 @@ export function computeAutoTone(
       const g = decodeF16(img.data[i + 1]!);
       const b = decodeF16(img.data[i + 2]!);
       if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) continue;
-      const lum = Math.max(0, 0.2126 * r + 0.7152 * g + 0.0722 * b);
-      lums.push(lum);
+      rawLums[count++] = Math.max(0, 0.2126 * r + 0.7152 * g + 0.0722 * b);
     }
   }
-  if (lums.length < 32) return null;
-  lums.sort((a, b) => a - b);
-  const at = (p: number): number => lums[Math.min(lums.length - 1, Math.max(0, Math.floor(lums.length * p)))]!;
+  if (count < 32) return null;
+  const lums = rawLums.subarray(0, count);
+  lums.sort();
+  const at = (p: number): number => lums[Math.min(count - 1, Math.max(0, Math.floor(count * p)))]!;
 
   const p01 = at(0.01);
   const p50 = at(0.5);

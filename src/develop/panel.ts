@@ -384,6 +384,7 @@ export class DevelopPanel {
   /** UI-11/12: flytter presets og LUT-er til venstre panel (søk, favoritter, sammenleggbart). */
   mountLibraryParts(host: HTMLElement): void {
     this.lib.mount(host, this.presetList.parentElement, this.lutSelect.parentElement);
+    this.renderLuts();
   }
 
   setLuts(luts: LutInfo[]): void {
@@ -461,7 +462,14 @@ export class DevelopPanel {
     }
     this.lutSelect.value = selected;
     const strength = this.sliders.get("lutStrength");
-    if (strength) strength.row.classList.toggle("inactive", selected === "");
+    if (strength) {
+      strength.row.classList.toggle("inactive", selected === "");
+      const lutGroup = strength.row.closest<HTMLElement>(".develop-group");
+      // Når LUT-velgeren er flyttet til venstre panel, skjules styrke-seksjonen helt når ingen LUT er valgt.
+      if (lutGroup && !lutGroup.contains(this.lutSelect)) {
+        lutGroup.hidden = selected === "";
+      }
+    }
     this.lib.renderLuts(visibleLuts, selected);
   }
 

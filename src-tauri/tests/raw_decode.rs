@@ -41,9 +41,10 @@ fn garbage_is_rejected_without_crash() {
 }
 
 #[test]
-fn missing_file_gives_io_error() {
+fn missing_file_gives_error() {
     let result = raw::decode_file(Path::new("finnes/ikke.cr3"), &DecodeOptions::default());
-    assert!(matches!(result, Err(RawError::Io { .. })));
+    // decode_file åpner direkte via LibRaw (unngår dobbel RAM-kopi), så både Io og LibRaw er gyldige feil.
+    assert!(matches!(result, Err(RawError::Io { .. } | RawError::LibRaw { .. })), "fikk {result:?}");
 }
 
 #[test]

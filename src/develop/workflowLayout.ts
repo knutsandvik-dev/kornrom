@@ -16,6 +16,19 @@ const GROUPS = [
 ] as const;
 
 type GroupId = (typeof GROUPS)[number]['id'];
+
+/** Ruter en redigeringsseksjonstittel til riktig arbeidsflytgruppe. */
+export function routeWorkflowSection(title: string): GroupId | 'other' {
+  // Match spesifikke Filmlook-seksjoner (f.eks. «Fargeprofil (LUT)») før den brede «farge»-regelen i Lys og farge.
+  const filmGroup = GROUPS.find(g => g.id === 'film');
+  const target = (filmGroup && filmGroup.match.test(title))
+    ? filmGroup
+    : GROUPS.find(g => g.match.test(title));
+  return target ? target.id : 'other';
+}
+
+export const WORKFLOW_SIMPLE_GROUPS: ReadonlySet<string> = SIMPLE_GROUPS;
+
 function stored(): Record<string, boolean> {
   try { const x: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, boolean> : {}; }
   catch { return {}; }
@@ -62,9 +75,8 @@ export function applyWorkflowLayout(container: HTMLElement): void {
 
   for (const section of sections) {
     const title = section.querySelector('h3')?.textContent?.trim() ?? '';
-    // Move presets to Filmlook and other original groups based on their headings.
-    const target = GROUPS.find(g => g.match.test(title));
-    if (target) bins.get(target.id)!.append(section);
+    const id = routeWorkflowSection(title);
+    if (id !== 'other') bins.get(id)!.append(section);
     else otherBody.append(section);
   }
   for (const [id, d] of details) {

@@ -62,6 +62,7 @@ const MODE_KEY = "kornrom.hslView.v1";
 export function mountHslTabs(slot: HTMLElement): void {
   const section = slot.closest(".develop-group");
   if (!section) return;
+  section.classList.add("hsl-compact-group");
   slot.className = "hsl-controls";
 
   let viewMode: "single" | "all" = "single";
@@ -135,7 +136,11 @@ export function mountHslTabs(slot: HTMLElement): void {
   });
 
   const rows = [...section.querySelectorAll<HTMLElement>(".slider-row")]
-    .map((row) => ({ row, input: row.querySelector<HTMLInputElement>("input"), label: row.querySelector<HTMLLabelElement>("label") }))
+    .map((row) => ({
+      row,
+      input: row.querySelector<HTMLInputElement>('input[type="range"]'),
+      label: row.querySelector<HTMLLabelElement>("label"),
+    }))
     .filter((r): r is { row: HTMLElement; input: HTMLInputElement; label: HTMLLabelElement | null } => Boolean(r.input?.id.startsWith("slider-hsl")));
 
   // Husk opprinnelig fargenavn på hver label så vi kan bytte til «Fargetone/Metning/Lysstyrke» i én-farge-modus.

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "LUMORA",
-  "version": "0.3.0-beta.8",
+  "version": "0.3.0-beta.9",
   "identifier": "no.kornrom.app",
   "build": {
     "beforeDevCommand": "npm run dev",
