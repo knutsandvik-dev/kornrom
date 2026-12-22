@@ -13,7 +13,10 @@ import { loadFilmTable } from "../filmsim/filmTable";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
 import { lensCorrectionPass } from "../gl/passes/lensCorrection";
+import { persistCatalogSetting } from "../util/catalogSettings";
 import { detailPass } from "../gl/passes/detail";
+import { spotHealPass } from "../gl/passes/spotHeal";
+import { negativeInvertPass } from "../gl/passes/negativeInvert";
 import { hslPass } from "../gl/passes/hsl";
 import { localDisplayPass, localLinearPass } from "../gl/passes/local";
 import { maskViewPass } from "../gl/passes/maskView";
@@ -53,6 +56,7 @@ import { EditHistory } from "./history";
 import { editedThumbs } from "./editedThumbs";
 import { VirtualCopiesBar } from "./virtualCopiesBar";
 import { CropTool } from "./cropTool";
+import { SpotHealTool } from "./spotHealUi";
 import { geometryFor, type Geometry } from "./geometry";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
 import type { ExportWriteResult } from "../api";
@@ -65,7 +69,7 @@ const PREVIEW_SIZE = 2048;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
+  linear: [spotHealPass, negativeInvertPass, detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };
@@ -139,6 +143,7 @@ export class Editor {
   private clipWarn = false;
   /** Trinn 19: lokale justeringer. */
   private local!: LocalTool;
+  private spotHeal!: SpotHealTool;
   /** Trinn 17: redigerbar tonekurve. */
   private curveEditor!: CurveEditor;
   /** Trinn 16: delt før/etter. */
@@ -261,6 +266,7 @@ export class Editor {
             buttons[i]!.setAttribute("aria-pressed", String(modes[i]![0] === value));
           }
           try { localStorage.setItem(PROOF_KEY, value); } catch { /* optional preference */ }
+          persistCatalogSetting("proofing_bg", value);
         });
         buttons.push(btn);
         bar.append(btn);
@@ -379,6 +385,26 @@ export class Editor {
       },
       status: (text, isError) => this.cb.onStatus(text, isError),
     });
+    this.spotHeal = new SpotHealTool(el.stage, {
+      spots: () => this.settings.spotHeals,
+      source: () => (this.preview && !this.grainTest ? { w: this.preview.width, h: this.preview.height } : null),
+      geometry: () => this.currentGeometry(),
+      view: () => ({
+        scale: this.viewport.scale,
+        offsetX: this.viewport.offsetX,
+        offsetY: this.viewport.offsetY,
+        dpr: this.dpr(),
+      }),
+      locked: () => this.editsLocked || !this.pipeline?.hasImage,
+      canvas: () => this.el.canvas,
+      update: (next) => {
+        this.hoverSettings = null;
+        this.settings.spotHeals = next;
+        this.commit(true);
+      },
+      status: (text, isError) => this.cb.onStatus(text, isError),
+    });
+    this.panel.localSlot.append(this.spotHeal.element);
     this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
     const historyBox = document.createElement("details");
     historyBox.className = "kr-history";
@@ -519,6 +545,7 @@ export class Editor {
     this.setWbPicking(false);
     this.crop?.reset();
     this.local?.reset();
+    this.spotHeal?.reset();
     this.grainSeed = grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName);
     this.el.title.textContent = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
     this.el.size.textContent = "";
@@ -573,6 +600,7 @@ export class Editor {
     this.el.view.hidden = true;
     this.crop?.reset();
     this.local?.reset();
+    this.spotHeal?.reset();
     this.el.loading.hidden = true;
     this.placeholder.clear();
     this.cb.onClose();
@@ -591,6 +619,7 @@ export class Editor {
         return;
       }
 
+    if (this.spotHeal?.handleKey(ev)) return;
     const onSlider = t instanceof HTMLInputElement && t.type === "range";
     switch (ev.key) {
       case "Escape":
@@ -973,6 +1002,7 @@ export class Editor {
     this.history.reset(this.settings);
     this.crop?.sync();
     this.local?.sync();
+    this.spotHeal?.sync();
   }
 
   // ---------- Presets og LUT-er ----------
@@ -983,6 +1013,7 @@ export class Editor {
     if (updatePanel) this.panel.setValues(this.settings);
     this.crop?.sync();
     this.local?.sync();
+    this.spotHeal?.sync();
     this.requestRender();
     this.scheduleSave();
   }
@@ -1194,6 +1225,7 @@ export class Editor {
       : `${g.outW} × ${g.outH}${this.sourceIsRaw ? " · RAW" : ""}`;
     this.crop?.layout();
     this.local?.layout();
+    this.spotHeal?.layout();
   }
 
   // ---------- Kopier / lim inn (trinn 14) ----------
@@ -1461,6 +1493,7 @@ export class Editor {
     this.updateZoomLabel();
     this.crop?.layout();
     this.local?.layout();
+    this.spotHeal?.layout();
     this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
     this.requestRender();
     this.scheduleAutoRawDetail(); // TRINN30G_AUTO_DETAIL
@@ -1650,6 +1683,12 @@ export class Editor {
 
   private onPointerDown(ev: PointerEvent): void {
     if (ev.button !== 0 || !this.viewport.hasImage) return;
+    if (this.spotHeal?.active) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.spotHeal.addAtClientPoint(ev.clientX, ev.clientY);
+      return;
+    }
     if (this.wbPicking) {
       ev.preventDefault();
       ev.stopPropagation();

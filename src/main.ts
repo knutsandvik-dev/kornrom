@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { syncCatalogSettings } from "./util/catalogSettings";
 import { RAW_EXTENSIONS } from "./library/query";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
-import { inspectNegativeFrames, type FilmrollAnalysis } from './negative/negativeBatchAnalyse';
+import { inspectNegativeFrames } from './negative/negativeBatchAnalyse';
+import { openFilmrollWizard } from './negative/filmrollWizard';
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import "./ui/tokens.css";
@@ -11,6 +12,7 @@ import { BackupPanel } from "./ui/backupPanel";
 import "./ui/backupPanel.css";
 import { thumbUrl } from './api';
 import { setNegativeRoll } from './negative/negativeRoll';
+import { isNegativeCandidate, negativeStatus } from "./ui/negativeStatus";
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
 import { openNegativeBatchExport } from './negative/negativeBatchExport';
 import { closeNegativeConverter, openNegativeConverter } from "./negative/negativeConverter";
@@ -330,7 +332,7 @@ const grid = new VirtualGrid(el("grid"), {
 
   },
 
-  onOpen: (file) => openEditor(file),
+  onOpen: (file) => void openSmartFromLibrary(file),
 
   onSelectionChange: (count) => updateSelectionInfo(count),
 
@@ -596,6 +598,18 @@ function setMode(mode: Mode): void {
 
   }
 
+}
+
+async function openSmartFromLibrary(file: FileEntry): Promise<void> {
+  if (!file.virtualCopyId && isNegativeCandidate(file.fileName)) {
+    const negState = await negativeStatus(file, state.files.map((f) => f.fileName));
+    if (negState === "ready" || negState === "exported") {
+      openNegativeConverter({ fileId: file.id, fileName: file.fileName });
+      setStatus(`Åpnet i Negativlab (${file.fileName}) · høyreklikk → Åpne i Rediger for direkte redigering.`);
+      return;
+    }
+  }
+  openEditor(file);
 }
 
 function openEditor(file: FileEntry): void {
@@ -1046,6 +1060,10 @@ el("grid").addEventListener("contextmenu", (ev) => {
     });
   } else if (selEntries.length <= 1) {
     items.push({ label: "Åpne i Rediger", action: () => openEditor(target) });
+    items.push({
+      label: "Åpne i Negativlab",
+      action: () => openNegativeConverter({ fileId: target.id, fileName: target.fileName }),
+    });
   }
   if (items.length > 0) showContextMenu(ev.clientX, ev.clientY, items);
 });
@@ -2003,76 +2021,13 @@ filmrollButton.type = 'button';
 filmrollButton.className = 'small';
 filmrollButton.textContent = 'Behandle filmrull…';
 filmrollButton.title = 'Se utvalg og start eksisterende Negativlab-trinn kontrollert';
-filmrollButton.addEventListener('click', () => {
-  const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
-  if (!selected.length) { setStatus('Velg RAW-negativer i biblioteket først (Ctrl/Shift).', true); return; }
-  if (selected.length > 100) { setStatus('Maksimalt 100 bilder per filmrull.', true); return; }
-  const dialog = document.createElement('dialog');
-  dialog.setAttribute('aria-label', 'Behandle filmrull');
-  dialog.style.cssText = 'max-width:min(620px,94vw);max-height:85vh;overflow:auto;padding:22px';
-  const title = document.createElement('h2'); title.textContent = 'Behandle filmrull';
-  const base = getRollFilmBase();
-  const intro = document.createElement('p');
-  intro.textContent = `${selected.length} RAW-bilder valgt. Filmbase: ${base ? base.join(' / ') : 'ikke målt eller kopiert'}.`;
-  const list = document.createElement('ol'); list.style.cssText = 'max-height:170px;overflow:auto;padding-left:25px';
-  for (const f of selected) { const li=document.createElement('li'); li.textContent=f.fileName; list.append(li); }
-  const note = document.createElement('p');
-  note.textContent = 'Dette er en veiviser. Automatisk oppretting og beskjæring utføres foreløpig per bilde i Negativlab. Sidecar-endringer krever egen bekreftelse.';
-  const controls = document.createElement('div'); controls.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
-  const action = (label: string, callback: () => void, disabled = false) => {
-    const b=document.createElement('button'); b.type='button'; b.textContent=label; b.disabled=disabled;
-    b.addEventListener('click', () => { dialog.close(); callback(); }); controls.append(b);
-  };
-  action('Åpne første negativ', () => openNegativeConverterFromArw(selected[0]!.id, selected[0]!.fileName));
-  action('Kopier filmbase til utvalget', () => pasteBaseButton.click(), !base);
-  // KR_FILMROLL_APPROVAL_V1: approval is local to this preview; nothing is persisted.
-  action('Analyser og godkjenn forslag', () => {
-    void (async () => {
-      const report = document.createElement('dialog');
-      report.setAttribute('aria-label', 'Godkjenn forslag for filmrull');
-      report.style.cssText = 'max-width:min(760px,95vw);max-height:85vh;overflow:auto;padding:20px';
-      const heading = document.createElement('h2'); heading.textContent = 'Godkjenn rammeforslag';
-      const status = document.createElement('p'); status.textContent = 'Analyserer...';
-      status.setAttribute('aria-live','polite');
-      const results = document.createElement('div'); results.style.cssText = 'display:grid;gap:10px;max-height:48vh;overflow:auto';
-      const summary = document.createElement('p');
-      const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk uten å lagre';
-      close.addEventListener('click', () => report.close());
-      report.addEventListener('close', () => report.remove());
-      report.append(heading,status,results,summary,close);
-      document.body.append(report); report.showModal();
-      try {
-        const analyses: FilmrollAnalysis[] = [];
-        await inspectNegativeFrames(selected.map(f => f.id), (done,total) => {
-          status.textContent = `Analysert ${done} av ${total}`;
-        }, r => analyses.push(r));
-        const names = new Map(selected.map(f => [f.id,f.fileName]));
-        const checks: HTMLInputElement[] = [];
-        for (const r of analyses) {
-          const row = document.createElement('label');
-          row.style.cssText = 'display:flex;align-items:flex-start;gap:12px;padding:8px;border:1px solid #8885;border-radius:6px';
-          const check = document.createElement('input'); check.type = 'checkbox';
-          check.disabled = !r.frame; check.checked = false;
-          checks.push(check);
-          const details = document.createElement('span');
-          const f = r.frame;
-          details.textContent = f
-            ? `${names.get(r.id) ?? r.id}: vinkel ${f.angle.toFixed(1)}°, ramme x=${f.x}, y=${f.y}, ${f.w}×${f.h}, sikkerhet ${f.confidence.toFixed(2)} (${r.status})`
-            : `${names.get(r.id) ?? r.id}: ${r.status}${r.error ? ': '+r.error : ''}`;
-          check.addEventListener('change', () => {
-            summary.textContent = `${checks.filter(c => c.checked).length} forslag markert. Dette er bare forhåndsgodkjenning; ingen bilder endres.`;
-          });
-          row.append(check,details); results.append(row);
-        }
-        status.textContent = `Analyse ferdig: ${analyses.length} bilder.`;
-        summary.textContent = 'Merk av forslag du godkjenner. Dette er bare en forhåndsvisning; ingen beskjæring eller sidecar lagres i V1.';
-      } catch(err) { status.textContent = `Analysen feilet: ${String(err)}`; }
-    })();
-  }, selected.length > 10);
-
-  action('Eksporter konverterte TIFF', () => batchNegativeButton.click());
-  action('Avbryt', () => {});
-  dialog.addEventListener('close', () => dialog.remove());
-  dialog.append(title,intro,list,note,controls); document.body.append(dialog); dialog.showModal();
-});
+filmrollButton.addEventListener('click', () =>
+  openFilmrollWizard({
+    selected: selectedFiles(),
+    rawRe: RAW_NAME_RE,
+    onStatus: setStatus,
+    onPasteBase: () => pasteBaseButton.click(),
+    onBatchExport: () => batchNegativeButton.click(),
+  }),
+);
 el('library-view').querySelector('.toolbar')?.append(filmrollButton);

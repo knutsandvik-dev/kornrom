@@ -1,17 +1,33 @@
-// UX-3.2: Synkroniser brukerdata (Negativlab-presets, referanseprofiler, eksportprofiler)
+// UX-3.2 + UX-4.7: Synkroniser brukerdata og arbeidsflateinnstillinger
 // mellom localStorage (rask synkron hurtigbuffer) og katalog.sqlite settings-tabellen
-// slik at backup og gjenoppretting alltid inkluderer dem.
+// slik at backup og gjenoppretting inkluderer dem.
 import { invoke } from "@tauri-apps/api/core";
 
 export type CatalogSettingKey =
   | "negative_user_presets"
   | "negative_reference_profile"
-  | "export_profiles";
+  | "export_profiles"
+  | "workspace_left_width"
+  | "workspace_inspector_width"
+  | "workspace_panel_visibility"
+  | "editor_mode"
+  | "proofing_bg"
+  | "filmstrip_visible"
+  | "filmstrip_height"
+  | "workflow_open";
 
-const KEY_MAP: ReadonlyArray<{ db: CatalogSettingKey; local: string }> = [
+const KEY_MAP: ReadonlyArray<{ db: CatalogSettingKey; local: string; scalar?: boolean }> = [
   { db: "negative_user_presets", local: "kornrom.negative.filmPresets.v1" },
   { db: "negative_reference_profile", local: "kornrom.negative.referenceProfile.v1" },
   { db: "export_profiles", local: "kornrom.exportProfiles.v1" },
+  { db: "workspace_left_width", local: "kornrom.leftWidth.v1", scalar: true },
+  { db: "workspace_inspector_width", local: "kornrom.inspectorWidth.v1", scalar: true },
+  { db: "workspace_panel_visibility", local: "kornrom.ui13.visibility.v1" },
+  { db: "editor_mode", local: "kornrom.ui31.mode.v1", scalar: true },
+  { db: "proofing_bg", local: "kornrom.proofingBg.v1", scalar: true },
+  { db: "filmstrip_visible", local: "kornrom.filmstrip.visible.v1", scalar: true },
+  { db: "filmstrip_height", local: "kornrom.filmstrip.height.v1", scalar: true },
+  { db: "workflow_open", local: "kornrom.ui31.open.v1" },
 ];
 
 const listeners = new Set<() => void>();
@@ -21,10 +37,24 @@ export function onCatalogSettingsSynced(cb: () => void): void {
 }
 
 /** Skriver til katalog.sqlite i bakgrunnen etter lokal lagring. */
-export function persistCatalogSetting(key: CatalogSettingKey, json: string): void {
+export function persistCatalogSetting(key: CatalogSettingKey, value: string): void {
+  const entry = KEY_MAP.find((k) => k.db === key);
+  const json = entry?.scalar ? JSON.stringify(value) : value;
   void invoke("save_catalog_setting", { key, json }).catch((err: unknown) => {
     console.warn(`Kunne ikke lagre «${key}» i katalogen`, err);
   });
+}
+
+function decodeStored(raw: string, scalar?: boolean): string {
+  if (!scalar) return raw;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "string" || typeof parsed === "number" || typeof parsed === "boolean"
+      ? String(parsed)
+      : raw;
+  } catch {
+    return raw;
+  }
 }
 
 /**
@@ -44,15 +74,19 @@ export async function syncCatalogSettings(): Promise<void> {
             localStorage.removeItem(entry.local);
             changed = true;
           }
-        } else if (localStorage.getItem(entry.local) !== dbValue) {
-          localStorage.setItem(entry.local, dbValue);
-          changed = true;
+        } else {
+          const decoded = decodeStored(dbValue, entry.scalar);
+          if (localStorage.getItem(entry.local) !== decoded) {
+            localStorage.setItem(entry.local, decoded);
+            changed = true;
+          }
         }
         continue;
       }
       const localValue = localStorage.getItem(entry.local);
       if (localValue !== null && localValue.trim() !== "") {
-        await invoke("save_catalog_setting", { key: entry.db, json: localValue });
+        const json = entry.scalar ? JSON.stringify(localValue) : localValue;
+        await invoke("save_catalog_setting", { key: entry.db, json });
       }
     } catch (err) {
       console.warn(`Synk av kataloginnstilling «${entry.db}» feilet`, err);

@@ -8,6 +8,7 @@
 // Utsnittet holdes alltid inne i det roterte bildet. Enter eller R = ferdig, Esc = ferdig.
 import "./cropTool.css";
 
+import { CROP_ASPECTS, populateAspectSelect } from "./cropAspects";
 import {
   MAX_ANGLE,
   clampAngle,
@@ -49,26 +50,6 @@ type Drag =
   | { kind: "level"; id: number; c0: Pt; c1: Pt };
 
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
-
-type AspectDef = { id: string; label: string; ratio: number | "original" | null; group?: string };
-
-const ASPECTS: AspectDef[] = [
-  { id: "free", label: "Fritt", ratio: null },
-  { id: "original", label: "Original", ratio: "original" },
-  { id: "1:1", label: "1:1 · Kvadrat (6×6)", ratio: 1, group: "Foto og film" },
-  { id: "4:5", label: "4×5 · Storformat (4:5)", ratio: 5 / 4, group: "Foto og film" },
-  { id: "6:7", label: "6:7 · Mellomformat", ratio: 7 / 6, group: "Foto og film" },
-  { id: "4:3", label: "4:3 · Standard / Digital", ratio: 4 / 3, group: "Foto og film" },
-  { id: "5:7", label: "5×7 · Utskrift / Ramme", ratio: 7 / 5, group: "Foto og film" },
-  { id: "3:2", label: "3:2 · 35mm / Klassisk", ratio: 3 / 2, group: "Foto og film" },
-  { id: "8x10", label: "8×10 · Utskrift / Portrett (4:5)", ratio: 5 / 4, group: "Skjerm og print" },
-  { id: "a-series", label: "1:1,41 · A-format (A4)", ratio: Math.SQRT2, group: "Skjerm og print" },
-  { id: "16:10", label: "16:10 · Skjerm", ratio: 16 / 10, group: "Skjerm og print" },
-  { id: "16:9", label: "16:9 · Bredskjerm / Video", ratio: 16 / 9, group: "Skjerm og print" },
-  { id: "2.39:1", label: "2,39:1 · Kinobredde (CinemaScope)", ratio: 2.39, group: "Panorama og kino" },
-  { id: "65:24", label: "65:24 · XPan Panorama", ratio: 65 / 24, group: "Panorama og kino" },
-  { id: "3:1", label: "3:1 · Bredt panorama", ratio: 3, group: "Panorama og kino" },
-];
 
 function button(text: string, title = ""): HTMLButtonElement {
   const b = document.createElement("button");
@@ -183,24 +164,7 @@ turnRow.append(ccw, cw, this.flipBtn);
     this.aspectSelect = document.createElement("select");
     this.aspectSelect.setAttribute("aria-label", "Sideforhold");
     this.aspectSelect.title = "Velg standard sideforhold (tilpasser seg liggende/stående)";
-    const groups = new Map<string, HTMLOptGroupElement>();
-    for (const a of ASPECTS) {
-      const o = document.createElement("option");
-      o.value = a.id;
-      o.textContent = a.label;
-      if (a.group) {
-        let og = groups.get(a.group);
-        if (!og) {
-          og = document.createElement("optgroup");
-          og.label = a.group;
-          groups.set(a.group, og);
-          this.aspectSelect.append(og);
-        }
-        og.append(o);
-      } else {
-        this.aspectSelect.append(o);
-      }
-    }
+    populateAspectSelect(this.aspectSelect);
     this.aspectSelect.addEventListener("change", () => this.setAspect(this.aspectSelect.value));
     const swap = button("⇄", "Bytt mellom stående og liggende");
     swap.addEventListener("click", () => this.swapOrientation());
@@ -348,7 +312,7 @@ turnRow.append(ccw, cw, this.flipBtn);
 
   private setAspect(id: string): void {
     const f = this.frame();
-    const def = ASPECTS.find((a) => a.id === id);
+    const def = CROP_ASPECTS.find((a) => a.id === id);
     if (!f || !def || !this.ready()) return;
     if (def.ratio === null) {
       this.ratio = null;

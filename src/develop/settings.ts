@@ -2,6 +2,7 @@
 import { IDENTITY_CURVE, curvesEqual, normalizeCurve, type CurvePoint } from "./curve";
 import { sanitizeGeometry } from "./geometry";
 import { cloneMasks, masksEqual, sanitizeMasks, type LocalMask } from "./localMasks";
+import { cloneSpotHeals, sanitizeSpotHeals, spotHealsEqual, type SpotHeal } from "./spotHeals";
 import { HSL_DEFAULTS, HSL_SLIDERS, type HslSettings } from "./hsl";
 
 export interface DevelopSettings extends HslSettings {
@@ -59,10 +60,18 @@ export interface DevelopSettings extends HslSettings {
   flipH: number;
   /** Trinn 19: lokale justeringer (gradert/radielt filter). */
   masks: LocalMask[];
+  /** Ikke-destruktive støv-/flekkfjerningspunkter i kildekoordinater (WebGL2). */
+  spotHeals: SpotHeal[];
   /** RAW-fremkalling: 0 av, 1 bland, 3 rekonstruer. */
   rawHighlight: number;
   /** RAW-hvitbalanse: 0 kamera, 1 auto. */
   rawWhiteBalance: number;
+  /** GPU-negativinvertering uten mellomfil: 0 av, 1 fargenegativ, 2 svart-hvitt. */
+  negInvert: number;
+  negGamma: number;
+  negBaseR: number;
+  negBaseG: number;
+  negBaseB: number;
   lensDistortion: number;
   lensVignette: number;
   lensCA: number;
@@ -118,8 +127,14 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   flipH: 0,
   ...HSL_DEFAULTS,
   masks: [],
+  spotHeals: [],
   rawHighlight: 0,
   rawWhiteBalance: 0,
+  negInvert: 0,
+  negGamma: 1,
+  negBaseR: 0.92,
+  negBaseG: 0.72,
+  negBaseB: 0.5,
   lensDistortion: 0,
   lensVignette: 0,
   lensCA: 0,
@@ -221,6 +236,13 @@ export const SLIDER_GROUPS: SliderGroup[] = [
     { key: "rawHighlight", label: "Høylys (0 av, 1 bland, 3 rekonstruer)", min: 0, max: 3, step: 1, format: (v) => String(v) },
     { key: "rawWhiteBalance", label: "RAW-hvitbalanse (0 kamera, 1 auto)", min: 0, max: 1, step: 1, format: (v) => String(v) },
   ] },
+  { title: "Negativ (GPU)", sliders: [
+    { key: "negInvert", label: "Negativmodus", min: 0, max: 2, step: 1, format: (v) => String(v) },
+    { key: "negGamma", label: "Gamma", min: 0.4, max: 2.5, step: 0.05, format: (v) => plain(v, 2) },
+    { key: "negBaseR", label: "Filmbase R", min: 0.05, max: 1, step: 0.01, format: (v) => plain(v, 2) },
+    { key: "negBaseG", label: "Filmbase G", min: 0.05, max: 1, step: 0.01, format: (v) => plain(v, 2) },
+    { key: "negBaseB", label: "Filmbase B", min: 0.05, max: 1, step: 0.01, format: (v) => plain(v, 2) },
+  ] },
   { title: "Objektivkorrigering", sliders: [
     { key: "lensDistortion", label: "Fortegning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
     { key: "lensVignette", label: "Korriger vignettering", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
@@ -289,7 +311,12 @@ export const NUMERIC_KEYS: readonly NumericKey[] = (Object.keys(DEFAULT_SETTINGS
 );
 
 export function cloneSettings(s: Readonly<DevelopSettings>): DevelopSettings {
-  return { ...s, curve: s.curve.map((p): CurvePoint => [p[0], p[1]]), masks: cloneMasks(s.masks) };
+  return {
+    ...s,
+    curve: s.curve.map((p): CurvePoint => [p[0], p[1]]),
+    masks: cloneMasks(s.masks),
+    spotHeals: cloneSpotHeals(s.spotHeals),
+  };
 }
 
 export function cloneDefaults(): DevelopSettings {
@@ -315,6 +342,7 @@ export function sanitizeLutId(value: unknown): string {
 function valueEqual(key: SettingKey, a: DevelopSettings, b: Readonly<DevelopSettings>): boolean {
   if (key === "curve") return curvesEqual(a.curve, b.curve);
   if (key === "masks") return masksEqual(a.masks, b.masks);
+  if (key === "spotHeals") return spotHealsEqual(a.spotHeals, b.spotHeals);
   return a[key] === b[key];
 }
 
@@ -400,6 +428,7 @@ export function fromSidecar(json: string): DevelopSettings {
   if (src.lut !== undefined) result.lut = sanitizeLutId(src.lut);
   if (["portra160", "portra400", "portra800", "gold200", "ektar100", "kodachrome64", "pro400h", "velvia100", "provia100f"].includes(String(src.filmStock))) result.filmStock = String(src.filmStock);
   result.masks = sanitizeMasks(src.masks);
+  result.spotHeals = sanitizeSpotHeals(src.spotHeals);
   sanitizeGeometry(result);
   return result;
 }

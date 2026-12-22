@@ -1,6 +1,7 @@
 // Trinn 31: kompakt, sammenleggbar redigeringsflyt.
 // Flytter eksisterende seksjoner i DOM. Ingen glidere eller lyttere opprettes på nytt.
 import './workflowLayout.css';
+import { persistCatalogSetting } from '../util/catalogSettings';
 
 const KEY = 'kornrom.ui31.open.v1';
 const MODE_KEY = 'kornrom.ui31.mode.v1';
@@ -10,7 +11,7 @@ const GROUPS = [
   { id: 'film', title: 'Filmlook', defaultOpen: false, match: /preset|film|korn|lut|halation|split|vignett/i },
   { id: 'local', title: 'Lokale justeringer', defaultOpen: false, match: /lokale|maske|pensel|gradert|radielt/i },
   { id: 'detail', title: 'Detaljer', defaultOpen: false, match: /detalj|skarphet|støy/i },
-  { id: 'raw', title: 'Objektiv og RAW', defaultOpen: false, match: /objektiv|raw|fremkalling/i },
+  { id: 'raw', title: 'Objektiv og RAW', defaultOpen: false, match: /objektiv|raw|fremkalling|negativ/i },
   { id: 'geometry', title: 'Utsnitt og geometri', defaultOpen: false, match: /utsnitt|beskjær|geometri|rotasjon/i },
 ] as const;
 
@@ -41,7 +42,9 @@ export function applyWorkflowLayout(container: HTMLElement): void {
     d.append(summary, body);
     d.addEventListener('toggle', () => {
       const values = stored(); values[group.id] = d.open;
-      try { localStorage.setItem(KEY, JSON.stringify(values)); } catch { /* optional preference */ }
+      const json = JSON.stringify(values);
+      try { localStorage.setItem(KEY, json); } catch { /* optional preference */ }
+      persistCatalogSetting('workflow_open', json);
     });
     wrapper.append(d);
     bins.set(group.id, body);
@@ -96,6 +99,7 @@ export function applyWorkflowLayout(container: HTMLElement): void {
     other.hidden = !otherBody.childElementCount || mode === 'simple';
     if (save) {
       try { localStorage.setItem(MODE_KEY, mode); } catch { /* optional preference */ }
+      persistCatalogSetting('editor_mode', mode);
     }
   };
   simpleBtn.addEventListener('click', () => applyMode('simple', true));

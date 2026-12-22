@@ -3,6 +3,7 @@ import { addNegativeBadge, buildPositiveStemSet } from './negativeStatus';
 import { api, thumbUrl, type FileEntry } from '../api';
 import './filmstrip.css';
 import './filmstrip33b.css';
+import { persistCatalogSetting } from '../util/catalogSettings';
 const KEY = 'kornrom.filmstrip.visible.v1';
 
 export interface FilmstripHost {
@@ -35,7 +36,9 @@ export class Filmstrip {
     this.toggle.type = 'button'; this.toggle.className = 'small';
     this.toggle.addEventListener('click', () => {
       this.visible = !this.visible;
-      try { localStorage.setItem(KEY, this.visible ? '1' : '0'); } catch { /* optional */ }
+      const v = this.visible ? '1' : '0';
+      try { localStorage.setItem(KEY, v); } catch { /* optional */ }
+      persistCatalogSetting('filmstrip_visible', v);
       this.sync();
       window.dispatchEvent(new Event('resize'));
     });
@@ -50,7 +53,9 @@ export class Filmstrip {
     size.addEventListener('input', () => {
       this.thumbHeight = Number(size.value);
       this.root.style.setProperty('--kr-filmstrip-img-height', `${this.thumbHeight}px`);
-      try { localStorage.setItem('kornrom.filmstrip.height.v1', String(this.thumbHeight)); } catch { /* optional */ }
+      const v = String(this.thumbHeight);
+      try { localStorage.setItem('kornrom.filmstrip.height.v1', v); } catch { /* optional */ }
+      persistCatalogSetting('filmstrip_height', v);
       window.dispatchEvent(new Event('resize'));
     });
     sizeLabel.append(size);

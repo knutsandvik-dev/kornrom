@@ -220,7 +220,7 @@ export class DevelopPanel {
         s.append(this.localSlot);
       }
       for (const def of group.sliders) {
-        if (def.key === "rawHighlight" || def.key === "rawWhiteBalance") {
+        if (def.key === "rawHighlight" || def.key === "rawWhiteBalance" || def.key === "negInvert") {
           s.append(this.createRawSelect(def));
         } else {
           const row = this.createSlider(def);
@@ -265,6 +265,11 @@ export class DevelopPanel {
     if (def.key === "rawHighlight") {
       label.textContent = "Høylysgjenvinning";
       for (const [val, text] of [["0", "Av"], ["1", "Bland"], ["3", "Rekonstruer"]]) {
+        select.append(option(val, text));
+      }
+    } else if (def.key === "negInvert") {
+      label.textContent = "Negativmodus";
+      for (const [val, text] of [["0", "Av (positiv)"], ["1", "Fargenegativ (C-41)"], ["2", "Svart-hvitt-negativ"]]) {
         select.append(option(val, text));
       }
     } else {

@@ -307,6 +307,9 @@ output,
   background: var(--surface-1);
   border: 1px solid var(--border-subtle);
 }
+.kr-neg-mode-switch {
+  grid-template-columns: 1fr 1fr 1fr;
+}
 .kr-mode-switch button {
   padding: 5px 8px;
   border: 0;

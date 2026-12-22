@@ -19,6 +19,14 @@ const ALLOWED_CATALOG_KEYS: &[&str] = &[
     "negative_user_presets",
     "negative_reference_profile",
     "export_profiles",
+    "workspace_left_width",
+    "workspace_inspector_width",
+    "workspace_panel_visibility",
+    "editor_mode",
+    "proofing_bg",
+    "filmstrip_visible",
+    "filmstrip_height",
+    "workflow_open",
 ];
 
 fn validate_catalog_key(key: &str) -> Result<(), String> {
@@ -378,6 +386,9 @@ mod tests {
         assert!(validate_catalog_key("negative_user_presets").is_ok());
         assert!(validate_catalog_key("negative_reference_profile").is_ok());
         assert!(validate_catalog_key("export_profiles").is_ok());
+        assert!(validate_catalog_key("workspace_panel_visibility").is_ok());
+        assert!(validate_catalog_key("editor_mode").is_ok());
+        assert!(validate_catalog_key("proofing_bg").is_ok());
         assert!(validate_catalog_key("user_presets").is_err());
         assert!(validate_catalog_key("../evil").is_err());
     }

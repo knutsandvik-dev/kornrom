@@ -321,6 +321,341 @@ pub fn insert_exif(jpeg: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Standard CRC-32 (IEEE 802.3) for PNG-chunks.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+/// Setter inn en standard PNG `eXIf`-chunk (rå TIFF-struktur) rett før `IEND`.
+pub fn insert_exif_png(png: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if png.len() < SIG.len() + 12 || !png.starts_with(SIG) {
+        return None;
+    }
+    // Finn IEND-chunkens startposisjon.
+    let mut pos = SIG.len();
+    let mut iend_pos = None;
+    while pos + 12 <= png.len() {
+        let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
+        let kind = &png[pos + 4..pos + 8];
+        if kind == b"IEND" {
+            iend_pos = Some(pos);
+            break;
+        }
+        pos = pos.checked_add(12)?.checked_add(len)?;
+    }
+    let insert_at = iend_pos?;
+    let exif_len = u32::try_from(tiff.len()).ok()?;
+    let mut chunk = Vec::with_capacity(12 + tiff.len());
+    chunk.extend_from_slice(&exif_len.to_be_bytes());
+    chunk.extend_from_slice(b"eXIf");
+    chunk.extend_from_slice(tiff);
+    let crc = crc32(&chunk[4..]);
+    chunk.extend_from_slice(&crc.to_be_bytes());
+
+    let mut out = Vec::with_capacity(png.len() + chunk.len());
+    out.extend_from_slice(&png[..insert_at]);
+    out.extend_from_slice(&chunk);
+    out.extend_from_slice(&png[insert_at..]);
+    Some(out)
+}
+
+/// Setter inn en standard RIFF/VP8X `EXIF`-chunk i en WebP-fil (rå TIFF-struktur).
+pub fn insert_exif_webp(webp: &[u8], tiff: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    if webp.len() < 20 || &webp[0..4] != b"RIFF" || &webp[8..12] != b"WEBP" {
+        return None;
+    }
+    if width == 0 || height == 0 || width > (1 << 24) || height > (1 << 24) {
+        return None;
+    }
+    let mut chunks = webp[12..].to_vec();
+    let has_vp8x = chunks.len() >= 18 && &chunks[0..4] == b"VP8X";
+    if has_vp8x {
+        chunks[8] |= 0x08; // EXIF-flagg (bit 3)
+    } else {
+        let mut vp8x = Vec::with_capacity(18 + chunks.len());
+        vp8x.extend_from_slice(b"VP8X");
+        vp8x.extend_from_slice(&10u32.to_le_bytes());
+        vp8x.extend_from_slice(&[0x08, 0, 0, 0]);
+        let wm1 = (width - 1).to_le_bytes();
+        let hm1 = (height - 1).to_le_bytes();
+        vp8x.extend_from_slice(&wm1[0..3]);
+        vp8x.extend_from_slice(&hm1[0..3]);
+        vp8x.extend_from_slice(&chunks);
+        chunks = vp8x;
+    }
+    let exif_len = u32::try_from(tiff.len()).ok()?;
+    let mut out = Vec::with_capacity(12 + chunks.len() + 8 + tiff.len() + 1);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&0u32.to_le_bytes()); // fylles inn nedenfor
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&chunks);
+    out.extend_from_slice(b"EXIF");
+    out.extend_from_slice(&exif_len.to_le_bytes());
+    out.extend_from_slice(tiff);
+    if tiff.len() % 2 == 1 {
+        out.push(0);
+    }
+    let riff_size = u32::try_from(out.len() - 8).ok()?;
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    Some(out)
+}
+
+/// Setter inn et `Exif`-element i ISOBMFF/AVIF (ISO/IEC 23008-12).
+/// Bruker `exif_tiff_header_offset = 0` + rå TIFF-bytes. Returnerer `None` hvis boksen
+/// ikke har forventet `meta` (`iinf`/`iloc`/`iref`)-struktur, slik at filen aldri skades.
+pub fn insert_exif_avif(avif: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
+    // Parse toppnivåbokser: finn `meta` og `mdat`.
+    let mut pos = 0usize;
+    let mut meta_range: Option<(usize, usize)> = None;
+    let mut mdat_range: Option<(usize, usize)> = None;
+    while pos + 8 <= avif.len() {
+        let size = u32::from_be_bytes([avif[pos], avif[pos + 1], avif[pos + 2], avif[pos + 3]]) as usize;
+        let kind = &avif[pos + 4..pos + 8];
+        let end = if size == 0 {
+            avif.len()
+        } else if size == 1 {
+            if pos + 16 > avif.len() {
+                return None;
+            }
+            let ext = u64::from_be_bytes(avif[pos + 8..pos + 16].try_into().ok()?) as usize;
+            pos.checked_add(ext)?
+        } else {
+            pos.checked_add(size)?
+        };
+        if end > avif.len() || end <= pos {
+            return None;
+        }
+        if kind == b"meta" {
+            meta_range = Some((pos, end));
+        } else if kind == b"mdat" {
+            mdat_range = Some((pos, end));
+        }
+        pos = end;
+    }
+    let (meta_start, meta_end) = meta_range?;
+    let (mdat_start, mdat_end) = mdat_range?;
+    // Bare støtte standard 4-byte lengde på meta/mdat før patching.
+    if mdat_start < meta_end || meta_start + 12 > meta_end {
+        return None;
+    }
+    let mdat_hdr_size = u32::from_be_bytes(avif[mdat_start..mdat_start + 4].try_into().ok()?) as usize;
+    if mdat_hdr_size == 0 || mdat_hdr_size == 1 {
+        return None;
+    }
+
+    // Parse sub-bokser i `meta` (hopp over 4-byte FullBox version/flags etter 8-byte header).
+    let mut sub_pos = meta_start + 12;
+    let mut sub_boxes: Vec<(&[u8], Vec<u8>)> = Vec::new();
+    let mut primary_item_id: u16 = 1;
+    let mut has_iref = false;
+    let mut exif_item_id: u16 = 0;
+
+    while sub_pos + 8 <= meta_end {
+        let bsize = u32::from_be_bytes(avif[sub_pos..sub_pos + 4].try_into().ok()?) as usize;
+        let bkind = &avif[sub_pos + 4..sub_pos + 8];
+        let bend = sub_pos.checked_add(bsize)?;
+        if bsize < 8 || bend > meta_end {
+            return None;
+        }
+        let body = &avif[sub_pos + 8..bend];
+        if bkind == b"pitm" && body.len() >= 6 {
+            let ver = body[0];
+            primary_item_id = if ver == 0 {
+                u16::from_be_bytes([body[4], body[5]])
+            } else if body.len() >= 8 {
+                u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as u16
+            } else {
+                1
+            };
+        }
+        sub_boxes.push((bkind, avif[sub_pos..bend].to_vec()));
+        sub_pos = bend;
+    }
+
+    // Hent neste ledige item_id fra `iinf` (støtt version 0 med 16-bit entry_count).
+    let mut iinf_idx = None;
+    let mut iloc_idx = None;
+    let mut iref_idx = None;
+    for (i, (k, raw)) in sub_boxes.iter().enumerate() {
+        if *k == b"iinf" {
+            iinf_idx = Some(i);
+            let ver = *raw.get(8)?;
+            if ver != 0 || raw.len() < 14 {
+                return None;
+            }
+            let count = u16::from_be_bytes([raw[12], raw[13]]) as usize;
+            let mut ep = 14usize;
+            for _ in 0..count {
+                let es = u32::from_be_bytes(raw.get(ep..ep + 4)?.try_into().ok()?) as usize;
+                let e_end = ep.checked_add(es)?;
+                if es < 16 || e_end > raw.len() {
+                    return None;
+                }
+                let ever = raw[ep + 8];
+                if ever == 2 {
+                    let id = u16::from_be_bytes([raw[ep + 12], raw[ep + 13]]);
+                    exif_item_id = exif_item_id.max(id);
+                } else {
+                    return None;
+                }
+                ep = e_end;
+            }
+        } else if *k == b"iloc" {
+            iloc_idx = Some(i);
+        } else if *k == b"iref" {
+            has_iref = true;
+            iref_idx = Some(i);
+        }
+    }
+    let iinf_i = iinf_idx?;
+    let iloc_i = iloc_idx?;
+    exif_item_id = exif_item_id.checked_add(1)?;
+
+    // 1. Legg til `infe` (version 2, type `Exif`) i `iinf`.
+    let mut infe = Vec::with_capacity(21);
+    infe.extend_from_slice(&21u32.to_be_bytes());
+    infe.extend_from_slice(b"infe");
+    infe.extend_from_slice(&[2, 0, 0, 0]); // version 2, flags 0
+    infe.extend_from_slice(&exif_item_id.to_be_bytes());
+    infe.extend_from_slice(&0u16.to_be_bytes()); // protection_index
+    infe.extend_from_slice(b"Exif");
+    infe.push(0); // null-terminated empty item_name
+    let iinf = &mut sub_boxes[iinf_i].1;
+    let old_count = u16::from_be_bytes([iinf[12], iinf[13]]);
+    iinf[12..14].copy_from_slice(&(old_count.checked_add(1)?).to_be_bytes());
+    iinf.extend_from_slice(&infe);
+    let new_iinf_len = u32::try_from(iinf.len()).ok()?;
+    iinf[0..4].copy_from_slice(&new_iinf_len.to_be_bytes());
+
+    // 2. Legg til `cdsc`-referanse (`exif_item_id` beskriver `primary_item_id`) i `iref`.
+    let mut cdsc = Vec::with_capacity(16);
+    cdsc.extend_from_slice(&16u32.to_be_bytes());
+    cdsc.extend_from_slice(b"cdsc");
+    cdsc.extend_from_slice(&exif_item_id.to_be_bytes());
+    cdsc.extend_from_slice(&1u16.to_be_bytes()); // reference_count
+    cdsc.extend_from_slice(&primary_item_id.to_be_bytes());
+    if let Some(ii) = iref_idx {
+        let iref = &mut sub_boxes[ii].1;
+        if *iref.get(8)? != 0 {
+            return None;
+        }
+        iref.extend_from_slice(&cdsc);
+        let new_len = u32::try_from(iref.len()).ok()?;
+        iref[0..4].copy_from_slice(&new_len.to_be_bytes());
+    } else {
+        let mut iref = Vec::with_capacity(12 + cdsc.len());
+        iref.extend_from_slice(&((12 + cdsc.len()) as u32).to_be_bytes());
+        iref.extend_from_slice(b"iref");
+        iref.extend_from_slice(&[0, 0, 0, 0]); // version 0
+        iref.extend_from_slice(&cdsc);
+        sub_boxes.push((b"iref", iref));
+    }
+
+    // 3. Bygg EXIF payload (`exif_tiff_header_offset = 0` + rå TIFF bytes).
+    let mut exif_payload = Vec::with_capacity(4 + tiff.len());
+    exif_payload.extend_from_slice(&0u32.to_be_bytes());
+    exif_payload.extend_from_slice(tiff);
+    let exif_payload_len = u32::try_from(exif_payload.len()).ok()?;
+
+    // 4. Utvid `iloc` (støtt version 0, offset_size=4, length_size=4, base_offset_size=0 eller 4).
+    let iloc_orig = sub_boxes[iloc_i].1.clone();
+    let iloc_ver = *iloc_orig.get(8)?;
+    if iloc_ver != 0 || iloc_orig.len() < 16 {
+        return None;
+    }
+    let off_size = (iloc_orig[12] >> 4) as usize;
+    let len_size = (iloc_orig[12] & 0x0F) as usize;
+    let base_size = (iloc_orig[13] >> 4) as usize;
+    if off_size != 4 || len_size != 4 || (base_size != 0 && base_size != 4) {
+        return None;
+    }
+    let iloc_count = u16::from_be_bytes([iloc_orig[14], iloc_orig[15]]) as usize;
+    // Beregn hvor mye `meta` vokser for å oppdatere alle absolutte offsets som peker inn i `mdat`!
+    let iref_growth = if has_iref { cdsc.len() } else { 12 + cdsc.len() };
+    let new_iloc_entry_len = 2 + 2 + base_size + 2 + off_size + len_size;
+    let meta_growth = infe.len() + iref_growth + new_iloc_entry_len;
+    let delta = u32::try_from(meta_growth).ok()?;
+
+    let mut new_iloc = Vec::with_capacity(iloc_orig.len() + new_iloc_entry_len);
+    new_iloc.extend_from_slice(&iloc_orig[..14]);
+    new_iloc.extend_from_slice(&((iloc_count as u16).checked_add(1)?).to_be_bytes());
+
+    let mut ip = 16usize;
+    let old_mdat_payload_start = mdat_start + 8;
+    for _ in 0..iloc_count {
+        let item_id = u16::from_be_bytes(iloc_orig.get(ip..ip + 2)?.try_into().ok()?);
+        let dref = u16::from_be_bytes(iloc_orig.get(ip + 2..ip + 4)?.try_into().ok()?);
+        new_iloc.extend_from_slice(&item_id.to_be_bytes());
+        new_iloc.extend_from_slice(&dref.to_be_bytes());
+        ip += 4;
+        if base_size == 4 {
+            let mut base_off = u32::from_be_bytes(iloc_orig.get(ip..ip + 4)?.try_into().ok()?);
+            if base_off >= old_mdat_payload_start as u32 {
+                base_off = base_off.checked_add(delta)?;
+            }
+            new_iloc.extend_from_slice(&base_off.to_be_bytes());
+            ip += 4;
+        }
+        let ext_count = u16::from_be_bytes(iloc_orig.get(ip..ip + 2)?.try_into().ok()?) as usize;
+        new_iloc.extend_from_slice(&(ext_count as u16).to_be_bytes());
+        ip += 2;
+        for _ in 0..ext_count {
+            let mut off = u32::from_be_bytes(iloc_orig.get(ip..ip + 4)?.try_into().ok()?);
+            let elen = u32::from_be_bytes(iloc_orig.get(ip + 4..ip + 8)?.try_into().ok()?);
+            if base_size == 0 && off >= old_mdat_payload_start as u32 {
+                off = off.checked_add(delta)?;
+            }
+            new_iloc.extend_from_slice(&off.to_be_bytes());
+            new_iloc.extend_from_slice(&elen.to_be_bytes());
+            ip += 8;
+        }
+    }
+    if ip != iloc_orig.len() {
+        return None;
+    }
+    // Ny `iloc`-oppføring for EXIF på slutten av nye `mdat`.
+    let new_exif_offset = u32::try_from(mdat_end.checked_add(meta_growth)?).ok()?;
+    new_iloc.extend_from_slice(&exif_item_id.to_be_bytes());
+    new_iloc.extend_from_slice(&0u16.to_be_bytes()); // data_reference_index = 0 (samme fil)
+    if base_size == 4 {
+        new_iloc.extend_from_slice(&0u32.to_be_bytes());
+    }
+    new_iloc.extend_from_slice(&1u16.to_be_bytes()); // extent_count = 1
+    new_iloc.extend_from_slice(&new_exif_offset.to_be_bytes());
+    new_iloc.extend_from_slice(&exif_payload_len.to_be_bytes());
+    let new_iloc_len = u32::try_from(new_iloc.len()).ok()?;
+    new_iloc[0..4].copy_from_slice(&new_iloc_len.to_be_bytes());
+    sub_boxes[iloc_i].1 = new_iloc;
+
+    // 5. Sett sammen ny `meta` + resten av filen + utvidet `mdat`.
+    let new_meta_len = 12 + sub_boxes.iter().map(|(_, b)| b.len()).sum::<usize>();
+    if new_meta_len != (meta_end - meta_start) + meta_growth {
+        return None;
+    }
+    let mut out = Vec::with_capacity(avif.len() + meta_growth + exif_payload.len());
+    out.extend_from_slice(&avif[..meta_start]);
+    out.extend_from_slice(&(new_meta_len as u32).to_be_bytes());
+    out.extend_from_slice(&avif[meta_start + 4..meta_start + 12]);
+    for (_, b) in &sub_boxes {
+        out.extend_from_slice(b);
+    }
+    out.extend_from_slice(&avif[meta_end..mdat_start]);
+    let new_mdat_len = u32::try_from(mdat_hdr_size.checked_add(exif_payload.len())?).ok()?;
+    out.extend_from_slice(&new_mdat_len.to_be_bytes());
+    out.extend_from_slice(&avif[mdat_start + 4..mdat_end]);
+    out.extend_from_slice(&exif_payload);
+    out.extend_from_slice(&avif[mdat_end..]);
+    Some(out)
+}
+
 // ---------- Koding og skriving ----------
 
 fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(Vec<u8>, bool), String> {
@@ -341,38 +676,85 @@ fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(V
     }
 }
 
-fn write_png(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
- let file = File::create(path).map_err(|e| format!("Kunne ikke opprette PNG: {e}"))?;
- let mut writer = BufWriter::new(file);
- PngEncoder::new(&mut writer).write_image(pixels, meta.width, meta.height,
-  if meta.bits == 16 { ExtendedColorType::Rgb16 } else { ExtendedColorType::Rgb8 })
-  .map_err(|e| format!("PNG-koding feilet: {e}"))?;
- writer.flush().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
- let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))?;
- file.sync_all().map_err(|e| format!("Kunne ikke skrive PNG: {e}"))
+fn build_exif_opt(photo: &PhotoMeta) -> Option<Vec<u8>> {
+    match build_exif(photo) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            eprintln!("Kunne ikke lage EXIF: {e}");
+            None
+        }
+    }
 }
-fn write_webp(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
- let file = File::create(path).map_err(|e| format!("Kunne ikke opprette WebP: {e}"))?;
- let mut writer = BufWriter::new(file);
- WebPEncoder::new_lossless(&mut writer)
-  .write_image(pixels, meta.width, meta.height, ExtendedColorType::Rgb8)
-  .map_err(|e| format!("WebP-koding feilet: {e}"))?;
- writer.flush().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
- let file = writer.into_inner().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))?;
- file.sync_all().map_err(|e| format!("Kunne ikke skrive WebP: {e}"))
+
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| format!("Kunne ikke opprette {}: {e}", path.display()))?;
+    file.write_all(bytes).map_err(|e| format!("Kunne ikke skrive {}: {e}", path.display()))?;
+    file.sync_all().map_err(|e| format!("Kunne ikke skrive {}: {e}", path.display()))
 }
-fn write_avif(path: &Path, meta: &ExportMeta, pixels: &[u8]) -> Result<(), String> {
- // Convert interleaved RGB8 bytes to ravif RGB8 pixels.
- let rgb: Vec<ravif::RGB8> = pixels.chunks_exact(3)
-  .map(|p| ravif::RGB8::new(p[0], p[1], p[2])).collect();
- let encoded = ravif::Encoder::new()
-  .with_quality(meta.quality as f32)
-  .with_speed(6)
-  .encode_rgb(ravif::Img::new(&rgb, meta.width as usize, meta.height as usize))
-  .map_err(|e| format!("AVIF-koding feilet: {e}"))?;
- let mut file = File::create(path).map_err(|e| format!("Kunne ikke opprette AVIF: {e}"))?;
- file.write_all(&encoded.avif_file).map_err(|e| format!("Kunne ikke skrive AVIF: {e}"))?;
- file.sync_all().map_err(|e| format!("Kunne ikke skrive AVIF: {e}"))
+
+fn write_png(path: &Path, meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<bool, String> {
+    let mut out = Vec::new();
+    PngEncoder::new(&mut out)
+        .write_image(
+            pixels,
+            meta.width,
+            meta.height,
+            if meta.bits == 16 { ExtendedColorType::Rgb16 } else { ExtendedColorType::Rgb8 },
+        )
+        .map_err(|e| format!("PNG-koding feilet: {e}"))?;
+    let exif = build_exif_opt(photo).and_then(|t| insert_exif_png(&out, &t));
+    match exif {
+        Some(with) => {
+            write_atomic_bytes(path, &with)?;
+            Ok(true)
+        }
+        None => {
+            write_atomic_bytes(path, &out)?;
+            Ok(false)
+        }
+    }
+}
+
+fn write_webp(path: &Path, meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<bool, String> {
+    let mut out = Vec::new();
+    WebPEncoder::new_lossless(&mut out)
+        .write_image(pixels, meta.width, meta.height, ExtendedColorType::Rgb8)
+        .map_err(|e| format!("WebP-koding feilet: {e}"))?;
+    let exif = build_exif_opt(photo).and_then(|t| insert_exif_webp(&out, &t, meta.width, meta.height));
+    match exif {
+        Some(with) => {
+            write_atomic_bytes(path, &with)?;
+            Ok(true)
+        }
+        None => {
+            write_atomic_bytes(path, &out)?;
+            Ok(false)
+        }
+    }
+}
+
+fn write_avif(path: &Path, meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<bool, String> {
+    // Convert interleaved RGB8 bytes to ravif RGB8 pixels.
+    let rgb: Vec<ravif::RGB8> = pixels
+        .chunks_exact(3)
+        .map(|p| ravif::RGB8::new(p[0], p[1], p[2]))
+        .collect();
+    let encoded = ravif::Encoder::new()
+        .with_quality(meta.quality as f32)
+        .with_speed(6)
+        .encode_rgb(ravif::Img::new(&rgb, meta.width as usize, meta.height as usize))
+        .map_err(|e| format!("AVIF-koding feilet: {e}"))?;
+    let exif = build_exif_opt(photo).and_then(|t| insert_exif_avif(&encoded.avif_file, &t));
+    match exif {
+        Some(with) => {
+            write_atomic_bytes(path, &with)?;
+            Ok(true)
+        }
+        None => {
+            write_atomic_bytes(path, &encoded.avif_file)?;
+            Ok(false)
+        }
+    }
 }
 fn tiff_err(e: tiff::TiffError) -> String {
     format!("TIFF-koding feilet: {e}")
@@ -456,9 +838,9 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
             Ok(exif)
         }),
         ExportFormat::Tiff => write_tiff(&tmp, meta, pixels, &photo).map(|()| true),
- ExportFormat::Png => write_png(&tmp, meta, pixels).map(|()| false),
- ExportFormat::Webp => write_webp(&tmp, meta, pixels).map(|()| false),
- ExportFormat::Avif => write_avif(&tmp, meta, pixels).map(|()| false),
+        ExportFormat::Png => write_png(&tmp, meta, pixels, &photo),
+        ExportFormat::Webp => write_webp(&tmp, meta, pixels, &photo),
+        ExportFormat::Avif => write_avif(&tmp, meta, pixels, &photo),
     };
     let exif = match written {
         Ok(v) => v,
@@ -628,6 +1010,51 @@ mod tests {
         let leftovers = fs::read_dir(&dir).expect("dir").filter_map(Result::ok)
             .filter(|e| e.file_name().to_string_lossy().contains("kornrom-tmp")).count();
         assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exif_embedded_in_png_webp_and_avif() {
+        let dir = tmpdir("exif-modern");
+        let photo = PhotoMeta {
+            make: Some("Fujifilm".into()),
+            model: Some("X-Pro1".into()),
+            iso: Some(800),
+            exposure: Some((1, 250)),
+            datetime: Some("2026:05:12 10:20:30".into()),
+            ..Default::default()
+        };
+        let pixels = vec![120u8; 8 * 8 * 3];
+
+        // PNG
+        let png_path = dir.join("out.png");
+        let png_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Png, quality: 90, width: 8, height: 8, bits: 8 };
+        let png_ok = write_png(&png_path, &png_meta, &pixels, &photo).expect("png");
+        assert!(png_ok, "PNG skal få EXIF");
+        let png_bytes = fs::read(&png_path).expect("les png");
+        let png_exif = exif::Reader::new().read_from_container(&mut Cursor::new(&png_bytes)).expect("les png exif");
+        assert!(png_exif.get_field(Tag::Model, In::PRIMARY).expect("model").display_value().to_string().contains("X-Pro1"));
+        assert_eq!(image::load_from_memory(&png_bytes).expect("gyldig png").width(), 8);
+
+        // WebP
+        let webp_path = dir.join("out.webp");
+        let webp_meta = ExportMeta { format: ExportFormat::Webp, ..png_meta.clone() };
+        let webp_ok = write_webp(&webp_path, &webp_meta, &pixels, &photo).expect("webp");
+        assert!(webp_ok, "WebP skal få EXIF");
+        let webp_bytes = fs::read(&webp_path).expect("les webp");
+        let webp_exif = exif::Reader::new().read_from_container(&mut Cursor::new(&webp_bytes)).expect("les webp exif");
+        assert!(webp_exif.get_field(Tag::Model, In::PRIMARY).expect("model").display_value().to_string().contains("X-Pro1"));
+        assert_eq!(image::load_from_memory(&webp_bytes).expect("gyldig webp").width(), 8);
+
+        // AVIF
+        let avif_path = dir.join("out.avif");
+        let avif_meta = ExportMeta { format: ExportFormat::Avif, ..png_meta.clone() };
+        let avif_ok = write_avif(&avif_path, &avif_meta, &pixels, &photo).expect("avif");
+        assert!(avif_ok, "AVIF skal få EXIF");
+        let avif_bytes = fs::read(&avif_path).expect("les avif");
+        let avif_exif = exif::Reader::new().read_from_container(&mut Cursor::new(&avif_bytes)).expect("les avif exif");
+        assert!(avif_exif.get_field(Tag::Model, In::PRIMARY).expect("model").display_value().to_string().contains("X-Pro1"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

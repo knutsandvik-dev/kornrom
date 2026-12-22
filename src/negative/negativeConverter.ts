@@ -2,6 +2,7 @@ import { getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
 import { applyHealSpots } from './negativeHeal';
 import { createHealPanel } from './negativeHealUi';
 import { renderNegativeHistoryList } from './negativeHistoryUi';
+import { convertBwNegative, convertSlidePositive } from './negativeToneModes';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
@@ -32,6 +33,7 @@ import {
   type FilmPresetValues,
 } from './negativePresets';
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
+import { CROP_ASPECTS, fitAspectInRect, populateAspectSelect } from '../develop/cropAspects';
 import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
@@ -120,96 +122,6 @@ export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma =
   return new ImageData(output, src.width, src.height);
 }
 
-/** Pure luminance B&W negative inversion (zero color cast, soft highlight shoulder, preserves natural grain). */
-function convertBwNegative(
-  src: ImageData,
-  linear: LinearRgb | null,
-  ev: number,
-  gamma: number,
-): ImageData {
-  const n = src.width * src.height;
-  const gain = Math.pow(2, clamp(ev, -3, 3));
-  const invGamma = 1 / clamp(gamma, 0.4, 2.5);
-  const out = new Uint8ClampedArray(n * 4);
-  if (linear && linear.width === src.width && linear.height === src.height) {
-    const D_MAX = 4;
-    const BINS = 4096;
-    const NEG_INV_LN10 = -Math.LOG10E;
-    const d = linear.data;
-    const hist = new Uint32Array(BINS);
-    const step = Math.max(1, Math.floor(Math.sqrt(n / 200000)));
-    let count = 0;
-    for (let y = 0; y < src.height; y += step) {
-      for (let x = 0; x < src.width; x += step) {
-        const k = (y * src.width + x) * 3;
-        const lum = 0.2126 * d[k]! + 0.7152 * d[k + 1]! + 0.0722 * d[k + 2]!;
-        const dens = lum <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(lum) * NEG_INV_LN10));
-        hist[Math.min(BINS - 1, (dens / D_MAX * (BINS - 1) + 0.5) | 0)]++;
-        count++;
-      }
-    }
-    const pct = (p: number): number => {
-      const target = Math.max(1, Math.ceil(count * p));
-      let sum = 0;
-      for (let i = 0; i < BINS; i++) {
-        sum += hist[i]!;
-        if (sum >= target) return (i / (BINS - 1)) * D_MAX;
-      }
-      return D_MAX;
-    };
-    const lo = pct(0.01);
-    const hi = Math.max(lo + 0.05, pct(0.99));
-    const invRange = 1 / (hi - lo);
-    const lut = new Uint8Array(BINS);
-    for (let i = 0; i < BINS; i++) {
-      const dens = (i / (BINS - 1)) * D_MAX;
-      let x = Math.max(0, (dens - lo) * invRange * gain);
-      if (x > 0.82) x = 0.82 + 0.18 * (1 - Math.exp(-(x - 0.82) / 0.18));
-      lut[i] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
-    }
-    const scale = (BINS - 1) / D_MAX;
-    for (let i = 0; i < n; i++) {
-      const s = i * 3, o = i * 4;
-      const lum = 0.2126 * d[s]! + 0.7152 * d[s + 1]! + 0.0722 * d[s + 2]!;
-      const dens = lum <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(lum) * NEG_INV_LN10));
-      const v = lut[(dens * scale + 0.5) | 0]!;
-      out[o] = v; out[o + 1] = v; out[o + 2] = v; out[o + 3] = 255;
-    }
-    return new ImageData(out, src.width, src.height);
-  }
-  const sd = src.data;
-  const hist = new Uint32Array(256);
-  let total = 0;
-  for (let i = 0; i < n; i++) {
-    const k = i * 4;
-    if (sd[k + 3]! < 128) continue;
-    const inv = 255 - Math.round(0.2126 * sd[k]! + 0.7152 * sd[k + 1]! + 0.0722 * sd[k + 2]!);
-    hist[inv]++; total++;
-  }
-  const pct = (p: number): number => {
-    if (!total) return p * 255;
-    const target = Math.max(1, Math.ceil(total * p));
-    let sum = 0;
-    for (let i = 0; i < 256; i++) { sum += hist[i]!; if (sum >= target) return i; }
-    return 255;
-  };
-  const lo = pct(0.01) / 255;
-  const hi = Math.max(lo + 0.05, pct(0.99) / 255);
-  const invRange = 1 / (hi - lo);
-  const lut = new Uint8Array(256);
-  for (let v = 0; v < 256; v++) {
-    let x = Math.max(0, (v / 255 - lo) * invRange * gain);
-    if (x > 0.82) x = 0.82 + 0.18 * (1 - Math.exp(-(x - 0.82) / 0.18));
-    lut[v] = Math.round(255 * Math.pow(Math.min(1, x), invGamma));
-  }
-  for (let k = 0; k < sd.length; k += 4) {
-    const inv = 255 - Math.round(0.2126 * sd[k]! + 0.7152 * sd[k + 1]! + 0.0722 * sd[k + 2]!);
-    const v = lut[inv]!;
-    out[k] = v; out[k + 1] = v; out[k + 2] = v; out[k + 3] = sd[k + 3]!;
-  }
-  return new ImageData(out, src.width, src.height);
-}
-
 export function openNegativeConverterFromArw(fileId: number, fileName: string): void {
   openNegativeConverter({ fileId, fileName });
 }
@@ -256,7 +168,7 @@ balanceDiagnostic.textContent = 'Fargebalanse: venter på rendering';
   const balanceStrength = slider('Automatisk fargebalanse', '0', '100', '5', '35');
 const modeLabel = document.createElement('label'); modeLabel.textContent = 'Fargebehandling ';
 const colorMode = document.createElement('select');
-for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig'], ['density', 'Tetthet'], ['rawlinear', 'RAW lineær'], ['bw', 'Svart-hvitt']]) {
+for (const [value, name] of [['classic', 'Klassisk'], ['natural', 'Naturlig'], ['density', 'Tetthet'], ['rawlinear', 'RAW lineær'], ['bw', 'Svart-hvitt'], ['slide', 'Dias / Positiv']]) {
   const option = document.createElement('option'); option.value = value; option.textContent = name;
   colorMode.append(option);
 }
@@ -377,8 +289,47 @@ try {
   if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') queueMicrotask(applyUltramaxPreset);
 } catch { /* ignore */ }
 rawToneStrength.parentElement!.hidden = false;
-colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier.';
-colorMode.addEventListener('change', () => schedule());
+colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier. Dias / Positiv hopper over invertering.';
+let lastColorMotor: 'classic' | 'natural' | 'density' | 'rawlinear' = 'classic';
+const negTypeBar = document.createElement('div');
+negTypeBar.className = 'kr-mode-switch kr-neg-mode-switch';
+negTypeBar.setAttribute('role', 'group');
+negTypeBar.setAttribute('aria-label', 'Filmtype');
+const negTypeButtons: Array<[string, HTMLButtonElement]> = [];
+for (const [id, label, tip] of [
+  ['color', 'Farge', 'Fargenegativ (C-41 / ECN-2)'],
+  ['bw', 'S/H', 'Svart-hvitt-negativ (ren luminans)'],
+  ['slide', 'Dias', 'Positiv diasfilm (E-6 / ingen invertering)'],
+] as const) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.title = tip;
+  b.addEventListener('click', () => {
+    if (id === 'color') {
+      colorMode.value = lastColorMotor;
+    } else {
+      if (colorMode.value !== 'bw' && colorMode.value !== 'slide') {
+        lastColorMotor = colorMode.value as typeof lastColorMotor;
+      }
+      colorMode.value = id;
+    }
+    syncNegTypeBar();
+    updateDensityControls();
+    schedule();
+  });
+  negTypeButtons.push([id, b]);
+  negTypeBar.append(b);
+}
+const syncNegTypeBar = () => {
+  const v = colorMode.value;
+  if (v !== 'bw' && v !== 'slide') lastColorMotor = v as typeof lastColorMotor;
+  const active = v === 'bw' ? 'bw' : v === 'slide' ? 'slide' : 'color';
+  for (const [id, b] of negTypeButtons) b.setAttribute('aria-pressed', String(id === active));
+};
+syncNegTypeBar();
+controls.prepend(negTypeBar);
+colorMode.addEventListener('change', () => { syncNegTypeBar(); schedule(); });
 modeLabel.append(colorMode); controls.append(modeLabel);
 // NEGATIVLAB6C-CONTROLS: only enabled in experimental density mode.
 const densityControls = document.createElement('div');
@@ -387,7 +338,7 @@ const densityHighlights = slider('Høylysbeskyttelse (%)', '0', '100', '5', '100
 const densityColor = slider('Demp grønt/cyan (%)', '0', '100', '5', '0'); // NEGATIVLAB6D-COLOR
 densityControls.append(densityStrength.parentElement!, densityHighlights.parentElement!, densityColor.parentElement!);
 controls.append(densityControls);
-const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; };
+const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; syncNegTypeBar(); };
 colorMode.addEventListener('change', updateDensityControls);
 updateDensityControls();
   // NEGATIVLAB5-RESET-BALANCE: optional analysis exclusion, no change to film-base sampling.
@@ -503,10 +454,10 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
     b.addEventListener('click', handler); cropBar.append(b);
   };
-  cropButton('Auto beskjær', () => { cropMode = 'auto'; autoCrop = null; schedule(); });
+  cropButton('Auto beskjær', () => { cropMode = 'auto'; autoCrop = null; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
   // KR-FINE-CROP-V2: Fine trim is an explicit one-time action on a valid visual crop.
   // The legacy percentage slider is only for full-frame manual crop.
-  cropButton('Manuell kant', () => { cropMode = 'manual'; schedule(); });
+  cropButton('Manuell kant', () => { cropMode = 'manual'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
   cropButton('Finjuster utsnitt', async () => {
     if (cropMode !== 'visual' || !visualRect) {
       cropInfo.textContent = 'Ingen aktiv filmrute. Kjør Smart konvertering først.';
@@ -533,11 +484,77 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       return;
     }
     visualRect = next;
+    cropBaseRect = null;
     cropMode = 'visual';
     cropInfo.textContent = `${pct} % ekstra beskjæring av filmruten`;
     schedule();
   });
-  cropButton('Vis hele', () => { cropMode = 'none'; schedule(); });
+  cropButton('Vis hele', () => { cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
+  // Delte sideforhold med Rediger (inkl. XPan, 4×5, 8×10)
+  let cropAspectRatio: number | null = null;
+  let cropBaseRect: CropRect | null = null;
+  const cropAspectRow = document.createElement('div');
+  cropAspectRow.className = 'kr-negative-crop-aspect';
+  const cropAspectSelect = document.createElement('select');
+  cropAspectSelect.setAttribute('aria-label', 'Sideforhold for beskjæring');
+  cropAspectSelect.title = 'Velg standard sideforhold (inkl. XPan, 4×5 og 8×10)';
+  populateAspectSelect(cropAspectSelect);
+  const cropSwapBtn = document.createElement('button');
+  cropSwapBtn.type = 'button';
+  cropSwapBtn.textContent = '⇄';
+  cropSwapBtn.title = 'Bytt mellom liggende og stående';
+  cropSwapBtn.setAttribute('aria-label', 'Bytt mellom liggende og stående');
+  const getRotatedFrameSize = (): { w: number; h: number } | null => {
+    if (!source) return null;
+    const odd = geometry.quarterTurns % 2 === 1;
+    return { w: odd ? source.height : source.width, h: odd ? source.width : source.height };
+  };
+  const applyCropAspect = (ratio: number, label?: string): void => {
+    const f = getRotatedFrameSize();
+    if (!f) return;
+    if (!cropBaseRect) {
+      cropBaseRect = (cropMode === 'visual' && visualRect) ? { ...visualRect } : { x: 0, y: 0, w: 1, h: 1 };
+    }
+    visualRect = fitAspectInRect(cropBaseRect, f.w, f.h, ratio);
+    cropAspectRatio = ratio;
+    if (!cropEditing) cropMode = 'visual';
+    if (cropEditing) showSelection();
+    if (label) cropInfo.textContent = `${label} · ${Math.round(visualRect.w * f.w)} × ${Math.round(visualRect.h * f.h)}`;
+    schedule();
+  };
+  cropAspectSelect.addEventListener('change', () => {
+    const f = getRotatedFrameSize();
+    const def = CROP_ASPECTS.find(a => a.id === cropAspectSelect.value);
+    if (!f || !def) return;
+    if (def.ratio === null) {
+      cropAspectRatio = null;
+      cropBaseRect = null;
+      return;
+    }
+    const base = cropBaseRect ?? ((cropMode === 'visual' && visualRect) ? visualRect : { x: 0, y: 0, w: 1, h: 1 });
+    const bw = base.w * f.w;
+    const bh = base.h * f.h;
+    let ratio = def.ratio === 'original' ? f.w / Math.max(1, f.h) : def.ratio;
+    const portrait = bh > bw;
+    if ((portrait && ratio > 1) || (!portrait && ratio < 1)) ratio = 1 / ratio;
+    applyCropAspect(ratio, def.label);
+  });
+  cropSwapBtn.addEventListener('click', () => {
+    const f = getRotatedFrameSize();
+    if (!f) return;
+    const base = cropBaseRect ?? { x: 0, y: 0, w: 1, h: 1 };
+    const curRect = visualRect ?? base;
+    const nextRatio = cropAspectRatio ? 1 / cropAspectRatio : (curRect.h * f.h) / Math.max(1, curRect.w * f.w);
+    cropBaseRect = base;
+    visualRect = fitAspectInRect(base, f.w, f.h, nextRatio);
+    cropAspectRatio = nextRatio;
+    if (!cropEditing) cropMode = 'visual';
+    if (cropEditing) showSelection();
+    cropInfo.textContent = `Orientering byttet · ${Math.round(visualRect.w * f.w)} × ${Math.round(visualRect.h * f.h)}`;
+    schedule();
+  });
+  cropAspectRow.append(cropAspectSelect, cropSwapBtn);
+  cropBar.append(cropAspectRow);
   inset.addEventListener('input', () => {
     cropMode = 'manual';
     insetText.textContent = `${inset.value} % av hele bildet`;
@@ -615,7 +632,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     selection.style.height = `${visualRect.h * 100}%`;
   };
   const startVisual = () => {
-    cropEditing = true; cropMode = 'none';
+    cropEditing = true; cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
     visualRect = visualRect ?? { x: .08, y: .08, w: .84, h: .84 };
     schedule(); showSelection();
     cropInfo.textContent = 'Dra på bildet for nytt utsnitt, inne i rammen for å flytte, hjørnet for størrelse. Enter bekrefter, Esc avbryter.';
@@ -649,6 +666,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   const cancelVisual = () => {
     if (!cropEditing) return;
     cropEditing = false; overlay.hidden = true; visualRect = null;
+    cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
     cropMode = 'none'; schedule();
   };
   overlay.addEventListener('pointerdown', ev => {
@@ -888,6 +906,7 @@ if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) return;
 straighten.value = String(geometry.straighten);
 straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`;
 visualRect = null;
+cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
 autoCrop = null;
 cropMode = 'auto';
     showOriginalNegative = false;
@@ -1454,6 +1473,7 @@ negativeViewButton.textContent = showOriginalNegative ? 'Vis positiv' : 'Vis ori
 // NEGATIVLAB7B-LINEAR
 let linearResult: { image: ImageData; info: string } | null = null;
 const isBwMode = colorMode.value === 'bw';
+const isSlideMode = colorMode.value === 'slide';
 if (colorMode.value === 'rawlinear') {
   linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
     ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
@@ -1471,12 +1491,14 @@ if (colorMode.value === 'rawlinear') {
           : undefined)
     : null;
   linearInfo = linearResult ? linearResult.info : ' · RAW lineær: ikke tilgjengelig for dette bildet – viser Klassisk';
-} else linearInfo = isBwMode ? ' · Svart-hvitt luminansmodus (ingen fargestikk)' : '';
+} else linearInfo = isBwMode ? ' · Svart-hvitt luminansmodus (ingen fargestikk)' : isSlideMode ? ' · Dias / Positiv-modus (ingen invertering)' : '';
 const classicConverted = isBwMode
   ? convertBwNegative(source, rawLinear, Number(exposure.value), Number(gamma.value))
-  : linearResult
-    ? linearResult.image
-    : convertNegative(source, base, Number(exposure.value), Number(gamma.value));
+  : isSlideMode
+    ? convertSlidePositive(source, rawLinear, Number(exposure.value), Number(gamma.value))
+    : linearResult
+      ? linearResult.image
+      : convertNegative(source, base, Number(exposure.value), Number(gamma.value));
 let converted = classicConverted;
 if (colorMode.value === 'density') {
   const densityConverted = convertDensityNegative(source, base, Number(exposure.value), Number(gamma.value), Number(densityHighlights.value) / 100);
@@ -1510,7 +1532,7 @@ if (colorMode.value === 'density') {
         motifSample = analysisCtx.getImageData(x, y, w, h);
       }
       // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
-const usedBalance = (isBwMode || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+const usedBalance = (isBwMode || (isSlideMode && Number(balanceStrength.value) === 0) || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
 const autoBalanced = isBwMode ? converted : balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
 const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
@@ -2175,9 +2197,10 @@ negativeViewButton.addEventListener('click', () => {
       const fullSrc = new ImageData(fullBytes, width, height);
       const fullLin: LinearRgb = { width, height, data: fullLinData };
       const isBw = colorMode.value === 'bw';
+      const isSlide = colorMode.value === 'slide';
       const ev = Number(exposure.value);
       const gam = Number(gamma.value);
-      const linearRes = (!isBw && colorMode.value === 'rawlinear')
+      const linearRes = (!isBw && !isSlide && colorMode.value === 'rawlinear')
         ? convertLinearNegativeToneBalanced(
             Number(rawChannelBalance.value) / 100,
             rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0,
@@ -2189,9 +2212,11 @@ negativeViewButton.addEventListener('click', () => {
         : null;
       const basePos = isBw
         ? convertBwNegative(fullSrc, fullLin, ev, gam)
-        : linearRes
-          ? linearRes.image
-          : convertNegative(fullSrc, base, ev, gam);
+        : isSlide
+          ? convertSlidePositive(fullSrc, fullLin, ev, gam)
+          : linearRes
+            ? linearRes.image
+            : convertNegative(fullSrc, base, ev, gam);
       let conv = basePos;
       if (colorMode.value === 'density') {
         const dens = convertDensityNegative(fullSrc, base, ev, gam, Number(densityHighlights.value) / 100);

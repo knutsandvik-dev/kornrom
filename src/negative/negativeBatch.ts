@@ -1,7 +1,7 @@
 /** Copy/paste negative settings to selected or all images without overwriting originals.
  * Stored per file ID, and applied when each negative opens.
  */
-export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw';
+export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
 
 export interface NegativeSettings {
@@ -39,7 +39,7 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     return [0, 1, 2].map(i => finite(a[i], fallback, lo, hi)) as [number, number, number];
   };
   const crop = o.crop && typeof o.crop === 'object' ? o.crop as Record<string, unknown> : null;
-  const colorMode = o.colorMode === 'classic' || o.colorMode === 'natural' || o.colorMode === 'density' || o.colorMode === 'rawlinear' || o.colorMode === 'bw'
+  const colorMode = o.colorMode === 'classic' || o.colorMode === 'natural' || o.colorMode === 'density' || o.colorMode === 'rawlinear' || o.colorMode === 'bw' || o.colorMode === 'slide'
     ? o.colorMode
     : undefined;
   return {

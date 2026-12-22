@@ -160,6 +160,22 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
     },
   },
   {
+    id: 'builtin:e6-slide',
+    name: 'E-6 Dias / Positiv',
+    description: 'Ingen invertering eller oransjemaske-fjerning – for Velvia, Provia, Kodachrome og Ektachrome.',
+    builtin: true,
+    values: {
+      ...BASE_VALUES,
+      colorMode: 'slide',
+      exposure: 0,
+      gamma: 1,
+      autoBalance: 0,
+      rawRoiCheck: false,
+      rawToneCheck: false,
+      useMotifBox: false,
+    },
+  },
+  {
     id: 'builtin:cinestill-800t',
     name: 'CineStill 800T',
     description: 'Kjøligere kunstlysbalanse for kvelds- og neonbilder (utgangspunkt).',
@@ -187,7 +203,7 @@ function clampNum(v: unknown, fallback: number, min: number, max: number): numbe
 export function sanitizePresetValues(input: Partial<NegativeSettings & FilmPresetValues>): FilmPresetValues {
   const mode = input.colorMode;
   const colorMode: NegativeColorMode =
-    mode === 'classic' || mode === 'natural' || mode === 'density' || mode === 'rawlinear' || mode === 'bw'
+    mode === 'classic' || mode === 'natural' || mode === 'density' || mode === 'rawlinear' || mode === 'bw' || mode === 'slide'
       ? mode
       : 'classic';
   const rawRgb = Array.isArray(input.rgbMidtones) ? input.rgbMidtones : [0, 0, 0];

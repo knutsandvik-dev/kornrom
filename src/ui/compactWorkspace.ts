@@ -1,6 +1,7 @@
 // Kornrom 31B-1: compact navigation, resizable inspector, existing zoom controls.
 // Enhances DOM only: does not replace any existing event listeners.
 import './compactWorkspace.css';
+import { persistCatalogSetting } from '../util/catalogSettings';
 const WIDTH_KEY = 'kornrom.inspectorWidth.v1';
 const LEFT_WIDTH_KEY = 'kornrom.leftWidth.v1';
 const VIS_KEY = 'kornrom.ui13.visibility.v1';
@@ -39,7 +40,9 @@ export function initCompactWorkspace(): void {
     });
     const finish = (): void => {
       grip.classList.remove('dragging');
-      try { localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* optional */ }
+      const v = String(width);
+      try { localStorage.setItem(WIDTH_KEY, v); } catch { /* optional */ }
+      persistCatalogSetting('workspace_inspector_width', v);
     };
     grip.addEventListener('pointerup', finish);
     grip.addEventListener('pointercancel', finish);
@@ -88,7 +91,11 @@ function initWorkspacePanels(): void {
     b.addEventListener('click', action); buttons.append(b); return b;
   };
   let focusRestore: {left: boolean; right: boolean} | null = null;
-  const persist = (): void => { try { localStorage.setItem(VIS_KEY, JSON.stringify({left: showLeft, right: showRight})); } catch { /* optional */ } };
+  const persist = (): void => {
+    const json = JSON.stringify({left: showLeft, right: showRight});
+    try { localStorage.setItem(VIS_KEY, json); } catch { /* optional */ }
+    persistCatalogSetting('workspace_panel_visibility', json);
+  };
   const refresh = (): void => {
     app.classList.toggle('kr13-hide-left', !showLeft);
     app.classList.toggle('kr13-hide-right', !showRight);
@@ -112,7 +119,11 @@ function initWorkspacePanels(): void {
   grip.setAttribute('aria-label', 'Juster bredden på venstre panel');
   grip.setAttribute('aria-valuemin', '220'); grip.setAttribute('aria-valuemax', '400');
   const setWidth = (n: number): void => { leftWidth = clampLeft(n); grip.setAttribute('aria-valuenow', String(leftWidth)); refresh(); };
-  const saveWidth = (): void => { try { localStorage.setItem(LEFT_WIDTH_KEY, String(leftWidth)); } catch { /* optional */ } };
+  const saveWidth = (): void => {
+    const v = String(leftWidth);
+    try { localStorage.setItem(LEFT_WIDTH_KEY, v); } catch { /* optional */ }
+    persistCatalogSetting('workspace_left_width', v);
+  };
   let startX = 0; let startWidth = leftWidth;
   grip.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0) return;
