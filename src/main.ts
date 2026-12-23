@@ -26,6 +26,8 @@ import { ReviewMode } from "./library/reviewMode";
 import { Filmstrip } from "./ui/filmstrip";
 import { initCompactWorkspace } from "./ui/compactWorkspace";
 import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
+import { initHelpButton, openHelpDialog } from "./ui/helpDialog";
+import { maybeOpenOnboardingTour } from "./ui/onboardingTour";
 
 import { listen } from "@tauri-apps/api/event";
 
@@ -1944,6 +1946,7 @@ void syncCatalogSettings();
   await refreshAll(true);
   // UI-24: show the library only after the initial refresh succeeds.
   document.getElementById("lumora-splash")?.remove();
+  maybeOpenOnboardingTour(() => openHelpDialog());
 
 }
 
@@ -2064,6 +2067,7 @@ secondScreen = initSecondScreenClient({
     settings: null,
   }),
 });
+initHelpButton();
 
 // Trinn 31B-2: filmstripe, kun i redigeringsvisningen.
 const krFilmstripContainer = document.getElementById("develop-view") ?? document.getElementById("editor-view");

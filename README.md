@@ -3,6 +3,8 @@
 En enkel, Lightroom-inspirert fotoeditor med analog filmlook.
 Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
 
+📖 Se [HELP.md](HELP.md) for brukerhåndbok (norsk og engelsk).
+
 > Status: **Trinn 3b** – bibliotek med rotmapper, skanning, filovervåking, frakoblede disker,
 > mappetre, virtualisert rutenett og miniatyrcache.
 
@@ -143,7 +145,9 @@ kornrom/
 - Frontend har kun `core:default`, `dialog:allow-open` og `dialog:allow-ask`.
 - Originalfiler skrives aldri til.
 
-## Lisens for LibRaw
+## Lisens
+
+Skimre er lisensiert under **Mozilla Public License 2.0 (MPL-2.0)** — se [LICENSE](LICENSE).
 
 LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Skimre bruker LibRaw under CDDL 1.0 – se
 `src-tauri/THIRD_PARTY_NOTICES.md`.

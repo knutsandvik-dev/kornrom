@@ -1,0 +1,159 @@
+dialog.kr-help-dlg {
+  width: min(820px, 94vw);
+  max-height: min(84vh, 720px);
+  padding: 0;
+  border: 1px solid #35312a;
+  border-radius: 12px;
+  background: #171614;
+  color: #ece6dc;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+dialog.kr-help-dlg[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.kr-help-dlg::backdrop {
+  background: rgba(8, 8, 8, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.kr-help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: #131313;
+  border-bottom: 1px solid #282622;
+}
+
+.kr-help-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: #f3ede3;
+}
+
+.kr-help-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid #24221e;
+  background: #151412;
+  flex-wrap: wrap;
+}
+
+.kr-help-search {
+  flex: 1 1 200px;
+  min-width: 160px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid #35312a;
+  background: #201f1c;
+  color: #ece6dc;
+  font: inherit;
+  font-size: 13px;
+}
+
+.kr-help-layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+
+.kr-help-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 10px;
+  border-right: 1px solid #262420;
+  background: #151412;
+  overflow: auto;
+}
+
+.kr-help-tab {
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #b7afa3;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.kr-help-tab:hover {
+  background: #201e1b;
+  color: #ece6dc;
+}
+
+.kr-help-tab[aria-selected="true"] {
+  background: #2b241c;
+  border-color: rgba(201, 162, 107, 0.45);
+  color: #e6c696;
+  font-weight: 600;
+}
+
+.kr-help-content {
+  padding: 18px 22px;
+  overflow: auto;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #e2dbd0;
+}
+
+.kr-help-section {
+  margin-bottom: 18px;
+}
+
+.kr-help-section h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: #c9a26b;
+}
+
+.kr-help-section p {
+  margin: 0 0 10px;
+  white-space: pre-line;
+}
+
+.kr-help-tip {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(201, 162, 107, 0.1);
+  border: 1px solid rgba(201, 162, 107, 0.28);
+  color: #e9d9be;
+  font-size: 13px;
+}
+
+.kr-help-btn {
+  padding: 6px 11px;
+  border-radius: 6px;
+  border: 1px solid #35312a;
+  background: #23211d;
+  color: #ece6dc;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kr-help-btn:hover {
+  border-color: #c9a26b;
+}
+
+@media (max-width: 640px) {
+  .kr-help-layout {
+    grid-template-columns: 1fr;
+  }
+  .kr-help-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid #262420;
+  }
+}
