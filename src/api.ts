@@ -345,3 +345,81 @@ export function openDataFolder(): Promise<void> {
 export function runCatalogQuickCheck(): Promise<CatalogHealth> {
   return invoke<CatalogHealth>("run_catalog_quick_check");
 }
+
+export interface PresetImportReport {
+  imported: number;
+  updated: number;
+  skippedFiles: string[];
+  unsupportedNotes: string[];
+}
+
+export interface XmpScanSummary {
+  totalFiles: number;
+  xmpFound: number;
+  withKeywords: number;
+  withMarks: number;
+  withTextMeta: number;
+  withEdits: number;
+  existingLumoraEdits: number;
+  unsupportedNotes: string[];
+}
+
+export interface XmpImportResult {
+  processed: number;
+  metadataUpdated: number;
+  keywordsAdded: number;
+  editsWritten: number;
+  editsSkippedExisting: number;
+  errors: string[];
+}
+
+export function importLightroomPresets(paths: string[]): Promise<PresetImportReport> {
+  return invoke<PresetImportReport>("import_lightroom_presets", { paths });
+}
+export function scanLightroomXmp(rootId?: number | null): Promise<XmpScanSummary> {
+  return invoke<XmpScanSummary>("scan_lightroom_xmp", { rootId: rootId ?? null });
+}
+export function importLightroomXmp(opts: {
+  rootId?: number | null;
+  importMetadata: boolean;
+  importEdits: boolean;
+  skipExistingEdits: boolean;
+}): Promise<XmpImportResult> {
+  return invoke<XmpImportResult>("import_lightroom_xmp", {
+    rootId: opts.rootId ?? null,
+    importMetadata: opts.importMetadata,
+    importEdits: opts.importEdits,
+    skipExistingEdits: opts.skipExistingEdits,
+  });
+}
+
+export interface LrcatScanSummary {
+  catalogImages: number;
+  matchedImages: number;
+  withFlags: number;
+  withRatings: number;
+  withLabels: number;
+  withKeywords: number;
+  collectionsCount: number;
+}
+
+export interface LrcatImportResult {
+  matchedImages: number;
+  flagsUpdated: number;
+  marksUpdated: number;
+  keywordsAdded: number;
+  collectionsCreated: number;
+  collectionLinksAdded: number;
+}
+
+export function scanLightroomLrcat(path: string): Promise<LrcatScanSummary> {
+  return invoke<LrcatScanSummary>("scan_lightroom_lrcat", { path });
+}
+export function importLightroomLrcat(opts: {
+  path: string;
+  importFlags: boolean;
+  importCollections: boolean;
+  importKeywords: boolean;
+}): Promise<LrcatImportResult> {
+  return invoke<LrcatImportResult>("import_lightroom_lrcat", opts);
+}

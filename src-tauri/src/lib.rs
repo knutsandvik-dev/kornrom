@@ -10,6 +10,8 @@ pub mod export;
 pub mod formats;
 pub mod heif;
 pub mod library;
+pub mod lightroom;
+pub mod lightroom_lrcat;
 pub mod organize;
 pub mod film_rolls;
 pub mod virtual_copies;
@@ -85,6 +87,11 @@ pub fn run() {
             app_config::save_app_config,
             app_config::open_data_folder,
             app_config::run_catalog_quick_check,
+            lightroom::import_lightroom_presets,
+            lightroom::scan_lightroom_xmp,
+            lightroom::import_lightroom_xmp,
+            lightroom_lrcat::scan_lightroom_lrcat,
+            lightroom_lrcat::import_lightroom_lrcat,
             ui23_metadata::get_photo_info,
             ui23_metadata::save_photo_metadata,
         photo_import::scan_import_source,

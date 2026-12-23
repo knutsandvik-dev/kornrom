@@ -1711,6 +1711,8 @@ async function init(): Promise<void> {
 
 initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 initSettingsDialog(setStatus);
+window.addEventListener("kornrom:lightroom-imported", () => { void refreshFiles(false); });
+window.addEventListener("kornrom:lightroom-presets-imported", () => { void editor.reloadPresets(); });
 void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());

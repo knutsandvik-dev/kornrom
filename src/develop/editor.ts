@@ -1032,6 +1032,14 @@ export class Editor {
     this.scheduleSave();
   }
 
+  async reloadPresets(): Promise<void> {
+    try {
+      this.panel.setPresets(await this.presets.load());
+    } catch (err) {
+      this.cb.onStatus(`Kunne ikke oppdatere presets: ${errorText(err)}`, true);
+    }
+  }
+
   private async loadLibraries(): Promise<void> {
     try {
       this.panel.setPresets(await this.presets.load());

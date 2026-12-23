@@ -2,10 +2,15 @@
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import {
   getAppConfig,
+  importLightroomLrcat,
+  importLightroomPresets,
+  importLightroomXmp,
   openBackupFolder,
   openDataFolder,
   runCatalogQuickCheck,
   saveAppConfig,
+  scanLightroomLrcat,
+  scanLightroomXmp,
   type AppConfigView,
   type DefaultExportFormat,
   type DefaultNegativeMode,
@@ -17,7 +22,7 @@ import "./settingsDialog.css";
 const EDITOR_MODE_KEY = "kornrom.ui31.mode.v1";
 const PROOF_BG_KEY = "kornrom.proofingBg.v1";
 
-type TabId = "paths" | "backup" | "editor";
+type TabId = "paths" | "backup" | "editor" | "lightroom";
 
 function btn(text: string, cls = "small"): HTMLButtonElement {
   const b = document.createElement("button");
@@ -377,10 +382,241 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
 
   editorPane.append(modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
 
+  // --- Pane 4: Lightroom ---
+  const lrPane = document.createElement("div");
+  lrPane.className = "kr-settings-pane";
+  lrPane.setAttribute("role", "tabpanel");
+
+  const lrPresetField = document.createElement("div");
+  lrPresetField.className = "kr-settings-field";
+  const lrPresetLabel = document.createElement("div");
+  lrPresetLabel.className = "kr-settings-label";
+  lrPresetLabel.textContent = "Lightroom-presets (.xmp / .lrtemplate)";
+  const lrPresetHint = document.createElement("p");
+  lrPresetHint.className = "kr-settings-hint";
+  lrPresetHint.textContent = "Importerer tone, kurve, 8-fargers HSL, splitt-toning, vignett, korn, skarphet og støyreduksjon som egne LUMORA-presets.";
+  const lrPresetRow = document.createElement("div");
+  lrPresetRow.className = "kr-settings-inline";
+  const lrPresetBtn = btn("Importer LR-presets…");
+  const lrPresetReport = document.createElement("p");
+  lrPresetReport.className = "kr-settings-health";
+  lrPresetReport.hidden = true;
+  lrPresetBtn.addEventListener("click", async () => {
+    try {
+      const picked = await openDirDialog({
+        multiple: true,
+        directory: false,
+        title: "Velg Lightroom-presets (.xmp / .lrtemplate)",
+        filters: [{ name: "Lightroom-presets", extensions: ["xmp", "lrtemplate"] }],
+      });
+      const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+      if (!paths.length) return;
+      lrPresetBtn.disabled = true;
+      lrPresetReport.hidden = false;
+      lrPresetReport.className = "kr-settings-health";
+      lrPresetReport.textContent = `Importerer ${paths.length} presetfil${paths.length === 1 ? "" : "er"}…`;
+      const rep = await importLightroomPresets(paths);
+      const parts = [`${rep.imported} importert`, `${rep.updated} oppdatert`];
+      if (rep.skippedFiles.length) parts.push(`${rep.skippedFiles.length} hoppet over`);
+      const note = rep.unsupportedNotes.length ? ` · Ikke overført 1:1: ${rep.unsupportedNotes.join(", ")}` : "";
+      lrPresetReport.className = `kr-settings-health ${rep.imported + rep.updated > 0 ? "is-ok" : "is-err"}`;
+      lrPresetReport.textContent = `${parts.join(" · ")}${note}`;
+      if (rep.imported + rep.updated > 0) {
+        window.dispatchEvent(new CustomEvent("kornrom:lightroom-presets-imported"));
+      }
+    } catch (err) {
+      lrPresetReport.hidden = false;
+      lrPresetReport.className = "kr-settings-health is-err";
+      lrPresetReport.textContent = `Preset-import feilet: ${String(err)}`;
+    } finally {
+      lrPresetBtn.disabled = false;
+    }
+  });
+  lrPresetRow.append(lrPresetBtn);
+  lrPresetField.append(lrPresetLabel, lrPresetHint, lrPresetRow, lrPresetReport);
+
+  const lrXmpField = document.createElement("div");
+  lrXmpField.className = "kr-settings-field";
+  const lrXmpLabel = document.createElement("div");
+  lrXmpLabel.className = "kr-settings-label";
+  lrXmpLabel.textContent = "Lightroom XMP-sidecars (.xmp ved siden av bildene)";
+  const lrXmpHint = document.createElement("p");
+  lrXmpHint.className = "kr-settings-hint";
+  lrXmpHint.textContent = "I Lightroom: merk bildene og trykk Ctrl+S (Lagre metadata til fil). LUMORA leser .xmp skrivebeskyttet og rører aldri originalfilene.";
+
+  const mkCheck = (labelText: string, checked: boolean) => {
+    const lbl = document.createElement("label");
+    lbl.className = "kr-settings-hint";
+    lbl.style.display = "flex";
+    lbl.style.alignItems = "center";
+    lbl.style.gap = "6px";
+    lbl.style.color = "var(--text, #e6e6ea)";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = checked;
+    lbl.append(cb, document.createTextNode(labelText));
+    return { lbl, cb };
+  };
+  const cbMeta = mkCheck("Tagger, stjerner, fargeetiketter, tittel, beskrivelse, fotograf og copyright", true);
+  const cbEdits = mkCheck("Redigeringer (tone, kurve, HSL, splitt-toning, vignett, korn, beskjæring)", true);
+  const cbSkipExisting = mkCheck("Ikke overskriv bilder som allerede har redigeringer i LUMORA", true);
+
+  const lrXmpRow = document.createElement("div");
+  lrXmpRow.className = "kr-settings-inline";
+  const lrScanBtn = btn("Skann biblioteket for .xmp");
+  const lrImportBtn = btn("Importer fra .xmp", "primary");
+  lrImportBtn.disabled = true;
+  const lrXmpReport = document.createElement("p");
+  lrXmpReport.className = "kr-settings-health";
+  lrXmpReport.hidden = true;
+
+  lrScanBtn.addEventListener("click", async () => {
+    lrScanBtn.disabled = true;
+    lrImportBtn.disabled = true;
+    lrXmpReport.hidden = false;
+    lrXmpReport.className = "kr-settings-health";
+    lrXmpReport.textContent = "Skanner biblioteket for .xmp-filer…";
+    try {
+      const s = await scanLightroomXmp();
+      if (s.xmpFound === 0) {
+        lrXmpReport.textContent = `Fant ingen .xmp-filer blant ${s.totalFiles} bilder i biblioteket.`;
+        return;
+      }
+      const skipNote = s.existingLumoraEdits > 0 ? ` (${s.existingLumoraEdits} har allerede LUMORA-redigeringer)` : "";
+      const unsup = s.unsupportedNotes.length ? ` · Hoppes over: ${s.unsupportedNotes.join(", ")}` : "";
+      lrXmpReport.className = "kr-settings-health is-ok";
+      lrXmpReport.textContent = `Fant ${s.xmpFound} .xmp-filer: ${s.withKeywords} med tagger · ${s.withMarks} med stjerner/etikett · ${s.withTextMeta} med tekst · ${s.withEdits} med redigeringer${skipNote}${unsup}`;
+      lrImportBtn.disabled = false;
+    } catch (err) {
+      lrXmpReport.className = "kr-settings-health is-err";
+      lrXmpReport.textContent = `Skanning feilet: ${String(err)}`;
+    } finally {
+      lrScanBtn.disabled = false;
+    }
+  });
+
+  lrImportBtn.addEventListener("click", async () => {
+    if (!cbMeta.cb.checked && !cbEdits.cb.checked) {
+      lrXmpReport.hidden = false;
+      lrXmpReport.className = "kr-settings-health is-err";
+      lrXmpReport.textContent = "Velg minst metadata eller redigeringer.";
+      return;
+    }
+    lrScanBtn.disabled = true;
+    lrImportBtn.disabled = true;
+    lrXmpReport.hidden = false;
+    lrXmpReport.className = "kr-settings-health";
+    lrXmpReport.textContent = "Importerer fra .xmp-filer…";
+    try {
+      const r = await importLightroomXmp({
+        importMetadata: cbMeta.cb.checked,
+        importEdits: cbEdits.cb.checked,
+        skipExistingEdits: cbSkipExisting.cb.checked,
+      });
+      const errNote = r.errors.length ? ` · ${r.errors.length} feil` : "";
+      lrXmpReport.className = `kr-settings-health ${r.errors.length === 0 ? "is-ok" : "is-err"}`;
+      lrXmpReport.textContent = `Ferdig (${r.processed} .xmp): ${r.metadataUpdated} bilder oppdatert (${r.keywordsAdded} nye tagger) · ${r.editsWritten} redigeringer lagret · ${r.editsSkippedExisting} eksisterende beholdt${errNote}`;
+      window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
+    } catch (err) {
+      lrXmpReport.className = "kr-settings-health is-err";
+      lrXmpReport.textContent = `Import feilet: ${String(err)}`;
+    } finally {
+      lrScanBtn.disabled = false;
+      lrImportBtn.disabled = false;
+    }
+  });
+
+  lrXmpRow.append(lrScanBtn, lrImportBtn);
+  lrXmpField.append(lrXmpLabel, lrXmpHint, cbMeta.lbl, cbEdits.lbl, cbSkipExisting.lbl, lrXmpRow, lrXmpReport);
+
+  const lrcatField = document.createElement("div");
+  lrcatField.className = "kr-settings-field";
+  const lrcatLabel = document.createElement("div");
+  lrcatLabel.className = "kr-settings-label";
+  lrcatLabel.textContent = "Lightroom-katalog (.lrcat) — flagg og samlinger";
+  const lrcatHint = document.createElement("p");
+  lrcatHint.className = "kr-settings-hint";
+  lrcatHint.textContent = "Lager alltid en midlertidig kopi og åpner den skrivebeskyttet — originalkatalogen din låses eller endres aldri.";
+  const cbCatFlags = mkCheck("Flagg (Valgt/Forkastet), stjerner og fargeetiketter (beholder eksisterende merker)", true);
+  const cbCatCols = mkCheck("Samlinger (Collections)", true);
+  const cbCatKw = mkCheck("Nøkkelord/tagger fra katalogen", true);
+  const lrcatRow = document.createElement("div");
+  lrcatRow.className = "kr-settings-inline";
+  const lrcatPickBtn = btn("Velg .lrcat…");
+  const lrcatImportBtn = btn("Importer fra .lrcat", "primary");
+  lrcatImportBtn.disabled = true;
+  const lrcatReport = document.createElement("p");
+  lrcatReport.className = "kr-settings-health";
+  lrcatReport.hidden = true;
+  let lrcatPath = "";
+
+  lrcatPickBtn.addEventListener("click", async () => {
+    try {
+      const picked = await openDirDialog({
+        multiple: false,
+        directory: false,
+        title: "Velg Lightroom Classic-katalog (.lrcat)",
+        filters: [{ name: "Lightroom-katalog", extensions: ["lrcat"] }],
+      });
+      if (typeof picked !== "string") return;
+      lrcatPath = picked;
+      lrcatPickBtn.disabled = true;
+      lrcatImportBtn.disabled = true;
+      lrcatReport.hidden = false;
+      lrcatReport.className = "kr-settings-health";
+      lrcatReport.textContent = "Leser kopi av Lightroom-katalogen…";
+      const s = await scanLightroomLrcat(lrcatPath);
+      if (s.matchedImages === 0) {
+        lrcatReport.textContent = `Ingen treff blant ${s.catalogImages} bilder i .lrcat (legg til bildemappene i LUMORA først).`;
+        return;
+      }
+      lrcatReport.className = "kr-settings-health is-ok";
+      lrcatReport.textContent = `Fant ${s.matchedImages} av ${s.catalogImages} bilder: ${s.withFlags} med flagg · ${s.withRatings} med stjerner · ${s.withLabels} med etikett · ${s.withKeywords} med tagger · ${s.collectionsCount} samlinger`;
+      lrcatImportBtn.disabled = false;
+    } catch (err) {
+      lrcatReport.hidden = false;
+      lrcatReport.className = "kr-settings-health is-err";
+      lrcatReport.textContent = `Kunne ikke lese .lrcat: ${String(err)}`;
+    } finally {
+      lrcatPickBtn.disabled = false;
+    }
+  });
+
+  lrcatImportBtn.addEventListener("click", async () => {
+    if (!lrcatPath) return;
+    lrcatPickBtn.disabled = true;
+    lrcatImportBtn.disabled = true;
+    lrcatReport.hidden = false;
+    lrcatReport.className = "kr-settings-health";
+    lrcatReport.textContent = "Importerer fra .lrcat…";
+    try {
+      const r = await importLightroomLrcat({
+        path: lrcatPath,
+        importFlags: cbCatFlags.cb.checked,
+        importCollections: cbCatCols.cb.checked,
+        importKeywords: cbCatKw.cb.checked,
+      });
+      lrcatReport.className = "kr-settings-health is-ok";
+      lrcatReport.textContent = `Ferdig (${r.matchedImages} bilder): ${r.flagsUpdated} flagg · ${r.marksUpdated} merker oppdatert · ${r.keywordsAdded} nye tagger · ${r.collectionsCreated} samlinger opprettet (${r.collectionLinksAdded} koblinger)`;
+      window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
+    } catch (err) {
+      lrcatReport.className = "kr-settings-health is-err";
+      lrcatReport.textContent = `Import feilet: ${String(err)}`;
+    } finally {
+      lrcatPickBtn.disabled = false;
+      lrcatImportBtn.disabled = false;
+    }
+  });
+
+  lrcatRow.append(lrcatPickBtn, lrcatImportBtn);
+  lrcatField.append(lrcatLabel, lrcatHint, cbCatFlags.lbl, cbCatCols.lbl, cbCatKw.lbl, lrcatRow, lrcatReport);
+  lrPane.append(lrPresetField, lrXmpField, lrcatField);
+
   const tabs: Array<{ id: TabId; label: string; pane: HTMLElement; btnEl: HTMLButtonElement }> = [
     { id: "paths", label: "Mapper og import", pane: pathsPane, btnEl: document.createElement("button") },
     { id: "backup", label: "Sikkerhetskopi og data", pane: backupPane, btnEl: document.createElement("button") },
     { id: "editor", label: "Redigering", pane: editorPane, btnEl: document.createElement("button") },
+    { id: "lightroom", label: "Lightroom", pane: lrPane, btnEl: document.createElement("button") },
   ];
   for (const t of tabs) {
     t.btnEl.type = "button";
@@ -398,7 +634,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       t.pane.hidden = !on;
     }
   };
-  body.append(pathsPane, backupPane, editorPane);
+  body.append(pathsPane, backupPane, editorPane, lrPane);
 
   // --- Footer ---
   const foot = document.createElement("div");

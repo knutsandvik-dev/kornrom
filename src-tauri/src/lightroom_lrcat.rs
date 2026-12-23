@@ -1,0 +1,492 @@
+//! Read-only importer for Adobe Lightroom Classic catalogs (`.lrcat`, SQLite).
+//!
+//! Always copies the chosen `.lrcat` to a temporary file before opening with
+//! `SQLITE_OPEN_READ_ONLY`, so the original catalog is never locked or modified.
+//! Matches images to LUMORA's catalog by case-insensitive filename (and prefers
+//! matching parent folder when multiple images share a filename).
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OpenFlags};
+use serde::Serialize;
+use tauri::State;
+
+use crate::library::LibraryState;
+use crate::marks;
+use crate::organize::{normalize_keyword, normalize_name};
+
+const MAX_LRCAT_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB safety limit
+
+#[derive(Debug, Default)]
+struct LrcatEntry {
+    file_name: String,
+    folder_hint: String,
+    pick: i64,
+    rating: Option<i64>,
+    label: Option<String>,
+    keywords: Vec<String>,
+    collections: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LrcatScanSummary {
+    pub catalog_images: usize,
+    pub matched_images: usize,
+    pub with_flags: usize,
+    pub with_ratings: usize,
+    pub with_labels: usize,
+    pub with_keywords: usize,
+    pub collections_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LrcatImportResult {
+    pub matched_images: usize,
+    pub flags_updated: usize,
+    pub marks_updated: usize,
+    pub keywords_added: usize,
+    pub collections_created: usize,
+    pub collection_links_added: usize,
+}
+
+fn map_lr_label(raw: &str) -> Option<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "red" | "rød" | "rod" => Some("red".into()),
+        "yellow" | "gul" => Some("yellow".into()),
+        "green" | "grønn" | "gronn" => Some("green".into()),
+        "blue" | "blå" | "bla" => Some("blue".into()),
+        "purple" | "magenta" | "lilla" => Some("purple".into()),
+        _ => None,
+    }
+}
+
+fn copy_to_temp(src: &Path) -> Result<PathBuf, String> {
+    let meta = fs::metadata(src).map_err(|e| format!("Fant ikke .lrcat-filen: {e}"))?;
+    if !meta.is_file() {
+        return Err("Valgt sti er ikke en fil.".into());
+    }
+    if meta.len() > MAX_LRCAT_BYTES {
+        return Err("Katalogen er større enn 2 GB (sikkerhetsgrense).".into());
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("lumora-lrcat-ro-{}-{nanos}.sqlite", std::process::id()));
+    fs::copy(src, &tmp).map_err(|e| format!("Kunne ikke lage midlertidig kopi av .lrcat: {e}"))?;
+    Ok(tmp)
+}
+
+fn table_exists(conn: &Connection, name: &str) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+        [name],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("Kunne ikke åpne Lightroom-katalogen: {e}"))?;
+    if !table_exists(&conn, "Adobe_images") || !table_exists(&conn, "AgLibraryFile") {
+        return Err("Dette ser ikke ut som en gyldig Lightroom Classic-katalog (.lrcat).".into());
+    }
+
+    let has_folder = table_exists(&conn, "AgLibraryFolder");
+    let sql = if has_folder {
+        "SELECT ai.id_local, af.idx_filename, COALESCE(fol.pathFromRoot, ''), ai.pick, ai.rating, COALESCE(ai.colorLabels, '') \
+         FROM Adobe_images ai \
+         JOIN AgLibraryFile af ON af.id_local = ai.rootFile \
+         LEFT JOIN AgLibraryFolder fol ON fol.id_local = af.folder"
+    } else {
+        "SELECT ai.id_local, af.idx_filename, '', ai.pick, ai.rating, COALESCE(ai.colorLabels, '') \
+         FROM Adobe_images ai \
+         JOIN AgLibraryFile af ON af.id_local = ai.rootFile"
+    };
+
+    // Fallback if idx_filename column doesn't exist in older/custom schemas: use originalFilename.
+    let mut entries_by_id: HashMap<i64, LrcatEntry> = HashMap::new();
+    let alt_sql = sql.replace("af.idx_filename", "af.originalFilename");
+    let mut stmt = conn.prepare(sql).or_else(|_| conn.prepare(&alt_sql)).map_err(|e| {
+        format!("Kunne ikke lese bildetabellen i .lrcat: {e}")
+    })?;
+
+    let rows = stmt
+        .query_map([], |r| {
+            let id: i64 = r.get(0)?;
+            let fname: String = r.get(1)?;
+            let folder: String = r.get(2)?;
+            let pick_raw: f64 = r.get::<_, Option<f64>>(3)?.unwrap_or(0.0);
+            let rating_raw: Option<f64> = r.get(4)?;
+            let label_raw: String = r.get(5)?;
+            Ok((id, fname, folder, pick_raw, rating_raw, label_raw))
+        })
+        .map_err(|e| e.to_string())?;
+
+    for row in rows.flatten() {
+        let (id, fname, folder, pick_raw, rating_raw, label_raw) = row;
+        if fname.trim().is_empty() {
+            continue;
+        }
+        let pick = if pick_raw > 0.5 {
+            1
+        } else if pick_raw < -0.5 {
+            -1
+        } else {
+            0
+        };
+        let rating = rating_raw
+            .map(|v| v.round() as i64)
+            .filter(|&v| (1..=5).contains(&v));
+        let label = map_lr_label(&label_raw);
+        let folder_hint = folder.replace('\\', "/").trim_matches('/').to_ascii_lowercase();
+        entries_by_id.insert(
+            id,
+            LrcatEntry {
+                file_name: fname.trim().to_string(),
+                folder_hint,
+                pick,
+                rating,
+                label,
+                keywords: Vec::new(),
+                collections: Vec::new(),
+            },
+        );
+    }
+
+    // Keywords (AgLibraryKeywordImage + AgLibraryKeyword)
+    if table_exists(&conn, "AgLibraryKeywordImage") && table_exists(&conn, "AgLibraryKeyword") {
+        if let Ok(mut kstmt) = conn.prepare(
+            "SELECT ki.image, k.name FROM AgLibraryKeywordImage ki \
+             JOIN AgLibraryKeyword k ON k.id_local = ki.tag \
+             WHERE k.name IS NOT NULL AND TRIM(k.name) != ''",
+        ) {
+            if let Ok(krows) = kstmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
+                for (img_id, kw_raw) in krows.flatten() {
+                    if let (Some(entry), Some(kw)) = (entries_by_id.get_mut(&img_id), normalize_keyword(&kw_raw)) {
+                        entry.keywords.push(kw);
+                    }
+                }
+            }
+        }
+    }
+
+    // Collections (AgLibraryCollectionImage + AgLibraryCollection)
+    if table_exists(&conn, "AgLibraryCollectionImage") && table_exists(&conn, "AgLibraryCollection") {
+        if let Ok(mut cstmt) = conn.prepare(
+            "SELECT ci.image, c.name, COALESCE(c.creationId, '') FROM AgLibraryCollectionImage ci \
+             JOIN AgLibraryCollection c ON c.id_local = ci.collection \
+             WHERE c.name IS NOT NULL AND TRIM(c.name) != ''",
+        ) {
+            if let Ok(crows) = cstmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (img_id, name_raw, creation_id) in crows.flatten() {
+                    // Skip Lightroom internal smart/publish/quick pseudo-collections.
+                    let cid = creation_id.to_ascii_lowercase();
+                    if cid.contains("smart") || cid.contains("publish") || cid.contains("temporary") {
+                        continue;
+                    }
+                    if let (Some(entry), Some(col_name)) = (entries_by_id.get_mut(&img_id), normalize_name(&name_raw)) {
+                        entry.collections.push(col_name);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(entries_by_id.into_values().collect())
+}
+
+fn load_lrcat_safely(path: &Path) -> Result<Vec<LrcatEntry>, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "lrcat" && ext != "sqlite" {
+        return Err("Velg en Lightroom-katalogfil (.lrcat).".into());
+    }
+    let tmp = copy_to_temp(path)?;
+    let res = read_lrcat_entries(&tmp);
+    let _ = fs::remove_file(&tmp);
+    res
+}
+
+type LumoraFileRef = (i64, String, PathBuf);
+
+fn build_lumora_index(
+    conn: &Connection,
+) -> Result<HashMap<String, Vec<LumoraFileRef>>, String> {
+    let mut map: HashMap<String, Vec<LumoraFileRef>> = HashMap::new();
+    let mut stmt = conn
+        .prepare("SELECT f.id, r.path, f.rel_path FROM files f JOIN roots r ON r.id = f.root_id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+        .map_err(|e| e.to_string())?;
+    for (id, root, rel) in rows.flatten() {
+        let abs = Path::new(&root).join(&rel);
+        let Some(fname) = abs.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let parent_hint = Path::new(&rel)
+            .parent()
+            .map(|p| p.to_string_lossy().replace('\\', "/").trim_matches('/').to_ascii_lowercase())
+            .unwrap_or_default();
+        map.entry(fname.to_ascii_lowercase())
+            .or_default()
+            .push((id, parent_hint, abs));
+    }
+    Ok(map)
+}
+
+fn match_entry<'a>(
+    entry: &LrcatEntry,
+    index: &'a HashMap<String, Vec<LumoraFileRef>>,
+) -> Option<&'a LumoraFileRef> {
+    let cands = index.get(&entry.file_name.to_ascii_lowercase())?;
+    if cands.len() == 1 {
+        return Some(&cands[0]);
+    }
+    if !entry.folder_hint.is_empty() {
+        if let Some(hit) = cands
+            .iter()
+            .find(|(_, p, _)| !p.is_empty() && (entry.folder_hint.ends_with(p.as_str()) || p.ends_with(entry.folder_hint.as_str())))
+        {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub async fn scan_lightroom_lrcat(
+    library: State<'_, LibraryState>,
+    path: String,
+) -> Result<LrcatScanSummary, String> {
+    let entries = tauri::async_runtime::spawn_blocking(move || load_lrcat_safely(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let conn = library.lock_db();
+    let index = build_lumora_index(&conn)?;
+    let mut summary = LrcatScanSummary {
+        catalog_images: entries.len(),
+        matched_images: 0,
+        with_flags: 0,
+        with_ratings: 0,
+        with_labels: 0,
+        with_keywords: 0,
+        collections_count: 0,
+    };
+    let mut col_names = HashSet::new();
+    for e in &entries {
+        if match_entry(e, &index).is_none() {
+            continue;
+        }
+        summary.matched_images += 1;
+        if e.pick != 0 {
+            summary.with_flags += 1;
+        }
+        if e.rating.is_some() {
+            summary.with_ratings += 1;
+        }
+        if e.label.is_some() {
+            summary.with_labels += 1;
+        }
+        if !e.keywords.is_empty() {
+            summary.with_keywords += 1;
+        }
+        for c in &e.collections {
+            col_names.insert(c.to_lowercase());
+        }
+    }
+    summary.collections_count = col_names.len();
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn import_lightroom_lrcat(
+    library: State<'_, LibraryState>,
+    path: String,
+    import_flags: bool,
+    import_collections: bool,
+    import_keywords: bool,
+) -> Result<LrcatImportResult, String> {
+    if !import_flags && !import_collections && !import_keywords {
+        return Err("Velg minst flagg/merker, samlinger eller nøkkelord.".into());
+    }
+    let entries = tauri::async_runtime::spawn_blocking(move || load_lrcat_safely(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let conn = library.lock_db();
+    let index = build_lumora_index(&conn)?;
+    let mut res = LrcatImportResult {
+        matched_images: 0,
+        flags_updated: 0,
+        marks_updated: 0,
+        keywords_added: 0,
+        collections_created: 0,
+        collection_links_added: 0,
+    };
+    let ts = now_unix();
+    let mut col_cache: HashMap<String, i64> = HashMap::new();
+
+    for e in entries {
+        let Some((file_id, _hint, abs_path)) = match_entry(&e, &index) else {
+            continue;
+        };
+        res.matched_images += 1;
+
+        if import_flags && (e.pick != 0 || e.rating.is_some() || e.label.is_some()) {
+            if let Ok(cur) = marks::get_marks(&conn, *file_id) {
+                let mut next = cur.unwrap_or_default();
+                let mut changed = false;
+                if e.pick != 0 && next.flag == 0 {
+                    next.flag = e.pick;
+                    res.flags_updated += 1;
+                    changed = true;
+                }
+                if let Some(r) = e.rating {
+                    if next.rating == 0 {
+                        next.rating = r;
+                        changed = true;
+                    }
+                }
+                if let Some(ref lbl) = e.label {
+                    if next.label.is_empty() {
+                        next.label = lbl.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let next = next.sanitized();
+                    if marks::set_marks(&conn, *file_id, &next).is_ok() {
+                        let _ = marks::write_marks(abs_path, &next);
+                        res.marks_updated += 1;
+                    }
+                }
+            }
+        }
+
+        if import_keywords {
+            for kw in &e.keywords {
+                if let Ok(n) = conn.execute(
+                    "INSERT OR IGNORE INTO file_keywords (file_id, keyword) VALUES (?1, ?2)",
+                    params![file_id, kw],
+                ) {
+                    if n > 0 {
+                        res.keywords_added += 1;
+                    }
+                }
+            }
+        }
+
+        if import_collections {
+            for col_name in &e.collections {
+                let key = col_name.to_lowercase();
+                let col_id = if let Some(&id) = col_cache.get(&key) {
+                    id
+                } else {
+                    let existing: Option<i64> = conn
+                        .query_row(
+                            "SELECT id FROM collections WHERE name = ?1 COLLATE NOCASE",
+                            [col_name],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    let id = if let Some(id) = existing {
+                        id
+                    } else {
+                        conn.execute(
+                            "INSERT INTO collections (name, created_at) VALUES (?1, ?2)",
+                            params![col_name, ts],
+                        )
+                        .map_err(|err| format!("Kunne ikke opprette samling «{col_name}»: {err}"))?;
+                        res.collections_created += 1;
+                        conn.last_insert_rowid()
+                    };
+                    col_cache.insert(key, id);
+                    id
+                };
+                if let Ok(n) = conn.execute(
+                    "INSERT OR IGNORE INTO collection_files (collection_id, file_id, added_at) VALUES (?1, ?2, ?3)",
+                    params![col_id, file_id, ts],
+                ) {
+                    if n > 0 {
+                        res.collection_links_added += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_synthetic_lrcat_flags_ratings_labels_keywords_and_collections() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let tmp = std::env::temp_dir().join(format!("kr-lrcat-test-{}-{nanos}.lrcat", std::process::id()));
+        {
+            let conn = Connection::open(&tmp).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, pathFromRoot TEXT);
+                 CREATE TABLE AgLibraryFile (id_local INTEGER PRIMARY KEY, idx_filename TEXT, folder INTEGER);
+                 CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, rootFile INTEGER, pick REAL, rating REAL, colorLabels TEXT);
+                 CREATE TABLE AgLibraryKeyword (id_local INTEGER PRIMARY KEY, name TEXT);
+                 CREATE TABLE AgLibraryKeywordImage (image INTEGER, tag INTEGER);
+                 CREATE TABLE AgLibraryCollection (id_local INTEGER PRIMARY KEY, name TEXT, creationId TEXT);
+                 CREATE TABLE AgLibraryCollectionImage (image INTEGER, collection INTEGER);
+                 INSERT INTO AgLibraryFolder VALUES (1, '2026/Lofoten');
+                 INSERT INTO AgLibraryFile VALUES (10, 'DSCF0001.RAF', 1);
+                 INSERT INTO AgLibraryFile VALUES (11, 'DSCF0002.RAF', 1);
+                 INSERT INTO Adobe_images VALUES (100, 10, 1.0, 5.0, 'Green');
+                 INSERT INTO Adobe_images VALUES (101, 11, -1.0, 0.0, 'Red');
+                 INSERT INTO AgLibraryKeyword VALUES (200, 'Analog');
+                 INSERT INTO AgLibraryKeywordImage VALUES (100, 200);
+                 INSERT INTO AgLibraryCollection VALUES (300, 'Favoritter', 'com.adobe.ag.library.collection');
+                 INSERT INTO AgLibraryCollection VALUES (301, 'Skjult smart', 'com.adobe.ag.library.smart_collection');
+                 INSERT INTO AgLibraryCollectionImage VALUES (100, 300);
+                 INSERT INTO AgLibraryCollectionImage VALUES (100, 301);",
+            )
+            .unwrap();
+        }
+
+        let entries = load_lrcat_safely(&tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(entries.len(), 2);
+        let a = entries.iter().find(|e| e.file_name == "DSCF0001.RAF").unwrap();
+        assert_eq!(a.pick, 1);
+        assert_eq!(a.rating, Some(5));
+        assert_eq!(a.label.as_deref(), Some("green"));
+        assert_eq!(a.keywords, vec!["Analog"]);
+        assert_eq!(a.collections, vec!["Favoritter"]);
+        let b = entries.iter().find(|e| e.file_name == "DSCF0002.RAF").unwrap();
+        assert_eq!(b.pick, -1);
+        assert_eq!(b.rating, None);
+        assert_eq!(b.label.as_deref(), Some("red"));
+    }
+}
