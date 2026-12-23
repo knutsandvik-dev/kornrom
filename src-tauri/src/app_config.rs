@@ -18,6 +18,7 @@ const CONFIG_FILE: &str = "config.json";
 pub struct AppConfig {
     pub import_dest_dir: Option<String>,
     pub import_subfolder_mode: String,
+    pub import_subfolder_template: String,
     pub export_dest_dir: Option<String>,
     pub default_export_format: String,
     pub default_export_quality: u8,
@@ -31,6 +32,7 @@ impl Default for AppConfig {
         Self {
             import_dest_dir: None,
             import_subfolder_mode: "none".into(),
+            import_subfolder_template: "{YYYY}/{YY}{MM}{DD}".into(),
             export_dest_dir: None,
             default_export_format: "jpeg".into(),
             default_export_quality: 90,
@@ -46,6 +48,7 @@ impl Default for AppConfig {
 pub struct AppConfigView {
     pub import_dest_dir: Option<String>,
     pub import_subfolder_mode: String,
+    pub import_subfolder_template: String,
     pub export_dest_dir: Option<String>,
     pub default_export_format: String,
     pub default_export_quality: u8,
@@ -81,11 +84,44 @@ fn clean_opt_path(raw: Option<String>, label: &str) -> Result<Option<String>, St
     Ok(Some(trimmed.to_string()))
 }
 
+pub fn sanitize_subfolder_template(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().replace('\\', "/");
+    if trimmed.is_empty() {
+        return Ok("{YYYY}/{YY}{MM}{DD}".into());
+    }
+    if trimmed.len() > 80 {
+        return Err("Malen er for lang (maks 80 tegn).".into());
+    }
+    if trimmed.starts_with('/') || trimmed.ends_with('/') {
+        return Err("Malen kan ikke starte eller slutte med «/».".into());
+    }
+    let stripped = trimmed
+        .replace("{YYYY}", "2026")
+        .replace("{YY}", "26")
+        .replace("{MM}", "12")
+        .replace("{DD}", "23");
+    if stripped.contains('{') || stripped.contains('}') {
+        return Err("Ukjent plassholder. Bruk bare {YYYY}, {YY}, {MM} og {DD}.".into());
+    }
+    for seg in stripped.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err("Malen inneholder ugyldig mappeledd.".into());
+        }
+        if !seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err("Malen kan bare inneholde bokstaver, tall, «-», «_» og «/».".into());
+        }
+    }
+    Ok(trimmed)
+}
+
 pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
     let import_subfolder_mode = match cfg.import_subfolder_mode.as_str() {
-        "year_date" | "year_month" => cfg.import_subfolder_mode,
+        "year_yymmdd" | "year_date" | "year_yyyymmdd" | "year_month" | "year_month_day" | "date_flat" | "custom" => {
+            cfg.import_subfolder_mode
+        }
         _ => "none".into(),
     };
+    let import_subfolder_template = sanitize_subfolder_template(&cfg.import_subfolder_template)?;
     let default_export_format = match cfg.default_export_format.as_str() {
         "jpeg" | "png" | "tiff" | "webp" | "avif" => cfg.default_export_format,
         _ => "jpeg".into(),
@@ -97,6 +133,7 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
     Ok(AppConfig {
         import_dest_dir: clean_opt_path(cfg.import_dest_dir, "Import-målmappe")?,
         import_subfolder_mode,
+        import_subfolder_template,
         export_dest_dir: clean_opt_path(cfg.export_dest_dir, "Eksportmappe")?,
         default_export_format,
         default_export_quality: cfg.default_export_quality.clamp(1, 100),
@@ -172,6 +209,7 @@ fn to_view(data_dir: &Path, doc_dir: &Path, cfg: AppConfig) -> AppConfigView {
     AppConfigView {
         import_dest_dir: cfg.import_dest_dir,
         import_subfolder_mode: cfg.import_subfolder_mode,
+        import_subfolder_template: cfg.import_subfolder_template,
         export_dest_dir: cfg.export_dest_dir,
         default_export_format: cfg.default_export_format,
         default_export_quality: cfg.default_export_quality,
@@ -295,7 +333,8 @@ mod tests {
             export_dest_dir: Some("   ".into()),
             backup_dir: Some(custom.display().to_string()),
             auto_backup_keep: 999,
-            import_subfolder_mode: "year_date".into(),
+            import_subfolder_mode: "year_yymmdd".into(),
+            import_subfolder_template: "{YYYY}/{YY}{MM}{DD}".into(),
             default_export_format: "webp".into(),
             default_export_quality: 150,
             default_negative_mode: "bw".into(),
@@ -303,7 +342,8 @@ mod tests {
         let saved = save_to_dir(&data, cfg).unwrap();
         assert_eq!(saved.auto_backup_keep, MAX_AUTO_BACKUP_KEEP);
         assert_eq!(saved.export_dest_dir, None);
-        assert_eq!(saved.import_subfolder_mode, "year_date");
+        assert_eq!(saved.import_subfolder_mode, "year_yymmdd");
+        assert_eq!(saved.import_subfolder_template, "{YYYY}/{YY}{MM}{DD}");
         assert_eq!(saved.default_export_format, "webp");
         assert_eq!(saved.default_export_quality, 100);
         assert_eq!(saved.default_negative_mode, "bw");
@@ -328,5 +368,17 @@ mod tests {
             ..AppConfig::default()
         });
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn validates_subfolder_template_safely() {
+        assert_eq!(
+            sanitize_subfolder_template("{YYYY}/{MM}/{YY}{MM}{DD}").unwrap(),
+            "{YYYY}/{MM}/{YY}{MM}{DD}"
+        );
+        assert!(sanitize_subfolder_template("../{YYYY}").is_err());
+        assert!(sanitize_subfolder_template("/{YYYY}/{MM}").is_err());
+        assert!(sanitize_subfolder_template("{YYYY}/{UNKNOWN}").is_err());
+        assert!(sanitize_subfolder_template("{YYYY}/a b").is_err());
     }
 }

@@ -69,26 +69,80 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (year, m, d)
 }
 
-fn dest_relative_path(source_file: &Path, rel: &Path, subfolder_mode: &str) -> PathBuf {
-    if subfolder_mode != "year_date" && subfolder_mode != "year_month" {
-        return rel.to_path_buf();
+fn capture_timestamp(source_file: &Path) -> Option<i64> {
+    if crate::formats::kind_for_path(source_file) == Some(FileKind::Raw) {
+        if let Ok(meta) = raw::read_metadata(source_file) {
+            if let Some(ts) = meta.timestamp {
+                return Some(ts);
+            }
+        }
+    } else if let Ok(file) = File::open(source_file) {
+        let mut reader = std::io::BufReader::new(file);
+        if let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) {
+            let ascii = |t: exif::Tag| {
+                exif.get_field(t, exif::In::PRIMARY).and_then(|f| match &f.value {
+                    exif::Value::Ascii(v) => v.first().and_then(|b| std::str::from_utf8(b).ok()).map(str::to_string),
+                    _ => None,
+                })
+            };
+            let ts = ascii(exif::Tag::DateTimeOriginal)
+                .or_else(|| ascii(exif::Tag::DateTime))
+                .and_then(|s| crate::timeutil::parse_exif_datetime(&s));
+            if ts.is_some() {
+                return ts;
+            }
+        }
     }
-    let secs = fs::metadata(source_file)
+    fs::metadata(source_file)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64);
-    let Some(secs) = secs else {
+        .map(|d| d.as_secs() as i64)
+}
+
+fn format_date_subfolder(y: i64, m: u32, d: u32, mode: &str, template: &str) -> Option<PathBuf> {
+    let yy = y.rem_euclid(100);
+    let rendered = match mode {
+        "none" => return None,
+        "year_yymmdd" => format!("{y:04}/{yy:02}{m:02}{d:02}"),
+        "year_date" => format!("{y:04}/{y:04}-{m:02}-{d:02}"),
+        "year_yyyymmdd" => format!("{y:04}/{y:04}{m:02}{d:02}"),
+        "year_month" => format!("{y:04}/{m:02}"),
+        "year_month_day" => format!("{y:04}/{m:02}/{d:02}"),
+        "date_flat" => format!("{y:04}-{m:02}-{d:02}"),
+        "custom" => {
+            let clean = crate::app_config::sanitize_subfolder_template(template).ok()?;
+            clean
+                .replace("{YYYY}", &format!("{y:04}"))
+                .replace("{YY}", &format!("{yy:02}"))
+                .replace("{MM}", &format!("{m:02}"))
+                .replace("{DD}", &format!("{d:02}"))
+        }
+        _ => return None,
+    };
+    let mut pb = PathBuf::new();
+    for seg in rendered.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return None;
+        }
+        pb.push(seg);
+    }
+    Some(pb)
+}
+
+fn dest_relative_path(source_file: &Path, rel: &Path, subfolder_mode: &str, subfolder_template: &str) -> PathBuf {
+    if subfolder_mode == "none" {
+        return rel.to_path_buf();
+    }
+    let Some(secs) = capture_timestamp(source_file) else {
         return rel.to_path_buf();
     };
     let Some(file_name) = rel.file_name() else {
         return rel.to_path_buf();
     };
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
-    let folder = if subfolder_mode == "year_date" {
-        PathBuf::from(format!("{y:04}")).join(format!("{y:04}-{m:02}-{d:02}"))
-    } else {
-        PathBuf::from(format!("{y:04}")).join(format!("{m:02}"))
+    let Some(folder) = format_date_subfolder(y, m, d, subfolder_mode, subfolder_template) else {
+        return rel.to_path_buf();
     };
     folder.join(file_name)
 }
@@ -134,9 +188,11 @@ pub async fn copy_import_files(
     destination: String,
     files: Vec<CopyRequest>,
     subfolder_mode: Option<String>,
+    subfolder_template: Option<String>,
 ) -> Result<Vec<CopyOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mode = subfolder_mode.unwrap_or_else(|| "none".into());
+        let template = subfolder_template.unwrap_or_else(|| "{YYYY}/{YY}{MM}{DD}".into());
         if files.len() > MAX_FILES { return Err("For mange filer".into()); }
         let source_root = fs::canonicalize(&source).map_err(|e| e.to_string())?;
         if !source_root.is_dir() { return Err("Ugyldig kilde".into()); }
@@ -154,7 +210,7 @@ pub async fn copy_import_files(
                 || crate::formats::kind_for_path(&canonical).is_none() {
                 return Err(format!("Ugyldig bildefil: {}", item.relative_path));
             }
-            let dest_rel = dest_relative_path(&canonical, &rel, &mode);
+            let dest_rel = dest_relative_path(&canonical, &rel, &mode, &template);
             let dest_rel_str = dest_rel.to_string_lossy().replace('\\', "/");
             let to = dest_root.join(&dest_rel);
             let parent = to.parent().ok_or("Mangler målmappe")?;
@@ -194,9 +250,11 @@ pub async fn check_import_duplicates(
     destination: String,
     files: Vec<CopyRequest>,
     subfolder_mode: Option<String>,
+    subfolder_template: Option<String>,
 ) -> Result<Vec<ImportDuplicate>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mode = subfolder_mode.unwrap_or_else(|| "none".into());
+        let template = subfolder_template.unwrap_or_else(|| "{YYYY}/{YY}{MM}{DD}".into());
         if files.len() > MAX_FILES {
             return Err("For mange filer".into());
         }
@@ -211,7 +269,7 @@ pub async fn check_import_duplicates(
                 continue;
             };
             let src_file = source_root.join(&rel);
-            let dest_rel = dest_relative_path(&src_file, &rel, &mode);
+            let dest_rel = dest_relative_path(&src_file, &rel, &mode, &template);
             let to = dest_root.join(&dest_rel);
             let Ok(dest_meta) = fs::symlink_metadata(&to) else {
                 continue;
@@ -334,6 +392,7 @@ mod tests {
             dst.to_string_lossy().into_owned(),
             request(),
             None,
+            None,
         ));
         let first = call().expect("first import should succeed");
         assert_eq!(first.len(), 1);
@@ -354,7 +413,18 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));
         let rel = Path::new("DCIM/IMG_0001.RAF");
-        assert_eq!(dest_relative_path(Path::new("/nonexistent"), rel, "none"), rel);
+        assert_eq!(dest_relative_path(Path::new("/nonexistent"), rel, "none", ""), rel);
+        assert_eq!(format_date_subfolder(2026, 12, 23, "year_yymmdd", ""), Some(PathBuf::from("2026/261223")));
+        assert_eq!(format_date_subfolder(2026, 12, 23, "year_date", ""), Some(PathBuf::from("2026/2026-12-23")));
+        assert_eq!(format_date_subfolder(2026, 12, 23, "year_yyyymmdd", ""), Some(PathBuf::from("2026/20261223")));
+        assert_eq!(format_date_subfolder(2026, 12, 23, "year_month", ""), Some(PathBuf::from("2026/12")));
+        assert_eq!(format_date_subfolder(2026, 12, 23, "year_month_day", ""), Some(PathBuf::from("2026/12/23")));
+        assert_eq!(format_date_subfolder(2026, 12, 23, "date_flat", ""), Some(PathBuf::from("2026-12-23")));
+        assert_eq!(
+            format_date_subfolder(2026, 12, 23, "custom", "{YYYY}/{MM}/{YY}{MM}{DD}"),
+            Some(PathBuf::from("2026/12/261223"))
+        );
+        assert_eq!(format_date_subfolder(2026, 12, 23, "custom", "../evil"), None);
     }
 
     #[test]
@@ -380,6 +450,7 @@ mod tests {
             src.to_string_lossy().into_owned(),
             dst.to_string_lossy().into_owned(),
             req,
+            None,
             None,
         ))
         .unwrap();

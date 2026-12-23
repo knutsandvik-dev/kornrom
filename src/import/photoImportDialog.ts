@@ -128,7 +128,8 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
 
   let source = "";
   let destination = "";
-  let subfolderMode: "none" | "year_date" | "year_month" = "none";
+  let subfolderMode: string = "none";
+  let subfolderTemplate = "{YYYY}/{YY}{MM}{DD}";
   let files: Candidate[] = [];
   let duplicates = new Map<string, DuplicateInfo>();
   const selected = new Set<string>();
@@ -303,6 +304,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         destination,
         files: files.map((f) => ({ relativePath: f.relativePath })),
         subfolderMode,
+        subfolderTemplate,
       });
       duplicates = new Map(found.map((d) => [d.relativePath, d]));
       if (autoUncheckExact) {
@@ -385,6 +387,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         destination,
         files: files.filter((f) => selected.has(f.relativePath)).map((f) => ({ relativePath: f.relativePath })),
         subfolderMode,
+        subfolderTemplate,
       });
       const copiedItems = results.filter((r) => r.copied);
       const copied = copiedItems.length;
@@ -442,6 +445,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     try {
       const cfg = await getAppConfig();
       subfolderMode = cfg.importSubfolderMode;
+      subfolderTemplate = cfg.importSubfolderTemplate;
       if (!destination && cfg.importDestDir) {
         destination = cfg.importDestDir;
         destText.textContent = cfg.importDestDir;

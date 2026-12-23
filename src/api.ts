@@ -303,13 +303,22 @@ export function cancelPendingCatalogRestore(): Promise<void> {
   return invoke<void>("cancel_pending_catalog_restore");
 }
 
-export type ImportSubfolderMode = "none" | "year_date" | "year_month";
+export type ImportSubfolderMode =
+  | "none"
+  | "year_yymmdd"
+  | "year_date"
+  | "year_yyyymmdd"
+  | "year_month"
+  | "year_month_day"
+  | "date_flat"
+  | "custom";
 export type DefaultNegativeMode = "color" | "bw" | "slide";
 export type DefaultExportFormat = "jpeg" | "png" | "tiff" | "webp" | "avif";
 
 export interface AppConfig {
   importDestDir: string | null;
   importSubfolderMode: ImportSubfolderMode;
+  importSubfolderTemplate: string;
   exportDestDir: string | null;
   defaultExportFormat: DefaultExportFormat;
   defaultExportQuality: number;

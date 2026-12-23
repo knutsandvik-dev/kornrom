@@ -81,6 +81,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   let loaded: AppConfigView | null = null;
   let importDestDir: string | null = null;
   let importSubfolderMode: ImportSubfolderMode = "none";
+  let importSubfolderTemplate = "{YYYY}/{YY}{MM}{DD}";
   let exportDestDir: string | null = null;
   let defaultExportFormat: DefaultExportFormat = "jpeg";
   let defaultExportQuality = 90;
@@ -170,20 +171,60 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const subfolderSelect = document.createElement("select");
   subfolderSelect.id = "kr-settings-subfolder";
   subfolderSelect.className = "kr-settings-number";
-  subfolderSelect.style.width = "220px";
+  subfolderSelect.style.width = "260px";
   subfolderSelect.append(
     new Option("Ingen (behold kildestruktur)", "none"),
-    new Option("ÅÅÅÅ / ÅÅÅÅ-MM-DD", "year_date"),
-    new Option("ÅÅÅÅ / MM", "year_month"),
+    new Option("ÅÅÅÅ / ÅÅMMDD (2026/261223)", "year_yymmdd"),
+    new Option("ÅÅÅÅ / ÅÅÅÅ-MM-DD (2026/2026-12-23)", "year_date"),
+    new Option("ÅÅÅÅ / ÅÅÅÅMMDD (2026/20261223)", "year_yyyymmdd"),
+    new Option("ÅÅÅÅ / MM (2026/12)", "year_month"),
+    new Option("ÅÅÅÅ / MM / DD (2026/12/23)", "year_month_day"),
+    new Option("ÅÅÅÅ-MM-DD (2026-12-23)", "date_flat"),
+    new Option("Egendefinert mal…", "custom"),
   );
+  const templateInput = document.createElement("input");
+  templateInput.type = "text";
+  templateInput.maxLength = 80;
+  templateInput.className = "kr-settings-number";
+  templateInput.style.width = "260px";
+  templateInput.placeholder = "{YYYY}/{YY}{MM}{DD}";
+  templateInput.setAttribute("aria-label", "Egendefinert undermappemal");
+  const subfolderPreview = document.createElement("p");
+  subfolderPreview.className = "kr-settings-hint";
+  const renderSubfolderPreview = () => {
+    templateInput.hidden = importSubfolderMode !== "custom";
+    const exampleMap: Record<ImportSubfolderMode, string> = {
+      none: "DCIM/IMG_0001.RAF (uendret)",
+      year_yymmdd: "2026/261223/IMG_0001.RAF",
+      year_date: "2026/2026-12-23/IMG_0001.RAF",
+      year_yyyymmdd: "2026/20261223/IMG_0001.RAF",
+      year_month: "2026/12/IMG_0001.RAF",
+      year_month_day: "2026/12/23/IMG_0001.RAF",
+      date_flat: "2026-12-23/IMG_0001.RAF",
+      custom: `${(importSubfolderTemplate.trim() || "{YYYY}/{YY}{MM}{DD}")
+        .replace(/\{YYYY\}/g, "2026")
+        .replace(/\{YY\}/g, "26")
+        .replace(/\{MM\}/g, "12")
+        .replace(/\{DD\}/g, "23")}/IMG_0001.RAF`,
+    };
+    subfolderPreview.textContent = `Eksempel: ${exampleMap[importSubfolderMode]} · Bruker EXIF-opptaksdato (fallback til fildato).`;
+  };
+  const VALID_SUBFOLDER_MODES = new Set<ImportSubfolderMode>([
+    "none", "year_yymmdd", "year_date", "year_yyyymmdd", "year_month", "year_month_day", "date_flat", "custom",
+  ]);
   subfolderSelect.addEventListener("change", () => {
-    const v = subfolderSelect.value;
-    importSubfolderMode = v === "year_date" || v === "year_month" ? v : "none";
+    const v = subfolderSelect.value as ImportSubfolderMode;
+    importSubfolderMode = VALID_SUBFOLDER_MODES.has(v) ? v : "none";
+    renderSubfolderPreview();
+  });
+  templateInput.addEventListener("input", () => {
+    importSubfolderTemplate = templateInput.value;
+    renderSubfolderPreview();
   });
   const subfolderHint = document.createElement("p");
   subfolderHint.className = "kr-settings-hint";
-  subfolderHint.textContent = "Sorterer importerte filer etter fildato i undermapper inne i målmappen.";
-  subfolderField.append(subfolderLabel, subfolderSelect, subfolderHint);
+  subfolderHint.textContent = "Plassholdere for egendefinert mal: {YYYY}, {YY}, {MM}, {DD}.";
+  subfolderField.append(subfolderLabel, subfolderSelect, templateInput, subfolderPreview, subfolderHint);
 
   const relocField = document.createElement("div");
   relocField.className = "kr-settings-field";
@@ -734,6 +775,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const syncUi = () => {
     importPicker.setValue(importDestDir);
     subfolderSelect.value = importSubfolderMode;
+    templateInput.value = importSubfolderTemplate;
+    renderSubfolderPreview();
     exportPicker.setValue(exportDestDir);
     expFormatSelect.value = defaultExportFormat;
     expQualInput.value = String(defaultExportQuality);
@@ -761,6 +804,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       loaded = await getAppConfig();
       importDestDir = loaded.importDestDir;
       importSubfolderMode = loaded.importSubfolderMode;
+      importSubfolderTemplate = loaded.importSubfolderTemplate;
       exportDestDir = loaded.exportDestDir;
       defaultExportFormat = loaded.defaultExportFormat;
       defaultExportQuality = loaded.defaultExportQuality;
@@ -782,6 +826,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       const next = await saveAppConfig({
         importDestDir,
         importSubfolderMode,
+        importSubfolderTemplate,
         exportDestDir,
         defaultExportFormat,
         defaultExportQuality: Math.min(100, Math.max(1, Math.round(Number(expQualInput.value) || 90))),
