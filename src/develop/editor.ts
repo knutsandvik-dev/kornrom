@@ -426,8 +426,8 @@ export class Editor {
     const historyBox = document.createElement("details");
     historyBox.className = "kr-history";
     const historyTitle = document.createElement("summary");
-    historyTitle.textContent = "Redigeringshistorikk";
-    this.historyList.setAttribute("aria-label", "Redigeringshistorikk");
+    historyTitle.textContent = t("ed.history");
+    this.historyList.setAttribute("aria-label", t("ed.history"));
     historyBox.append(historyTitle, this.historyList);
     el.panel.prepend(historyBox);
     this.history.onChange = () => this.renderHistory();

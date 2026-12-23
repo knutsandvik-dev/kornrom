@@ -2212,10 +2212,10 @@ negativeViewButton.addEventListener('click', () => {
       beforeUi = null;
     beforeReset = null;
     undoReset.disabled = true;
-    status.textContent = 'Nullstillingen er angret.';
+    status.textContent = t('neg.resetUndone');
     schedule();
   });
-  reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = 'Filmbase: nøytral'; render(); });
+  reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutral'); render(); });
   // UI3B-BUTTON-FEEDBACK: report download initiation, not disk-write confirmation.
   const canvasToPngBlob = (c: HTMLCanvasElement): Promise<Blob> =>
     new Promise<Blob>((resolve, reject) =>

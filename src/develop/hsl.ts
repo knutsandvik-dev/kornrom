@@ -81,7 +81,7 @@ export function mountHslTabs(slot: HTMLElement): void {
   const dotBar = document.createElement("div");
   dotBar.className = "hsl-dot-bar";
   dotBar.setAttribute("role", "radiogroup");
-  dotBar.setAttribute("aria-label", "Velg fargeområde");
+  dotBar.setAttribute("aria-label", t("hsl.pickRange"));
 
   const dots = HSL_COLORS.map((c) => {
     const b = document.createElement("button");

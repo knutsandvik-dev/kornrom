@@ -94,7 +94,7 @@ export function applyWorkflowLayout(container: HTMLElement): void {
   const modeBar = document.createElement('div');
   modeBar.className = 'kr-mode-switch';
   modeBar.setAttribute('role', 'group');
-  modeBar.setAttribute('aria-label', 'Redigeringsnivå');
+  modeBar.setAttribute('aria-label', t('wf.levelAria'));
   const simpleBtn = document.createElement('button');
   simpleBtn.type = 'button';
   simpleBtn.textContent = t('wf.simple');

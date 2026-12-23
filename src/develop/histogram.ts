@@ -8,6 +8,7 @@ import "./histogram.css";
 
 import type { RenderInput } from "../gl/pass";
 import type { Pipeline } from "../gl/pipeline";
+import { t } from "../i18n";
 
 const LONG_SIDE = 256;
 const THROTTLE_MS = 120;
@@ -94,8 +95,8 @@ export class Histogram {
     this.canvas.height = 96;
     this.canvas.setAttribute("aria-label", "Histogram");
     this.canvas.setAttribute("role", "img");
-    this.lowBtn = this.clipButton("low", "Tette skygger – vis i bildet (J)", onToggleClip);
-    this.highBtn = this.clipButton("high", "Utbrente høylys – vis i bildet (J)", onToggleClip);
+    this.lowBtn = this.clipButton("low", t("hist.clipLow"), onToggleClip);
+    this.highBtn = this.clipButton("high", t("hist.clipHigh"), onToggleClip);
     wrap.append(this.canvas, this.lowBtn, this.highBtn);
     this.info = document.createElement("div");
     this.info.className = "histogram-info";
@@ -282,6 +283,6 @@ export class Histogram {
     const high = s.highClipped / Math.max(1, s.total);
     this.lowBtn.classList.toggle("clipped", low >= CLIP_NOTICE);
     this.highBtn.classList.toggle("clipped", high >= CLIP_NOTICE);
-    this.info.textContent = `Skygger klippet ${pct(s.lowClipped, s.total)} · høylys klippet ${pct(s.highClipped, s.total)}`;
+    this.info.textContent = t("hist.summary", { low: pct(s.lowClipped, s.total), high: pct(s.highClipped, s.total) });
   }
 }

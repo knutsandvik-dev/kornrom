@@ -1659,6 +1659,16 @@ const NB = {
   "tour.s5.b1": "Trykk F2 for live forhåndsvisning i fullskjerm på andre skjerm",
   "tour.s5.b2": "Eksporter til JPEG, TIFF (16-bit), PNG, WebP eller AVIF",
   "tour.s5.b3": "Automatisk sikkerhetskopi og trygg gjenoppretting — trykk Hjelp når som helst",
+  "hist.clipLow": "Tette skygger – vis i bildet (J)",
+  "hist.clipHigh": "Utbrente høylys – vis i bildet (J)",
+  "hist.summary": "Skygger klippet {low} · høylys klippet {high}",
+  "qp.preparing": "Forhåndsvisning – gjør klar for redigering …",
+  "hsl.pickRange": "Velg fargeområde",
+  "wf.levelAria": "Redigeringsnivå",
+  "ed.history": "Redigeringshistorikk",
+  "strip.heightAria": "Høyde på filmstripens miniatyrer",
+  "strip.starsAria": "{n} stjerner, klikk for neste nivå",
+  "neg.resetUndone": "Nullstillingen er angret.",
 } as const;
 
 export type I18nKey = keyof typeof NB;
@@ -3317,6 +3327,16 @@ const EN: Record<I18nKey, string> = {
   "tour.s5.b1": "Press F2 for live fullscreen preview on a secondary monitor",
   "tour.s5.b2": "Export to JPEG, TIFF (16-bit), PNG, WebP, or AVIF",
   "tour.s5.b3": "Automatic backups and safe restore — open Help anytime",
+  "hist.clipLow": "Blocked shadows — show in image (J)",
+  "hist.clipHigh": "Blown highlights — show in image (J)",
+  "hist.summary": "Shadows clipped {low} · highlights clipped {high}",
+  "qp.preparing": "Preview — preparing for editing …",
+  "hsl.pickRange": "Select color range",
+  "wf.levelAria": "Editing level",
+  "ed.history": "Edit history",
+  "strip.heightAria": "Filmstrip thumbnail height",
+  "strip.starsAria": "{n} stars, click for next rating",
+  "neg.resetUndone": "Reset undone.",
 };
 
 // Northern Sámi (Davvisámegiella) — core UI, onboarding, help, settings, develop & second screen.
@@ -3554,6 +3574,17 @@ const SE: Partial<Record<I18nKey, string>> = {
   "tour.s5.b1": "Deaddil F2 duohtaáigge ollesšearbma ovdačájehussii nuppi šearpmas",
   "tour.s5.b2": "Sádde olggos: JPEG, TIFF (16-bit), PNG, WebP dahje AVIF",
   "tour.s5.b3": "Automáhtalaš sihkarvuođakopiijat ja oadjebas máhcahanprográmma",
+  "hist.clipLow": "Čáhppes suoivanat – čájet govas (J)",
+  "hist.clipHigh": "Buollán čuovggasat – čájet govas (J)",
+  "hist.summary": "Suoivanat čuohppan {low} · čuovggasat čuohppan {high}",
+  "qp.preparing": "Ovdačájehus – ráhkkana rievdadeapmái …",
+  "hsl.pickRange": "Vállje ivdneguovllu",
+  "wf.levelAria": "Rievdadandássi",
+  "ed.history": "Rievdadanhistorihkka",
+  "strip.heightAria": "Filbmabátti miniatyragovaid allodat",
+  "strip.starsAria": "{n} nástti, coahkkal čuovvovaš dásái",
+  "neg.resetUndone": "Máhcaheapmi gaskkalduhttojuvvui.",
+  "neg.baseNeutral": "Filbmabása: neutrála",
 };
 
 export const DICTS: Readonly<Record<Locale, Partial<Record<I18nKey, string>>>> = { nb: NB, en: EN, se: SE };

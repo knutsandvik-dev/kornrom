@@ -4,6 +4,7 @@
 //   3. erstattes av WebGL-bildet når den lineære forhåndsvisningen er klar.
 // Plassholderen plasseres som «Tilpass» i redigeringsvisningen, så overgangen blir rolig.
 import "./quickPreview.css";
+import { t } from "../i18n";
 
 export interface QuickPreview {
   /** LibRaw-flip: 0, 3 (180°), 5 (90° mot klokka), 6 (90° med klokka). */
@@ -38,7 +39,7 @@ export class Placeholder {
   ) {
     this.label = document.createElement("div");
     this.label.className = "placeholder-label";
-    this.label.textContent = "Forhåndsvisning – gjør klar for redigering …";
+    this.label.textContent = t("qp.preparing");
     this.label.hidden = true;
     anchor.after(this.label);
     new ResizeObserver(() => this.layout()).observe(stage);

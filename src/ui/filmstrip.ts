@@ -54,7 +54,7 @@ export class Filmstrip {
     const size = document.createElement('input');
     size.type = 'range'; size.min = '60'; size.max = '140'; size.step = '10';
     size.value = String(this.thumbHeight);
-    size.setAttribute('aria-label', 'Høyde på filmstripens miniatyrer');
+    size.setAttribute('aria-label', t('strip.heightAria'));
     size.addEventListener('input', () => {
       this.thumbHeight = Number(size.value);
       this.root.style.setProperty('--kr-filmstrip-img-height', `${this.thumbHeight}px`);
@@ -197,7 +197,7 @@ export class Filmstrip {
     const stars = document.createElement('button'); stars.type = 'button';
     stars.textContent = file.rating > 0 ? `${'★'.repeat(Math.min(5, file.rating))}` : '☆☆☆☆☆';
     stars.title = t('strip.starTip');
-    stars.setAttribute('aria-label', `${file.rating} stjerner, klikk for neste nivå`);
+    stars.setAttribute('aria-label', t('strip.starsAria', { n: file.rating }));
     stars.addEventListener('click', () => void this.mark(file, { rating: (file.rating + 1) % 6 }));
     const flag = document.createElement('button'); flag.type = 'button';
     flag.textContent = file.flag === -1 ? '✕' : file.flag === 1 ? '⚑' : '○';
