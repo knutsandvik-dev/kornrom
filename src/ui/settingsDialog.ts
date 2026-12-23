@@ -615,7 +615,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         lrXmpReport.textContent = `Fant ingen .xmp-filer blant ${s.totalFiles} bilder i biblioteket.`;
         return;
       }
-      const skipNote = s.existingLumoraEdits > 0 ? ` (${s.existingLumoraEdits} har allerede LUMORA-redigeringer)` : "";
+      const skipNote = s.existingLumoraEdits > 0 ? ` (${s.existingLumoraEdits} har allerede Skimre-redigeringer)` : "";
       const unsup = s.unsupportedNotes.length ? ` · Hoppes over: ${s.unsupportedNotes.join(", ")}` : "";
       lrXmpReport.className = "kr-settings-health is-ok";
       lrXmpReport.textContent = `Fant ${s.xmpFound} .xmp-filer: ${s.withKeywords} med tagger · ${s.withMarks} med stjerner/etikett · ${s.withTextMeta} med tekst · ${s.withEdits} med redigeringer${skipNote}${unsup}`;

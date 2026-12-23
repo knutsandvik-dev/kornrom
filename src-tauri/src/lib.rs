@@ -38,7 +38,7 @@ struct AppInfo {
 #[tauri::command]
 fn app_info() -> AppInfo {
     AppInfo {
-        name: "LUMORA",
+        name: "SKIMRE",
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
@@ -252,7 +252,7 @@ pub fn run() {
                             },
                             Err(e) => {
                                 e7_shutdown_diagnostic(&format!("shutdown failed: {e}"));
-                                eprintln!("LUMORA shutdown feilet, ingen katalogutskifting: {e}");
+                                eprintln!("SKIMRE shutdown feilet, ingen katalogutskifting: {e}");
                                 failed_worker.store(true, std::sync::atomic::Ordering::SeqCst);
                             },
                         }
@@ -261,7 +261,7 @@ pub fn run() {
             });
         }
         Err(err) => {
-            eprintln!("LUMORA kunne ikke starte: {err}");
+            eprintln!("SKIMRE kunne ikke starte: {err}");
             std::process::exit(1);
         }
     }

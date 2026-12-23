@@ -35,7 +35,7 @@ async function openHistory(kr46e4Retry?: (names: string[]) => boolean):Promise<v
       const heading=document.createElement('h3');heading.textContent=t('nhp.runHeading',{id:run.id,n:items.length});
       const save=button(t('nhp.saveCsv'),()=>{
         const blob=new Blob([csvFor(run,items)],{type:'text/csv;charset=utf-8'});
-        const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`lumora-eksport-${run.id}.csv`;a.click();
+        const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`skimre-eksport-${run.id}.csv`;a.click();
         window.setTimeout(()=>URL.revokeObjectURL(url),1000);
       });
       const table=document.createElement('table');

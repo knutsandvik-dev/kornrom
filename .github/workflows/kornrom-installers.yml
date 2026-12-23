@@ -1,4 +1,4 @@
-name: LUMORA installers (Windows, Linux, macOS)
+name: Skimre installers (Windows, Linux, macOS)
 
 on:
   workflow_dispatch:

@@ -204,7 +204,7 @@ pub fn open_second_screen<R: Runtime>(
             SECONDARY_LABEL,
             WebviewUrl::App("secondary.html".into()),
         )
-        .title("LUMORA — Secondary Display")
+        .title("Skimre — Secondary Display")
         .inner_size(1280.0, 800.0)
         .min_inner_size(480.0, 320.0)
         .visible(false)

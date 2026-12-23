@@ -1,4 +1,4 @@
-name: LUMORA quality checks
+name: Skimre quality checks
 on:
   workflow_dispatch:
   push:

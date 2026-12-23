@@ -1,7 +1,7 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.16"
-description = "LUMORA – enkel fotoeditor med analog filmlook"
+version = "0.3.0-beta.17"
+description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
 rust-version = "1.85"
 

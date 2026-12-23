@@ -1931,7 +1931,7 @@ void syncCatalogSettings();
     setStatus(t("main.ready", { version: info.version }));
       // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
       const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
-      if (statusBarEl) statusBarEl.title = `LUMORA ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
+      if (statusBarEl) statusBarEl.title = `SKIMRE ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
 
   } catch (err) {
 
@@ -1951,7 +1951,7 @@ void init().catch((error: unknown) => {
   const splash = document.getElementById("lumora-splash");
   const message = splash?.querySelector<HTMLElement>("[data-lumora-status]");
   if (message) message.textContent = t("main.splashErr");
-  console.error("LUMORA initialization failed", error);
+  console.error("SKIMRE initialization failed", error);
 });
 
   // UI-20: present existing right-panel controls as tabs, without replacing listeners.

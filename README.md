@@ -1,4 +1,4 @@
-# LUMORA (tidl. Kornrom)
+# Skimre (tidl. Kornrom)
 
 En enkel, Lightroom-inspirert fotoeditor med analog filmlook.
 Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
@@ -145,5 +145,5 @@ kornrom/
 
 ## Lisens for LibRaw
 
-LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. LUMORA bruker LibRaw under CDDL 1.0 – se
+LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Skimre bruker LibRaw under CDDL 1.0 – se
 `src-tauri/THIRD_PARTY_NOTICES.md`.

@@ -94,7 +94,7 @@ function dpr(): number {
 }
 
 function applyLabels(): void {
-  document.title = `LUMORA — ${t("ss.title")}`;
+  document.title = `SKIMRE — ${t("ss.title")}`;
   emptyText.textContent = t("ss.empty");
   loadingBadge.textContent = t("ss.loading");
   fitBtn.textContent = t("editor.fit");

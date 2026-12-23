@@ -1,4 +1,4 @@
-# Setter opp byggemiljo for LUMORA pa Windows (PowerShell).
+# Setter opp byggemiljo for Skimre pa Windows (PowerShell).
 # Bruk fra repo-roten:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
 #   powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -Build
@@ -128,7 +128,7 @@ try {
       throw "npm ci feilet med kode $LASTEXITCODE"
     }
 
-    Write-Host "Bygger LUMORA for Windows (npm run tauri build) ..." -ForegroundColor Cyan
+    Write-Host "Bygger Skimre for Windows (npm run tauri build) ..." -ForegroundColor Cyan
     & npm run tauri build
     if ($LASTEXITCODE -ne 0) {
       throw "npm run tauri build feilet med kode $LASTEXITCODE"

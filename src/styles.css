@@ -440,11 +440,10 @@ button:disabled { cursor: not-allowed; }
 .lumora-brand .logo { letter-spacing: .14em; font-weight: 650; }
 
 /* UI-24: LUMORA initial loading overlay. No timer and no separate Tauri window. */
-#lumora-splash { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: #161616; color: #c9a26b; }
+#lumora-splash { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: #131313; color: #c9a26b; }
 #lumora-splash .lumora-splash-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 24px; }
-#lumora-splash img { width: 100px; height: 100px; object-fit: contain; border-radius: 18px; }
-#lumora-splash strong { font-size: 28px; letter-spacing: .22em; font-weight: 650; }
-#lumora-splash span { font-size: 14px; letter-spacing: .06em; }
+#lumora-splash img.skimre-splash-logo { width: min(360px, 72vw); height: auto; object-fit: contain; border-radius: 12px; }
+#lumora-splash span.skimre-splash-tagline { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: #c9a26b; opacity: .88; }
 #lumora-splash p { color: #a6a6a6; font-size: 13px; max-width: 340px; }
 
 

@@ -70,7 +70,7 @@ function defaultExportFilename(): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
-  return `lumora-katalog-${y}-${m}-${d}.sqlite`;
+  return `skimre-katalog-${y}-${m}-${d}.sqlite`;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
