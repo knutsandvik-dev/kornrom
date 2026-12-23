@@ -120,6 +120,7 @@ pub fn sanitize_subfolder_template(raw: &str) -> Result<String, String> {
 pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
     let language = match cfg.language.as_str() {
         "en" => "en".into(),
+        "se" => "se".into(),
         _ => "nb".into(),
     };
     let import_subfolder_mode = match cfg.import_subfolder_mode.as_str() {

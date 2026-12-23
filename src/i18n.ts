@@ -1,7 +1,7 @@
-// Lightweight, zero-dependency i18n module for Skimre (Norwegian Bokmål + English).
+// Lightweight, zero-dependency i18n module for Skimre (Norwegian Bokmål + English + Northern Sámi).
 // Active locale is read synchronously from localStorage so UI strings evaluated at
 // module load (like slider group headers) immediately match the user's choice.
-export type Locale = "nb" | "en";
+export type Locale = "nb" | "en" | "se";
 
 export const LANG_STORAGE_KEY = "kornrom.lang.v1";
 
@@ -1613,17 +1613,22 @@ const NB = {
 
   "tour.title": "Velkommen til Skimre",
   "tour.dontShow": "Ikke vis ved oppstart",
+  "tour.closeAria": "Lukk velkomstskjerm",
   "tour.prev": "Forrige",
   "tour.next": "Neste",
   "tour.start": "Kom i gang",
+  "tour.tourBtn": "Se omvisning →",
   "tour.skip": "Lukk",
   "tour.openHelp": "Åpne hjelp",
   "tour.stepOf": "{i} av {n}",
+  "tour.tagline": "Shape the light.",
+  "tour.slogan1": "Ditt lokale mørkerom — raskt, stille og uten sky.",
+  "tour.slogan2": "Ekte filmfølelse. Null abonnement. Full kontroll.",
   "tour.s1.title": "Ditt lokale mørkerom",
-  "tour.s1.sub": "Rask, ikke-destruktiv fotoeditor med ekte analog filmfølelse.",
-  "tour.s1.b1": "Originalfilene dine blir aldri endret",
-  "tour.s1.b2": "100 % lokal — ingen sky, ingen konto",
-  "tour.s1.b3": "Tilgjengelig på norsk og engelsk (Ctrl+,)",
+  "tour.s1.sub": "Skimre er en ikke-destruktiv fotoeditor for digitale RAW-bilder og skannede filmnegativer — bygget for deg som liker varme toner, korn og ro i arbeidsflyten. Originalfilene dine røres aldri, og alt kjører lokalt på maskinen din.",
+  "tour.s1.b1": "Organiser store arkiver med smartsøk, samlinger, virtuelle kopier og Lightroom-import",
+  "tour.s1.b2": "Rediger i sanntid med WebGL2, filmsimuleringer, .cube-LUT-er, halation og filmkorn",
+  "tour.s1.b3": "Konverter filmruller i Negativlab, jobb på 2. skjerm (F2) og eksporter i 16-bit TIFF, PNG, WebP, AVIF eller JPEG",
   "tour.s2.title": "Bibliotek",
   "tour.s2.sub": "Hold orden på store bildearkiver og finn frem på sekunder.",
   "tour.s2.b1": "Importer bilder med valgfri datostruktur (f.eks. ÅÅÅÅ / ÅÅMMDD)",
@@ -3256,17 +3261,22 @@ const EN: Record<I18nKey, string> = {
 
   "tour.title": "Welcome to Skimre",
   "tour.dontShow": "Don't show at startup",
+  "tour.closeAria": "Close welcome screen",
   "tour.prev": "Back",
   "tour.next": "Next",
   "tour.start": "Get started",
+  "tour.tourBtn": "Take the tour →",
   "tour.skip": "Close",
   "tour.openHelp": "Open help",
   "tour.stepOf": "{i} of {n}",
+  "tour.tagline": "Shape the light.",
+  "tour.slogan1": "Your local darkroom — fast, quiet, and cloud-free.",
+  "tour.slogan2": "Genuine film character. No subscriptions. Full control.",
   "tour.s1.title": "Your local darkroom",
-  "tour.s1.sub": "Fast, non-destructive photo editing with genuine analog film character.",
-  "tour.s1.b1": "Your original files are never modified",
-  "tour.s1.b2": "100% local — no cloud, no account",
-  "tour.s1.b3": "Available in Norwegian and English (Ctrl+,)",
+  "tour.s1.sub": "Skimre is a non-destructive photo editor for digital RAW files and scanned film negatives — crafted for rich tones, organic grain, and a calm workflow. Your originals are never modified, and everything runs locally on your machine.",
+  "tour.s1.b1": "Organize large archives with smart search, collections, virtual copies, and Lightroom import",
+  "tour.s1.b2": "Edit in real time with WebGL2, film simulations, .cube LUTs, halation, and film grain",
+  "tour.s1.b3": "Convert film rolls in Negative Lab, work on a 2nd screen (F2), and export to 16-bit TIFF, PNG, WebP, AVIF, or JPEG",
   "tour.s2.title": "Library",
   "tour.s2.sub": "Organize large photo archives and find any frame in seconds.",
   "tour.s2.b1": "Import photos with customizable date folders (e.g. YYYY / YYMMDD)",
@@ -3289,12 +3299,240 @@ const EN: Record<I18nKey, string> = {
   "tour.s5.b3": "Automatic backups and safe restore — open Help anytime",
 };
 
-export const DICTS: Readonly<Record<Locale, Readonly<Record<I18nKey, string>>>> = { nb: NB, en: EN };
+// Northern Sámi (Davvisámegiella) — core UI, onboarding, help, settings, develop & second screen.
+// Any key not listed here falls back cleanly to Norwegian Bokmål (NB) via t().
+const SE: Partial<Record<I18nKey, string>> = {
+  // App / topbar / modes
+  "splash.opening": "Rahpá girjeráju…",
+  "mode.library": "Girjerádju",
+  "mode.develop": "Rievdadit",
+  "mode.negative": "Negatiivalab",
+  "nav.left.library": "Girjerádju",
+  "nav.left.looks": "Stiillat",
+  "panel.library": "Girjerádju",
+  "action.addFolder": "+ Lasit govvamáhpa…",
+  "action.addFolderPrimary": "Lasit govvamáhpa…",
+  "action.cancel": "Gaskkalduhte",
+  "action.save": "Vurke",
+  "action.reset": "Máhcat",
+  "action.useDefault": "Geavat standárda",
+  "action.chooseFolder": "Vállje máhpa…",
+  "welcome.title": "Bures boahtin Skimrei",
+  "welcome.body": "Lasit ovtta dahje eanet govvamáhpa vai beasat álgit.",
+  "welcome.note": "Álgogovvačálliin ii goassige rievdaduvvo.",
+  "toolbar.includeSubfolders": "Váldde mielde vuollamáhpaid",
+  "toolbar.sort": "Ráidu",
+  "toolbar.sort.date": "Govvenbeaivi (ođđaseamos vuosttažin)",
+  "toolbar.sort.name": "Fiilanamma",
+  "editor.back": "← Girjerádju",
+  "editor.beforeAfter": "Ovdal/maŋŋil (\\)",
+  "editor.grainTest": "Gornageahččaleapmi",
+  "editor.export": "Sádde olggos…",
+  "editor.fit": "Heivet",
+  "editor.zoom100": "100 %",
+  "splash.aria": "Skimre álgá",
+  "nav.modes.aria": "Modus",
+  "nav.left.aria": "Gurut panela",
+  "tree.aria": "Govvamáhpat",
+  "grid.aria": "Govat",
+  "editor.backTip": "Máhca girjerádjui (Esc)",
+  "editor.grainTestTip": "Čájet gorna ránes grádienta alde (G)",
+  "editor.exportTip": "Sádde olggos (Ctrl+E)",
+  "editor.fitTip": "Heivet (0)",
+  "editor.zoom100Tip": "100 % (Z)",
+  "editor.canvasAria": "Govva gieđahallama vuolde",
+  "editor.loading": "Viežžá gova …",
+  "panel.right.aria": "Olgeš panela",
+  "panel.adjust": "Heivet",
+  "panel.info": "Dieđut",
+  "develop.hint": "Duppalcoahkkal gova (dahje deaddil Enter) vai beasat rievdadit.",
+  "status.starting": "Álgá…",
+
+  // Workflow & develop groups
+  "wf.simple": "Oktageardán",
+  "wf.advanced": "Viidát",
+  "wf.basic": "Čuovga ja ivdni",
+  "wf.film": "Filbmalook",
+  "wf.local": "Báikkálaš heivehusat",
+  "wf.detail": "Detáljjat",
+  "wf.raw": "Objektiiva ja RAW",
+  "wf.geometry": "Čuohpan ja geometriija",
+  "wf.other": "Eambbo reaiddut",
+  "dev.group.presets": "Presets",
+  "dev.group.crop": "Čuohpa ja njuolgga",
+  "dev.group.wb": "Vilgesbalánsa",
+  "dev.group.tone": "Tona",
+  "dev.group.curve": "Gárrá",
+  "dev.group.color": "Ivdni",
+  "dev.group.hsl": "HSL-ivnnit",
+  "dev.group.local": "Báikkálaš heivehusat",
+  "dev.group.raw": "RAW-ovddideapmi",
+  "dev.group.lens": "Objektiivadivvun",
+  "dev.group.detail": "Detáljja",
+  "dev.group.split": "Juohke-tonen",
+  "dev.group.film": "Filbmasimulašuvdna",
+  "dev.group.lut": "Ivdneprofiila (LUT)",
+  "dev.group.halation": "Halation",
+  "dev.group.vignette": "Vigneahtta",
+  "dev.group.grain": "Gorna",
+
+  // HSL mixer
+  "hsl.hue": "Ivdnetona",
+  "hsl.sat": "Gallá",
+  "hsl.lum": "Čuovggasvuohta",
+  "hsl.all": "Buot",
+  "hsl.color.Red": "Rukses",
+  "hsl.color.Orange": "Oránša",
+  "hsl.color.Yellow": "Fiskes",
+  "hsl.color.Green": "Ruoná",
+  "hsl.color.Aqua": "Cyána",
+  "hsl.color.Blue": "Alit",
+  "hsl.color.Purple": "Lilla",
+  "hsl.color.Magenta": "Magenta",
+
+  // Settings
+  "settings.button": "⚙ Heivehusat",
+  "settings.title": "Heivehusat",
+  "settings.tab.paths": "Máhpat ja importa",
+  "settings.tab.backup": "Sihkarvuođakopiija ja data",
+  "settings.tab.editor": "Rievdadeapmi",
+  "settings.tab.lightroom": "Lightroom",
+  "settings.loading": "Viežžá heivehusaid…",
+  "settings.saving": "Vurkemin…",
+  "settings.saved": "Heivehusat vurkejuvvon.",
+  "settings.savedRestart": "Heivehusat vurkejuvvon. Álggat Skimre ođđasit vai buot teavsttat rievdaduvvojit.",
+  "settings.lang.label": "Giella / Language",
+  "settings.lang.hint": "Álgá doaibmat go Skimre álggahuvvo ođđasit.",
+  "settings.editorMode.label": "Standárda rievdadanmodus",
+  "settings.editorMode.hint": "Oktageardán čájeha Čuovga ja ivdni, Filbmalook ja Čuohpan. Viidát čájeha maiddái Detáljjat, Báikkálaš heivehusat ja Objektiiva/RAW.",
+
+  // Filmstrip & filter bar
+  "strip.show": "Čájet filbmabátti",
+  "strip.hide": "Čiega filbmabátti",
+  "filter.searchPlaceholder": "Oza govaid …",
+  "filter.button": "Silli",
+  "filter.reset": "Máhcat",
+  "filter.stars": "Násttit",
+  "filter.flag": "Leavga",
+  "filter.flag.pick": "Válljejuvvon",
+  "filter.flag.reject": "Hilgojuvvon",
+  "filter.flag.none": "Leavga haga",
+  "filter.label": "Ivdnelappu",
+  "filter.camera": "Kámera",
+  "filter.sort": "Ráidu",
+
+  // Workspace buttons
+  "ws.inspectorGrip": "Heivet olgeš panela govdodaga",
+  "ws.leftGrip": "Heivet gurut panela govdodaga",
+  "ws.zoomGroup": "Stuoridit ja buohtastahttit",
+  "ws.aria": "Bargoviidodat",
+  "ws.left": "Gurut",
+  "ws.leftTip": "Čájet dahje čiega gurut panela",
+  "ws.focus": "Fokus",
+  "ws.focusTip": "Fokusmodus: čiega dahje máhcat goappašat panelaid",
+  "ws.right": "Olgeš",
+  "ws.rightTip": "Čájet dahje čiega olgeš panela",
+
+  // Export & status
+  "export.titleSingle": "Sádde gova olggos",
+  "export.formatLabel": "Formáhtta",
+  "export.qualityLabel": "JPEG-kvalitehta",
+  "export.sizeLabel": "Sturrodat",
+  "export.fullRes": "Olles čielggasvuohta",
+  "export.folderLabel": "Máhppa",
+  "export.pickBtn": "Vállje…",
+  "export.noDir": "Ii oktage máhppa válljejuvvon",
+  "export.closeBtn": "Gidde",
+  "export.go": "Sádde olggos",
+  "main.selectPhoto": "Vállje gova.",
+  "main.ready": "Skimre {version} · gárvvis",
+
+  // Second screen
+  "ss.title": "2. šearbma",
+  "ss.btn": "2. šearbma",
+  "ss.btnTip": "Raba dahje gidde ovdačájehusa nuppi šearpmas (F2)",
+  "ss.empty": "Vállje gova váldovíndus.",
+  "ss.loading": "Viežžá…",
+  "ss.before": "Ovdal",
+  "ss.bgDark": "Seavdnjat",
+  "ss.bgGray": "Ránis",
+  "ss.bgLight": "Čuovgat",
+  "ss.nextMonitor": "Čuovvovaš šearbma",
+  "ss.nextMonitorTip": "Sirdde víndu čuovvovaš šearbmii",
+  "ss.fullscreen": "Ollesšearbma",
+  "ss.exitFullscreen": "Heaittit ollesšearpmas",
+  "ss.close": "Gidde",
+  "sc.global.second": "F2",
+  "sc.global.secondD": "Raba / gidde 2. šearpma",
+
+  // Help dialog
+  "help.btn": "Veahkki",
+  "help.btnTip": "Raba geavaheaddjeoahpahusa ja čájehusa",
+  "help.title": "Skimre — Veahkki ja geavaheaddjeoahpahus",
+  "help.close": "Gidde",
+  "help.searchPlaceholder": "Oza veahkis …",
+  "help.openTour": "Čájet čájehusa",
+  "help.openShortcuts": "Jođánisboalut (F1)",
+  "help.noResults": "Eai gávdnon boađus «{q}».",
+  "help.tab.start": "Álgit",
+  "help.tab.library": "Girjerádju",
+  "help.tab.develop": "Rievdadit",
+  "help.tab.negative": "Negatiivalab",
+  "help.tab.export": "2. šearbma ja sádde",
+  "help.tab.safety": "Data ja heivehusat",
+  "help.start.body": "Lasit ovtta dahje eanet govvamáhpa «+ Lasit govvamáhpa…» boaluin gurut panelas. Skimre registrere govaid duogážis ja ráhkada jođánis miniatyragovaid.\n\nÁlgogovvačálliid eai goassige rievdaduvvo — buot heivehusat vurkejuvvojit oadjebasat katalohkkii ja smávva sidecar-fiillaide (*.kornrom.json).",
+  "help.start.tip": "Geavat njuolaboaluid ja deaddil Enter (dahje duppalcoahkkal) rahpat gova Rievdadit-modulas. Deaddil F1 goas beare oaidnit jođánisboaluid.",
+  "help.library.body": "• Importa: Kopiere govaid muitokorttas dahje máhpas beaivemállain (omd. ÅÅÅÅ / ÅÅMMDD).\n• Ohcan ja silli: Oza nama, máhpa, kámera, čoavddasániid, beaivvi, násttiid, leavgga ja fiilatyhpa mielde.\n• Organiseren: Násttit (1–5), leavggat (P/X/U), ivdnelapput, čoavddasánit, čoakkáldagat ja filbmarullat.\n• Virtuála kopiijat: Ráhkat máŋga rievdadanmolssaeavttu álgogova bálddas.\n• Lightroom-importa: Heivehusat (Ctrl+,) → Lightroom: buvte .xmp, .lrcat ja presets.\n• Sirdojuvvon máhpat: Gávnna sirdojuvvon govaid manahkeahttá gilkoriid dahje rievdadusaid.",
+  "help.develop.body": "• WebGL2-mohtor: Rievdadit govaid duohtaáiggis stuorra dárkkilvuođain (RGBA16F).\n• Čuovga ja ivdni: Vilgesbalánsa, Auto-tona, Eksponeren, Kontrásta, Čuovggasat, Suoivanat, Gárrá ja 8-ivnni HSL-mikser.\n• Filbmalook: Filbmasimulašuvnnat, .cube-LUT:at, Juohke-tonen, Halation, Vigneahtta ja Filbmagorna (G = gornageahččaleapmi).\n• Báikkálaš heivehusat ja čuohpan: Maskat, spot healing ja čuohpanformáhtat (XPan, 4×5, 8×10).\n• Kopiere / liibme: Buvte válljejuvvon joavkkuid máŋggaide govaide.",
+  "help.negative.body": "• Filbmarullat: Čoakke skánnejuvvon filbmagovaid rullaide (Ivdni, Č/V dahje Dias).\n• Auto-filbmabása: Mihtit ja vurke filbmabása rullii.\n• Rievdadusat ja sádde: Eksponeren, kontrásta, gavja-sihkkun, 16-bit TIFF ja PDF-kontaktark.",
+  "help.export.body": "• 2. šearbma (F2): Ollesšearbma duohtaáigge ovdačájehus nuppi šearpmas.\n• Sádde olggos (Ctrl+E): JPEG, TIFF (16-bit), PNG (8/16-bit), WebP dahje AVIF.\n• Profiillat: Vurke válljejuvvon sáddeprofiillaid web dahje arkiivii.",
+  "help.safety.body": "• Heivehusat (Ctrl+,): Vállje importa-, eksporta- ja sihkarvuođakopiijamáhpaid, rievdadanmodusa ja giela (Norsk / English / Davvisámegiella).\n• Automáhtalaš sihkarvuođakopiija: Katalohkka (katalog.sqlite) vurkejuvvo jeavddalaččat.\n• Priváhtavuohta: Buot doaibmá 100 % báikkálaččat — ii balva, ii kontu.",
+
+  // Onboarding tour & splash
+  "tour.title": "Bures boahtin Skimrei",
+  "tour.dontShow": "Ale čájet álggahettiin",
+  "tour.closeAria": "Gidde álgočájehusa",
+  "tour.prev": "Ovddeš",
+  "tour.next": "Čuovvovaš",
+  "tour.start": "Álgit",
+  "tour.tourBtn": "Čájet čájehusa →",
+  "tour.skip": "Gidde",
+  "tour.openHelp": "Raba veahki",
+  "tour.stepOf": "{i} / {n}",
+  "tour.tagline": "Shape the light.",
+  "tour.slogan1": "Du báikkálaš čáhppeslatnja — jođánis, jaskat ja balvva haga.",
+  "tour.slogan2": "Duohta filbma-dovdu. Ii makkárge diŋgon. Olles stivren.",
+  "tour.s1.title": "Du báikkálaš čáhppeslatnja",
+  "tour.s1.sub": "Skimre lea govvaediteara digitála RAW-govaide ja skánnejuvvon filbmanegatiivaide — ráhkaduvvon čáppa tonaide, goranii ja ráfi bargovuggii. Álgogovvačálliid eai rievdaduvvo, ja buot doaibmá báikkálaččat du dihtoris.",
+  "tour.s2.title": "Girjerádju",
+  "tour.s2.sub": "Doalat ortnega stuorra govvaarkiivvain ja gávnna govaid sekunddaid siste.",
+  "tour.s2.b1": "Buvte govaid beaivemállain (omd. ÅÅÅÅ / ÅÅMMDD)",
+  "tour.s2.b2": "Násttit, leavggat, ivdnelapput, čoavddasánit, čoakkáldagat ja virtuála kopiijat",
+  "tour.s2.b3": "Buvte Lightroomis (.lrcat, .xmp, presets) ja gávnna sirdojuvvon máhpaid",
+  "tour.s3.title": "Rievdadit",
+  "tour.s3.sub": "Duohtaáigge WebGL2-mohtor tonaid, ivnniid ja analoga teakstuvrra várás.",
+  "tour.s3.b1": "Vilgesbalánsa, auto-tona, gárrá, 8-ivnni HSL ja báikkálaš maskat",
+  "tour.s3.b2": "Filbmasimulašuvnnat, .cube-LUT:at, halation, vigneahtta ja filbmagorna",
+  "tour.s3.b3": "Čuohpanformáhtat (XPan / 4×5 / 8×10), spot healing ja kopiere/liibme",
+  "tour.s4.title": "Negatiivalab",
+  "tour.s4.sub": "Sierra bargoviidodat skánnejuvvon filbmanegatiivaide, Č/V ja diasaide.",
+  "tour.s4.b1": "Organisere filbmarullaide (Ivdni, Č/V, Dias)",
+  "tour.s4.b2": "Auto-filbmabása, gavja-sihkkun ja olles historihkka",
+  "tour.s4.b3": "Sádde olles rulla 16-bit TIFF dahje PDF-kontaktarkii",
+  "tour.s5.title": "2. šearbma, eksporta ja oadjebasvuohta",
+  "tour.s5.sub": "Bargga jođánit máŋgga šearpmain ja olles sihkarvuođakopiijain.",
+  "tour.s5.b1": "Deaddil F2 duohtaáigge ollesšearbma ovdačájehussii nuppi šearpmas",
+  "tour.s5.b2": "Sádde olggos: JPEG, TIFF (16-bit), PNG, WebP dahje AVIF",
+  "tour.s5.b3": "Automáhtalaš sihkarvuođakopiijat ja oadjebas máhcahanprográmma",
+};
+
+export const DICTS: Readonly<Record<Locale, Partial<Record<I18nKey, string>>>> = { nb: NB, en: EN, se: SE };
 
 function readInitialLocale(): Locale {
   try {
     if (typeof localStorage !== "undefined") {
-      return localStorage.getItem(LANG_STORAGE_KEY) === "en" ? "en" : "nb";
+      const v = localStorage.getItem(LANG_STORAGE_KEY);
+      if (v === "en" || v === "se") return v;
     }
   } catch { /* fallback */ }
   return "nb";
@@ -3307,19 +3545,19 @@ export function getLocale(): Locale {
 }
 
 export function setLocale(locale: Locale): void {
-  activeLocale = locale === "en" ? "en" : "nb";
+  activeLocale = locale === "en" || locale === "se" ? locale : "nb";
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(LANG_STORAGE_KEY, activeLocale);
     }
   } catch { /* optional */ }
   if (typeof document !== "undefined") {
-    document.documentElement.lang = activeLocale === "en" ? "en" : "no";
+    document.documentElement.lang = activeLocale === "en" ? "en" : activeLocale === "se" ? "se" : "no";
   }
 }
 
 export function intlLocale(): string {
-  return activeLocale === "en" ? "en-US" : "nb-NO";
+  return activeLocale === "en" ? "en-US" : activeLocale === "se" ? "se-NO" : "nb-NO";
 }
 
 export function t(key: I18nKey, vars?: Record<string, string | number>, locale?: Locale): string {
@@ -3336,7 +3574,7 @@ export function t(key: I18nKey, vars?: Record<string, string | number>, locale?:
 /** Updates static elements in index.html marked with data-i18n attributes. */
 export function applyHtmlTranslations(): void {
   if (typeof document === "undefined") return;
-  document.documentElement.lang = activeLocale === "en" ? "en" : "no";
+  document.documentElement.lang = activeLocale === "en" ? "en" : activeLocale === "se" ? "se" : "no";
   for (const el of document.querySelectorAll<HTMLElement>("[data-i18n]")) {
     const key = el.dataset.i18n as I18nKey | undefined;
     if (key) el.textContent = t(key);

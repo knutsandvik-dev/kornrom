@@ -316,7 +316,7 @@ export type DefaultNegativeMode = "color" | "bw" | "slide";
 export type DefaultExportFormat = "jpeg" | "png" | "tiff" | "webp" | "avif";
 
 export interface AppConfig {
-  language: "nb" | "en";
+  language: "nb" | "en" | "se";
   importDestDir: string | null;
   importSubfolderMode: ImportSubfolderMode;
   importSubfolderTemplate: string;

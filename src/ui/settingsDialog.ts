@@ -508,6 +508,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     [
       { value: "nb", label: "Norsk" },
       { value: "en", label: "English" },
+      { value: "se", label: "Davvisámegiella" },
     ],
     () => language,
     (v) => { language = v; },

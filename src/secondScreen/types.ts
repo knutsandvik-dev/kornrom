@@ -44,7 +44,7 @@ export interface SecondScreenSnapshot {
   grainSeed?: number;
   bypass?: boolean;
   /** Optional language sync when main window switches locale. */
-  language?: "nb" | "en";
+  language?: "nb" | "en" | "se";
 }
 
 export const SS_BG_KEY = "kornrom.secondScreen.bg.v1";

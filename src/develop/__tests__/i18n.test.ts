@@ -9,8 +9,19 @@ describe("i18n", () => {
     const nbKeys = Object.keys(DICTS.nb) as I18nKey[];
     expect(nbKeys.length).toBeGreaterThan(80);
     for (const key of nbKeys) {
-      expect(DICTS.nb[key].trim().length, `nb:${key} mangler`).toBeGreaterThan(0);
+      expect(DICTS.nb[key]?.trim().length ?? 0, `nb:${key} mangler`).toBeGreaterThan(0);
       expect(DICTS.en[key]?.trim().length ?? 0, `en:${key} mangler`).toBeGreaterThan(0);
+    }
+  });
+
+  it("includes Northern Sami translations for core navigation, onboarding and help", () => {
+    const core: I18nKey[] = [
+      "mode.library", "mode.develop", "mode.negative", "ss.btn", "help.btn",
+      "tour.s1.title", "tour.s2.title", "tour.s3.title", "tour.s4.title", "tour.s5.title",
+      "tour.dontShow", "tour.start", "tour.slogan1", "tour.slogan2",
+    ];
+    for (const key of core) {
+      expect(DICTS.se[key]?.trim().length ?? 0, `se:${key} mangler`).toBeGreaterThan(0);
     }
   });
 
