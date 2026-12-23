@@ -1840,11 +1840,11 @@ renderHealOverlay();
                 base = autoBase;
                 baseText.textContent = t('neg.baseAutoOpen', { base: base.join(' / ') });
                 status.textContent = effectiveInitialMode === 'bw'
-                  ? (opts?.initialMode === 'bw' ? 'Svart-hvitt-modus arvet fra filmrull. Kontroller eksponering og kontrast.' : 'Svart-hvitt-modus (fra Innstillinger). Kontroller eksponering og kontrast.')
+                  ? t(opts?.initialMode === 'bw' ? 'neg.bwFromRoll' : 'neg.bwFromSettings')
                   : t('neg.baseAutoSuggested');
               } else if (effectiveInitialMode === 'slide') {
-                baseText.textContent = 'Filmbase: ikke brukt i Dias / Positiv-modus';
-                status.textContent = opts?.initialMode === 'slide' ? 'Dias / Positiv-modus arvet fra filmrull.' : 'Dias / Positiv-modus (fra Innstillinger).';
+                baseText.textContent = t('neg.baseUnusedSlide');
+                status.textContent = t(opts?.initialMode === 'slide' ? 'neg.slideFromRoll' : 'neg.slideFromSettings');
               } else {
                 baseText.textContent = t('neg.baseNoAuto');
               }
@@ -1856,7 +1856,7 @@ renderHealOverlay();
             sidecarStatus.textContent = sidecar ? t('neg.sidecarLoaded') : t('neg.sidecarReady');
             sidecarEnabled = true;
           } catch (err) {
-            sidecarStatus.textContent = `Innstillinger: lesefeil (${String(err)}). Redigering kan fortsette.`;
+            sidecarStatus.textContent = t('neg.sidecarReadErr', { err: String(err) });
             const local = getNegativeSettings(raw.fileId);
             if (local) applySettings(local);
             sidecarEnabled = false; // do not overwrite a damaged sidecar
@@ -1990,14 +1990,14 @@ canvas.addEventListener('click', ev => {
     beforeUi = uiState();
     applySettings({ ...beforeReset, exposure: 0, gamma: 1, autoBalance: 35, rgbMidtones: [0, 0, 0] });
     undoReset.disabled = false;
-    status.textContent = 'Justeringer nullstilt. Filmbase og geometri beholdt.';
+    status.textContent = t('neg.resetDone');
   });
   autoBaseV6Button.addEventListener('click', async () => {
     if (!source) { status.textContent = t('neg.openFirst'); return; }
     const img = source;
     const frame = analyzeFilmFrame(img);
     if (!frame || frame.confidence < 0.6) {
-      status.textContent = 'V6: Usikker filmramme. Ingen filmbase endret.';
+      status.textContent = t('neg.v6Uncertain');
       return;
     }
     type Patch = { rgb: RGB; spread: number };

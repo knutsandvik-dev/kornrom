@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div id="lumora-splash" role="status" aria-live="polite" aria-label="LUMORA starter">
+    <div id="lumora-splash" role="status" aria-live="polite" aria-label="LUMORA starter" data-i18n-aria="splash.aria">
       <div class="lumora-splash-inner">
         <img src="/lumora-icon.png" alt="" aria-hidden="true" />
         <strong>LUMORA</strong>
@@ -18,7 +18,7 @@
     <div id="app">
       <header class="topbar">
         <span class="lumora-brand"><img class="lumora-brand-symbol" src="/lumora-icon.png" alt="" aria-hidden="true" /><span class="logo">LUMORA</span></span>
-        <nav class="modes" aria-label="Modus">
+        <nav class="modes" aria-label="Modus" data-i18n-aria="nav.modes.aria">
           <button id="mode-library" type="button" class="mode active" aria-pressed="true" data-i18n="mode.library">Bibliotek</button>
           <button id="mode-develop" type="button" class="mode" aria-pressed="false" disabled data-i18n="mode.develop">Rediger</button>
           <button id="mode-negative" type="button" class="mode" aria-pressed="false" data-i18n="mode.negative">Negativlab</button>
@@ -26,7 +26,7 @@
       </header>
 
       <aside class="panel left">
-        <nav id="kr25-left-tabs" class="kr25-left-tabs" aria-label="Venstrepanel" hidden>
+        <nav id="kr25-left-tabs" class="kr25-left-tabs" aria-label="Venstrepanel" data-i18n-aria="nav.left.aria" hidden>
           <button type="button" data-tab="library" aria-pressed="false" data-i18n="nav.left.library">Bibliotek</button>
           <button type="button" data-tab="looks" aria-pressed="true" data-i18n="nav.left.looks">Utseende</button>
         </nav>
@@ -34,7 +34,7 @@
           <h2 data-i18n="panel.library">Bibliotek</h2>
           <button id="add-root" type="button" class="small" data-i18n="action.addFolder">+ Legg til bildemappe…</button>
         </div>
-        <div id="tree" class="tree" role="tree" aria-label="Bildemapper"></div>
+        <div id="tree" class="tree" role="tree" aria-label="Bildemapper" data-i18n-aria="tree.aria"></div>
         <div id="scan-status" class="scan-status" hidden>
           <div id="scan-text" class="scan-text" aria-live="polite"></div>
           <div class="progress"><div id="scan-bar" class="bar"></div></div>
@@ -65,30 +65,30 @@
               </select>
             </label>
           </div>
-          <div id="grid" class="grid" tabindex="0" aria-label="Bilder"></div>
+          <div id="grid" class="grid" tabindex="0" aria-label="Bilder" data-i18n-aria="grid.aria"></div>
         </section>
 
         <section id="editor-view" class="editor-view" hidden>
           <div class="toolbar editor-toolbar">
-            <button id="editor-back" type="button" class="small" title="Tilbake til biblioteket (Esc)" data-i18n="editor.back">← Bibliotek</button>
+            <button id="editor-back" type="button" class="small" title="Tilbake til biblioteket (Esc)" data-i18n="editor.back" data-i18n-title="editor.backTip">← Bibliotek</button>
             <div class="title">
               <span id="editor-title"></span>
               <span id="editor-size" class="muted"></span>
             </div>
             <button id="editor-before" type="button" class="small" aria-pressed="false" data-i18n="editor.beforeAfter">Før/etter (\)</button>
-            <button id="editor-grain-test" type="button" class="small" aria-pressed="false" title="Vis kornet på en grå gradient (G)" data-i18n="editor.grainTest">Korntest</button>
-            <button id="editor-export" type="button" class="small" title="Eksporter (Ctrl+E)" data-i18n="editor.export">Eksporter…</button>
+            <button id="editor-grain-test" type="button" class="small" aria-pressed="false" title="Vis kornet på en grå gradient (G)" data-i18n="editor.grainTest" data-i18n-title="editor.grainTestTip">Korntest</button>
+            <button id="editor-export" type="button" class="small" title="Eksporter (Ctrl+E)" data-i18n="editor.export" data-i18n-title="editor.exportTip">Eksporter…</button>
             <div class="zoom-controls">
-              <button id="editor-fit" type="button" class="small" title="Tilpass (0)" data-i18n="editor.fit">Tilpass</button>
-              <button id="editor-100" type="button" class="small" title="100 % (Z)" data-i18n="editor.zoom100">100 %</button>
+              <button id="editor-fit" type="button" class="small" title="Tilpass (0)" data-i18n="editor.fit" data-i18n-title="editor.fitTip">Tilpass</button>
+              <button id="editor-100" type="button" class="small" title="100 % (Z)" data-i18n="editor.zoom100" data-i18n-title="editor.zoom100Tip">100 %</button>
               <span id="editor-zoom" class="muted zoom-label" aria-live="polite"></span>
             </div>
           </div>
           <div id="editor-stage" class="editor-stage">
-            <canvas id="editor-canvas" aria-label="Bilde under redigering"></canvas>
+            <canvas id="editor-canvas" aria-label="Bilde under redigering" data-i18n-aria="editor.canvasAria"></canvas>
             <div id="editor-loading" class="editor-overlay" hidden>
               <div class="spinner"></div>
-              <span>Laster bilde …</span>
+              <span data-i18n="editor.loading">Laster bilde …</span>
             </div>
             <div id="editor-error" class="editor-overlay error" role="alert" hidden></div>
           </div>
@@ -96,58 +96,58 @@
       </main>
 
       <aside class="panel right">
-          <div id="kr20-tabs" class="kr20-tabs" role="tablist" aria-label="Høyre panel">
-            <button id="kr20-tab-adjust" type="button" role="tab" aria-controls="kr20-adjust" aria-selected="true">Juster</button>
-            <button id="kr20-tab-info" type="button" role="tab" aria-controls="kr20-info" aria-selected="false">Info</button>
+          <div id="kr20-tabs" class="kr20-tabs" role="tablist" aria-label="Høyre panel" data-i18n-aria="panel.right.aria">
+            <button id="kr20-tab-adjust" type="button" role="tab" aria-controls="kr20-adjust" aria-selected="true" data-i18n="panel.adjust">Juster</button>
+            <button id="kr20-tab-info" type="button" role="tab" aria-controls="kr20-info" aria-selected="false" data-i18n="panel.info">Info</button>
           </div>
           <div id="kr20-adjust" class="kr20-tab-pane" role="tabpanel" aria-labelledby="kr20-tab-adjust"></div>
           <div id="kr20-info" class="kr20-tab-pane" role="tabpanel" aria-labelledby="kr20-tab-info" hidden></div>
-        <h2>Info</h2>
-        <div id="info" class="info"><p class="muted">Velg et bilde.</p></div>
-        <h2>Juster</h2>
-        <p id="develop-hint" class="muted">Dobbeltklikk et bilde (eller trykk Enter) for å redigere.</p>
+        <h2 data-i18n="panel.info">Info</h2>
+        <div id="info" class="info"><p class="muted" data-i18n="main.selectPhoto">Velg et bilde.</p></div>
+        <h2 data-i18n="panel.adjust">Juster</h2>
+        <p id="develop-hint" class="muted" data-i18n="develop.hint">Dobbeltklikk et bilde (eller trykk Enter) for å redigere.</p>
         <div id="develop-panel" class="develop-panel" hidden></div>
       </aside>
 
       <footer class="statusbar">
-        <span id="status">Starter…</span>
+        <span id="status" data-i18n="status.starting">Starter…</span>
       </footer>
     </div>
     <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-title">
       <form id="export-form" novalidate>
-        <h2 id="export-title">Eksporter bilde</h2>
+        <h2 id="export-title" data-i18n="export.titleSingle">Eksporter bilde</h2>
         <p id="export-file" class="muted"></p>
         <fieldset id="export-fields">
           <div class="export-field">
-            <label for="export-format">Format</label>
+            <label for="export-format" data-i18n="export.formatLabel">Format</label>
             <select id="export-format">
               <option value="jpeg">JPEG (8 bit)</option>
               <option value="tiff">TIFF (16 bit)</option>
           <option value="png">PNG (8/16 bit)</option>
-          <option value="webp">WebP (tapsfri 8 bit)</option>
-          <option value="avif">AVIF (8-bit kilde)</option>
+          <option value="webp" data-i18n="export.fmtWebp">WebP (tapsfri 8 bit)</option>
+          <option value="avif" data-i18n="export.fmtAvif">AVIF (8-bit kilde)</option>
             </select>
           </div>
           <div class="export-field" id="export-quality-row">
-            <label for="export-quality">JPEG-kvalitet</label>
+            <label for="export-quality" data-i18n="export.qualityLabel">JPEG-kvalitet</label>
             <output id="export-quality-out" for="export-quality"></output>
             <input type="range" id="export-quality" min="50" max="100" step="1" />
           </div>
           <div class="export-field">
-            <label for="export-size">Størrelse</label>
+            <label for="export-size" data-i18n="export.sizeLabel">Størrelse</label>
             <select id="export-size">
-              <option value="0">Full oppløsning</option>
-              <option value="3840">Lengste side 3840 px</option>
-              <option value="2560">Lengste side 2560 px</option>
-              <option value="2048">Lengste side 2048 px</option>
-              <option value="1080">Lengste side 1080 px</option>
+              <option value="0" data-i18n="export.fullRes">Full oppløsning</option>
+              <option value="3840">3840 px</option>
+              <option value="2560">2560 px</option>
+              <option value="2048">2048 px</option>
+              <option value="1080">1080 px</option>
             </select>
           </div>
           <div class="export-field">
-            <span class="label">Mappe</span>
+            <span class="label" data-i18n="export.folderLabel">Mappe</span>
             <div class="folder-row">
-              <span id="export-dir" class="folder-path empty">Ingen mappe valgt</span>
-              <button type="button" id="export-pick" class="small">Velg…</button>
+              <span id="export-dir" class="folder-path empty" data-i18n="export.noDir">Ingen mappe valgt</span>
+              <button type="button" id="export-pick" class="small" data-i18n="export.pickBtn">Velg…</button>
             </div>
           </div>
         </fieldset>
@@ -157,8 +157,8 @@
         </div>
         <p id="export-error" class="export-error" role="alert" hidden></p>
         <div class="export-actions">
-          <button type="button" id="export-cancel" class="small">Lukk</button>
-          <button type="submit" id="export-go" class="go">Eksporter</button>
+          <button type="button" id="export-cancel" class="small" data-i18n="export.closeBtn">Lukk</button>
+          <button type="submit" id="export-go" class="go" data-i18n="export.go">Eksporter</button>
         </div>
       </form>
     </dialog>

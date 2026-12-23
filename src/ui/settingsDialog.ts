@@ -19,7 +19,7 @@ import {
   type ImportSubfolderMode,
 } from "../api";
 import { persistCatalogSetting } from "../util/catalogSettings";
-import { getLocale, setLocale, t, type Locale } from "../i18n";
+import { applyHtmlTranslations, getLocale, setLocale, t, type Locale } from "../i18n";
 import "./settingsDialog.css";
 
 const EDITOR_MODE_KEY = "kornrom.ui31.mode.v1";
@@ -861,11 +861,12 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       persistCatalogSetting("editor_mode", editorMode);
       persistCatalogSetting("proofing_bg", proofingBg);
       setLocale(next.language);
+      applyHtmlTranslations();
       window.dispatchEvent(new CustomEvent<AppConfigView>("kornrom:app-config-changed", { detail: next }));
       setGlobalStatus(langChanged ? t("settings.savedRestart") : t("settings.saved"));
       dialog.close();
     } catch (err) {
-      setStatus(`Lagring feilet: ${String(err)}`, true);
+      setStatus(t("settings.err.save", { err: String(err) }), true);
       saveBtn.disabled = false;
     }
   });

@@ -34,6 +34,31 @@ const NB = {
   "editor.export": "Eksporter…",
   "editor.fit": "Tilpass",
   "editor.zoom100": "100 %",
+  "splash.aria": "LUMORA starter",
+  "nav.modes.aria": "Modus",
+  "nav.left.aria": "Venstrepanel",
+  "tree.aria": "Bildemapper",
+  "grid.aria": "Bilder",
+  "editor.backTip": "Tilbake til biblioteket (Esc)",
+  "editor.grainTestTip": "Vis kornet på en grå gradient (G)",
+  "editor.exportTip": "Eksporter (Ctrl+E)",
+  "editor.fitTip": "Tilpass (0)",
+  "editor.zoom100Tip": "100 % (Z)",
+  "editor.canvasAria": "Bilde under redigering",
+  "editor.loading": "Laster bilde …",
+  "panel.right.aria": "Høyre panel",
+  "panel.adjust": "Juster",
+  "panel.info": "Info",
+  "develop.hint": "Dobbeltklikk et bilde (eller trykk Enter) for å redigere.",
+  "status.starting": "Starter…",
+  "export.formatLabel": "Format",
+  "export.fmtWebp": "WebP (tapsfri 8 bit)",
+  "export.fmtAvif": "AVIF (8-bit kilde)",
+  "export.qualityLabel": "JPEG-kvalitet",
+  "export.sizeLabel": "Størrelse",
+  "export.fullRes": "Full oppløsning",
+  "export.folderLabel": "Mappe",
+  "export.pickBtn": "Velg…",
 
   // Workflow layout & editor modes
   "wf.simple": "Enkel",
@@ -193,6 +218,7 @@ const NB = {
   "neg.applyRoll": "Bruk look på rullen",
 
   // Settings extra / status strings
+  "settings.err.save": "Kunne ikke lagre: {err}",
   "settings.err.picker": "Kunne ikke åpne mappevelger: {err}",
   "settings.err.openBackup": "Kunne ikke åpne backup-mappe: {err}",
   "settings.err.openData": "Kunne ikke åpne datamappe: {err}",
@@ -1519,6 +1545,14 @@ const NB = {
   "neg.avgAsk": "Gjennomsnitt RGB {rgb}. Dette er ikke filmbase. Bruke som eksperimentell referanse?",
   "neg.badExportSize": "Ugyldig eksportstørrelse",
   "neg.openEditorErr": "Kunne ikke åpne i Rediger: {err}",
+  "neg.bwFromRoll": "Svart-hvitt-modus arvet fra filmrull. Kontroller eksponering og kontrast.",
+  "neg.bwFromSettings": "Svart-hvitt-modus (fra Innstillinger). Kontroller eksponering og kontrast.",
+  "neg.baseUnusedSlide": "Filmbase: ikke brukt i Dias / Positiv-modus",
+  "neg.slideFromRoll": "Dias / Positiv-modus arvet fra filmrull.",
+  "neg.slideFromSettings": "Dias / Positiv-modus (fra Innstillinger).",
+  "neg.sidecarReadErr": "Innstillinger: lesefeil ({err}). Redigering kan fortsette.",
+  "neg.resetDone": "Justeringer nullstilt. Filmbase og geometri beholdt.",
+  "neg.v6Uncertain": "V6: Usikker filmramme. Ingen filmbase endret.",
 
   // Search query help
   "qh.text.q": "lofoten fjell", "qh.text.d": "alle ordene (navn, mappe, kamera, nøkkelord)",
@@ -1567,6 +1601,31 @@ const EN: Record<I18nKey, string> = {
   "editor.export": "Export…",
   "editor.fit": "Fit",
   "editor.zoom100": "100 %",
+  "splash.aria": "LUMORA starting",
+  "nav.modes.aria": "Mode",
+  "nav.left.aria": "Left panel",
+  "tree.aria": "Photo folders",
+  "grid.aria": "Photos",
+  "editor.backTip": "Back to library (Esc)",
+  "editor.grainTestTip": "Show grain on a gray gradient (G)",
+  "editor.exportTip": "Export (Ctrl+E)",
+  "editor.fitTip": "Fit (0)",
+  "editor.zoom100Tip": "100% (Z)",
+  "editor.canvasAria": "Photo being edited",
+  "editor.loading": "Loading photo …",
+  "panel.right.aria": "Right panel",
+  "panel.adjust": "Adjust",
+  "panel.info": "Info",
+  "develop.hint": "Double-click a photo (or press Enter) to edit.",
+  "status.starting": "Starting…",
+  "export.formatLabel": "Format",
+  "export.fmtWebp": "WebP (lossless 8-bit)",
+  "export.fmtAvif": "AVIF (8-bit source)",
+  "export.qualityLabel": "JPEG quality",
+  "export.sizeLabel": "Size",
+  "export.fullRes": "Full resolution",
+  "export.folderLabel": "Folder",
+  "export.pickBtn": "Choose…",
 
   // Workflow layout & editor modes
   "wf.simple": "Simple",
@@ -1726,6 +1785,7 @@ const EN: Record<I18nKey, string> = {
   "neg.applyRoll": "Apply look to roll",
 
   // Settings extra / status strings
+  "settings.err.save": "Could not save: {err}",
   "settings.err.picker": "Could not open folder picker: {err}",
   "settings.err.openBackup": "Could not open backup folder: {err}",
   "settings.err.openData": "Could not open data folder: {err}",
@@ -3052,6 +3112,14 @@ const EN: Record<I18nKey, string> = {
   "neg.avgAsk": "Average RGB {rgb}. This is not a film base. Use as an experimental reference?",
   "neg.badExportSize": "Invalid export dimensions",
   "neg.openEditorErr": "Could not open in Develop: {err}",
+  "neg.bwFromRoll": "Black & white mode inherited from film roll. Check exposure and contrast.",
+  "neg.bwFromSettings": "Black & white mode (from Settings). Check exposure and contrast.",
+  "neg.baseUnusedSlide": "Film base: not used in Slide / Positive mode",
+  "neg.slideFromRoll": "Slide / Positive mode inherited from film roll.",
+  "neg.slideFromSettings": "Slide / Positive mode (from Settings).",
+  "neg.sidecarReadErr": "Settings: read error ({err}). Editing can continue.",
+  "neg.resetDone": "Adjustments reset. Film base and geometry kept.",
+  "neg.v6Uncertain": "V6: Uncertain film frame. Film base unchanged.",
 
   // Search query help
   "qh.text.q": "lofoten mountain", "qh.text.d": "all words (name, folder, camera, keyword)",
@@ -3124,5 +3192,9 @@ export function applyHtmlTranslations(): void {
   for (const el of document.querySelectorAll<HTMLElement>("[data-i18n-aria]")) {
     const key = el.dataset.i18nAria as I18nKey | undefined;
     if (key) el.setAttribute("aria-label", t(key));
+  }
+  for (const el of document.querySelectorAll<HTMLElement>("[data-i18n-title]")) {
+    const key = el.dataset.i18nTitle as I18nKey | undefined;
+    if (key) el.title = t(key);
   }
 }

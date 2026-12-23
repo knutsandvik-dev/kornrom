@@ -1,7 +1,7 @@
 // Kornrom 31B-1: compact navigation, resizable inspector, existing zoom controls.
 // Enhances DOM only: does not replace any existing event listeners.
 import './compactWorkspace.css';
-import { t } from '../i18n';
+import { t, type I18nKey } from '../i18n';
 import { persistCatalogSetting } from '../util/catalogSettings';
 const WIDTH_KEY = 'kornrom.inspectorWidth.v1';
 const LEFT_WIDTH_KEY = 'kornrom.leftWidth.v1';
@@ -19,6 +19,7 @@ export function initCompactWorkspace(): void {
     document.documentElement.style.setProperty('--kr31b-panel-width', `${width}px`);
     const grip = document.createElement('div');
     grip.id = 'kr31b-grip'; grip.setAttribute('role', 'separator');
+    grip.dataset.i18nAria = 'ws.inspectorGrip';
     grip.setAttribute('aria-label', t('ws.inspectorGrip'));
     grip.setAttribute('aria-orientation', 'vertical'); grip.tabIndex = 0;
     let startX = 0; let startW = width;
@@ -61,6 +62,7 @@ export function initCompactWorkspace(): void {
     const parent = zoom[0].parentElement;
     if (parent) {
       const strip = document.createElement('div'); strip.className = 'kr31b-zoom';
+      strip.dataset.i18nAria = 'ws.zoomGroup';
       strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', t('ws.zoomGroup'));
       parent.insertBefore(strip, zoom[0]);
       for (const el of zoom) strip.append(el);
@@ -85,10 +87,14 @@ function initWorkspacePanels(): void {
   const buttons = document.createElement('div');
   buttons.id = 'kr13-panel-buttons';
   buttons.setAttribute('role', 'group');
+  buttons.dataset.i18nAria = 'ws.aria';
   buttons.setAttribute('aria-label', t('ws.aria'));
-  const makeButton = (label: string, title: string, action: () => void): HTMLButtonElement => {
+  const makeButton = (labelKey: I18nKey, tipKey: I18nKey, action: () => void): HTMLButtonElement => {
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = label; b.title = title;
+    b.type = 'button';
+    b.dataset.i18n = labelKey;
+    b.dataset.i18nTitle = tipKey;
+    b.textContent = t(labelKey); b.title = t(tipKey);
     b.addEventListener('click', action); buttons.append(b); return b;
   };
   let focusRestore: {left: boolean; right: boolean} | null = null;
@@ -106,17 +112,18 @@ function initWorkspacePanels(): void {
     focusButton.setAttribute('aria-pressed', String(!showLeft && !showRight));
     window.dispatchEvent(new Event('resize'));
   };
-  const leftButton = makeButton(t('ws.left'), t('ws.leftTip'), () => { showLeft = !showLeft; focusRestore = null; persist(); refresh(); });
-  const focusButton = makeButton(t('ws.focus'), t('ws.focusTip'), () => {
+  const leftButton = makeButton('ws.left', 'ws.leftTip', () => { showLeft = !showLeft; focusRestore = null; persist(); refresh(); });
+  const focusButton = makeButton('ws.focus', 'ws.focusTip', () => {
     if (focusRestore) { showLeft = focusRestore.left; showRight = focusRestore.right; focusRestore = null; }
     else { focusRestore = {left: showLeft, right: showRight}; showLeft = false; showRight = false; }
     persist(); refresh();
   });
-  const rightButton = makeButton(t('ws.right'), t('ws.rightTip'), () => { showRight = !showRight; focusRestore = null; persist(); refresh(); });
+  const rightButton = makeButton('ws.right', 'ws.rightTip', () => { showRight = !showRight; focusRestore = null; persist(); refresh(); });
   top.append(buttons);
   const grip = document.createElement('div');
   grip.id = 'kr13-left-grip'; grip.tabIndex = 0;
   grip.setAttribute('role', 'separator'); grip.setAttribute('aria-orientation', 'vertical');
+  grip.dataset.i18nAria = 'ws.leftGrip';
   grip.setAttribute('aria-label', t('ws.leftGrip'));
   grip.setAttribute('aria-valuemin', '220'); grip.setAttribute('aria-valuemax', '400');
   const setWidth = (n: number): void => { leftWidth = clampLeft(n); grip.setAttribute('aria-valuenow', String(leftWidth)); refresh(); };
