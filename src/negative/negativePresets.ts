@@ -1,4 +1,5 @@
 import type { NegativeColorMode, NegativeSettings } from './negativeBatch';
+import { t } from '../i18n';
 import { persistCatalogSetting } from '../util/catalogSettings';
 
 /** Tone/color parameters of a film-type preset (never overwrites measured filmBase, crop or geometry). */
@@ -52,15 +53,15 @@ const BASE_VALUES: FilmPresetValues = {
 export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   {
     id: 'builtin:classic',
-    name: 'Nøytral (Klassisk)',
-    description: 'Standard utgangspunkt uten filmprofil.',
+    get name() { return t('np.classic.name'); },
+    get description() { return t('np.classic.desc'); },
     builtin: true,
     values: { ...BASE_VALUES },
   },
   {
     id: 'builtin:ultramax-400',
-    name: 'Kodak UltraMax 400 (rullprofil)',
-    description: 'Lært UltraMax-rullkurve for RAW lineær. Marker filmruta og mål filmbase først.',
+    get name() { return t('np.ultramax.name'); },
+    get description() { return t('np.ultramax.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -73,8 +74,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:portra-400',
-    name: 'Kodak Portra 400',
-    description: 'Myke høylys, dempet kontrast og lett varm hudtone (utgangspunkt).',
+    get name() { return t('np.portra.name'); },
+    get description() { return t('np.portra.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -92,8 +93,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:gold-200',
-    name: 'Kodak Gold 200',
-    description: 'Varm gyllen fargebalanse og god skyggetegning (utgangspunkt).',
+    get name() { return t('np.gold.name'); },
+    get description() { return t('np.gold.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -111,8 +112,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:ektar-100',
-    name: 'Kodak Ektar 100',
-    description: 'Høyere kontrast og mettede farger i tetthetsmodus (utgangspunkt).',
+    get name() { return t('np.ektar.name'); },
+    get description() { return t('np.ektar.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -128,8 +129,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:fuji-superia',
-    name: 'Fujifilm C200 / Superia',
-    description: 'Tetthetsmodus med dempet grønt/cyan-stikk (utgangspunkt).',
+    get name() { return t('np.superia.name'); },
+    get description() { return t('np.superia.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -145,8 +146,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:ilford-hp5',
-    name: 'Ilford HP5+ (S/H)',
-    description: 'Ren luminans-konvertering for svart-hvitt-negativer – ingen fargestikk og bevart kornstruktur.',
+    get name() { return t('np.hp5.name'); },
+    get description() { return t('np.hp5.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -161,8 +162,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:e6-slide',
-    name: 'E-6 Dias / Positiv',
-    description: 'Ingen invertering eller oransjemaske-fjerning – for Velvia, Provia, Kodachrome og Ektachrome.',
+    get name() { return t('np.slide.name'); },
+    get description() { return t('np.slide.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -177,8 +178,8 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   },
   {
     id: 'builtin:cinestill-800t',
-    name: 'CineStill 800T',
-    description: 'Kjøligere kunstlysbalanse for kvelds- og neonbilder (utgangspunkt).',
+    get name() { return t('np.cinestill.name'); },
+    get description() { return t('np.cinestill.desc'); },
     builtin: true,
     values: {
       ...BASE_VALUES,
@@ -251,7 +252,7 @@ export function loadUserFilmPresets(): FilmPreset[] {
       list.push({
         id,
         name,
-        description: 'Egen lagret forhåndsinnstilling.',
+        get description() { return t('np.userDesc'); },
         builtin: false,
         values,
       });
@@ -274,7 +275,7 @@ function saveUserFilmPresets(list: FilmPreset[]): void {
 
 export function saveUserFilmPreset(name: string, values: FilmPresetValues): FilmPreset {
   const cleanName = name.trim().slice(0, 60);
-  if (!cleanName) throw new Error('Skriv et navn på forhåndsinnstillingen.');
+  if (!cleanName) throw new Error(t('np.nameRequired'));
   const list = loadUserFilmPresets();
   const existing = list.find(p => p.name.toLowerCase() === cleanName.toLowerCase());
   const cleanValues = sanitizePresetValues(values);
@@ -287,7 +288,7 @@ export function saveUserFilmPreset(name: string, values: FilmPresetValues): Film
   const created: FilmPreset = {
     id: `user:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: cleanName,
-    description: 'Egen lagret forhåndsinnstilling.',
+    get description() { return t('np.userDesc'); },
     builtin: false,
     values: cleanValues,
   };

@@ -9,13 +9,14 @@ import "./organize.css";
 import { ask } from "@tauri-apps/plugin-dialog";
 
 import { api, type CollectionInfo, type FileEntry } from "../api";
+import { getLocale, intlLocale, t } from "../i18n";
 import { showContextMenu } from "./contextMenu";
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-const fmt = (n: number): string => n.toLocaleString("nb-NO");
+const fmt = (n: number): string => n.toLocaleString(intlLocale());
 
 /** Deler inntastet tekst på komma/semikolon. */
 export function parseKeywordInput(text: string): string[] {
@@ -38,7 +39,7 @@ export function keywordUnion(files: readonly FileEntry[]): { keyword: string; co
       else map.set(key, { keyword: k, count: 1 });
     }
   }
-  return [...map.values()].sort((a, b) => a.keyword.localeCompare(b.keyword, "nb"));
+  return [...map.values()].sort((a, b) => a.keyword.localeCompare(b.keyword, getLocale()));
 }
 
 // =====================================================================
@@ -79,8 +80,8 @@ export class KeywordEditor {
     this.input = document.createElement("input");
     this.input.type = "text";
     this.input.className = "keyword-input";
-    this.input.placeholder = "Legg til nøkkelord (Enter)";
-    this.input.setAttribute("aria-label", "Legg til nøkkelord");
+    this.input.placeholder = t("kw.placeholder");
+    this.input.setAttribute("aria-label", t("kw.aria"));
     this.input.setAttribute("list", this.datalist.id);
     this.input.maxLength = 300;
     this.input.addEventListener("keydown", (ev) => {
@@ -105,12 +106,12 @@ export class KeywordEditor {
     const files = this.host.targets();
     this.box.hidden = files.length === 0;
     if (files.length === 0) return;
-    this.title.textContent = files.length === 1 ? "Nøkkelord" : `Nøkkelord – ${fmt(files.length)} bilder`;
+    this.title.textContent = files.length === 1 ? t("kw.titleOne") : t("kw.titleMany", { n: fmt(files.length) });
     const words = keywordUnion(files);
     if (words.length === 0) {
       const empty = document.createElement("span");
       empty.className = "keyword-empty";
-      empty.textContent = "Ingen ennå";
+      empty.textContent = t("kw.empty");
       this.chips.replaceChildren(empty);
       return;
     }
@@ -119,14 +120,14 @@ export class KeywordEditor {
         const chip = document.createElement("span");
         chip.className = "keyword-chip";
         chip.classList.toggle("partial", count < files.length);
-        chip.title = count < files.length ? `${count} av ${files.length} valgte bilder` : keyword;
+        chip.title = count < files.length ? t("kw.partialTip", { count, total: files.length }) : keyword;
         const text = document.createElement("span");
         text.textContent = count < files.length ? `${keyword} (${count})` : keyword;
         const del = document.createElement("button");
         del.type = "button";
         del.textContent = "×";
-        del.title = `Fjern «${keyword}»`;
-        del.setAttribute("aria-label", `Fjern nøkkelordet ${keyword}`);
+        del.title = t("kw.removeTip", { kw: keyword });
+        del.setAttribute("aria-label", t("kw.removeAria", { kw: keyword }));
         del.addEventListener("click", () => void this.apply([], [keyword]));
         chip.append(text, del);
         return chip;
@@ -169,11 +170,11 @@ export class KeywordEditor {
       this.show();
       this.host.changed();
       void this.loadSuggestions(true);
-      const who = files.length === 1 ? (files[0]?.fileName ?? "") : `${fmt(files.length)} bilder`;
-      if (add.length > 0) this.host.status(`${who}: la til ${add.map((k) => `«${k}»`).join(", ")}`);
-      else this.host.status(`${who}: fjernet ${remove.map((k) => `«${k}»`).join(", ")}`);
+      const who = files.length === 1 ? (files[0]?.fileName ?? "") : t("kw.manyWho", { n: fmt(files.length) });
+      if (add.length > 0) this.host.status(t("kw.added", { who, list: add.map((k) => `«${k}»`).join(", ") }));
+      else this.host.status(t("kw.removed", { who, list: remove.map((k) => `«${k}»`).join(", ") }));
     } catch (err) {
-      this.host.status(`Kunne ikke lagre nøkkelord: ${errorText(err)}`, true);
+      this.host.status(t("kw.saveErr", { err: errorText(err) }), true);
     }
   }
 }
@@ -211,12 +212,12 @@ export class CollectionsPanel {
     const head = document.createElement("div");
     head.className = "collections-head";
     const h = document.createElement("h2");
-    h.textContent = "Samlinger";
+    h.textContent = t("col.heading");
     const add = document.createElement("button");
     add.type = "button";
     add.className = "small";
-    add.textContent = "+ Ny";
-    add.title = "Ny samling (valgte bilder legges i den)";
+    add.textContent = t("col.newBtn");
+    add.title = t("col.newTip");
     add.addEventListener("click", () => this.startEdit(null, ""));
     head.append(h, add);
 
@@ -226,11 +227,11 @@ export class CollectionsPanel {
     this.nameInput = document.createElement("input");
     this.nameInput.type = "text";
     this.nameInput.maxLength = 80;
-    this.nameInput.setAttribute("aria-label", "Navn på samling");
+    this.nameInput.setAttribute("aria-label", t("col.nameAria"));
     const ok = document.createElement("button");
     ok.type = "submit";
     ok.className = "small";
-    ok.textContent = "OK";
+    ok.textContent = t("col.ok");
     this.form.append(this.nameInput, ok);
     this.form.addEventListener("submit", (ev) => {
       ev.preventDefault();
@@ -246,7 +247,7 @@ export class CollectionsPanel {
     this.rows = document.createElement("div");
     this.rows.className = "collections-rows";
     this.rows.setAttribute("role", "listbox");
-    this.rows.setAttribute("aria-label", "Samlinger");
+    this.rows.setAttribute("aria-label", t("col.heading"));
 
     this.root.append(head, this.form, this.rows);
     after.after(this.root);
@@ -277,7 +278,7 @@ export class CollectionsPanel {
       }
       this.render();
     } catch (err) {
-      this.host.status(`Kunne ikke lese samlinger: ${errorText(err)}`, true);
+      this.host.status(t("col.loadErr", { err: errorText(err) }), true);
     }
   }
 
@@ -285,7 +286,7 @@ export class CollectionsPanel {
     if (this.list.length === 0) {
       const hint = document.createElement("p");
       hint.className = "muted collections-hint";
-      hint.textContent = "Velg bilder og trykk «+ Ny» for å lage en samling.";
+      hint.textContent = t("col.empty");
       this.rows.replaceChildren(hint);
       return;
     }
@@ -311,7 +312,7 @@ export class CollectionsPanel {
         addSel.type = "button";
         addSel.className = "collection-add";
         addSel.textContent = "+";
-        addSel.title = `Legg valgte bilder i «${c.name}»`;
+        addSel.title = t("col.addTip", { name: c.name });
         addSel.setAttribute("aria-label", addSel.title);
         addSel.addEventListener("click", () => void this.addSelected(c));
         row.append(pick, addSel);
@@ -333,16 +334,16 @@ export class CollectionsPanel {
   private menu(c: CollectionInfo, x: number, y: number): void {
     const n = this.host.selected().length;
     showContextMenu(x, y, [
-      { label: `Vis «${c.name}»`, action: () => this.activate(c.id) },
-      { label: n > 0 ? `Legg til ${fmt(n)} valgte bilder` : "Legg til valgte bilder", disabled: n === 0, action: () => void this.addSelected(c) },
+      { label: t("col.ctx.show", { name: c.name }), action: () => this.activate(c.id) },
+      { label: n > 0 ? t("col.ctx.addSelMany", { n: fmt(n) }) : t("col.ctx.addSel"), disabled: n === 0, action: () => void this.addSelected(c) },
       {
-        label: "Fjern valgte fra samlingen",
+        label: t("col.ctx.removeSel"),
         disabled: n === 0 || this._activeId !== c.id,
         action: () => void this.removeSelected(c),
       },
       "separator",
-      { label: "Gi nytt navn…", action: () => this.startEdit(c.id, c.name) },
-      { label: "Slett samling…", danger: true, action: () => void this.remove(c) },
+      { label: t("col.ctx.rename"), action: () => this.startEdit(c.id, c.name) },
+      { label: t("col.ctx.delete"), danger: true, action: () => void this.remove(c) },
     ]);
   }
 
@@ -350,7 +351,7 @@ export class CollectionsPanel {
     this.editing = id;
     this.form.hidden = false;
     this.nameInput.value = value;
-    this.nameInput.placeholder = id === null ? "Navn på ny samling" : "Nytt navn";
+    this.nameInput.placeholder = id === null ? t("col.phNew") : t("col.phRename");
     this.nameInput.focus();
     this.nameInput.select();
   }
@@ -363,10 +364,10 @@ export class CollectionsPanel {
         const c = await api.createCollection(name);
         const sel = this.host.selected();
         if (sel.length > 0) await api.collectionAdd(c.id, sel.map((f) => f.id));
-        this.host.status(sel.length > 0 ? `Samling «${c.name}» laget med ${fmt(sel.length)} bilder` : `Samling «${c.name}» laget`);
+        this.host.status(sel.length > 0 ? t("col.createdWith", { name: c.name, n: fmt(sel.length) }) : t("col.created", { name: c.name }));
       } else {
         await api.renameCollection(this.editing, name);
-        this.host.status(`Samlingen heter nå «${name}»`);
+        this.host.status(t("col.renamed", { name }));
       }
       this.form.hidden = true;
       await this.refresh();
@@ -379,19 +380,20 @@ export class CollectionsPanel {
   private async addSelected(c: CollectionInfo): Promise<void> {
     const sel = this.host.selected();
     if (sel.length === 0) {
-      this.host.status("Velg bildene du vil legge i samlingen (Ctrl/Shift+klikk eller Ctrl+A)", true);
+      this.host.status(t("col.selectFirst"), true);
       return;
     }
     try {
       const added = await api.collectionAdd(c.id, sel.map((f) => f.id));
       const already = sel.length - added;
-      this.host.status(
-        `${fmt(added)} bilde${added === 1 ? "" : "r"} lagt i «${c.name}»${already > 0 ? ` (${fmt(already)} lå der fra før)` : ""}`,
-      );
+      const alreadyText = already > 0 ? t("col.alreadySuffix", { n: fmt(already) }) : "";
+      this.host.status(added === 1
+        ? t("col.addedOne", { name: c.name, already: alreadyText })
+        : t("col.addedMany", { n: fmt(added), name: c.name, already: alreadyText }));
       await this.refresh();
       if (this._activeId === c.id) this.host.onContentChanged();
     } catch (err) {
-      this.host.status(`Kunne ikke legge til: ${errorText(err)}`, true);
+      this.host.status(t("col.addErr", { err: errorText(err) }), true);
     }
   }
 
@@ -400,28 +402,30 @@ export class CollectionsPanel {
     if (sel.length === 0) return;
     try {
       const n = await api.collectionRemove(c.id, sel.map((f) => f.id));
-      this.host.status(`${fmt(n)} bilde${n === 1 ? "" : "r"} fjernet fra «${c.name}» (filene er ikke slettet)`);
+      this.host.status(n === 1
+        ? t("col.removedOne", { name: c.name })
+        : t("col.removedMany", { n: fmt(n), name: c.name }));
       await this.refresh();
       this.host.onContentChanged();
     } catch (err) {
-      this.host.status(`Kunne ikke fjerne: ${errorText(err)}`, true);
+      this.host.status(t("col.removeErr", { err: errorText(err) }), true);
     }
   }
 
   private async remove(c: CollectionInfo): Promise<void> {
-    const ok = await ask(`Slette samlingen «${c.name}»?\n\nBildene blir liggende i biblioteket – bare samlingen fjernes.`, {
-      title: "Slette samling?",
+    const ok = await ask(t("col.deleteMsg", { name: c.name }), {
+      title: t("col.deleteTitle"),
       kind: "warning",
-      okLabel: "Slett",
-      cancelLabel: "Avbryt",
+      okLabel: t("vc.deleteOk"),
+      cancelLabel: t("action.cancel"),
     });
     if (!ok) return;
     try {
       await api.deleteCollection(c.id);
-      this.host.status(`Samlingen «${c.name}» er slettet`);
+      this.host.status(t("col.deleted", { name: c.name }));
       await this.refresh();
     } catch (err) {
-      this.host.status(`Kunne ikke slette: ${errorText(err)}`, true);
+      this.host.status(t("col.deleteErr", { err: errorText(err) }), true);
     }
   }
 }

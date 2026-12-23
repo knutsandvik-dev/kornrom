@@ -8,6 +8,7 @@
 // Utsnittet holdes alltid inne i det roterte bildet. Enter eller R = ferdig, Esc = ferdig.
 import "./cropTool.css";
 
+import { getLocale, t } from "../i18n";
 import { CROP_ASPECTS, populateAspectSelect } from "./cropAspects";
 import {
   MAX_ANGLE,
@@ -60,8 +61,10 @@ function button(text: string, title = ""): HTMLButtonElement {
   return b;
 }
 
-const fmtAngle = (a: number): string =>
-  `${a > 0 ? "+" : a < 0 ? "−" : "±"}${Math.abs(a).toFixed(1).replace(".", ",")}°`;
+const fmtAngle = (a: number): string => {
+  const num = Math.abs(a).toFixed(1);
+  return `${a > 0 ? "+" : a < 0 ? "−" : "±"}${getLocale() === "en" ? num : num.replace(".", ",")}°`;
+};
 
 export class CropTool {
   private _active = false;
@@ -122,7 +125,7 @@ export class CropTool {
 
     // ---------- Kontroller i panelet ----------
     slot.className = "crop-controls";
-    this.toggleBtn = button("Aktiver beskjæring (R)");
+    this.toggleBtn = button(t("crop.activate"));
     this.toggleBtn.classList.add("crop-toggle");
     this.toggleBtn.addEventListener("click", () => this.toggle());
 
@@ -130,7 +133,7 @@ export class CropTool {
     angleRow.className = "slider-row";
     const angleLabel = document.createElement("label");
     angleLabel.htmlFor = "crop-angle";
-    angleLabel.textContent = "Vinkel";
+    angleLabel.textContent = t("crop.angle");
     this.angleOut = document.createElement("output");
     this.angleOut.htmlFor.add("crop-angle");
     this.angleInput = document.createElement("input");
@@ -139,7 +142,7 @@ export class CropTool {
     this.angleInput.min = String(-MAX_ANGLE);
     this.angleInput.max = String(MAX_ANGLE);
     this.angleInput.step = "0.1";
-    this.angleInput.title = "Dobbeltklikk for å nullstille";
+    this.angleInput.title = t("crop.angleResetTip");
     this.angleInput.addEventListener("input", () => this.setAngle(Number(this.angleInput.value)));
     this.angleInput.addEventListener("dblclick", () => this.setAngle(0));
     angleLabel.addEventListener("dblclick", () => this.setAngle(0));
@@ -147,9 +150,9 @@ export class CropTool {
 
     const turnRow = document.createElement("div");
     turnRow.className = "crop-buttons";
-    const ccw = button("⟲ 90°", "Roter 90° mot klokka (Ctrl+Alt+J)");
-    const cw = button("⟳ 90°", "Roter 90° med klokka (Ctrl+Alt+L)");
-    this.flipBtn = button("⇋ Speilvend", "Speilvend vannrett (Ctrl+Shift+H)");
+    const ccw = button("⟲ 90°", t("crop.rotCcwTip"));
+    const cw = button("⟳ 90°", t("crop.rotCwTip"));
+    this.flipBtn = button(t("crop.flip"), t("crop.flipTip"));
     ccw.addEventListener("click", () => this.rotate(-1));
     cw.addEventListener("click", () => this.rotate(1));
     this.flipBtn.addEventListener("click", () => this.mirror());
@@ -162,21 +165,20 @@ turnRow.append(ccw, cw, this.flipBtn);
     const aspectRow = document.createElement("div");
     aspectRow.className = "crop-buttons";
     this.aspectSelect = document.createElement("select");
-    this.aspectSelect.setAttribute("aria-label", "Sideforhold");
-    this.aspectSelect.title = "Velg standard sideforhold (tilpasser seg liggende/stående)";
+    this.aspectSelect.setAttribute("aria-label", t("crop.aspect"));
+    this.aspectSelect.title = t("crop.aspectTip");
     populateAspectSelect(this.aspectSelect);
     this.aspectSelect.addEventListener("change", () => this.setAspect(this.aspectSelect.value));
-    const swap = button("⇄", "Bytt mellom stående og liggende");
+    const swap = button("⇄", t("crop.swapTip"));
     swap.addEventListener("click", () => this.swapOrientation());
     aspectRow.append(this.aspectSelect, swap);
 
-    const reset = button("Tilbakestill beskjæring");
+    const reset = button(t("crop.reset"));
     reset.addEventListener("click", () => this.resetGeometry());
 
     const help = document.createElement("p");
     help.className = "crop-help";
-    help.textContent =
-      "Klikk Aktiver beskjæring for å vise rammen. Dra i de åtte håndtakene for å justere utsnittet, eller dra inne i rammen for å flytte den. Trykk Enter når du er ferdig. Dra utenfor rammen eller hold Ctrl for å rette opp horisonten.";
+    help.textContent = t("crop.help");
 
     slot.replaceChildren(this.toggleBtn, angleRow, turnRow, aspectRow, reset, help);
     this.sync();
@@ -207,7 +209,7 @@ turnRow.append(ccw, cw, this.flipBtn);
   enter(): void {
     if (this._active) return;
     if (!this.ready()) {
-      this.host.status("Åpne et bilde (og vent til det er lastet) for å beskjære", true);
+      this.host.status(t("crop.openFirst"), true);
       return;
     }
     this._active = true;
@@ -242,7 +244,7 @@ turnRow.append(ccw, cw, this.flipBtn);
     this.angleOut.textContent = fmtAngle(s.angle);
     this.flipBtn.setAttribute("aria-pressed", String(!!s.flipH));
     this.flipBtn.classList.toggle("active", !!s.flipH);
-    this.toggleBtn.textContent = this._active ? "✓ Ferdig med beskjæring (Enter)" : "Aktiver beskjæring (R)";
+    this.toggleBtn.textContent = this._active ? t("crop.done") : t("crop.activate");
     this.toggleBtn.classList.toggle("active", this._active);
     this.layout();
   }
@@ -264,7 +266,7 @@ turnRow.append(ccw, cw, this.flipBtn);
     this.box.style.width = `${(r.w * v.scale) / v.dpr}px`;
     this.box.style.height = `${(r.h * v.scale) / v.dpr}px`;
     const pct = Math.round(((r.w * r.h) / (f.w * f.h)) * 100);
-    this.hint.textContent = `Vinkel ${fmtAngle(s.angle)} · utsnitt ${pct} % · Enter = ferdig`;
+    this.hint.textContent = t("crop.hint", { angle: fmtAngle(s.angle), pct });
   }
 
   // ---------- Handlinger ----------
@@ -393,7 +395,7 @@ turnRow.append(ccw, cw, this.flipBtn);
       const s = this.host.settings();
       const dx = d.c1.x - d.c0.x;
       const dy = d.c1.y - d.c0.y;
-      if (Math.hypot(dx, dy) > 10) this.hint.textContent = `Ny vinkel ${fmtAngle(levelAngle(s.angle, dx, dy))} – slipp for å rette opp`;
+      if (Math.hypot(dx, dy) > 10) this.hint.textContent = t("crop.newAngle", { angle: fmtAngle(levelAngle(s.angle, dx, dy)) });
       return;
     }
     const f = this.frame();

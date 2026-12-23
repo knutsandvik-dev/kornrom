@@ -4,6 +4,7 @@ import "./virtualCopiesBar.css";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { showContextMenu } from "../library/contextMenu";
+import { t } from "../i18n";
 import { darkPrompt } from "../ui/darkDialogs";
 
 export interface VirtualCopy {
@@ -38,7 +39,7 @@ export class VirtualCopiesBar {
   constructor(private readonly h: VirtualCopiesHandlers) {
     this.root = document.createElement("div");
     this.root.className = "kr-vc-bar";
-    this.root.setAttribute("aria-label", "Virtuelle kopier");
+    this.root.setAttribute("aria-label", t("vc.aria"));
 
     this.pills = document.createElement("div");
     this.pills.className = "kr-vc-pills";
@@ -46,8 +47,8 @@ export class VirtualCopiesBar {
     this.addBtn = document.createElement("button");
     this.addBtn.type = "button";
     this.addBtn.className = "kr-vc-add";
-    this.addBtn.textContent = "+ Kopi";
-    this.addBtn.title = "Lag en ny virtuell kopi av gjeldende redigering (tar ingen ekstra diskplass)";
+    this.addBtn.textContent = t("vc.add");
+    this.addBtn.title = t("vc.addTip");
     this.addBtn.addEventListener("click", () => void this.createCopy());
 
     this.root.append(this.pills, this.addBtn);
@@ -95,8 +96,8 @@ export class VirtualCopiesBar {
 
   private async createCopy(): Promise<void> {
     if (this.fileId === null) return;
-    const defaultName = `Kopi ${this.copies.length + 1}`;
-    const raw = await darkPrompt("Ny virtuell kopi", "Navn på virtuell kopi:", defaultName, { maxLength: 60 });
+    const defaultName = `${t("vc.defaultPrefix")} ${this.copies.length + 1}`;
+    const raw = await darkPrompt(t("vc.newTitle"), t("vc.newPrompt"), defaultName, { maxLength: 60 });
     const name = raw?.trim();
     if (!name) return;
     try {
@@ -111,9 +112,9 @@ export class VirtualCopiesBar {
       this.render();
       window.dispatchEvent(new CustomEvent("kornrom:virtual-copies-changed"));
       this.h.onSelect(created);
-      this.h.onStatus(`Opprettet virtuell kopi «${created.name}»`);
+      this.h.onStatus(t("vc.created", { name: created.name }));
     } catch (err) {
-      this.h.onStatus(`Kunne ikke lage virtuell kopi: ${errorText(err)}`, true);
+      this.h.onStatus(t("vc.createErr", { err: errorText(err) }), true);
     }
   }
 
@@ -122,7 +123,7 @@ export class VirtualCopiesBar {
     const orig = document.createElement("button");
     orig.type = "button";
     orig.className = "kr-vc-pill";
-    orig.textContent = "Original";
+    orig.textContent = t("vc.original");
     orig.setAttribute("aria-pressed", String(this.activeId === null));
     orig.addEventListener("click", () => {
       if (this.activeId === null) return;
@@ -137,7 +138,7 @@ export class VirtualCopiesBar {
       btn.type = "button";
       btn.className = "kr-vc-pill";
       btn.textContent = copy.name;
-      btn.title = `${copy.name} (høyreklikk for flere valg)`;
+      btn.title = t("vc.pillTip", { name: copy.name });
       btn.setAttribute("aria-pressed", String(this.activeId === copy.id));
       btn.addEventListener("click", () => {
         if (this.activeId === copy.id) return;
@@ -149,9 +150,9 @@ export class VirtualCopiesBar {
         ev.preventDefault();
         showContextMenu(ev.clientX, ev.clientY, [
           {
-            label: "Gi nytt navn…",
+            label: t("vc.rename"),
             action: () => {
-              void darkPrompt("Gi nytt navn", "Nytt navn på virtuell kopi:", copy.name, { maxLength: 60 }).then(
+              void darkPrompt(t("vc.renameTitle"), t("vc.renamePrompt"), copy.name, { maxLength: 60 }).then(
                 async (next) => {
                   const clean = next?.trim();
                   if (!clean) return;
@@ -161,14 +162,14 @@ export class VirtualCopiesBar {
                     window.dispatchEvent(new CustomEvent("kornrom:virtual-copies-changed"));
                     this.render();
                   } catch (err) {
-                    this.h.onStatus(`Kunne ikke endre navn: ${errorText(err)}`, true);
+                    this.h.onStatus(t("vc.renameErr", { err: errorText(err) }), true);
                   }
                 },
               );
             },
           },
           {
-            label: "Bruk som hovedredigering",
+            label: t("vc.promote"),
             action: () => {
               this.activeId = null;
               this.render();
@@ -176,13 +177,13 @@ export class VirtualCopiesBar {
             },
           },
           {
-            label: "Slett kopi…",
+            label: t("vc.delete"),
             action: () => {
-              void ask(`Slette den virtuelle kopien «${copy.name}»?\n\nOriginalbildet påvirkes ikke.`, {
-                title: "Slett virtuell kopi?",
+              void ask(t("vc.deleteMsg", { name: copy.name }), {
+                title: t("vc.deleteTitle"),
                 kind: "warning",
-                okLabel: "Slett",
-                cancelLabel: "Avbryt",
+                okLabel: t("vc.deleteOk"),
+                cancelLabel: t("action.cancel"),
               }).then(async (ok) => {
                 if (!ok) return;
                 try {
@@ -195,9 +196,9 @@ export class VirtualCopiesBar {
                   }
                   this.render();
                   window.dispatchEvent(new CustomEvent("kornrom:virtual-copies-changed"));
-                  this.h.onStatus(`Slettet virtuell kopi «${copy.name}»`);
+                  this.h.onStatus(t("vc.deleted", { name: copy.name }));
                 } catch (err) {
-                  this.h.onStatus(`Kunne ikke slette kopi: ${errorText(err)}`, true);
+                  this.h.onStatus(t("vc.deleteErr", { err: errorText(err) }), true);
                 }
               });
             },

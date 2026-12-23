@@ -1,5 +1,6 @@
 import './negativeRoll.css';
 import { invoke } from '@tauri-apps/api/core'; // NEGATIVLAB8J-PREFETCH
+import { t } from '../i18n';
 import { RAW_EXTENSIONS } from '../library/query';
 const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
@@ -22,11 +23,11 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   const index = roll.findIndex(f => f.id === activeId);
   if (index < 0) return;
   const bar = document.createElement('nav'); bar.className = 'kr-neg-roll';
-  bar.setAttribute('aria-label', 'Filmrull');
+  bar.setAttribute('aria-label', t('nroll.aria'));
   const top = document.createElement('div'); top.className = 'kr-neg-roll-top';
-  const prev = document.createElement('button'); prev.type = 'button'; prev.textContent = '← Forrige';
-  const next = document.createElement('button'); next.type = 'button'; next.textContent = 'Neste →';
-  const count = document.createElement('output'); count.textContent = `${index + 1} av ${roll.length} negativer`;
+  const prev = document.createElement('button'); prev.type = 'button'; prev.textContent = t('nroll.prev');
+  const next = document.createElement('button'); next.type = 'button'; next.textContent = t('nroll.next');
+  const count = document.createElement('output'); count.textContent = t('nroll.count', { pos: index + 1, total: roll.length });
   prev.disabled = index === 0; next.disabled = index === roll.length - 1;
   top.append(prev, count, next);
   const strip = document.createElement('div'); strip.className = 'kr-neg-roll-strip';
@@ -36,16 +37,16 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
     switching = true;
     prev.disabled = true;
     next.disabled = true;
-    count.textContent = 'Lagrer negativinnstillinger…';
+    count.textContent = t('nroll.saving');
     try {
       if (!beforeNavigate || !(await beforeNavigate())) {
-        count.textContent = 'Lagring mislyktes – bildebytte avbrutt';
+        count.textContent = t('nroll.saveAborted');
         return;
       }
       dialog.close();
       window.dispatchEvent(new CustomEvent('kornrom:negative-roll-open', { detail: { id: roll[i].id } }));
     } catch (err) {
-      count.textContent = `Lagring mislyktes: ${String(err)}`;
+      count.textContent = t('nroll.saveErr', { err: String(err) });
     } finally {
       switching = false;
       prev.disabled = index === 0;

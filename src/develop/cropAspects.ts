@@ -1,29 +1,30 @@
 // Delte standardvalg for beskjæring (brukes i både Rediger og Negativlab).
+import { t } from "../i18n";
 
 export type CropAspectDef = {
   id: string;
-  label: string;
+  readonly label: string;
   /** Bredde / høyde (>= 1 for liggende grunnform), "original", eller null = fritt. */
   ratio: number | "original" | null;
-  group?: string;
+  readonly group?: string;
 };
 
 export const CROP_ASPECTS: CropAspectDef[] = [
-  { id: "free", label: "Fritt", ratio: null },
-  { id: "original", label: "Original", ratio: "original" },
-  { id: "1:1", label: "1:1 · Kvadrat (6×6)", ratio: 1, group: "Foto og film" },
-  { id: "4:5", label: "4×5 · Storformat (4:5)", ratio: 5 / 4, group: "Foto og film" },
-  { id: "6:7", label: "6:7 · Mellomformat", ratio: 7 / 6, group: "Foto og film" },
-  { id: "4:3", label: "4:3 · Standard / Digital", ratio: 4 / 3, group: "Foto og film" },
-  { id: "5:7", label: "5×7 · Utskrift / Ramme", ratio: 7 / 5, group: "Foto og film" },
-  { id: "3:2", label: "3:2 · 35mm / Klassisk", ratio: 3 / 2, group: "Foto og film" },
-  { id: "8x10", label: "8×10 · Utskrift / Portrett (4:5)", ratio: 5 / 4, group: "Skjerm og print" },
-  { id: "a-series", label: "1:1,41 · A-format (A4)", ratio: Math.SQRT2, group: "Skjerm og print" },
-  { id: "16:10", label: "16:10 · Skjerm", ratio: 16 / 10, group: "Skjerm og print" },
-  { id: "16:9", label: "16:9 · Bredskjerm / Video", ratio: 16 / 9, group: "Skjerm og print" },
-  { id: "2.39:1", label: "2,39:1 · Kinobredde (CinemaScope)", ratio: 2.39, group: "Panorama og kino" },
-  { id: "65:24", label: "65:24 · XPan Panorama", ratio: 65 / 24, group: "Panorama og kino" },
-  { id: "3:1", label: "3:1 · Bredt panorama", ratio: 3, group: "Panorama og kino" },
+  { id: "free", get label() { return t("aspect.free"); }, ratio: null },
+  { id: "original", get label() { return t("aspect.original"); }, ratio: "original" },
+  { id: "1:1", get label() { return t("aspect.1_1"); }, ratio: 1, get group() { return t("aspect.group.photo"); } },
+  { id: "4:5", get label() { return t("aspect.4_5"); }, ratio: 5 / 4, get group() { return t("aspect.group.photo"); } },
+  { id: "6:7", get label() { return t("aspect.6_7"); }, ratio: 7 / 6, get group() { return t("aspect.group.photo"); } },
+  { id: "4:3", get label() { return t("aspect.4_3"); }, ratio: 4 / 3, get group() { return t("aspect.group.photo"); } },
+  { id: "5:7", get label() { return t("aspect.5_7"); }, ratio: 7 / 5, get group() { return t("aspect.group.photo"); } },
+  { id: "3:2", get label() { return t("aspect.3_2"); }, ratio: 3 / 2, get group() { return t("aspect.group.photo"); } },
+  { id: "8x10", get label() { return t("aspect.8x10"); }, ratio: 5 / 4, get group() { return t("aspect.group.screen"); } },
+  { id: "a-series", get label() { return t("aspect.aSeries"); }, ratio: Math.SQRT2, get group() { return t("aspect.group.screen"); } },
+  { id: "16:10", get label() { return t("aspect.16_10"); }, ratio: 16 / 10, get group() { return t("aspect.group.screen"); } },
+  { id: "16:9", get label() { return t("aspect.16_9"); }, ratio: 16 / 9, get group() { return t("aspect.group.screen"); } },
+  { id: "2.39:1", get label() { return t("aspect.239"); }, ratio: 2.39, get group() { return t("aspect.group.cinema"); } },
+  { id: "65:24", get label() { return t("aspect.xpan"); }, ratio: 65 / 24, get group() { return t("aspect.group.cinema"); } },
+  { id: "3:1", get label() { return t("aspect.3_1"); }, ratio: 3, get group() { return t("aspect.group.cinema"); } },
 ];
 
 export function populateAspectSelect(select: HTMLSelectElement): void {

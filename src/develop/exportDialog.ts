@@ -7,6 +7,7 @@ import { darkPrompt } from "../ui/darkDialogs";
 import { persistCatalogSetting } from "../util/catalogSettings";
 
 import { api, getAppConfig, type FileEntry } from "../api";
+import { getLocale, intlLocale, t } from "../i18n";
 import { exportFiles } from "./batchExport";
 import type { Editor } from "./editor";
 import { ExportCancelled, type ExportFormat, type ExportOptions } from "./exporter";
@@ -24,8 +25,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-const fmt = (n: number): string => n.toLocaleString("nb-NO");
-const mb = (bytes: number): string => (bytes / 1_048_576).toFixed(1).replace(".", ",");
+const fmt = (n: number): string => n.toLocaleString(intlLocale());
+const fmtDec = (s: string): string => (getLocale() === "en" ? s : s.replace(".", ","));
+const mb = (bytes: number): string => fmtDec((bytes / 1_048_576).toFixed(1));
 
 function sanitize(raw: unknown): ExportOptions {
   const o = { ...DEFAULTS };
@@ -90,16 +92,16 @@ export class ExportDialog {
     this.skipRejected = document.createElement("input");
     this.skipRejected.type = "checkbox";
     this.skipRejected.checked = true;
-    skipLabel.append(this.skipRejected, document.createTextNode(" Hopp over forkastede bilder"));
+    skipLabel.append(this.skipRejected, document.createTextNode(t("export.skipRejected")));
     this.skipRow.append(skipLabel);
       this.fieldset.append(this.skipRow);
       const profileRow = document.createElement("div");
       profileRow.className = "export-field kr-export-profile";
-      const label = document.createElement("label"); label.textContent = "Eksportprofil";
-      this.profileSelect.setAttribute("aria-label", "Eksportprofil");
+      const label = document.createElement("label"); label.textContent = t("export.profile");
+      this.profileSelect.setAttribute("aria-label", t("export.profile"));
       this.profileSave.type = this.profileDelete.type = "button";
-      this.profileSave.textContent = "Lagre profil…";
-      this.profileDelete.textContent = "Slett profil";
+      this.profileSave.textContent = t("export.saveProfile");
+      this.profileDelete.textContent = t("export.deleteProfile");
       const actions = document.createElement("div");
       actions.className = "kr-export-profile-actions";
       actions.append(this.profileSave, this.profileDelete);
@@ -117,7 +119,7 @@ export class ExportDialog {
     this.cancel.addEventListener("click", () => {
       if (this.busy) {
         this.cancelled = true;
-          this.progressText.textContent = "Avbryter etter gjeldende operasjon …";
+          this.progressText.textContent = t("export.cancelling");
       } else {
         this.dialog.close();
       }
@@ -140,7 +142,7 @@ export class ExportDialog {
   async open(): Promise<void> {
     if (this.dialog.open) return;
     if (!this.editor.canExport) {
-      this.setStatus("Åpne et bilde (og vent til det er lastet) for å eksportere. Korntesten kan ikke eksporteres.", true);
+      this.setStatus(t("export.openFirst"), true);
       return;
     }
     this.batch = null;
@@ -151,7 +153,7 @@ export class ExportDialog {
   async openBatch(files: FileEntry[]): Promise<void> {
     if (this.dialog.open) return;
     if (files.length === 0) {
-      this.setStatus("Velg ett eller flere bilder først (Ctrl+klikk, Shift+klikk eller Ctrl+A)", true);
+      this.setStatus(t("export.selectFirst"), true);
       return;
     }
     this.batch = [...files];
@@ -207,22 +209,22 @@ export class ExportDialog {
   private describe(): void {
     const batch = this.batch;
     if (!batch) {
-      this.title.textContent = "Eksporter bilde";
+      this.title.textContent = t("export.titleSingle");
       const file = this.editor.currentFile;
       this.fileLabel.textContent = file ? (file.folder ? `${file.folder}/${file.fileName}` : file.fileName) : "";
       this.skipRow.hidden = true;
-      this.go.textContent = "Eksporter";
+      this.go.textContent = t("export.go");
       return;
     }
     const rejected = batch.filter((f) => f.flag < 0).length;
     const count = this.toExport().length;
-    this.title.textContent = count === 1 ? "Eksporter 1 bilde" : `Eksporter ${fmt(count)} bilder`;
+    this.title.textContent = count === 1 ? t("export.titleOne") : t("export.titleMany", { n: fmt(count) });
     this.skipRow.hidden = rejected === 0;
-    const parts = [`${fmt(batch.length)} valgt`];
-    if (rejected > 0) parts.push(`${fmt(rejected)} forkastet${this.skipRejected.checked ? " (hoppes over)" : ""}`);
-    parts.push("hvert bilde eksporteres med sine egne redigeringer");
+    const parts = [t("export.selectedCount", { n: fmt(batch.length) })];
+    if (rejected > 0) parts.push(t("export.rejectedCount", { n: fmt(rejected), skip: this.skipRejected.checked ? t("export.skippedSuffix") : "" }));
+    parts.push(t("export.eachOwnEdits"));
     this.fileLabel.textContent = parts.join(" · ");
-    this.go.textContent = count === 1 ? "Eksporter" : `Eksporter ${fmt(count)}`;
+    this.go.textContent = count === 1 ? t("export.go") : t("export.goMany", { n: fmt(count) });
     if (!this.busy) this.go.disabled = count === 0 || this.options.dir === "";
   }
 
@@ -241,7 +243,7 @@ export class ExportDialog {
 
   private showDir(): void {
     const empty = this.options.dir === "";
-    this.dirLabel.textContent = empty ? "Ingen mappe valgt" : this.options.dir;
+    this.dirLabel.textContent = empty ? t("export.noDir") : this.options.dir;
     this.dirLabel.title = this.options.dir;
     this.dirLabel.classList.toggle("empty", empty);
     this.go.disabled = empty || this.busy || (this.batch !== null && this.toExport().length === 0);
@@ -249,14 +251,14 @@ export class ExportDialog {
 
   private async pickFolder(): Promise<void> {
     try {
-      const picked = await openDialog({ directory: true, multiple: false, title: "Velg eksportmappe" });
+      const picked = await openDialog({ directory: true, multiple: false, title: t("export.pickDirTitle") });
       if (typeof picked === "string") {
         this.options.dir = picked;
         this.showDir();
         this.showError(null);
       }
     } catch (err) {
-      this.showError(`Mappevelgeren feilet: ${errorText(err)}`);
+      this.showError(t("export.pickDirErr", { err: errorText(err) }));
     }
   }
 
@@ -264,7 +266,7 @@ export class ExportDialog {
     this.busy = busy;
       this.fieldset.disabled = busy;
       this.profileSave.disabled = busy; this.profileDelete.disabled = busy || !this.profileSelect.value.startsWith("user:");
-    this.cancel.textContent = busy ? "Avbryt eksport" : "Lukk";
+    this.cancel.textContent = busy ? t("export.cancelBtn") : t("export.closeBtn");
     this.showDir();
   }
 
@@ -294,8 +296,8 @@ export class ExportDialog {
     }
     private refreshProfiles(): void {
       const old = this.profileSelect.value;
-      const choices: [string, string][] = [["", "Egendefinert"], ["web", "Web · JPEG 2048 px"], ["archive", "Arkiv · TIFF full oppløsning"]];
-      for (const name of Object.keys(this.profiles()).sort((a,b) => a.localeCompare(b, "nb"))) choices.push([`user:${name}`, name]);
+      const choices: [string, string][] = [["", t("export.profileCustom")], ["web", t("export.profileWeb")], ["archive", t("export.profileArchive")]];
+      for (const name of Object.keys(this.profiles()).sort((a,b) => a.localeCompare(b, getLocale()))) choices.push([`user:${name}`, name]);
       this.profileSelect.replaceChildren(...choices.map(([value, label]) => {
         const opt = document.createElement("option"); opt.value = value; opt.textContent = label; return opt;
       }));
@@ -316,14 +318,14 @@ export class ExportDialog {
       this.profileDelete.disabled = !id.startsWith("user:");
     }
     private async saveProfile(): Promise<void> {
-      const raw = await darkPrompt("Lagre eksportprofil", "Navn på eksportprofil (maks 60 tegn):", "", { maxLength: 60 });
+      const raw = await darkPrompt(t("export.profileSaveTitle"), t("export.profileSavePrompt"), "", { maxLength: 60 });
       const name = raw?.trim();
       if (!name || name.length > 60) return;
       const all = this.profiles();
       all[name] = sanitize({dir: "", format: this.format.value, quality: Number(this.quality.value), maxSize: Number(this.size.value)});
       const json = JSON.stringify(all);
       try { localStorage.setItem(this.profileKey, json); }
-      catch { this.showError("Kunne ikke lagre eksportprofilen lokalt."); return; }
+      catch { this.showError(t("export.profileSaveErr")); return; }
       persistCatalogSetting("export_profiles", json);
       this.refreshProfiles(); this.profileSelect.value = `user:${name}`;
       this.profileDelete.disabled = false;
@@ -334,7 +336,7 @@ export class ExportDialog {
       const all = this.profiles(); delete all[id.slice(5)];
       const json = JSON.stringify(all);
       try { localStorage.setItem(this.profileKey, json); }
-      catch { this.showError("Kunne ikke slette eksportprofilen."); return; }
+      catch { this.showError(t("export.profileDeleteErr")); return; }
       persistCatalogSetting("export_profiles", json);
       this.refreshProfiles(); this.profileSelect.value = "";
     }
@@ -360,7 +362,7 @@ export class ExportDialog {
     this.cancelled = false;
     this.setBusy(true);
     this.showError(null);
-    this.showProgress("Starter …", 0);
+    this.showProgress(t("export.starting"), 0);
     const t0 = performance.now();
     try {
       const r = await this.editor.exportCurrent(
@@ -368,26 +370,26 @@ export class ExportDialog {
         (text, fraction) => this.showProgress(text, fraction),
         () => this.cancelled,
       );
-      const seconds = ((performance.now() - t0) / 1000).toFixed(1).replace(".", ",");
+      const seconds = fmtDec(((performance.now() - t0) / 1000).toFixed(1));
       const notes = [
         `${r.width}×${r.height}`,
         r.bits === 16 ? "16 bit" : "8 bit",
         `${mb(r.bytes)} MB`,
         `${seconds} s`,
-        ...(r.exif ? [] : ["uten EXIF"]),
-        ...((format === "tiff" || format === "png") && r.bits === 8 ? ["GPU-en støtter ikke 16 bit – lagret som 8 bit"] : []),
+        ...(r.exif ? [] : [t("export.noExif")]),
+        ...((format === "tiff" || format === "png") && r.bits === 8 ? [t("export.downgraded8")] : []),
       ];
-      this.setStatus(`Eksportert: ${r.path} (${notes.join(" · ")})`);
+      this.setStatus(t("export.doneSingle", { path: r.path, notes: notes.join(" · ") }));
       this.setBusy(false);
       this.dialog.close();
     } catch (err) {
       this.setBusy(false);
       this.progress.hidden = true;
       if (err instanceof ExportCancelled) {
-        this.setStatus("Eksporten ble avbrutt");
+        this.setStatus(t("export.cancelled"));
         return;
       }
-      this.showError(`Eksporten feilet:\n${errorText(err)}`);
+      this.showError(t("export.failed", { err: errorText(err) }));
     }
   }
 
@@ -398,7 +400,7 @@ export class ExportDialog {
     this.cancelled = false;
     this.setBusy(true);
     this.showError(null);
-    this.showProgress("Starter …", 0);
+    this.showProgress(t("export.starting"), 0);
     const t0 = performance.now();
     const n = files.length;
 
@@ -410,26 +412,26 @@ export class ExportDialog {
       this.options,
       (i, text, fraction) => {
         const name = files[i]?.fileName ?? "";
-        this.showProgress(`Bilde ${fmt(i + 1)} av ${fmt(n)}: ${name} – ${text}`, (i + fraction) / n);
+        this.showProgress(t("export.progressItem", { i: fmt(i + 1), n: fmt(n), name, text }), (i + fraction) / n);
       },
       () => this.cancelled,
     );
     } catch (err) {
       this.setBusy(false);
       this.progress.hidden = true;
-      this.showError(`Uventet feil under serieeksport:\n${errorText(err)}`);
-      this.setStatus(`Serieeksporten stoppet uventet: ${errorText(err)}`, true);
+      this.showError(t("export.unexpectedErr", { err: errorText(err) }));
+      this.setStatus(t("export.unexpectedStatus", { err: errorText(err) }), true);
       return;
     }
 
     this.setBusy(false);
     const seconds = Math.round((performance.now() - t0) / 1000);
-    const summary = [`Eksportert ${fmt(r.exported)} av ${fmt(n)} bilder til ${this.options.dir}`, `${mb(r.bytes)} MB`, `${seconds} s`];
+    const summary = [t("export.batchSummary", { ok: fmt(r.exported), n: fmt(n), dir: this.options.dir }), `${mb(r.bytes)} MB`, `${seconds} s`];
     const remaining = Math.max(0, n - r.exported - r.failed.length);
     this.resultReport.hidden = false;
-    this.resultReport.textContent = `Resultat: ${fmt(r.exported)} eksportert · ${fmt(r.failed.length)} feil · ${fmt(remaining)} ikke fullført · ${seconds} s · ${mb(r.bytes)} MB · Mappe: ${this.options.dir}`;
-    if (r.downgraded > 0) summary.push(`${fmt(r.downgraded)} lagret som 8 bit (GPU-en støtter ikke 16 bit)`);
-    if (r.cancelled) summary.push("avbrutt");
+    this.resultReport.textContent = t("export.batchReport", { ok: fmt(r.exported), fail: fmt(r.failed.length), rem: fmt(remaining), sec: seconds, mb: mb(r.bytes), dir: this.options.dir });
+    if (r.downgraded > 0) summary.push(t("export.batchDowngraded", { n: fmt(r.downgraded) }));
+    if (r.cancelled) summary.push(t("export.batchCancelledWord"));
 
     if (r.failed.length === 0) {
       this.setStatus(summary.join(" · "), r.cancelled);
@@ -441,9 +443,9 @@ export class ExportDialog {
     // Noen feilet: la dialogen stå åpen med listen.
     this.progress.hidden = true;
     const lines = r.failed.slice(0, MAX_ERROR_LINES).map((f) => `• ${f.file.fileName}: ${f.error}`);
-    if (r.failed.length > MAX_ERROR_LINES) lines.push(`… og ${fmt(r.failed.length - MAX_ERROR_LINES)} til`);
-    this.showError(`${fmt(r.failed.length)} bilde(r) kunne ikke eksporteres:\n${lines.join("\n")}`);
-    this.setStatus(`${summary.join(" · ")} · ${fmt(r.failed.length)} feilet`, true);
+    if (r.failed.length > MAX_ERROR_LINES) lines.push(t("export.andMore", { n: fmt(r.failed.length - MAX_ERROR_LINES) }));
+    this.showError(t("export.batchFailedTitle", { n: fmt(r.failed.length), lines: lines.join("\n") }));
+    this.setStatus(t("export.batchFailedStatus", { summary: summary.join(" · "), n: fmt(r.failed.length) }), true);
     // Neste forsøk eksporterer bare de som feilet.
     this.batch = r.failed.map((f) => f.file);
     this.describe();

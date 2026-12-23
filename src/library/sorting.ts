@@ -1,6 +1,7 @@
 // Sortering (trinn 25). Skjer i frontend etter filtrering, så den virker likt for mapper,
 // samlinger og søk i hele biblioteket. Stabil: like verdier beholder rekkefølgen (nyeste først).
 import type { FileEntry } from "../api";
+import { getLocale, t } from "../i18n";
 
 export type SortKey =
   | "date-desc"
@@ -15,31 +16,40 @@ export type SortKey =
   | "folder"
   | "size-desc";
 
-export const SORT_OPTIONS: { key: SortKey; label: string }[] = [
-  { key: "date-desc", label: "Opptaksdato – nyeste først" },
-  { key: "date-asc", label: "Opptaksdato – eldste først" },
-  { key: "name-asc", label: "Filnavn A–Å" },
-  { key: "name-desc", label: "Filnavn Å–A" },
-  { key: "rating-desc", label: "Stjerner – flest først" },
-  { key: "label", label: "Fargeetikett" },
-  { key: "edited-first", label: "Redigerte først" },
-  { key: "modified-desc", label: "Sist endret fil" },
-  { key: "camera", label: "Kamera" },
-  { key: "folder", label: "Mappe" },
-  { key: "size-desc", label: "Oppløsning – størst først" },
+export const SORT_OPTIONS: { key: SortKey; readonly label: string }[] = [
+  { key: "date-desc", get label() { return t("sort.dateDesc"); } },
+  { key: "date-asc", get label() { return t("sort.dateAsc"); } },
+  { key: "name-asc", get label() { return t("sort.nameAsc"); } },
+  { key: "name-desc", get label() { return t("sort.nameDesc"); } },
+  { key: "rating-desc", get label() { return t("sort.ratingDesc"); } },
+  { key: "label", get label() { return t("sort.label"); } },
+  { key: "edited-first", get label() { return t("sort.editedFirst"); } },
+  { key: "modified-desc", get label() { return t("sort.modifiedDesc"); } },
+  { key: "camera", get label() { return t("sort.camera"); } },
+  { key: "folder", get label() { return t("sort.folder"); } },
+  { key: "size-desc", get label() { return t("sort.sizeDesc"); } },
 ];
 
 const LABEL_ORDER: Record<string, number> = { red: 0, yellow: 1, green: 2, blue: 3, purple: 4 };
-const collator = new Intl.Collator("nb", { numeric: true, sensitivity: "base" });
+let cachedCollatorLocale = "";
+let cachedCollator: Intl.Collator | null = null;
+function getCollator(): Intl.Collator {
+  const loc = getLocale();
+  if (!cachedCollator || cachedCollatorLocale !== loc) {
+    cachedCollatorLocale = loc;
+    cachedCollator = new Intl.Collator(loc, { numeric: true, sensitivity: "base" });
+  }
+  return cachedCollator;
+}
 
 const time = (f: FileEntry): number => f.capturedAt ?? f.mtime;
-const byDateDesc = (a: FileEntry, b: FileEntry): number => time(b) - time(a) || collator.compare(a.fileName, b.fileName);
+const byDateDesc = (a: FileEntry, b: FileEntry): number => time(b) - time(a) || getCollator().compare(a.fileName, b.fileName);
 const byName = (a: FileEntry, b: FileEntry): number =>
-  collator.compare(a.fileName, b.fileName) || collator.compare(a.folder, b.folder);
+  getCollator().compare(a.fileName, b.fileName) || getCollator().compare(a.folder, b.folder);
 
 const COMPARE: Record<SortKey, (a: FileEntry, b: FileEntry) => number> = {
   "date-desc": byDateDesc,
-  "date-asc": (a, b) => time(a) - time(b) || collator.compare(a.fileName, b.fileName),
+  "date-asc": (a, b) => time(a) - time(b) || getCollator().compare(a.fileName, b.fileName),
   "name-asc": byName,
   "name-desc": (a, b) => byName(b, a),
   "rating-desc": (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || byDateDesc(a, b),
@@ -50,9 +60,9 @@ const COMPARE: Record<SortKey, (a: FileEntry, b: FileEntry) => number> = {
     const ca = a.camera ?? "";
     const cb = b.camera ?? "";
     if (!ca !== !cb) return ca ? -1 : 1; // ukjent kamera sist
-    return collator.compare(ca, cb) || byDateDesc(a, b);
+    return getCollator().compare(ca, cb) || byDateDesc(a, b);
   },
-  folder: (a, b) => collator.compare(a.folder, b.folder) || byName(a, b),
+  folder: (a, b) => getCollator().compare(a.folder, b.folder) || byName(a, b),
   "size-desc": (a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0) || byDateDesc(a, b),
 };
 

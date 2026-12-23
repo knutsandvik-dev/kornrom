@@ -15,6 +15,7 @@
 //   format:stående · format:liggende · format:kvadrat
 // Alle ledd kan kombineres (OG) og snus med minus: -er:forkastet
 import type { FileEntry } from "../api";
+import { t } from "../i18n";
 
 export interface Term {
   neg: boolean;
@@ -219,17 +220,17 @@ export function compileQuery(query: string): CompiledQuery {
 }
 
 export const QUERY_HELP: [string, string][] = [
-  ["lofoten fjell", "alle ordene (navn, mappe, kamera, nøkkelord)"],
-  ['"nord norge"', "eksakt frase"],
-  ["-jul", "uten «jul»"],
-  ["ord:familie", "nøkkelord"],
-  ["kamera:x100", "kamera"],
-  ["mappe:2024  fil:img_12", "mappe / filnavn"],
-  ["år:2024  år:2019-2021  år:>2020", "år"],
-  ["dato:2024-06  dato:15.06.2024", "dato (også 2024-06..2024-08)"],
-  ["stjerner:3  stjerner:=5  stjerner:0", "minst 3 / nøyaktig 5 / uten"],
-  ["er:valgt  er:forkastet  er:redigert", "også er:uredigert, er:uten-ord"],
-  ["farge:rød  farge:ingen", "fargeetikett"],
-  ["type:raw  type:jpeg  type:heic", "filtype"],
-  ["format:stående  format:liggende", "også format:kvadrat"],
+  [t("qh.text.q"), t("qh.text.d")],
+  [t("qh.phrase.q"), t("qh.phrase.d")],
+  [t("qh.neg.q"), t("qh.neg.d")],
+  [t("qh.kw.q"), t("qh.kw.d")],
+  [t("qh.cam.q"), t("qh.cam.d")],
+  [t("qh.path.q"), t("qh.path.d")],
+  [t("qh.year.q"), t("qh.year.d")],
+  [t("qh.date.q"), t("qh.date.d")],
+  [t("qh.stars.q"), t("qh.stars.d")],
+  [t("qh.is.q"), t("qh.is.d")],
+  [t("qh.color.q"), t("qh.color.d")],
+  [t("qh.type.q"), t("qh.type.d")],
+  [t("qh.orient.q"), t("qh.orient.d")],
 ];

@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 import { thumbUrl, type FileEntry } from "../api";
+import { intlLocale, t } from "../i18n";
 import { openNegativeConverter, openNegativeConverterFromArw } from "../negative/negativeConverter";
 import { inferColorModeFromRoll } from "../negative/negativeRollMode";
 import { setNegativeRoll } from "../negative/negativeRoll";
@@ -64,7 +65,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-const fmt = (n: number): string => n.toLocaleString("nb-NO");
+const fmt = (n: number): string => n.toLocaleString(intlLocale());
 
 export function listFilmRollFiles(id: number, sort: string): Promise<FileEntry[]> {
   return invoke<FileEntry[]>("list_film_roll_files", { id, sort });
@@ -91,7 +92,7 @@ export class FilmRollsPanel {
     const head = document.createElement("div");
     head.className = "collections-head film-rolls-head";
     this.heading = document.createElement("h2");
-    this.heading.textContent = "Filmruller";
+    this.heading.textContent = t("roll.heading");
     this.heading.className = "kr12-trigger";
     this.heading.tabIndex = 0;
     this.heading.setAttribute("role", "button");
@@ -111,8 +112,8 @@ export class FilmRollsPanel {
     const add = document.createElement("button");
     add.type = "button";
     add.className = "small";
-    add.textContent = "+ Ny";
-    add.title = "Ny filmrull (valgte bilder legges i den)";
+    add.textContent = t("roll.newBtn");
+    add.title = t("roll.newTip");
     add.addEventListener("click", () => {
       this.heading.setAttribute("aria-expanded", "true");
       this.root.classList.remove("kr12-collapsed");
@@ -124,8 +125,8 @@ export class FilmRollsPanel {
     this.searchInput = document.createElement("input");
     this.searchInput.type = "search";
     this.searchInput.className = "film-roll-search";
-    this.searchInput.placeholder = "Søk i filmruller (film, kamera, C-41 …)";
-    this.searchInput.setAttribute("aria-label", "Søk i filmruller og metadata");
+    this.searchInput.placeholder = t("roll.searchPlaceholder");
+    this.searchInput.setAttribute("aria-label", t("roll.searchAria"));
     this.searchInput.addEventListener("input", () => {
       this.searchQuery = this.searchInput.value.trim().toLowerCase();
       this.render();
@@ -143,7 +144,7 @@ export class FilmRollsPanel {
     this.rows = document.createElement("div");
     this.rows.className = "collections-rows";
     this.rows.setAttribute("role", "listbox");
-    this.rows.setAttribute("aria-label", "Filmruller");
+    this.rows.setAttribute("aria-label", t("roll.heading"));
 
     this.root.append(head, this.searchInput, this.rows);
     after.after(this.root);
@@ -185,7 +186,7 @@ export class FilmRollsPanel {
       roll.camera,
       roll.lens,
       roll.shotDate,
-      roll.devDate ? `Fremkalt ${roll.devDate}` : "",
+      roll.devDate ? t("roll.developed", { date: roll.devDate }) : "",
       roll.devMethod,
       roll.scanMethod,
     ].filter(Boolean);
@@ -193,7 +194,7 @@ export class FilmRollsPanel {
     left.className = "kr-roll-banner-text";
     const metaLine = document.createElement("span");
     metaLine.className = "kr-roll-banner-meta";
-    metaLine.textContent = meta.length > 0 ? meta.join(" · ") : "Ingen metadata registrert ennå.";
+    metaLine.textContent = meta.length > 0 ? meta.join(" · ") : t("roll.noMeta");
     left.append(metaLine);
     if (roll.notes) {
       const notes = document.createElement("span");
@@ -206,17 +207,17 @@ export class FilmRollsPanel {
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "small";
-    editBtn.textContent = "Rediger";
+    editBtn.textContent = t("roll.editBtn");
     editBtn.addEventListener("click", () => this.openDialog(roll));
     const sheetBtn = document.createElement("button");
     sheetBtn.type = "button";
     sheetBtn.className = "small";
-    sheetBtn.textContent = "Kontaktark (PDF)";
+    sheetBtn.textContent = t("roll.sheetBtn");
     sheetBtn.addEventListener("click", () => this.openContactSheetDialog(roll));
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "small is-primary";
-    openBtn.textContent = "Åpne i Negativlab";
+    openBtn.textContent = t("roll.openNegBtn");
     openBtn.addEventListener("click", () => void this.openInNegativeLab(roll));
     btns.append(editBtn, sheetBtn, openBtn);
     this.banner.replaceChildren(left, btns);
@@ -237,7 +238,7 @@ export class FilmRollsPanel {
       }
       this.render();
     } catch (err) {
-      this.host.status(`Kunne ikke laste filmruller: ${errorText(err)}`, true);
+      this.host.status(t("roll.loadErr", { err: errorText(err) }), true);
     }
   }
 
@@ -247,7 +248,7 @@ export class FilmRollsPanel {
     if (this.list.length === 0) {
       const p = document.createElement("p");
       p.className = "collections-hint muted";
-      p.textContent = "Ingen filmruller ennå. Klikk «+ Ny» for å opprette én.";
+      p.textContent = t("roll.empty");
       this.rows.replaceChildren(p);
       return;
     }
@@ -274,7 +275,7 @@ export class FilmRollsPanel {
     if (visible.length === 0) {
       const p = document.createElement("p");
       p.className = "collections-hint muted";
-      p.textContent = `Ingen filmruller matcher «${this.searchQuery}».`;
+      p.textContent = t("roll.noMatch", { q: this.searchQuery });
       this.rows.replaceChildren(p);
       return;
     }
@@ -321,7 +322,7 @@ export class FilmRollsPanel {
         addBtn.type = "button";
         addBtn.className = "collection-add";
         addBtn.textContent = "+";
-        addBtn.title = `Legg valgte bilder i «${roll.name}»`;
+        addBtn.title = t("roll.addSelectedTip", { name: roll.name });
         addBtn.setAttribute("aria-label", addBtn.title);
         addBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -332,15 +333,15 @@ export class FilmRollsPanel {
           ev.preventDefault();
           const hasSel = this.host.selected().length > 0;
           const items = [
-            { label: "Åpne i Negativlab", disabled: false, action: () => void this.openInNegativeLab(roll) },
-            { label: "Lag PDF-kontaktark…", disabled: roll.count === 0, action: () => this.openContactSheetDialog(roll) },
-            { label: "Legg til valgte bilder", disabled: !hasSel, action: () => void this.addSelected(roll) },
-            { label: "Rediger filmrull…", action: () => this.openDialog(roll) },
+            { label: t("roll.ctx.openNeg"), disabled: false, action: () => void this.openInNegativeLab(roll) },
+            { label: t("roll.ctx.sheet"), disabled: roll.count === 0, action: () => this.openContactSheetDialog(roll) },
+            { label: t("roll.ctx.addSel"), disabled: !hasSel, action: () => void this.addSelected(roll) },
+            { label: t("roll.ctx.edit"), action: () => this.openDialog(roll) },
           ];
           if (this._activeId === roll.id && hasSel) {
-            items.push({ label: "Fjern valgte fra filmrull", disabled: false, action: () => void this.removeSelected(roll) });
+            items.push({ label: t("roll.ctx.removeSel"), disabled: false, action: () => void this.removeSelected(roll) });
           }
-          items.push({ label: "Slett filmrull…", disabled: false, action: () => void this.deleteRoll(roll) });
+          items.push({ label: t("roll.ctx.delete"), disabled: false, action: () => void this.deleteRoll(roll) });
           showContextMenu(ev.clientX, ev.clientY, items);
         });
 
@@ -354,26 +355,26 @@ export class FilmRollsPanel {
     const d = document.createElement("dialog");
     d.className = "kr-roll-dialog";
     const h = document.createElement("h2");
-    h.textContent = `PDF-kontaktark · ${roll.name}`;
+    h.textContent = t("roll.sheet.title", { name: roll.name });
     const form = document.createElement("form");
     form.className = "kr-roll-form";
 
     const layoutLbl = document.createElement("label");
-    layoutLbl.append(Object.assign(document.createElement("span"), { textContent: "Rutenett (A4)" }));
+    layoutLbl.append(Object.assign(document.createElement("span"), { textContent: t("roll.sheet.layoutLabel") }));
     const layoutSel = document.createElement("select");
     layoutSel.append(
-      new Option("36 ruter (6 × 6 — klassisk 135-film)", "6x6"),
-      new Option("20 ruter (5 × 4 — større bilder)", "5x4"),
+      new Option(t("roll.sheet.layout36"), "6x6"),
+      new Option(t("roll.sheet.layout20"), "5x4"),
     );
     layoutSel.value = roll.count > 20 ? "6x6" : "5x4";
     layoutLbl.append(layoutSel);
 
     const themeLbl = document.createElement("label");
-    themeLbl.append(Object.assign(document.createElement("span"), { textContent: "Utseende" }));
+    themeLbl.append(Object.assign(document.createElement("span"), { textContent: t("roll.sheet.themeLabel") }));
     const themeSel = document.createElement("select");
     themeSel.append(
-      new Option("Arkiv hvit (printvennlig)", "paper"),
-      new Option("Mørkerom mørk", "darkroom"),
+      new Option(t("roll.sheet.themePaper"), "paper"),
+      new Option(t("roll.sheet.themeDark"), "darkroom"),
     );
     themeLbl.append(themeSel);
 
@@ -384,11 +385,11 @@ export class FilmRollsPanel {
     const ratingCheck = document.createElement("input");
     ratingCheck.type = "checkbox";
     ratingCheck.checked = true;
-    ratingLbl.append(ratingCheck, document.createTextNode("Vis stjernevurdering (* ved filnavn)"));
+    ratingLbl.append(ratingCheck, document.createTextNode(t("roll.sheet.ratingCheck")));
 
     const hint = document.createElement("p");
     hint.className = "kr-roll-hint";
-    hint.textContent = "Inkluderer filmtype, ISO, kamera, objektiv, fremkalling og notater i topplinjen. Bruker redigerte miniatyrer der de finnes.";
+    hint.textContent = t("roll.sheet.hint");
 
     const err = document.createElement("p");
     err.className = "kr-roll-error";
@@ -398,12 +399,12 @@ export class FilmRollsPanel {
     actions.className = "kr-roll-actions";
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.textContent = "Avbryt";
+    cancel.textContent = t("roll.sheet.cancel");
     cancel.addEventListener("click", () => d.close());
     const go = document.createElement("button");
     go.type = "submit";
     go.className = "is-primary";
-    go.textContent = "Lagre PDF…";
+    go.textContent = t("roll.sheet.save");
     actions.append(cancel, go);
 
     form.append(layoutLbl, themeLbl, ratingLbl, hint, err, actions);
@@ -415,13 +416,13 @@ export class FilmRollsPanel {
         .replace(/\s+/g, " ")
         .trim() || "filmrull";
       const dest = await saveDialog({
-        title: "Lagre PDF-kontaktark",
+        title: t("roll.sheet.saveTitle"),
         defaultPath: `${safeName}-kontaktark.pdf`,
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
       if (!dest) return;
       go.disabled = true;
-      go.textContent = "Lager PDF…";
+      go.textContent = t("roll.sheet.saving");
       try {
         const res = await invoke<{ path: string; pages: number; frames: number; skipped: number }>(
           "export_film_roll_contact_sheet",
@@ -433,15 +434,15 @@ export class FilmRollsPanel {
             includeRatings: ratingCheck.checked,
           },
         );
-        const skipNote = res.skipped > 0 ? ` (${res.skipped} hoppet over)` : "";
-        this.host.status(`Kontaktark lagret (${res.pages} side(r), ${res.frames} bilder${skipNote}): ${res.path}`);
+        const skipNote = res.skipped > 0 ? t("roll.sheet.skipped", { n: res.skipped }) : "";
+        this.host.status(t("roll.sheet.saved", { pages: res.pages, frames: res.frames, skip: skipNote, path: res.path }));
         d.close();
       } catch (e) {
         err.textContent = errorText(e);
         err.hidden = false;
       } finally {
         go.disabled = false;
-        go.textContent = "Lagre PDF…";
+        go.textContent = t("roll.sheet.save");
       }
     });
 
@@ -465,23 +466,23 @@ export class FilmRollsPanel {
       if (firstRaw) openNegativeConverterFromArw(firstRaw.id, firstRaw.fileName, { initialMode });
       else openNegativeConverter(undefined, { initialMode });
     } catch (err) {
-      this.host.status(`Kunne ikke åpne filmrull i Negativlab: ${errorText(err)}`, true);
+      this.host.status(t("roll.openNegErr", { err: errorText(err) }), true);
     }
   }
 
   private async addSelected(roll: FilmRollInfo): Promise<void> {
     const sel = this.host.selected();
     if (sel.length === 0) {
-      this.host.status("Velg bilder i biblioteket først.");
+      this.host.status(t("roll.selectFirst"));
       return;
     }
     try {
       const added = await invoke<number>("film_roll_add", { id: roll.id, fileIds: sel.map((f) => f.id) });
       await this.refresh();
       if (this._activeId === roll.id) this.host.onContentChanged();
-      this.host.status(added > 0 ? `La til ${fmt(added)} bilder i «${roll.name}».` : `Bildene ligger allerede i «${roll.name}».`);
+      this.host.status(added > 0 ? t("roll.added", { n: fmt(added), name: roll.name }) : t("roll.alreadyIn", { name: roll.name }));
     } catch (err) {
-      this.host.status(`Kunne ikke legge til bilder: ${errorText(err)}`, true);
+      this.host.status(t("roll.addErr", { err: errorText(err) }), true);
     }
   }
 
@@ -492,16 +493,16 @@ export class FilmRollsPanel {
       const removed = await invoke<number>("film_roll_remove", { id: roll.id, fileIds: sel.map((f) => f.id) });
       await this.refresh();
       if (this._activeId === roll.id) this.host.onContentChanged();
-      this.host.status(`Fjernet ${fmt(removed)} bilder fra «${roll.name}».`);
+      this.host.status(t("roll.removed", { n: fmt(removed), name: roll.name }));
     } catch (err) {
-      this.host.status(`Kunne ikke fjerne bilder: ${errorText(err)}`, true);
+      this.host.status(t("roll.removeErr", { err: errorText(err) }), true);
     }
   }
 
   private async deleteRoll(roll: FilmRollInfo): Promise<void> {
     const ok = await ask(
-      `Slette filmrullen «${roll.name}»?\n\nBildene og filene på disk blir ikke slettet.`,
-      { title: "Slett filmrull?", kind: "warning", okLabel: "Slett", cancelLabel: "Avbryt" },
+      t("roll.deleteMsg", { name: roll.name }),
+      { title: t("roll.deleteTitle"), kind: "warning", okLabel: t("roll.deleteBtn"), cancelLabel: t("roll.sheet.cancel") },
     );
     if (!ok) return;
     try {
@@ -510,9 +511,9 @@ export class FilmRollsPanel {
       if (wasActive) this._activeId = null;
       await this.refresh();
       if (wasActive) this.host.onActivate(null);
-      this.host.status(`Filmrull «${roll.name}» slettet.`);
+      this.host.status(t("roll.deleted", { name: roll.name }));
     } catch (err) {
-      this.host.status(`Kunne ikke slette filmrull: ${errorText(err)}`, true);
+      this.host.status(t("roll.deleteErr", { err: errorText(err) }), true);
     }
   }
 
@@ -520,7 +521,7 @@ export class FilmRollsPanel {
     this.editingId = roll?.id ?? null;
     if (!this.dialog) this.dialog = this.buildDialog();
     const d = this.dialog;
-    (d.querySelector("#kr-roll-title") as HTMLElement).textContent = roll ? "Rediger filmrull" : "Ny filmrull";
+    (d.querySelector("#kr-roll-title") as HTMLElement).textContent = roll ? t("roll.dialog.editTitle") : t("roll.dialog.newTitle");
     const set = (name: string, val: string): void => {
       const el = d.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`);
       if (el) el.value = val;
@@ -539,8 +540,8 @@ export class FilmRollsPanel {
     if (hint) {
       const selCount = this.host.selected().length;
       hint.textContent = !roll && selCount > 0
-        ? `${fmt(selCount)} valgte bilder legges automatisk i filmrullen.`
-        : "Alle felt unntatt navn er frivillige.";
+        ? t("roll.dialog.hintAutoAdd", { n: fmt(selCount) })
+        : t("roll.dialog.hintOptional");
     }
     if (!d.open) d.showModal();
     d.querySelector<HTMLInputElement>('[name="name"]')?.focus();
@@ -551,7 +552,7 @@ export class FilmRollsPanel {
     d.className = "kr-roll-dialog";
     const title = document.createElement("h2");
     title.id = "kr-roll-title";
-    title.textContent = "Ny filmrull";
+    title.textContent = t("roll.dialog.newTitle");
 
     const form = document.createElement("form");
     form.className = "kr-roll-form";
@@ -589,26 +590,26 @@ export class FilmRollsPanel {
     const grid = document.createElement("div");
     grid.className = "kr-roll-grid";
     grid.append(
-      field("Navn *", "name", "f.eks. Rull 14 · Sommer 2026"),
-      field("Filmtype", "filmStock", "f.eks. Kodak Portra 400", "text", datalist.id),
-      field("ISO", "iso", "400", "number"),
-      field("Kamera", "camera", "f.eks. Nikon FM2"),
-      field("Objektiv", "lens", "f.eks. 35mm f/2"),
-      field("Opptaksdato", "shotDate", "2026-08"),
-      field("Fremkallingsdato", "devDate", "2026-09"),
-      field("Fremkalling", "devMethod", "f.eks. C-41, Rodinal 1+50"),
-      field("Skannemetode", "scanMethod", "f.eks. Kameraskanning"),
+      field(t("roll.field.name"), "name", t("roll.field.namePh")),
+      field(t("roll.field.stock"), "filmStock", t("roll.field.stockPh"), "text", datalist.id),
+      field(t("roll.field.iso"), "iso", "400", "number"),
+      field(t("roll.field.camera"), "camera", t("roll.field.cameraPh")),
+      field(t("roll.field.lens"), "lens", t("roll.field.lensPh")),
+      field(t("roll.field.shotDate"), "shotDate", "2026-08"),
+      field(t("roll.field.devDate"), "devDate", "2026-09"),
+      field(t("roll.field.devMethod"), "devMethod", t("roll.field.devMethodPh")),
+      field(t("roll.field.scanMethod"), "scanMethod", t("roll.field.scanMethodPh")),
     );
 
     const notesLbl = document.createElement("label");
     notesLbl.className = "kr-roll-notes";
     const notesSpan = document.createElement("span");
-    notesSpan.textContent = "Notater";
+    notesSpan.textContent = t("roll.field.notes");
     const notes = document.createElement("textarea");
     notes.name = "notes";
     notes.rows = 3;
     notes.maxLength = 2000;
-    notes.placeholder = "Push/pull, vær, eksponering eller fremkallingsnotater…";
+    notes.placeholder = t("roll.field.notesPh");
     notesLbl.append(notesSpan, notes);
 
     const hint = document.createElement("p");
@@ -623,10 +624,10 @@ export class FilmRollsPanel {
     const save = document.createElement("button");
     save.type = "submit";
     save.className = "is-primary";
-    save.textContent = "Lagre";
+    save.textContent = t("action.save");
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.textContent = "Avbryt";
+    cancel.textContent = t("action.cancel");
     cancel.addEventListener("click", () => d.close());
     actions.append(cancel, save);
 
@@ -658,12 +659,12 @@ export class FilmRollsPanel {
             await invoke<number>("film_roll_add", { id: created.id, fileIds: sel.map((f) => f.id) });
           }
           await this.refresh();
-          this.host.status(`Filmrull «${created.name}» opprettet.`);
+          this.host.status(t("roll.created", { name: created.name }));
         } else {
           const updated = await invoke<FilmRollInfo>("update_film_roll", { id: this.editingId, input });
           await this.refresh();
           if (this._activeId === updated.id) this.host.onContentChanged();
-          this.host.status(`Filmrull «${updated.name}» oppdatert.`);
+          this.host.status(t("roll.updated", { name: updated.name }));
         }
         d.close();
       } catch (e) {

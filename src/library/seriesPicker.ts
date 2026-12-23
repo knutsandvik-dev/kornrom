@@ -1,5 +1,6 @@
 // Kornrom 34: pairwise photo selection. Flags only; never deletes original files.
 import { api, thumbUrl, type FileEntry } from '../api';
+import { t } from '../i18n';
 import './seriesPicker.css';
 
 export interface SeriesPickerHost {
@@ -23,17 +24,17 @@ export class SeriesPicker {
 
   constructor(private readonly host: SeriesPickerHost) {
     this.dialog.className = 'kr-series-picker';
-    this.dialog.setAttribute('aria-label', 'Velg beste bilde');
+    this.dialog.setAttribute('aria-label', t('sp.title'));
     const header = document.createElement('header');
-    const title = document.createElement('strong'); title.textContent = 'Velg beste bilde';
-    const close = this.button('Lukk (Esc)', () => this.close());
+    const title = document.createElement('strong'); title.textContent = t('sp.title');
+    const close = this.button(t('sp.close'), () => this.close());
     header.append(title, this.progress, close);
     this.images.className = 'kr-series-pair';
     const footer = document.createElement('footer');
     this.rejectLoser.type = 'checkbox'; this.rejectLoser.checked = false;
     const rejectLabel = document.createElement('label');
-    rejectLabel.append(this.rejectLoser, document.createTextNode(' Forkast det andre bildet'));
-    this.next.type = 'button'; this.next.textContent = 'Hopp over paret →';
+    rejectLabel.append(this.rejectLoser, document.createTextNode(t('sp.rejectLoser')));
+    this.next.type = 'button'; this.next.textContent = t('sp.skip');
     this.next.addEventListener('click', () => this.advance(false));
     footer.append(rejectLabel, this.next);
     this.message.className = 'kr-series-message';
@@ -56,7 +57,7 @@ export class SeriesPicker {
   open(): void {
     if (this.dialog.open) return;
     this.files = [...this.host.files()];
-    if (this.files.length < 2) { this.host.status('Minst to bilder er nødvendig.', true); return; }
+    if (this.files.length < 2) { this.host.status(t('sp.minTwo'), true); return; }
     const selected = this.host.selected();
     const selectedAt = selected ? this.files.findIndex(f => f.id === selected.id) : -1;
     this.pairIndex = selectedAt >= 0 && selectedAt + 1 < this.files.length ? selectedAt : 0;
@@ -69,22 +70,22 @@ export class SeriesPicker {
 
   private render(): void {
     const pair = this.files.slice(this.pairIndex, this.pairIndex + 2);
-    this.progress.textContent = `Par ${Math.floor(this.pairIndex / 2) + 1} av ${Math.floor(this.files.length / 2)} · ${this.completed} vurdert`;
+    this.progress.textContent = t('sp.progress', { i: Math.floor(this.pairIndex / 2) + 1, total: Math.floor(this.files.length / 2), done: this.completed });
     this.images.replaceChildren(...pair.map((file, i) => {
       const card = document.createElement('article');
       const img = document.createElement('img'); img.src = thumbUrl(file); img.alt = file.fileName;
       const name = document.createElement('div'); name.textContent = file.fileName;
-      const marks = document.createElement('small'); marks.textContent = `${file.rating} ★ · ${file.flag === 1 ? 'Valgt' : file.flag === -1 ? 'Forkastet' : 'Umerket'}`;
-      const button = this.button(`Velg bilde ${i + 1} (${i + 1})`, () => void this.choose(i));
+      const marks = document.createElement('small'); marks.textContent = `${file.rating} ★ · ${file.flag === 1 ? t('sp.flagPick') : file.flag === -1 ? t('sp.flagReject') : t('sp.flagNone')}`;
+      const button = this.button(t('sp.choose', { i: i + 1 }), () => void this.choose(i));
       card.append(img, name, marks, button); return card;
     }));
-    this.message.textContent = 'Velg vinneren. Originalfilene blir ikke slettet.';
+    this.message.textContent = t('sp.hint');
   }
 
   private async updateFlag(file: FileEntry, flag: number): Promise<void> {
     const result = await api.setFileMarks([file.id], { flag });
     const saved = result.files.find(f => f.id === file.id);
-    if (!saved) throw new Error(`Fant ikke ${file.fileName} i katalogen`);
+    if (!saved) throw new Error(t('sp.missing', { name: file.fileName }));
     file.flag = saved.flag; file.rating = saved.rating; file.label = saved.label;
     this.host.updated(file);
     if (result.warnings.length) this.host.status(result.warnings.join(' · '), true);
@@ -103,18 +104,18 @@ export class SeriesPicker {
       this.completed++;
       this.advance(true);
     } catch (err) {
-      this.host.status(`Kunne ikke fullføre vurderingen: ${String(err)}. Kontroller flaggene før du prøver igjen.`, true);
-      this.message.textContent = 'Vurderingen kan være delvis lagret. Kontroller flaggene.';
+      this.host.status(t('sp.err', { err: String(err) }), true);
+      this.message.textContent = t('sp.partial');
     } finally { this.busy = false; }
   }
 
   private advance(voted: boolean): void {
     if (this.busy && !voted) return;
     if (this.pairIndex + 3 >= this.files.length) {
-      this.message.textContent = `Ferdig: ${this.completed} vurderte par.`;
+      this.message.textContent = t('sp.doneMsg', { n: this.completed });
       this.next.disabled = true;
       this.images.replaceChildren();
-      this.progress.textContent = `Fullført · ${this.completed} vurdert`;
+      this.progress.textContent = t('sp.doneProg', { n: this.completed });
       return;
     }
     this.pairIndex += 2;

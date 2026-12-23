@@ -6,6 +6,7 @@
 //   Shift+piltast = utvid, Ctrl+A = alle, Esc = tilbake til ett bilde.
 // «Hovedbildet» (sist klikket) vises i infopanelet og åpnes med Enter.
 import "./grid.css";
+import { t } from "../i18n";
 import "./grid31c.css";
 import "./grid31d.css"; // TRINN31D
 
@@ -284,13 +285,13 @@ export class VirtualGrid {
     const title = document.createElement('h3'); title.textContent = 'Tastatursnarveier';
     const list = document.createElement('ul');
     for (const text of [
-      'Piltaster: flytt bildevalg',
-      'Shift + piltaster: utvid bildevalg',
-      'Ctrl + A: velg alle bilder',
-      'Ctrl + klikk: velg flere bilder',
-      'Shift + klikk: velg et område',
-      'Enter: åpne valgt bilde',
-      'Esc: gå tilbake til ett bilde',
+      `${t('sc.lib.arrows')}: ${t('sc.lib.arrowsD')}`,
+      `${t('sc.lib.shiftArrows')}: ${t('sc.lib.shiftArrowsD')}`,
+      `${t('sc.lib.all')}: ${t('sc.lib.allD')}`,
+      `${t('sc.lib.click')}: ${t('sc.lib.clickD')}`,
+      t('grid.help.shift'),
+      t('grid.help.enter'),
+      t('grid.help.esc'),
     ]) {
       const li = document.createElement('li'); li.textContent = text; list.append(li);
     }
@@ -317,7 +318,7 @@ export class VirtualGrid {
     const input = document.createElement('input');
     input.type = 'range'; input.min = '110'; input.max = '320'; input.step = '10';
     input.value = String(this.targetCell);
-    input.setAttribute('aria-label', 'Størrelse på miniatyrer');
+    input.setAttribute('aria-label', t('grid.thumbSizeAria'));
     const out = document.createElement('output');
     out.textContent = `${this.targetCell} px`;
     label.append(input);

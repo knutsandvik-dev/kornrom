@@ -1,5 +1,6 @@
 // Mappetre for alle rotmapper. Bygges fra flat liste med mapper (relative stier med «/»).
 import type { FolderInfo, RootInfo } from "../api";
+import { intlLocale, t } from "../i18n";
 
 export interface Selection {
   rootId: number;
@@ -143,8 +144,8 @@ export class LibraryTree {
     if (isRoot) {
       row.classList.toggle("offline", !root.online);
       row.title = root.online
-        ? `${root.path}\nHøyreklikk for flere valg`
-        : `${root.path} – frakoblet (viser bufrede miniatyrer)`;
+        ? t("tree.rootOnline", { path: root.path })
+        : t("tree.rootOffline", { path: root.path });
     }
 
     const toggle = document.createElement("button");
@@ -153,7 +154,7 @@ export class LibraryTree {
     if (node.children.length > 0) {
       toggle.dataset.toggle = k;
       toggle.textContent = isExpanded ? "▾" : "▸";
-      toggle.setAttribute("aria-label", isExpanded ? "Skjul undermapper" : "Vis undermapper");
+      toggle.setAttribute("aria-label", isExpanded ? t("tree.hideSub") : t("tree.showSub"));
       row.setAttribute("aria-expanded", String(isExpanded));
     } else {
       toggle.classList.add("empty");
@@ -166,14 +167,14 @@ export class LibraryTree {
 
     const count = document.createElement("span");
     count.className = "tree-count";
-    count.textContent = node.total.toLocaleString("nb-NO");
+    count.textContent = node.total.toLocaleString(intlLocale());
 
     const missingCount = this.missing.get(k) ?? 0;
     if (missingCount > 0) {
       const badge = document.createElement("span");
       badge.className = "tree-missing";
-      badge.textContent = `! ${missingCount.toLocaleString("nb-NO")}`;
-      badge.title = `${missingCount} bilde${missingCount === 1 ? "" : "r"} mangler på disk – høyreklikk for å koble på nytt`;
+      badge.textContent = `! ${missingCount.toLocaleString(intlLocale())}`;
+      badge.title = t("tree.missingTip", { n: missingCount });
       row.append(toggle, name, badge, count);
     } else {
       row.append(toggle, name, count);

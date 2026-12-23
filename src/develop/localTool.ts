@@ -8,6 +8,7 @@
 // Overlegget fanger bare musen på håndtakene (eller hele bildet mens du maler).
 import "./localTool.css";
 
+import { getLocale, t } from "../i18n";
 import { mapPoint, type Affine, type Geometry } from "./geometry";
 import {
   MASK_SLIDERS,
@@ -75,8 +76,10 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
   return el;
 }
 
-const TYPE_NAMES = { linear: "Gradert", radial: "Radielt", brush: "Pensel" } as const;
-const label = (m: LocalMask, i: number): string => `${TYPE_NAMES[m.type]} ${i + 1}`;
+const fmtDec = (s: string): string => (getLocale() === "en" ? s : s.replace(".", ","));
+const typeName = (type: LocalMask["type"]): string =>
+  type === "linear" ? t("loc.type.linear") : type === "radial" ? t("loc.type.radial") : t("loc.type.brush");
+const label = (m: LocalMask, i: number): string => `${typeName(m.type)} ${i + 1}`;
 
 function loadBrush(): BrushSettings {
   const def: BrushSettings = { size: 0.05, feather: 0.5, flow: 0.6, erase: false };
@@ -156,9 +159,9 @@ export class LocalTool {
     const add = document.createElement("div");
     add.className = "local-add";
     for (const [type, text, title] of [
-      ["linear", "+ Gradert", "Gradert filter – f.eks. mørkere himmel"],
-      ["radial", "+ Radielt", "Radielt filter – f.eks. løfte et ansikt"],
-      ["brush", "+ Pensel", "Mal effekten fritt (B)"],
+      ["linear", t("loc.add.linear"), t("loc.add.linearTip")],
+      ["radial", t("loc.add.radial"), t("loc.add.radialTip")],
+      ["brush", t("loc.add.brush"), t("loc.add.brushTip")],
     ] as const) {
       const b = document.createElement("button");
       b.type = "button";
@@ -173,7 +176,7 @@ export class LocalTool {
     this.list = document.createElement("div");
     this.list.className = "local-list";
     this.list.setAttribute("role", "listbox");
-    this.list.setAttribute("aria-label", "Lokale justeringer");
+    this.list.setAttribute("aria-label", t("loc.aria"));
 
     // Penselverktøy (vises når en penselmaske er valgt)
     this.brushBox = document.createElement("div");
@@ -184,9 +187,9 @@ export class LocalTool {
     this.paintButton.addEventListener("click", () => this.togglePaint());
     this.brushBox.append(this.paintButton);
     const brushDefs = [
-      { key: "size", label: "Størrelse", min: BRUSH_MIN * 100, max: BRUSH_MAX * 100, step: 0.1, get: () => this.brush.size * 100, set: (v: number) => (this.brush.size = v / 100), fmt: (v: number) => `${v.toFixed(1).replace(".", ",")} %` },
-      { key: "feather", label: "Myk kant", min: 0, max: 100, step: 1, get: () => this.brush.feather * 100, set: (v: number) => (this.brush.feather = v / 100), fmt: (v: number) => String(Math.round(v)) },
-      { key: "flow", label: "Styrke", min: 10, max: 100, step: 1, get: () => this.brush.flow * 100, set: (v: number) => (this.brush.flow = v / 100), fmt: (v: number) => String(Math.round(v)) },
+      { key: "size", label: t("loc.brush.size"), min: BRUSH_MIN * 100, max: BRUSH_MAX * 100, step: 0.1, get: () => this.brush.size * 100, set: (v: number) => (this.brush.size = v / 100), fmt: (v: number) => `${fmtDec(v.toFixed(1))} %` },
+      { key: "feather", label: t("loc.brush.feather"), min: 0, max: 100, step: 1, get: () => this.brush.feather * 100, set: (v: number) => (this.brush.feather = v / 100), fmt: (v: number) => String(Math.round(v)) },
+      { key: "flow", label: t("loc.brush.flow"), min: 10, max: 100, step: 1, get: () => this.brush.flow * 100, set: (v: number) => (this.brush.flow = v / 100), fmt: (v: number) => String(Math.round(v)) },
     ] as const;
     for (const def of brushDefs) {
       const row = document.createElement("div");
@@ -221,7 +224,7 @@ export class LocalTool {
       this.brush.erase = this.eraseBox.checked;
       this.updateCursor();
     });
-    eraseRow.append(this.eraseBox, document.createTextNode(" Viskelær (eller hold Alt)"));
+    eraseRow.append(this.eraseBox, document.createTextNode(t("loc.brush.erase")));
     this.brushInfo = document.createElement("p");
     this.brushInfo.className = "crop-help";
     this.brushBox.append(eraseRow, this.brushInfo);
@@ -243,7 +246,7 @@ export class LocalTool {
       input.min = String(def.min);
       input.max = String(def.max);
       input.step = String(def.step);
-      input.title = "Dobbeltklikk for å nullstille";
+      input.title = t("loc.dblReset");
       const set = (v: number): void => {
         const value = Math.min(def.max, Math.max(def.min, Number.isFinite(v) ? v : def.def));
         out.textContent = def.format(value);
@@ -264,7 +267,7 @@ export class LocalTool {
     this.invertBox = document.createElement("input");
     this.invertBox.type = "checkbox";
     this.invertBox.addEventListener("change", () => this.patchSelected({ invert: this.invertBox.checked ? 1 : 0 }));
-    this.invertRow.append(this.invertBox, document.createTextNode(" Inverter (virker utenfor)"));
+    this.invertRow.append(this.invertBox, document.createTextNode(t("loc.invert")));
     this.editor.append(this.invertRow);
 
     const showRow = document.createElement("label");
@@ -273,18 +276,18 @@ export class LocalTool {
     this.showBox.type = "checkbox";
     this.showBox.checked = this.show;
     this.showBox.addEventListener("change", () => this.setShow(this.showBox.checked));
-    showRow.append(this.showBox, document.createTextNode(" Vis masker (M)"));
+    showRow.append(this.showBox, document.createTextNode(t("loc.showMasks")));
 
     const overlayRow = document.createElement("label");
     overlayRow.className = "local-check";
     this.overlayBox = document.createElement("input");
     this.overlayBox.type = "checkbox";
     this.overlayBox.addEventListener("change", () => this.setOverlay(this.overlayBox.checked));
-    overlayRow.append(this.overlayBox, document.createTextNode(" Vis maskeområde i rødt (O)"));
+    overlayRow.append(this.overlayBox, document.createTextNode(t("loc.showOverlay")));
 
     const help = document.createElement("p");
     help.className = "crop-help";
-    help.textContent = "Dra i håndtakene på bildet. Delete sletter valgt maske.";
+    help.textContent = t("loc.help");
 
     slot.replaceChildren(add, this.list, this.brushBox, this.editor, showRow, overlayRow, help);
     this.syncBrushControls();
@@ -321,7 +324,7 @@ export class LocalTool {
         del.type = "button";
         del.className = "preset-delete";
         del.textContent = "×";
-        del.title = `Slett ${label(m, i).toLowerCase()}`;
+        del.title = t("loc.deleteTip", { name: label(m, i).toLowerCase() });
         del.setAttribute("aria-label", del.title);
         del.disabled = locked;
         del.addEventListener("click", () => this.remove(m.id));
@@ -351,9 +354,7 @@ export class LocalTool {
         this.paintButton.disabled = locked;
         const used = brushNumberCount(sel);
         const strokes = sel.strokes?.length ?? 0;
-        this.brushInfo.textContent =
-          `${strokes} strøk · ${Math.round((100 * used) / MAX_BRUSH_NUMBERS)} % av plassen brukt. ` +
-          "B = mal av/på, Alt = visk ut, [ ] = størrelse.";
+        this.brushInfo.textContent = t("loc.brushInfo", { strokes, pct: Math.round((100 * used) / MAX_BRUSH_NUMBERS) });
       }
     }
     this.layout();
@@ -492,7 +493,7 @@ export class LocalTool {
 
   private setPaint(on: boolean): void {
     this.paintOn = on;
-    this.paintButton.textContent = on ? "Maler … (B for å stoppe)" : "Mal (B)";
+    this.paintButton.textContent = on ? t("loc.painting") : t("loc.paint");
     this.paintButton.classList.toggle("active", on);
     this.paintButton.setAttribute("aria-pressed", String(on));
     if (on && !this.show) this.setShow(true);
@@ -502,7 +503,7 @@ export class LocalTool {
 
   private syncBrushControls(): void {
     const values = { size: this.brush.size * 100, feather: this.brush.feather * 100, flow: this.brush.flow * 100 };
-    const fmt = { size: (v: number) => `${v.toFixed(1).replace(".", ",")} %`, feather: (v: number) => String(Math.round(v)), flow: (v: number) => String(Math.round(v)) };
+    const fmt = { size: (v: number) => `${fmtDec(v.toFixed(1))} %`, feather: (v: number) => String(Math.round(v)), flow: (v: number) => String(Math.round(v)) };
     for (const key of ["size", "feather", "flow"] as const) {
       const s = this.brushSliders.get(key);
       if (!s) continue;
@@ -510,7 +511,7 @@ export class LocalTool {
       s.out.textContent = fmt[key](values[key]);
     }
     this.eraseBox.checked = this.brush.erase;
-    this.paintButton.textContent = this.paintOn ? "Maler … (B for å stoppe)" : "Mal (B)";
+    this.paintButton.textContent = this.paintOn ? t("loc.painting") : t("loc.paint");
   }
 
   private saveBrush(): void {
@@ -598,12 +599,12 @@ export class LocalTool {
   private addMask(type: "linear" | "radial" | "brush"): void {
     const src = this.host.source();
     if (!src || this.host.locked()) {
-      this.host.status("Åpne et bilde (og vent til det er lastet) for å legge til lokale justeringer", true);
+      this.host.status(t("loc.openFirst"), true);
       return;
     }
     const masks = cloneMasks(this.host.settings().masks);
     if (masks.length >= MAX_MASKS) {
-      this.host.status(`Maks ${MAX_MASKS} lokale justeringer per bilde`, true);
+      this.host.status(t("loc.maxLimit", { max: MAX_MASKS }), true);
       return;
     }
     const g = this.host.geometry();
@@ -633,7 +634,7 @@ export class LocalTool {
     this.commit(masks);
     if (type === "brush") {
       this.setPaint(true);
-      this.host.status("Mal på bildet. Alt = visk ut, [ ] = penselstørrelse, B eller Esc = ferdig.");
+      this.host.status(t("loc.paintStatus"));
     }
   }
 
@@ -665,7 +666,7 @@ export class LocalTool {
       const m = masks.find((x) => x.id === this.selectedId);
       if (!p || !m) return;
       if (brushNumberCount(m) + 2 > MAX_BRUSH_NUMBERS) {
-        this.host.status("Penselmasken er full – lag en ny pensel eller slett noen strøk (Ctrl+Z)", true);
+        this.host.status(t("loc.brushFull"), true);
         return;
       }
       (m.strokes ??= []).push({

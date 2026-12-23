@@ -1,5 +1,6 @@
 // Trinn 32: uforstyrret bildeutvalg. Endrer ikke originalfiler.
 import { api, thumbUrl, type FileEntry } from '../api';
+import { t } from '../i18n';
 import './reviewMode.css';
 
 export interface ReviewHost {
@@ -24,26 +25,26 @@ export class ReviewMode {
 
   constructor(private host: ReviewHost) {
     this.dialog.className = 'kr-review';
-    this.dialog.setAttribute('aria-label', 'Gjennomgangsmodus');
+    this.dialog.setAttribute('aria-label', t('rev.aria'));
     const header = document.createElement('header');
-    const heading = document.createElement('strong'); heading.textContent = 'Gjennomgang';
-    const close = this.button('Lukk (Esc)', () => this.close());
+    const heading = document.createElement('strong'); heading.textContent = t('rev.title');
+    const close = this.button(t('rev.close'), () => this.close());
     header.append(heading, this.title, this.count, close);
     const stage = document.createElement('div'); stage.className = 'kr-review-stage';
     this.image.alt = ''; this.image.draggable = false; stage.append(this.image);
     const controls = document.createElement('footer');
-    const prev = this.button('← Forrige', () => this.step(-1));
-    const next = this.button('Neste →', () => this.step(1));
-    const compare = this.button('Sammenlign neste (C)', () => this.compareNext());
-    const pick = this.button('P · Valgt', () => void this.flag(1));
-    const reject = this.button('X · Forkast', () => void this.flag(-1));
-    const clear = this.button('U · Fjern flagg', () => void this.flag(0));
+    const prev = this.button(t('rev.prev'), () => this.step(-1));
+    const next = this.button(t('rev.next'), () => this.step(1));
+    const compare = this.button(t('rev.compareNext'), () => this.compareNext());
+    const pick = this.button(t('rev.pick'), () => void this.flag(1));
+    const reject = this.button(t('rev.reject'), () => void this.flag(-1));
+    const clear = this.button(t('rev.clear'), () => void this.flag(0));
     const autoLabel = document.createElement('label');
     this.advance.type = 'checkbox'; this.advance.checked = true;
-    autoLabel.append(this.advance, document.createTextNode(' Neste etter vurdering'));
+    autoLabel.append(this.advance, document.createTextNode(t('rev.autoAdvance')));
     controls.append(prev, next, compare, this.rating, pick, reject, clear, autoLabel);
     const help = document.createElement('div'); help.className = 'kr-review-help';
-    help.textContent = '1–5: stjerner · 0: fjern stjerner · P: valgt · X: forkast · U: fjern flagg · ←/→: bla · Esc: lukk';
+    help.textContent = t('rev.help');
     this.dialog.append(header, stage, controls, help);
     document.body.append(this.dialog);
     this.dialog.addEventListener('close', () => { this.openState = false; this.files = []; });
@@ -70,7 +71,7 @@ export class ReviewMode {
   open(): void {
     if (this.dialog.open) return;
     this.files = [...this.host.files()];
-    if (!this.files.length) { this.host.status('Ingen bilder i gjeldende visning.', true); return; }
+    if (!this.files.length) { this.host.status(t('rev.empty'), true); return; }
     const selected = this.host.selected();
     this.index = Math.max(0, selected ? this.files.findIndex(f => f.id === selected.id) : 0);
     this.render(); this.dialog.showModal(); this.openState = true;
@@ -80,7 +81,7 @@ export class ReviewMode {
     if (this.busy) return;
     const first = this.current();
     const second = this.files[this.index + 1];
-    if (!first || !second) { this.host.status('Ingen neste bilde å sammenligne.', true); return; }
+    if (!first || !second) { this.host.status(t('rev.noNext'), true); return; }
     // Close review modal before opening the existing comparison modal.
     this.close();
     this.host.compare(first, second);
@@ -107,13 +108,13 @@ export class ReviewMode {
     try {
       const res = await api.setFileMarks([f.id], patch);
       const saved = res.files.find(x => x.id === f.id);
-      if (!saved) throw new Error('Bildet finnes ikke i katalogen.');
+      if (!saved) throw new Error(t('rev.missing'));
       f.rating = saved.rating; f.flag = saved.flag; f.label = saved.label;
       this.host.updated(f);
       if (res.warnings.length) this.host.status(res.warnings.join(' · '), true);
       if (this.advance.checked && this.index < this.files.length - 1) this.index++;
       this.render();
-    } catch (err) { this.host.status(`Kunne ikke lagre vurdering: ${String(err)}`, true); }
+    } catch (err) { this.host.status(t('rev.saveErr', { err: String(err) }), true); }
     finally { this.busy = false; }
   }
 }

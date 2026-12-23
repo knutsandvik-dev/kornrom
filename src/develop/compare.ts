@@ -2,6 +2,7 @@
 // Skillelinjen kan dras. Y slår av/på. Valget og posisjonen huskes.
 // Selve delingen skjer i shaderen (uSplitX), så begge sider viser nøyaktig samme piksler/utsnitt.
 import "./compare.css";
+import { t } from "../i18n";
 
 const STORAGE_KEY = "kornrom.compare.v1";
 const MIN = 0.02;
@@ -25,25 +26,25 @@ export class CompareSplit {
     this.overlay.hidden = true;
     this.line = document.createElement("div");
     this.line.className = "compare-line";
-    this.line.title = "Dra for å flytte skillet (Y slår av)";
+    this.line.title = t("cmp.dragTip");
     const knob = document.createElement("div");
     knob.className = "compare-knob";
     knob.textContent = "⇔";
     this.line.append(knob);
     const before = document.createElement("span");
     before.className = "compare-tag before";
-    before.textContent = "Før";
+    before.textContent = t("cmp.before");
     const after = document.createElement("span");
     after.className = "compare-tag after";
-    after.textContent = "Etter";
+    after.textContent = t("cmp.after");
     this.overlay.append(this.line, before, after);
     stage.append(this.overlay);
 
     this.button = document.createElement("button");
     this.button.type = "button";
     this.button.className = "small";
-    this.button.textContent = "Delt visning (Y)";
-    this.button.title = "Delt visning: før til venstre, etter til høyre (Y)";
+    this.button.textContent = t("cmp.btn");
+    this.button.title = t("cmp.btnTip");
     this.button.setAttribute("aria-pressed", "false");
     this.button.addEventListener("click", () => this.toggle());
     insertAfter.after(this.button);

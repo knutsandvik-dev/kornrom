@@ -4,6 +4,7 @@ import "./editor.css";
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { api, thumbUrl, type FileEntry } from "../api";
+import { getLocale, t } from "../i18n";
 import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
 import { Pipeline } from "../gl/pipeline";
@@ -242,9 +243,9 @@ export class Editor {
     if (!el.stage.querySelector(".kr-proofing-toggle")) {
       const PROOF_KEY = "kornrom.proofingBg.v1";
       const modes: Array<[string, string, string]> = [
-        ["dark", "Mørk", "Mørk mørkeromsbakgrunn"],
-        ["gray", "Grå", "Nøytral 18 % grå bakgrunn"],
-        ["light", "Lys", "Lys papirbakgrunn"],
+        ["dark", t("ed.bg.dark"), t("ed.bg.darkTip")],
+        ["gray", t("ed.bg.gray"), t("ed.bg.grayTip")],
+        ["light", t("ed.bg.light"), t("ed.bg.lightTip")],
       ];
       let current = "dark";
       try {
@@ -318,18 +319,18 @@ export class Editor {
       });
       const pct = document.createElement("span");
       pct.className = "kr-zoom-pill-pct";
-      pct.title = "Gjeldende forstørrelse (rullehjul for å zoome)";
-      const plusBtn = mkBtn("+", "Zoom inn (+)", () => {
+      pct.title = t("ed.zoomTip");
+      const plusBtn = mkBtn("+", t("cv.zoomIn") + " (+)", () => {
         if (!this.viewport.hasImage) return;
         this.viewport.zoomStep(1);
         this.afterViewChange();
       });
-      const fitBtn = mkBtn("Tilpass", "Tilpass hele bildet (0)", () => {
+      const fitBtn = mkBtn(t("cv.fit"), t("cv.fitTip") + " (0)", () => {
         if (!this.viewport.hasImage) return;
         this.viewport.applyFit();
         this.afterViewChange();
       });
-      const z100Btn = mkBtn("100 %", "Vis i 100 % (Z)", () => {
+      const z100Btn = mkBtn("100 %", "100% (Z)", () => {
         if (!this.viewport.hasImage) return;
         this.viewport.zoom100();
         this.afterViewChange();
@@ -358,7 +359,7 @@ export class Editor {
           this.requestRender();
           this.panel.setSaveState(copy ? `Kopi: ${copy.name}` : "Redigeringer lastet");
         } catch (err) {
-          this.cb.onStatus(`Kunne ikke åpne kopi: ${errorText(err)}`, true);
+          this.cb.onStatus(t("ed.copyOpenErr", { err: errorText(err) }), true);
         }
       },
       onPromote: (copy) => {
@@ -468,7 +469,7 @@ export class Editor {
     canvas.addEventListener("wheel", (ev) => this.onWheel(ev), { passive: false });
     canvas.addEventListener("webglcontextlost", (ev) => {
       ev.preventDefault();
-      this.showError("Grafikkonteksten gikk tapt – prøver å gjenopprette …");
+      this.showError(t("ed.glLost"));
     });
     canvas.addEventListener("webglcontextrestored", () => {
       try {
@@ -756,7 +757,7 @@ export class Editor {
     } catch (err) {
       this.pipelineError =
         `Redigering krever WebGL2, men det kunne ikke startes:\n${errorText(err)}\n\n` +
-        "Linux: prøv å starte med WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev\n" +
+        t("ed.linuxHint") +
         "og sjekk at grafikkdriveren er installert.";
       this.showError(this.pipelineError);
       return null;
@@ -847,8 +848,8 @@ export class Editor {
         this.placeholderTimer = null;
       }
       this.placeholder.clear();
-      this.showError(`Kunne ikke åpne bildet:\n${errorText(err)}`);
-      this.cb.onStatus(`Kunne ikke åpne ${file.fileName}`, true);
+      this.showError(t("ed.openErr", { err: errorText(err) }));
+      this.cb.onStatus(t("ed.openStatusErr", { name: file.fileName }), true);
     } finally {
       if (token === this.loadToken) this.el.loading.hidden = true;
     }
@@ -926,7 +927,7 @@ export class Editor {
       this.viewport.panBy(cx - centerX * img.width * this.viewport.scale - this.viewport.offsetX,
                           cy - centerY * img.height * this.viewport.scale - this.viewport.offsetY);
       this.afterViewChange();
-      this.cb.onStatus(`Detaljvisning: ${img.width} × ${img.height} (ikke full sensoroppløsning)`);
+      this.cb.onStatus(t("ed.detailView", { w: img.width, h: img.height }));
     } catch (err) {
       if (token === this.loadToken) this.cb.onStatus(`Kunne ikke laste detaljvisning: ${errorText(err)}`, true);
     } finally {
@@ -963,7 +964,7 @@ export class Editor {
     this.geomKey = "";
     this.resize();
     this.el.size.textContent = this.grainTest
-      ? "Korntest – grå gradient"
+      ? t("ed.grainTitle")
       : `${img.width} × ${img.height}${img.sourceIsRaw ? " · RAW" : ""}`;
   }
 
@@ -973,11 +974,7 @@ export class Editor {
     if (!pipeline || !this.preview) return;
     this.setGrainTest(!this.grainTest);
     this.showImage(this.grainTest ? makeGrainTestImage() : this.preview, pipeline);
-    this.cb.onStatus(
-      this.grainTest
-        ? "Korntest: juster Korn-gliderne og se på gradienten – trykk G for å gå tilbake til bildet"
-        : "Tilbake til bildet",
-    );
+    this.cb.onStatus(this.grainTest ? t("ed.grainStatus") : "");
   }
 
   private setGrainTest(on: boolean): void {
@@ -1004,11 +1001,8 @@ export class Editor {
       this.panel.setEnabled(false);
       this.virtualCopies.setEnabled(false);
       void this.virtualCopies.setFile(null);
-      this.panel.setSaveState("Låst", true);
-      this.cb.onStatus(
-        `Kunne ikke lese redigeringene for ${file.fileName}: ${errorText(err)} – filen er ikke endret, redigering er låst`,
-        true,
-      );
+      this.panel.setSaveState(t("ed.locked"), true);
+      this.cb.onStatus(t("ed.lockErr", { name: file.fileName, err: errorText(err) }), true);
     }
     this.panel.setValues(this.settings);
     this.ensureLut(this.settings.lut);
@@ -1179,7 +1173,7 @@ export class Editor {
     const file = this.file;
     const preview = this.preview;
     const pipeline = this.pipeline;
-    if (!file || !preview || !pipeline) throw new Error("Ingen bilde å eksportere");
+    if (!file || !preview || !pipeline) throw new Error(t("ed.noExport"));
     await this.flushSave();
     const settings = cloneSettings(this.settings);
     const grainSeed = this.grainSeed;
@@ -1243,7 +1237,7 @@ export class Editor {
     this.updateZoomLabel();
     this.el.canvas.classList.toggle("can-pan", this.viewport.canPan);
     this.el.size.textContent = this.crop?.active
-      ? "Beskjæring – hele rammen"
+      ? t("ed.cropFrame")
       : `${g.outW} × ${g.outH}${this.sourceIsRaw ? " · RAW" : ""}`;
     this.crop?.layout();
     this.local?.layout();
@@ -1298,34 +1292,32 @@ export class Editor {
     if (changed.length === 0) return "Ingen synlig endring";
 
     const labels: Record<string, string> = {
-      exposure: "Eksponering",
-      contrast: "Kontrast",
-      highlights: "Høylys",
-      shadows: "Skygger",
-      whites: "Hvitt",
-      blacks: "Svart",
-      temperature: "Temperatur",
-      tint: "Fargetone",
-      vibrance: "Livlighet",
-      saturation: "Metning",
-      texture: "Tekstur",
-      clarity: "Klarhet",
-      dehaze: "Disfjerning",
-      sharpness: "Skarphet",
-      sharpening: "Skarphet",
-      noiseReduction: "Støyreduksjon",
-      grain: "Korn",
-      grainAmount: "Korn",
-      halation: "Halation",
-      vignette: "Vignett",
-      lutStrength: "LUT-styrke",
+      exposure: t("slider.exposure"),
+      contrast: t("slider.contrast"),
+      highlights: t("ed.hist.highlights"),
+      shadows: t("slider.shadows"),
+      whites: t("slider.whites"),
+      blacks: t("slider.blacks"),
+      temperature: t("slider.temperature"),
+      tint: t("slider.tint"),
+      vibrance: t("slider.vibrance"),
+      saturation: t("slider.saturation"),
+      sharpness: t("slider.sharpAmount"),
+      sharpening: t("slider.sharpAmount"),
+      noiseReduction: t("ed.hist.noise"),
+      grain: t("clip.group.grain"),
+      grainAmount: t("clip.group.grain"),
+      halation: t("clip.group.halation"),
+      vignette: t("clip.group.vignette"),
+      lutStrength: "LUT",
     };
 
     const formatNumber = (key: string, value: number): string => {
       const prefix = value > 0 ? "+" : "";
       const decimals =
         key === "exposure" || key === "temperature" || key === "tint" ? 2 : 0;
-      const formatted = value.toFixed(decimals).replace(".", ",");
+      const num = value.toFixed(decimals);
+      const formatted = getLocale() === "en" ? num : num.replace(".", ",");
       return `${prefix}${formatted}${key === "exposure" ? " EV" : ""}`;
     };
 
@@ -1361,13 +1353,13 @@ export class Editor {
     ]);
 
     if (changed.every((key) => cropKeys.has(key))) {
-      return "Beskjæring og geometri";
+      return t("ed.hist.geometry");
     }
     if (changed.some((key) => key === "masks" || key.toLowerCase().includes("mask"))) {
-      return "Lokale justeringer";
+      return t("clip.group.local");
     }
 
-    return `${changed.length} justeringer`;
+    return `${changed.length} ${getLocale() === "en" ? "adjustments" : "justeringer"}`;
   }
 
   private renderHistory(): void {
@@ -1381,8 +1373,8 @@ export class Editor {
       b.type = "button";
       b.className = "kr-history-step";
       b.textContent =
-        i === 0 ? "Start / innlastet" : this.describeHistoryStep(states[i - 1], states[i]);
-      b.title = i === index ? "Gjeldende tilstand" : "Gå til dette redigeringssteget";
+        i === 0 ? t("nhist.start") : this.describeHistoryStep(states[i - 1], states[i]);
+      b.title = i === index ? t("ed.hist.current") : t("ed.hist.jump");
       b.setAttribute("aria-current", String(i === index));
       b.disabled = i === index || this.editsLocked;
       b.addEventListener("click", () => this.jumpHistory(i));
@@ -1401,7 +1393,7 @@ export class Editor {
     if (!this._active || this.editsLocked || !this.preview || this.grainTest) return;
     const snapshot = direction < 0 ? this.history.undo() : this.history.redo();
     if (!snapshot) {
-      this.cb.onStatus(direction < 0 ? "Ingenting å angre" : "Ingenting å gjøre om");
+      this.cb.onStatus(direction < 0 ? t("ed.nothingUndo") : t("ed.nothingRedo"));
       return;
     }
     this.hoverSettings = null;
@@ -1414,9 +1406,7 @@ export class Editor {
       this.restoring = false;
     }
     const left = this.history.undoCount;
-    this.cb.onStatus(
-      `${direction < 0 ? "Angret" : "Gjort om"} · ${left} steg kan angres · Ctrl+Shift+Z gjør om`,
-    );
+    this.cb.onStatus(direction < 0 ? t("ed.undid", { left }) : t("ed.redid", { left }));
   }
 
   // ---------- Klippevarsel (trinn 22) ----------
@@ -1425,9 +1415,7 @@ export class Editor {
     this.clipWarn = !this.clipWarn;
     this.histo?.setClipWarn(this.clipWarn);
     this.requestRender();
-    this.cb.onStatus(
-      this.clipWarn ? "Klippevarsel på: rødt = utbrente høylys, blått = tette skygger (J slår av)" : "Klippevarsel av",
-    );
+    this.cb.onStatus(this.clipWarn ? t("ed.clipOn") : t("ed.clipOff"));
   }
 
   // ---------- Lagring ----------
@@ -1610,7 +1598,7 @@ export class Editor {
     this.bypass = on;
     this.el.before.setAttribute("aria-pressed", String(on));
     this.el.before.classList.toggle("active", on);
-    this.el.before.textContent = on ? "Viser FØR (\\)" : "Vis før (\\)";
+    this.el.before.textContent = on ? t("ed.showingBefore") : t("ed.showBefore");
   }
 
   private showError(message: string | null): void {
@@ -1638,7 +1626,7 @@ export class Editor {
     this.el.canvas.style.cursor = on ? "crosshair" : "";
     if (on) {
       if (this.crop.active) this.crop.exit();
-      this.cb.onStatus("Hvitbalanse-pipette: klikk på et nøytralt grått eller hvitt område (Esc avbryter).");
+      this.cb.onStatus(t("ed.wbPickActive"));
     }
   }
 
@@ -1696,7 +1684,7 @@ export class Editor {
     const rgb = this.sampleLinearRgbAt(ev);
     this.setWbPicking(false);
     if (!rgb) {
-      this.cb.onStatus("For mørkt eller ugyldig punkt for hvitbalanse.", true);
+      this.cb.onStatus(t("ed.wbPickBad"), true);
       return;
     }
     const [mr, mg, mb] = rgb;

@@ -1,6 +1,7 @@
 // UI-12: venstre panel i Rediger – søk, favoritter, LUT-liste med hover og sammenleggbare seksjoner.
 // Flytter og pynter eksisterende elementer. All redigeringslogikk går via handlerne (editor.ts).
 import "./leftLibrary.css";
+import { t } from "../i18n";
 import type { LutInfo } from "./lut";
 
 const OPEN_KEY = "kornrom.ui12.open.v1";
@@ -119,8 +120,8 @@ export class LeftLibrary {
     this.search = document.createElement("input");
     this.search.type = "search";
     this.search.className = "kr12-search";
-    this.search.placeholder = "Søk i presets og LUT-er";
-    this.search.setAttribute("aria-label", "Søk i presets og LUT-er");
+    this.search.placeholder = t("leftLib.searchPh");
+    this.search.setAttribute("aria-label", t("leftLib.searchPh"));
     this.search.addEventListener("input", () => {
       this.query = this.search.value.trim().toLowerCase();
       this.applyFilter();

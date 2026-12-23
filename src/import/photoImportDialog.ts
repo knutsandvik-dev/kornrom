@@ -35,7 +35,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
 
   const dialog = document.createElement("dialog");
   dialog.className = "kr22-dialog";
-  dialog.setAttribute("aria-label", "Importer bilder");
+  dialog.setAttribute("aria-label", t("import.dialogAria"));
 
   const title = document.createElement("h2");
   title.textContent = t("import.title");
@@ -63,11 +63,11 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const newRollName = document.createElement("input");
   newRollName.type = "text";
   newRollName.maxLength = 80;
-  newRollName.placeholder = "Navn på ny filmrull";
+  newRollName.placeholder = t("import.newRollName");
   const newRollStock = document.createElement("input");
   newRollStock.type = "text";
   newRollStock.maxLength = 120;
-  newRollStock.placeholder = "Filmtype (valgfritt, f.eks. Portra 400)";
+  newRollStock.placeholder = t("import.newRollStock");
   newRollWrap.append(newRollName, newRollStock);
   rollSelect.addEventListener("change", () => {
     newRollWrap.hidden = rollSelect.value !== "__new__";
@@ -80,15 +80,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     try {
       const rolls = await invoke<RollOption[]>("list_film_rolls");
       const opts = [
-        new Option("Ingen filmrull", ""),
+        new Option(t("import.noRoll"), ""),
         ...rolls.map((r) => new Option(r.filmStock ? `${r.name} · ${r.filmStock}` : r.name, String(r.id))),
-        new Option("+ Ny filmrull…", "__new__"),
+        new Option(t("import.newRollOpt"), "__new__"),
       ];
       rollSelect.replaceChildren(...opts);
       rollSelect.value = opts.some((o) => o.value === prev) ? prev : "";
       newRollWrap.hidden = rollSelect.value !== "__new__";
     } catch {
-      rollSelect.replaceChildren(new Option("Ingen filmrull", ""), new Option("+ Ny filmrull…", "__new__"));
+      rollSelect.replaceChildren(new Option(t("import.noRoll"), ""), new Option(t("import.newRollOpt"), "__new__"));
     }
   };
 
@@ -96,18 +96,18 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   choose.className = "kr22-choose";
   const all = document.createElement("button");
   all.type = "button";
-  all.textContent = "Velg alle";
+  all.textContent = t("import.selectAll");
   const onlyNew = document.createElement("button");
   onlyNew.type = "button";
-  onlyNew.textContent = "Velg bare nye";
+  onlyNew.textContent = t("import.selectOnlyNew");
   const none = document.createElement("button");
   none.type = "button";
-  none.textContent = "Fjern alle";
+  none.textContent = t("import.selectNone");
   choose.append(all, onlyNew, none);
 
   const list = document.createElement("div");
   list.className = "kr22-list kr22-grid";
-  list.setAttribute("aria-label", "Bilder som kan importeres");
+  list.setAttribute("aria-label", t("import.gridAria"));
 
   const summary = document.createElement("p");
   summary.className = "kr22-summary";
@@ -116,10 +116,10 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const copy = document.createElement("button");
   copy.type = "button";
   copy.className = "is-primary";
-  copy.textContent = "Kopier og registrer";
+  copy.textContent = t("import.copyBtn");
   const close = document.createElement("button");
   close.type = "button";
-  close.textContent = "Lukk";
+  close.textContent = t("import.closeBtn");
   const foot = document.createElement("div");
   foot.className = "kr22-actions";
   foot.append(copy, close);
@@ -161,7 +161,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         .then((buf) => {
           if (epoch !== thumbEpoch || source !== currentSource) return;
           if (!buf || buf.byteLength === 0) {
-            job.placeholder.textContent = "Ingen forhåndsvisning";
+            job.placeholder.textContent = t("import.noPreview");
             return;
           }
           const url = URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
@@ -183,8 +183,8 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const update = (): void => {
     const size = files.filter((f) => selected.has(f.relativePath)).reduce((sum, f) => sum + f.size, 0);
     const dupCount = duplicates.size;
-    const dupPart = dupCount > 0 ? ` · ${dupCount} finnes allerede` : "";
-    summary.textContent = `${selected.size} av ${files.length} bilder valgt · ${formatMiB(size)}${dupPart}`;
+    const dupPart = dupCount > 0 ? t("import.dupCount", { n: dupCount }) : "";
+    summary.textContent = t("import.summary", { sel: selected.size, total: files.length, size: formatMiB(size), dup: dupPart });
     copy.disabled = busy || !source || !destination || selected.size === 0;
     onlyNew.disabled = busy || files.length === 0 || dupCount === 0;
     all.disabled = busy || files.length === 0;
@@ -204,7 +204,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     if (files.length === 0) {
       const empty = document.createElement("p");
       empty.className = "kr22-empty";
-      empty.textContent = source ? "Ingen støttede bildefiler funnet i kilden." : "Velg en kildemappe for å se forhåndsvisninger.";
+      empty.textContent = source ? t("import.emptySource") : t("import.emptyNoSource");
       list.append(empty);
       update();
       return;
@@ -233,7 +233,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       card.className = "kr22-card";
       if (dup) card.classList.add(dup.sameSize ? "is-duplicate" : "is-duplicate-diff");
       card.title = dup
-        ? `${f.relativePath}\n${dup.sameSize ? "Finnes allerede i målmappe (samme størrelse)" : `Finnes i målmappe (${formatMiB(dup.existingSize)} vs ${formatMiB(f.size)})`}`
+        ? `${f.relativePath}\n${dup.sameSize ? t("import.dupSameTip") : t("import.dupDiffTip", { existing: formatMiB(dup.existingSize), incoming: formatMiB(f.size) })}`
         : f.relativePath;
 
       const media = document.createElement("div");
@@ -273,7 +273,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       if (dup) {
         const badge = document.createElement("span");
         badge.className = dup.sameSize ? "kr22-dup-badge" : "kr22-dup-badge diff";
-        badge.textContent = dup.sameSize ? "Finnes" : "Annen str.";
+        badge.textContent = dup.sameSize ? t("import.dupBadgeSame") : t("import.dupBadgeDiff");
         media.append(badge);
       }
 
@@ -319,7 +319,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   };
 
   const pick = async (): Promise<string | null> => {
-    const result = await open({ directory: true, multiple: false, title: "Velg bildemappe" });
+    const result = await open({ directory: true, multiple: false, title: t("import.pickFolderTitle") });
     return typeof result === "string" ? result : null;
   };
 
@@ -338,7 +338,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       await refreshDuplicates(true);
       render(true);
     } catch (e) {
-      summary.textContent = `Kunne ikke skanne: ${String(e)}`;
+      summary.textContent = t("import.scanErr", { err: String(e) });
     } finally {
       busy = false;
       update();
@@ -381,7 +381,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     if (busy || !source || !destination || !selected.size) return;
     busy = true;
     update();
-    summary.textContent = "Kopierer og verifiserer SHA-256…";
+    summary.textContent = t("import.copying");
     try {
       const results = await invoke<Outcome[]>("copy_import_files", {
         source,
@@ -406,7 +406,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
               rollId = created.id;
               newRollName.value = "";
               newRollStock.value = "";
-              rollNote = ` · opprettet filmrull «${created.name}»`;
+              rollNote = t("import.rollCreated", { name: created.name });
             }
           } else {
             const parsed = Number(rollSelect.value);
@@ -421,19 +421,19 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
               linked = await invoke<number>("film_roll_add_by_paths", { rollId, destination, relativePaths: rels });
             }
             window.dispatchEvent(new CustomEvent("kornrom:film-rolls-changed"));
-            if (linked > 0) rollNote += ` (${linked} lagt i filmrull)`;
-            else rollNote += " (knytt bildene til filmrullen når skanningen er ferdig)";
+            if (linked > 0) rollNote += t("import.rollLinked", { n: linked });
+            else rollNote += t("import.rollLinkLater");
           }
         } catch (err) {
-          rollNote = ` · filmrull ikke oppdatert (${String(err)})`;
+          rollNote = t("import.rollUpdateErr", { err: String(err) });
         }
       }
       await refreshDuplicates(false);
       await loadRolls();
       render(false);
-      summary.textContent = `${copied} bilder kopiert og verifisert. ${results.length - copied} hoppet over. ${copied ? "Målmappe sendt til bibliotekskanning." : ""}${rollNote}`;
+      summary.textContent = t("import.doneSummary", { copied, skipped: results.length - copied, scan: copied ? t("import.doneScanSent") : "", roll: rollNote });
     } catch (e) {
-      summary.textContent = `Importfeil: ${String(e)}. Kontroller målmappe før nytt forsøk.`;
+      summary.textContent = t("import.error", { err: String(e) });
     } finally {
       busy = false;
       update();

@@ -1,5 +1,6 @@
 // Kornrom LUT administrator: non-destructive hide/restore of imported LUTs.
 // Only the visible select is filtered. Stored LUT files are never modified.
+import { t } from "../i18n";
 const KEY = "kornrom.hiddenLuts.v1";
 
 export function readHiddenLuts(): Set<string> {
@@ -54,9 +55,9 @@ export function installLutAdmin(
     dialog.setAttribute("aria-label", "Administrer LUT-er");
     dialog.style.cssText = "max-width:min(560px,92vw);max-height:80vh;overflow:auto;padding:20px";
     const title = document.createElement("h2"); title.textContent = "Administrer LUT-er";
-    const desc = document.createElement("p"); desc.textContent = "Fjern haken for å skjule en importert profil. Ingen filer slettes. Innebygde profiler kan ikke skjules.";
-    const search = document.createElement("input"); search.type = "search"; search.placeholder = "Søk etter LUT";
-    search.setAttribute("aria-label", "Søk etter LUT"); search.style.cssText = "width:100%;padding:8px;margin-bottom:12px";
+    const desc = document.createElement("p"); desc.textContent = t("lut.adminDesc");
+    const search = document.createElement("input"); search.type = "search"; search.placeholder = t("lut.searchPh");
+    search.setAttribute("aria-label", t("lut.searchPh")); search.style.cssText = "width:100%;padding:8px;margin-bottom:12px";
     // KR_LUT_CATEGORY_V1: filter only; original LUT files are untouched.
     const category = document.createElement("select");
     category.setAttribute("aria-label", "Filtrer LUT-kategori");

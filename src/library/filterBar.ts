@@ -5,6 +5,7 @@
 import "./filterBar.css";
 
 import type { FileEntry } from "../api";
+import { t } from "../i18n";
 import { LABELS } from "./marks";
 import { QUERY_HELP, compileQuery, type CompiledQuery } from "./query";
 import { SORT_OPTIONS, isSortKey, sortFiles, type SortKey } from "./sorting";
@@ -154,22 +155,22 @@ export class FilterBar {
     this.root = document.createElement("div");
     this.root.className = "filter-bar";
     this.root.setAttribute("role", "search");
-    this.root.setAttribute("aria-label", "Søk, filtrer og sorter bilder");
+    this.root.setAttribute("aria-label", t("filter.aria"));
 
     // ---------- Søk ----------
     const searchBox = document.createElement("div");
     searchBox.className = "filter-search";
     this.text = document.createElement("input");
     this.text.type = "search";
-    this.text.placeholder = "Søk i bilder …";
-    this.text.setAttribute("aria-label", "Søk i navn, mapper, kamera og nøkkelord");
+    this.text.placeholder = t("filter.searchPlaceholder");
+    this.text.setAttribute("aria-label", t("filter.searchAria"));
     this.text.maxLength = 300;
     const helpBtn = document.createElement("button");
     helpBtn.type = "button";
     helpBtn.className = "filter-help-btn";
     helpBtn.textContent = "?";
-    helpBtn.title = "Hjelp til søk";
-    helpBtn.setAttribute("aria-label", "Hjelp til søk");
+    helpBtn.title = t("filter.helpTip");
+    helpBtn.setAttribute("aria-label", t("filter.helpTip"));
     helpBtn.setAttribute("aria-expanded", "false");
     this.help = document.createElement("div");
     this.help.className = "filter-help";
@@ -192,7 +193,7 @@ export class FilterBar {
       table.append(tr);
     }
     const note = document.createElement("p");
-    note.textContent = "Klikk på et eksempel for å bruke det. Minus foran snur et ledd: -er:forkastet";
+    note.textContent = t("filter.helpNote");
     this.help.append(table, note);
     helpBtn.addEventListener("click", () => {
       this.help.hidden = !this.help.hidden;
@@ -204,42 +205,42 @@ export class FilterBar {
     scopeLabel.className = "filter-scope";
     this.scope = document.createElement("input");
     this.scope.type = "checkbox";
-    scopeLabel.title = "Søk og filtrer på tvers av alle bildemappene";
-    scopeLabel.append(this.scope, document.createTextNode(" Hele biblioteket"));
+    scopeLabel.title = t("filter.wholeLibraryTip");
+    scopeLabel.append(this.scope, document.createTextNode(t("filter.wholeLibrary")));
 
     // ---------- Filtre ----------
-    this.rating = select("Stjerner", [
-      ["all", "Alle stjerner"],
-      ["none", "Uten stjerner"],
-      ["1", "★ og mer"],
-      ["2", "★★ og mer"],
-      ["3", "★★★ og mer"],
-      ["4", "★★★★ og mer"],
+    this.rating = select(t("filter.stars"), [
+      ["all", t("filter.stars.all")],
+      ["none", t("filter.stars.none")],
+      ["1", t("filter.stars.ge", { stars: "★" })],
+      ["2", t("filter.stars.ge", { stars: "★★" })],
+      ["3", t("filter.stars.ge", { stars: "★★★" })],
+      ["4", t("filter.stars.ge", { stars: "★★★★" })],
       ["5", "★★★★★"],
     ]);
-    this.flag = select("Flagg", [
-      ["all", "Alle flagg"],
-      ["pick", "Valgt"],
-      ["notreject", "Ikke forkastet"],
-      ["reject", "Forkastet"],
-      ["none", "Uten flagg"],
+    this.flag = select(t("filter.flag"), [
+      ["all", t("filter.flag.all")],
+      ["pick", t("filter.flag.pick")],
+      ["notreject", t("filter.flag.notreject")],
+      ["reject", t("filter.flag.reject")],
+      ["none", t("filter.flag.none")],
     ]);
-    this.label = select("Fargeetikett", [
-      ["all", "Alle farger"],
-      ["any", "Med farge"],
-      ["none", "Uten farge"],
+    this.label = select(t("filter.label"), [
+      ["all", t("filter.label.all")],
+      ["any", t("filter.label.any")],
+      ["none", t("filter.label.none")],
       ...LABELS.map((l): [string, string] => [l.id, l.name]),
     ]);
-    this.edited = select("Redigert", [
-      ["all", "Redigert og ikke"],
-      ["yes", "Redigert"],
-      ["no", "Ikke redigert"],
+    this.edited = select(t("filter.edited"), [
+      ["all", t("filter.edited.all")],
+      ["yes", t("filter.edited.yes")],
+      ["no", t("filter.edited.no")],
     ]);
-    this.camera = select("Kamera", [["", "Alle kameraer"]]);
+    this.camera = select(t("filter.camera"), [["", t("filter.camera.all")]]);
 
     // ---------- Sortering ----------
     this.sort = select(
-      "Sorter",
+      t("filter.sort"),
       SORT_OPTIONS.map((o): [string, string] => [o.key, o.label]),
     );
     this.sort.classList.add("filter-sort");
@@ -247,7 +248,7 @@ export class FilterBar {
     this.reset = document.createElement("button");
     this.reset.type = "button";
     this.reset.className = "link";
-    this.reset.textContent = "Nullstill";
+    this.reset.textContent = t("filter.reset");
     this.reset.addEventListener("click", () => {
       this.state = { ...DEFAULT_FILTER };
       this.compiled = compileQuery("");
@@ -318,7 +319,7 @@ export class FilterBar {
     row2.className = "filter-row";
     const title = document.createElement("span");
     title.className = "filter-title";
-    title.textContent = "Filter";
+    title.textContent = t("filter.button");
     row2.append(title, this.rating, this.flag, this.label, this.edited, this.camera, this.reset);
     // UI-25D: Avanserte filtre vises ved behov.
     const filterToggle = document.createElement("button");
@@ -351,7 +352,7 @@ export class FilterBar {
         this.camera.value !== "";
 
       filterToggle.classList.toggle("has-filters", active);
-      filterToggle.textContent = active ? "Filter •" : "Filter";
+      filterToggle.textContent = active ? t("filter.buttonActive") : t("filter.button");
     };
 
     for (const control of [

@@ -2,6 +2,7 @@
 // Zoom og panorering er synkronisert. Ingen endring av originalfiler.
 import './compareView.css';
 import { api, thumbUrl, type FileEntry } from '../api';
+import { t } from '../i18n';
 
 type MarkPatch = { rating?: number; flag?: number };
 interface Hooks {
@@ -29,13 +30,13 @@ export class CompareView {
 
   constructor(private readonly hooks: Hooks) {
     this.dialog.className = 'compare-dialog';
-    this.dialog.setAttribute('aria-label', 'Sammenlign bilder');
+    this.dialog.setAttribute('aria-label', t('cv.title'));
     const header = document.createElement('header');
-    const title = document.createElement('strong'); title.textContent = 'Sammenlign bilder';
-    const minus = this.button('−', 'Zoom ut', () => this.setZoom(this.zoom / 1.25));
-    const plus = this.button('+', 'Zoom inn', () => this.setZoom(this.zoom * 1.25));
-    const fit = this.button('Tilpass', 'Tilpass bilder', () => { this.zoom = 1; this.x = this.y = 0; this.transform(); });
-    const close = this.button('Lukk (Esc)', 'Lukk sammenligning', () => this.close());
+    const title = document.createElement('strong'); title.textContent = t('cv.title');
+    const minus = this.button('−', t('cv.zoomOut'), () => this.setZoom(this.zoom / 1.25));
+    const plus = this.button('+', t('cv.zoomIn'), () => this.setZoom(this.zoom * 1.25));
+    const fit = this.button(t('cv.fit'), t('cv.fitTip'), () => { this.zoom = 1; this.x = this.y = 0; this.transform(); });
+    const close = this.button(t('cv.close'), t('cv.closeTip'), () => this.close());
     this.zoomText.className = 'compare-zoom';
     header.append(title, this.summary, minus, this.zoomText, plus, fit, close);
     this.grid.className = 'compare-grid';
@@ -78,10 +79,10 @@ export class CompareView {
   get isOpen(): boolean { return this.dialog.open; }
   open(selected: readonly FileEntry[]): void {
     const files = compareSelection(selected);
-    if (files.length < 2) { this.hooks.status('Velg minst to bilder med Ctrl- eller Shift-klikk.', true); return; }
+    if (files.length < 2) { this.hooks.status(t('cv.minTwo'), true); return; }
     this.files = files;
     this.zoom = 1; this.x = this.y = 0;
-    this.summary.textContent = `${files.length} bilder${selected.length > MAX_COMPARE ? ' (viser de fire første)' : ''}`;
+    this.summary.textContent = t('cv.summary', { n: files.length, more: selected.length > MAX_COMPARE ? t('cv.moreFour') : '' });
     this.render();
     if (!this.dialog.open) this.dialog.showModal();
     this.transform();
@@ -94,7 +95,7 @@ export class CompareView {
   }
   private setZoom(z: number): void { this.zoom = clamp(z, 1, 8); if (this.zoom === 1) this.x = this.y = 0; this.transform(); }
   private transform(): void {
-    this.zoomText.textContent = `${Math.round(this.zoom * 100)} % av miniatyren`;
+    this.zoomText.textContent = t('cv.zoomText', { pct: Math.round(this.zoom * 100) });
     for (const img of this.grid.querySelectorAll<HTMLImageElement>('.compare-image')) {
       img.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.zoom})`;
     }
@@ -113,12 +114,12 @@ export class CompareView {
       name.title = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
       const stars = document.createElement('div'); stars.className = 'compare-stars';
       for (let n = 1; n <= 5; n++) {
-        const b = this.button('★', `${n} stjerner`, () => void this.mark(file, { rating: file.rating === n ? 0 : n }));
+        const b = this.button('★', t('cv.starsTip', { n }), () => void this.mark(file, { rating: file.rating === n ? 0 : n }));
         b.classList.toggle('active', n <= file.rating);
         stars.append(b);
       }
-      const pick = this.button('⚑', 'Valgt (P)', () => void this.mark(file, { flag: file.flag === 1 ? 0 : 1 }));
-      const reject = this.button('✕', 'Forkast (X)', () => void this.mark(file, { flag: file.flag === -1 ? 0 : -1 }));
+      const pick = this.button('⚑', t('cv.pickTip'), () => void this.mark(file, { flag: file.flag === 1 ? 0 : 1 }));
+      const reject = this.button('✕', t('cv.rejectTip'), () => void this.mark(file, { flag: file.flag === -1 ? 0 : -1 }));
       pick.classList.toggle('active', file.flag === 1);
       reject.classList.toggle('active', file.flag === -1);
       footer.append(name, stars, pick, reject);
@@ -132,11 +133,11 @@ export class CompareView {
     try {
       const result = await api.setFileMarks([file.id], patch);
       const saved = result.files.find(f => f.id === file.id);
-      if (!saved) throw new Error('Bildet finnes ikke lenger i katalogen.');
+      if (!saved) throw new Error(t('cv.missing'));
       file.rating = saved.rating; file.flag = saved.flag; file.label = saved.label;
       this.hooks.updated(file); this.render();
       if (result.warnings.length) this.hooks.status(result.warnings.join(' · '), true);
-    } catch (e) { this.hooks.status(`Kunne ikke lagre merking: ${String(e)}`, true); }
+    } catch (e) { this.hooks.status(t('cv.saveErr', { err: String(e) }), true); }
     finally { this.busy = false; }
   }
 }

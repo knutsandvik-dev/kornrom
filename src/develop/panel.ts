@@ -1,4 +1,5 @@
 import { installLutAdmin, readHiddenLuts } from "./lutAdmin";
+import { t } from "../i18n";
 import { FilmLooksPanel } from "./filmLooksPanel";
 import type { PassStages } from "../gl/pass";
 import type { PreviewImage } from "./previewData";
@@ -104,8 +105,8 @@ export class DevelopPanel {
     this.presetName = document.createElement("input");
     this.presetName.type = "text";
     this.presetName.maxLength = 60;
-    this.presetName.placeholder = "Navn på preset";
-    this.presetName.setAttribute("aria-label", "Navn på preset");
+    this.presetName.placeholder = t("panel.presetPlaceholder");
+    this.presetName.setAttribute("aria-label", t("panel.presetPlaceholder"));
     const ok = button("Lagre", "small");
     ok.type = "submit";
     const cancel = button("Avbryt", "small");
@@ -182,26 +183,26 @@ export class DevelopPanel {
     });
     this.lutSelect = document.createElement("select");
     this.lutSelect.id = "lut-select";
-    this.lutSelect.setAttribute("aria-label", "Fargeprofil (LUT)");
+    this.lutSelect.setAttribute("aria-label", t("dev.group.lut"));
     this.lutSelect.addEventListener("change", () => this.h.onLutSelect(this.lutSelect.value));
-    this.lutImport = button("Importer .cube…", "small");
+    this.lutImport = button(t("panel.lutImport"), "small");
     this.lutImport.addEventListener("click", () => this.h.onLutImport());
 
 
-    this.wbPickButton = button("Pipette (nøytral grå)", "small kr-wb-pick-btn");
+    this.wbPickButton = button(t("panel.wbPick"), "small kr-wb-pick-btn");
     this.wbPickButton.setAttribute("aria-pressed", "false");
-    this.wbPickButton.title = "Klikk på et nøytralt grått punkt i bildet for å sette hvitbalansen";
+    this.wbPickButton.title = t("panel.wbPickTip");
     this.wbPickButton.addEventListener("click", () => this.h.onWbPickToggle?.());
 
-    this.autoToneButton = button("Auto (lys og toner)", "small kr-wb-pick-btn");
-    this.autoToneButton.title = "Foreslå eksponering, hvitt og svart punkt ut fra bildet (Ctrl+Z for å angre)";
+    this.autoToneButton = button(t("panel.autoTone"), "small kr-wb-pick-btn");
+    this.autoToneButton.title = t("panel.autoToneTip");
     this.autoToneButton.addEventListener("click", () => this.h.onAutoTone?.());
 
     for (const group of SLIDER_GROUPS) {
       const s = section(group.title);
-      if (group.title === "Hvitbalanse") {
+      if (group.title === t("dev.group.wb")) {
         s.append(this.wbPickButton);
-      } else if (group.title === "Tone") {
+      } else if (group.title === t("dev.group.tone")) {
         s.append(this.autoToneButton);
       }
       if (group.extra === "curve") {
@@ -215,10 +216,10 @@ export class DevelopPanel {
         const chips = document.createElement("div");
         chips.className = "kr-quick-chips";
         const presets: Array<[string, CurvePoint[]]> = [
-          ["Lineær", [[0, 0], [1, 1]]],
-          ["Myk S", [[0, 0], [0.25, 0.22], [0.5, 0.5], [0.75, 0.78], [1, 1]]],
-          ["Kontrast S", [[0, 0], [0.22, 0.16], [0.5, 0.5], [0.78, 0.84], [1, 1]]],
-          ["Matt løft", [[0, 0.06], [0.25, 0.24], [0.75, 0.76], [1, 0.95]]],
+          [t("panel.curve.linear"), [[0, 0], [1, 1]]],
+          [t("panel.curve.softS"), [[0, 0], [0.25, 0.22], [0.5, 0.5], [0.75, 0.78], [1, 1]]],
+          [t("panel.curve.contrastS"), [[0, 0], [0.22, 0.16], [0.5, 0.5], [0.78, 0.84], [1, 1]]],
+          [t("panel.curve.matte"), [[0, 0.06], [0.25, 0.24], [0.75, 0.76], [1, 0.95]]],
         ];
         for (const [label, pts] of presets) {
           const b = button(label, "kr-quick-chip");
@@ -227,15 +228,15 @@ export class DevelopPanel {
           this.controls.push(b);
         }
         s.append(row, chips);
-      } else if (group.title === "Splitt-toning") {
+      } else if (group.title === t("dev.group.split")) {
         const chips = document.createElement("div");
         chips.className = "kr-quick-chips";
         const presets: Array<[string, string, number, number, number, number]> = [
-          ["Av", "Nullstill fargetoning", 220, 0, 45, 0],
-          ["Kino", "Cyan skygger / varm gull høylys", 205, 28, 38, 26],
-          ["Varm", "Varm filmtoning", 30, 14, 48, 22],
-          ["Kjølig", "Sval nordisk tone", 222, 26, 200, 14],
-          ["Sepia", "Klassisk varm S/H-toning", 36, 30, 42, 16],
+          [t("panel.split.off"), t("panel.split.offTip"), 220, 0, 45, 0],
+          [t("panel.split.cine"), t("panel.split.cineTip"), 205, 28, 38, 26],
+          [t("panel.split.warm"), t("panel.split.warmTip"), 30, 14, 48, 22],
+          [t("panel.split.cool"), t("panel.split.coolTip"), 222, 26, 200, 14],
+          [t("panel.split.sepia"), t("panel.split.sepiaTip"), 36, 30, 42, 16],
         ];
         for (const [label, tip, sh, ss, hh, hs] of presets) {
           const b = button(label, "kr-quick-chip");
@@ -276,15 +277,15 @@ export class DevelopPanel {
     // ---------- Handlinger ----------
     const actions = document.createElement("div");
     actions.className = "develop-actions";
-    const reset = button("Tilbakestill alt", "small");
+    const reset = button(t("panel.resetAll"), "small");
     reset.addEventListener("click", () => this.h.onReset());
     this.saveState = document.createElement("span");
     this.saveState.className = "save-state";
     this.saveState.setAttribute("aria-live", "polite");
     actions.append(reset, this.saveState);
 
-    const helpBtn = button("Snarveier (F1)", "small kr-shortcut-btn");
-    helpBtn.title = "Vis alle tastatursnarveier (F1)";
+    const helpBtn = button(t("panel.shortcuts"), "small kr-shortcut-btn");
+    helpBtn.title = t("panel.shortcutsTip");
     helpBtn.addEventListener("click", () => openShortcutHelp());
 
     frag.append(actions, helpBtn);
@@ -305,12 +306,12 @@ export class DevelopPanel {
     const select = document.createElement("select");
     select.id = id;
     if (def.key === "rawHighlight") {
-      label.textContent = "Høylysgjenvinning";
+      label.textContent = t("panel.rawHighlight");
       for (const [val, text] of [["0", "Av"], ["1", "Bland"], ["3", "Rekonstruer"]]) {
         select.append(option(val, text));
       }
     } else {
-      label.textContent = "RAW-hvitbalanse";
+      label.textContent = t("panel.rawWb");
       for (const [val, text] of [["0", "Som kamera"], ["1", "Automatisk"]]) {
         select.append(option(val, text));
       }
@@ -369,8 +370,8 @@ export class DevelopPanel {
 
       if (!p.builtin) {
         const del = button("×", "preset-delete");
-        del.title = `Slett «${p.name}»`;
-        del.setAttribute("aria-label", `Slett preset ${p.name}`);
+        del.title = t("panel.deletePreset", { name: p.name });
+        del.setAttribute("aria-label", t("panel.deletePreset", { name: p.name }));
         del.addEventListener("click", () => this.h.onPresetDelete(p));
         item.append(del);
       }
@@ -400,7 +401,7 @@ export class DevelopPanel {
 
   setWbPickActive(active: boolean): void {
     this.wbPickButton.setAttribute("aria-pressed", String(active));
-    this.wbPickButton.textContent = active ? "Klikk i bildet … (Esc)" : "Pipette (nøytral grå)";
+    this.wbPickButton.textContent = active ? t("panel.wbPickActive") : t("panel.wbPick");
   }
 
   /** Slår av kontrollene (f.eks. mens bildet lastes eller hvis redigeringene ikke kunne leses). */
@@ -434,7 +435,7 @@ export class DevelopPanel {
     const points = Array.from(samples, (y, i) => `${((i / 64) * 100).toFixed(1)},${(100 - y * 100).toFixed(1)}`);
     this.curvePath.setAttribute("points", points.join(" "));
     const identity = isIdentityCurve(settings.curve);
-    this.curveInfo.textContent = identity ? "Lineær (ingen kurve)" : "Kurve fra preset";
+    this.curveInfo.textContent = identity ? t("panel.curve.infoLinear") : t("panel.curve.infoPreset");
     this.curveReset.hidden = identity;
   }
 
@@ -490,15 +491,15 @@ export class DevelopPanel {
  valueInput.className = "kr17-value";
  valueInput.inputMode = "decimal";
  valueInput.autocomplete = "off";
- valueInput.setAttribute("aria-label", `Verdi for ${def.label}`);
- valueInput.title = `Klikk og skriv verdi for ${def.label}`;
+ valueInput.setAttribute("aria-label", t("panel.valueFor", { label: def.label }));
+ valueInput.title = t("panel.typeValue", { label: def.label });
 
  const resetButton = document.createElement("button");
  resetButton.type = "button";
  resetButton.className = "kr17-reset";
  resetButton.textContent = "↺";
- resetButton.title = `Nullstill ${def.label}`;
- resetButton.setAttribute("aria-label", `Nullstill ${def.label}`);
+ resetButton.title = t("panel.resetSlider", { label: def.label });
+ resetButton.setAttribute("aria-label", t("panel.resetSlider", { label: def.label }));
 
  const input = document.createElement("input");
  input.type = "range";
@@ -506,7 +507,7 @@ export class DevelopPanel {
     input.min = String(def.min);
     input.max = String(def.max);
     input.step = String(def.step);
-    input.title = "Dobbeltklikk for å nullstille";
+    input.title = t("panel.dblReset");
     if (def.track) {
       input.classList.add("tinted");
       input.style.setProperty("--track", def.track);

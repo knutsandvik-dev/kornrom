@@ -1,5 +1,6 @@
 // Veiviserdialog for kontrollert filmrullbehandling (ekstrahert fra main.ts).
 import type { FileEntry } from '../api';
+import { t } from '../i18n';
 import { inspectNegativeFrames, type FilmrollAnalysis } from './negativeBatchAnalyse';
 import { openNegativeConverterFromArw } from './negativeConverter';
 import { getRollFilmBase } from './negativeRollFilmBase';
@@ -15,21 +16,21 @@ export interface FilmrollWizardOptions {
 export function openFilmrollWizard(opts: FilmrollWizardOptions): void {
   const selected = opts.selected.filter((f) => opts.rawRe.test(f.fileName));
   if (!selected.length) {
-    opts.onStatus('Velg RAW-negativer i biblioteket først (Ctrl/Shift).', true);
+    opts.onStatus(t('fw.needRaw'), true);
     return;
   }
   if (selected.length > 100) {
-    opts.onStatus('Maksimalt 100 bilder per filmrull.', true);
+    opts.onStatus(t('fw.max'), true);
     return;
   }
   const dialog = document.createElement('dialog');
-  dialog.setAttribute('aria-label', 'Behandle filmrull');
+  dialog.setAttribute('aria-label', t('fw.title'));
   dialog.style.cssText = 'max-width:min(620px,94vw);max-height:85vh;overflow:auto;padding:22px';
   const title = document.createElement('h2');
-  title.textContent = 'Behandle filmrull';
+  title.textContent = t('fw.title');
   const base = getRollFilmBase();
   const intro = document.createElement('p');
-  intro.textContent = `${selected.length} RAW-bilder valgt. Filmbase: ${base ? base.join(' / ') : 'ikke målt eller kopiert'}.`;
+  intro.textContent = t('fw.intro', { n: selected.length, base: base ? base.join(' / ') : t('fw.baseUnset') });
   const list = document.createElement('ol');
   list.style.cssText = 'max-height:170px;overflow:auto;padding-left:25px';
   for (const f of selected) {
@@ -38,7 +39,7 @@ export function openFilmrollWizard(opts: FilmrollWizardOptions): void {
     list.append(li);
   }
   const note = document.createElement('p');
-  note.textContent = 'Dette er en veiviser. Automatisk oppretting og beskjæring utføres foreløpig per bilde i Negativlab. Sidecar-endringer krever egen bekreftelse.';
+  note.textContent = t('fw.note');
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
   const action = (label: string, callback: () => void, disabled = false) => {
@@ -49,24 +50,24 @@ export function openFilmrollWizard(opts: FilmrollWizardOptions): void {
     b.addEventListener('click', () => { dialog.close(); callback(); });
     controls.append(b);
   };
-  action('Åpne første negativ', () => openNegativeConverterFromArw(selected[0]!.id, selected[0]!.fileName));
-  action('Kopier filmbase til utvalget', opts.onPasteBase, !base);
-  action('Analyser og godkjenn forslag', () => {
+  action(t('fw.openFirst'), () => openNegativeConverterFromArw(selected[0]!.id, selected[0]!.fileName));
+  action(t('fw.copyBase'), opts.onPasteBase, !base);
+  action(t('fw.analyze'), () => {
     void (async () => {
       const report = document.createElement('dialog');
-      report.setAttribute('aria-label', 'Godkjenn forslag for filmrull');
+      report.setAttribute('aria-label', t('fw.reportAria'));
       report.style.cssText = 'max-width:min(760px,95vw);max-height:85vh;overflow:auto;padding:20px';
       const heading = document.createElement('h2');
-      heading.textContent = 'Godkjenn rammeforslag';
+      heading.textContent = t('fw.reportTitle');
       const status = document.createElement('p');
-      status.textContent = 'Analyserer...';
+      status.textContent = t('fw.analyzing');
       status.setAttribute('aria-live', 'polite');
       const results = document.createElement('div');
       results.style.cssText = 'display:grid;gap:10px;max-height:48vh;overflow:auto';
       const summary = document.createElement('p');
       const close = document.createElement('button');
       close.type = 'button';
-      close.textContent = 'Lukk uten å lagre';
+      close.textContent = t('fw.closeNoSave');
       close.addEventListener('click', () => report.close());
       report.addEventListener('close', () => report.remove());
       report.append(heading, status, results, summary, close);
@@ -76,7 +77,7 @@ export function openFilmrollWizard(opts: FilmrollWizardOptions): void {
         const analyses: FilmrollAnalysis[] = [];
         await inspectNegativeFrames(
           selected.map((f) => f.id),
-          (done, total) => { status.textContent = `Analysert ${done} av ${total}`; },
+          (done, total) => { status.textContent = t('fw.analyzed', { done, total }); },
           (r) => analyses.push(r),
         );
         const names = new Map(selected.map((f) => [f.id, f.fileName]));
@@ -92,23 +93,23 @@ export function openFilmrollWizard(opts: FilmrollWizardOptions): void {
           const details = document.createElement('span');
           const f = r.frame;
           details.textContent = f
-            ? `${names.get(r.id) ?? r.id}: vinkel ${f.angle.toFixed(1)}°, ramme x=${f.x}, y=${f.y}, ${f.w}×${f.h}, sikkerhet ${f.confidence.toFixed(2)} (${r.status})`
+            ? `${names.get(r.id) ?? r.id}: ${f.angle.toFixed(1)}°, x=${f.x}, y=${f.y}, ${f.w}×${f.h}, conf=${f.confidence.toFixed(2)} (${r.status})`
             : `${names.get(r.id) ?? r.id}: ${r.status}${r.error ? ': ' + r.error : ''}`;
           check.addEventListener('change', () => {
-            summary.textContent = `${checks.filter((c) => c.checked).length} forslag markert. Dette er bare forhåndsgodkjenning; ingen bilder endres.`;
+            summary.textContent = t('fw.checked', { n: checks.filter((c) => c.checked).length });
           });
           row.append(check, details);
           results.append(row);
         }
-        status.textContent = `Analyse ferdig: ${analyses.length} bilder.`;
-        summary.textContent = 'Merk av forslag du godkjenner. Dette er bare en forhåndsvisning; ingen beskjæring eller sidecar lagres i V1.';
+        status.textContent = t('fw.done', { n: analyses.length });
+        summary.textContent = t('fw.summaryHint');
       } catch (err) {
-        status.textContent = `Analysen feilet: ${String(err)}`;
+        status.textContent = t('fw.fail', { err: String(err) });
       }
     })();
   }, selected.length > 10);
-  action('Eksporter konverterte TIFF', opts.onBatchExport);
-  action('Avbryt', () => {});
+  action(t('fw.exportTiff'), opts.onBatchExport);
+  action(t('fw.cancel'), () => {});
   dialog.addEventListener('close', () => dialog.remove());
   dialog.append(title, intro, list, note, controls);
   document.body.append(dialog);

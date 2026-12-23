@@ -14,6 +14,7 @@
 // på nytt etter innlimingen.
 import "./settingsClipboard.css";
 import { api, bumpThumb, type FileEntry } from "../api";
+import { intlLocale, t } from "../i18n";
 import { editedThumbs } from "./editedThumbs";
 import { cropRect, fitInside, frameSize, isInside, rectToCrop } from "./geometry";
 import { HSL_KEYS } from "./hsl";
@@ -21,41 +22,41 @@ import { cloneDefaults, cloneSettings, fromSidecar, isDefault, toSidecar, type D
 
 export interface CopyGroup {
   id: string;
-  label: string;
+  readonly label: string;
   keys: readonly SettingKey[];
   /** Med som standard. */
   defaultOn: boolean;
 }
 
 export const COPY_GROUPS: readonly CopyGroup[] = [
-  { id: "wb", label: "Hvitbalanse", keys: ["temperature", "tint"], defaultOn: true },
-  { id: "exposure", label: "Eksponering", keys: ["exposure"], defaultOn: true },
-  { id: "tone", label: "Kontrast, høylys, skygger, hvitt/svart", keys: ["contrast", "highlights", "shadows", "whites", "blacks"], defaultOn: true },
-  { id: "curve", label: "Kurve", keys: ["curve"], defaultOn: true },
-  { id: "color", label: "Metning og vibrance", keys: ["saturation", "vibrance"], defaultOn: true },
-  { id: "hsl", label: "HSL-farger", keys: HSL_KEYS, defaultOn: true },
+  { id: "wb", get label() { return t("clip.group.wb"); }, keys: ["temperature", "tint"], defaultOn: true },
+  { id: "exposure", get label() { return t("clip.group.exposure"); }, keys: ["exposure"], defaultOn: true },
+  { id: "tone", get label() { return t("clip.group.tone"); }, keys: ["contrast", "highlights", "shadows", "whites", "blacks"], defaultOn: true },
+  { id: "curve", get label() { return t("clip.group.curve"); }, keys: ["curve"], defaultOn: true },
+  { id: "color", get label() { return t("clip.group.color"); }, keys: ["saturation", "vibrance"], defaultOn: true },
+  { id: "hsl", get label() { return t("clip.group.hsl"); }, keys: HSL_KEYS, defaultOn: true },
   {
     id: "split",
-    label: "Splitt-toning",
+    get label() { return t("clip.group.split"); },
     keys: ["splitShadowHue", "splitShadowSat", "splitHighlightHue", "splitHighlightSat"],
     defaultOn: true,
   },
-  { id: "film", label: "Filmsimulering", keys: ["filmStock", "filmStrength", "filmExposure"], defaultOn: true },
-  { id: "lut", label: "Fargeprofil (LUT)", keys: ["lut", "lutStrength"], defaultOn: true },
-  { id: "halation", label: "Halation", keys: ["halationAmount", "halationRadius", "halationThreshold"], defaultOn: true },
-  { id: "vignette", label: "Vignett", keys: ["vignetteAmount", "vignetteMidpoint"], defaultOn: true },
+  { id: "film", get label() { return t("clip.group.film"); }, keys: ["filmStock", "filmStrength", "filmExposure"], defaultOn: true },
+  { id: "lut", get label() { return t("clip.group.lut"); }, keys: ["lut", "lutStrength"], defaultOn: true },
+  { id: "halation", get label() { return t("clip.group.halation"); }, keys: ["halationAmount", "halationRadius", "halationThreshold"], defaultOn: true },
+  { id: "vignette", get label() { return t("clip.group.vignette"); }, keys: ["vignetteAmount", "vignetteMidpoint"], defaultOn: true },
   {
     id: "detail",
-    label: "Skarphet og støyreduksjon",
+    get label() { return t("clip.group.detail"); },
     keys: ["sharpAmount", "sharpRadius", "sharpMasking", "noiseLuma", "noiseColor"],
     defaultOn: true,
   },
-  { id: "lens", label: "Objektivkorrigering", keys: ["lensDistortion", "lensVignette", "lensCA"], defaultOn: true },
-  { id: "grain", label: "Korn", keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
-  { id: "local", label: "Lokale justeringer", keys: ["masks"], defaultOn: false },
+  { id: "lens", get label() { return t("clip.group.lens"); }, keys: ["lensDistortion", "lensVignette", "lensCA"], defaultOn: true },
+  { id: "grain", get label() { return t("clip.group.grain"); }, keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
+  { id: "local", get label() { return t("clip.group.local"); }, keys: ["masks"], defaultOn: false },
   {
     id: "geometry",
-    label: "Beskjæring og rotasjon",
+    get label() { return t("clip.group.geometry"); },
     keys: ["cropLeft", "cropTop", "cropWidth", "cropHeight", "angle", "rotation", "flipH"],
     defaultOn: false,
   },
@@ -122,7 +123,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-const fmt = (n: number): string => n.toLocaleString("nb-NO");
+const fmt = (n: number): string => n.toLocaleString(intlLocale());
 
 /** Samme form som appen selv skriver – gjør sammenligning og gjenoppretting forutsigbar. */
 function normalize(json: string | null): string {
@@ -198,7 +199,7 @@ export class SettingsClipboard {
     form.noValidate = true;
     const h2 = document.createElement("h2");
     h2.id = "copy-title";
-    h2.textContent = "Kopier innstillinger";
+    h2.textContent = t("clip.title");
     this.sourceLabel = document.createElement("p");
     this.sourceLabel.className = "muted";
     const list = document.createElement("div");
@@ -215,9 +216,9 @@ export class SettingsClipboard {
     }
     const quick = document.createElement("div");
     quick.className = "copy-quick";
-    const all = this.linkButton("Alle", () => this.setAll(true));
-    const none = this.linkButton("Ingen", () => this.setAll(false));
-    const look = this.linkButton("Bare looken", () => {
+    const all = this.linkButton(t("clip.all"), () => this.setAll(true));
+    const none = this.linkButton(t("clip.none"), () => this.setAll(false));
+    const look = this.linkButton(t("clip.lookOnly"), () => {
       for (const [id, box] of this.boxes) box.checked = !["wb", "exposure", "geometry"].includes(id);
     });
     quick.append(all, none, look);
@@ -226,11 +227,11 @@ export class SettingsClipboard {
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "small";
-    cancel.textContent = "Avbryt";
+    cancel.textContent = t("action.cancel");
     const ok = document.createElement("button");
     ok.type = "submit";
     ok.className = "go";
-    ok.textContent = "Kopier";
+    ok.textContent = t("clip.copyBtn");
     actions.append(cancel, ok);
     form.append(h2, this.sourceLabel, quick, list, actions);
     this.dialog.append(form);
@@ -258,8 +259,8 @@ export class SettingsClipboard {
     const resetSelected = document.createElement("button");
     resetSelected.type = "button";
     resetSelected.className = "small kr-reset-selected";
-    resetSelected.textContent = "Tilbakestill valgte redigeringer";
-    resetSelected.title = "Nullstill redigeringer på valgte bilder. Originaler og merker beholdes. Kan angres.";
+    resetSelected.textContent = t("clip.resetSelBtn");
+    resetSelected.title = t("clip.resetSelTip");
     resetSelected.addEventListener("click", () => void this.resetSelectedEdits());
     (document.querySelector("#library-view .toolbar") ?? document.querySelector("#library-view"))?.append(resetSelected);
   }
@@ -298,7 +299,7 @@ export class SettingsClipboard {
     if (this.busy) return;
     const file = this.host.source();
     if (!file) {
-      this.host.status("Velg et bilde å kopiere fra", true);
+      this.host.status(t("clip.selectCopy"), true);
       return;
     }
     await this.copyFrom(file);
@@ -311,26 +312,26 @@ export class SettingsClipboard {
       const editorNow = this.host.mode() === "develop" && this.host.source()?.id === file.id ? this.host.editorSettings() : null;
       settings = editorNow ?? (await this.read(file));
     } catch (err) {
-      this.host.status(`Kunne ikke lese redigeringene til ${file.fileName}: ${errorText(err)}`, true);
+      this.host.status(t("clip.readErr", { name: file.fileName, err: errorText(err) }), true);
       return;
     }
     const groups = await this.ask(file);
     if (!groups) return;
     this.clip = { from: file.fileName, sourceId: file.id, groups, patch: extractGroups(settings, groups) };
     const names = COPY_GROUPS.filter((g) => groups.includes(g.id)).map((g) => g.label.toLowerCase());
-    this.host.status(`Kopiert fra ${file.fileName}: ${names.join(", ")} · Ctrl+Shift+V limer inn`);
+    this.host.status(t("clip.copied", { name: file.fileName, groups: names.join(", ") }));
   }
 
   async paste(): Promise<void> {
     if (this.busy) return;
     const clip = this.clip;
     if (!clip) {
-      this.host.status("Ingenting kopiert ennå – høyreklikk eller trykk Ctrl+Shift+C på et bilde først", true);
+      this.host.status(t("clip.nothing"), true);
       return;
     }
     if (this.host.mode() === "develop") {
-      if (this.host.applyToEditor(clip.patch)) this.host.status(`Innstillinger fra ${clip.from} limt inn`);
-      else this.host.status("Bildet er ikke klart for redigering ennå", true);
+      if (this.host.applyToEditor(clip.patch)) this.host.status(t("clip.pastedOne", { from: clip.from }));
+      else this.host.status(t("clip.notReady"), true);
       return;
     }
     await this.pasteTo(this.host.targets());
@@ -340,7 +341,7 @@ export class SettingsClipboard {
     if (this.busy) return;
     const clip = this.clip;
     if (!clip) {
-      this.host.status("Ingenting kopiert ennå – høyreklikk eller trykk Ctrl+Shift+C på et bilde først", true);
+      this.host.status(t("clip.nothing"), true);
       return;
     }
     // UI8E-BATCH-UX: source image must never be counted as a paste target.
@@ -349,20 +350,20 @@ export class SettingsClipboard {
       .filter((file) => file.id !== sourceId)
       .map((file) => [file.id, file] as const)).values()];
     if (targets.length === 0) {
-      this.host.status("Velg bildene du vil lime inn på (huk av eller Ctrl/Shift+klikk)", true);
+      this.host.status(t("clip.selectTargets"), true);
       return;
     }
     // UI8: forhåndsvisning og dialog for flere bilder; ett bilde limes inn direkte (kan angres med Ctrl+Shift+Z).
     const interactive = targets.length > 1;
-    if (interactive && !(await this.openConfirm("Lim inn innstillinger", this.previewLines(clip, targets), "Lim inn"))) {
+    if (interactive && !(await this.openConfirm(t("clip.pasteTitle"), this.previewLines(clip, targets), t("clip.pasteBtn")))) {
       this.batchDialog.close();
-      this.host.status("Innliming avbrutt – ingen bilder er endret");
+      this.host.status(t("clip.pasteCancelled"));
       return;
     }
     this.busy = true;
     this.cancelRequested = false;
     if (interactive) {
-      this.batchTitle.textContent = "Limer inn …";
+      this.batchTitle.textContent = t("clip.pasting");
       this.setInfo([]);
       this.setPhase("running");
     }
@@ -371,7 +372,7 @@ export class SettingsClipboard {
       result = await this.pasteMany(targets, clip, interactive);
     } catch (err) {
       // pasteMany fanger feil per bilde – dette er bare et sikkerhetsnett.
-      result = { ok: 0, failed: [`Uventet feil: ${errorText(err)}`], skipped: 0, cancelled: false, batch: { from: clip.from, entries: [] } };
+      result = { ok: 0, failed: [t("clip.unexpectedErr", { err: errorText(err) })], skipped: 0, cancelled: false, batch: { from: clip.from, entries: [] } };
     } finally {
       this.busy = false;
     }
@@ -382,21 +383,21 @@ export class SettingsClipboard {
   async resetSelectedEdits(): Promise<void> {
     if (this.busy || this.host.mode() !== "library") return;
     const targets = [...new Map(this.host.targets().map((f) => [f.id, f])).values()];
-    if (!targets.length) { this.host.status("Velg bilder i biblioteket først.", true); return; }
-    const ok = await this.openConfirm("Tilbakestill valgte redigeringer", [
-      [`${fmt(targets.length)} valgte bilder blir satt tilbake til standardredigering.`],
-      ["Originalfiler, stjerner, flagg og fargeetiketter beholdes.", "muted"],
-      ["Tidligere redigeringer kan angres frem til neste batch eller LUMORA lukkes.", "kr-batch-warn"],
-    ], "Tilbakestill");
+    if (!targets.length) { this.host.status(t("clip.resetSelectFirst"), true); return; }
+    const ok = await this.openConfirm(t("clip.resetConfirmTitle"), [
+      [t("clip.resetConfirmLine1", { n: fmt(targets.length) })],
+      [t("clip.resetConfirmLine2"), "muted"],
+      [t("clip.resetConfirmLine3"), "kr-batch-warn"],
+    ], t("clip.resetBtn"));
     if (!ok) { this.batchDialog.close(); return; }
     this.busy = true;
     this.lastBatch = null; // A new reset replaces the previous undo history.
     this.cancelRequested = false;
-    this.batchTitle.textContent = "Tilbakestiller redigeringer …";
+    this.batchTitle.textContent = t("clip.resetting");
     this.setInfo([]);
     this.setErrors([]);
     this.setPhase("running");
-    const batch: PasteBatch = { from: "tilbakestilling", entries: [] };
+    const batch: PasteBatch = { from: t("clip.resetFromWord"), entries: [] };
     const failed: string[] = [];
     let next = 0;
     let started = 0;
@@ -406,8 +407,8 @@ export class SettingsClipboard {
     const progress = (): void => {
       this.batchProgress.value = total ? done / total : 1;
       this.batchText.textContent = this.cancelRequested
-        ? `Avbryter etter pågående bilder … ${fmt(done)} av ${fmt(total)}`
-        : `Tilbakestiller … ${fmt(done)} av ${fmt(total)} · ${fmt(failed.length)} feil`;
+        ? t("clip.resetCancelling", { done: fmt(done), total: fmt(total) })
+        : t("clip.resetProgress", { done: fmt(done), total: fmt(total), err: fmt(failed.length) });
       this.host.status(this.batchText.textContent);
     };
     progress();
@@ -443,16 +444,16 @@ export class SettingsClipboard {
       this.host.changed();
     }
     const skipped = total - started;
-    this.batchTitle.textContent = this.cancelRequested ? "Tilbakestilling avbrutt" : "Tilbakestilling fullført";
+    this.batchTitle.textContent = this.cancelRequested ? t("clip.resetDoneAborted") : t("clip.resetDone");
     this.setInfo([
-      [`${fmt(reset)} bilder tilbakestilt · ${fmt(failed.length)} feil · ${fmt(skipped)} ikke påbegynt.`],
-      ["Angre innlimingen gjenoppretter tidligere redigeringer for bildene som ble endret.", "muted"],
+      [t("clip.resetSummary", { ok: fmt(reset), err: fmt(failed.length), skip: fmt(skipped) })],
+      [t("clip.resetUndoHint"), "muted"],
     ]);
     this.batchProgress.value = total ? done / total : 1;
-    this.batchText.textContent = this.lastBatch === batch ? "Endringene kan angres i denne økten." : "Ingen redigeringer ble fjernet.";
+    this.batchText.textContent = this.lastBatch === batch ? t("clip.resetCanUndo") : t("clip.resetNoneRemoved");
     this.setErrors(failed);
     this.setPhase("done", reset > 0);
-    this.host.status(`Tilbakestilling: ${fmt(reset)} bilder · ${fmt(failed.length)} feil · ${fmt(skipped)} ikke påbegynt.`, failed.length > 0);
+    this.host.status(t("clip.resetStatus", { ok: fmt(reset), err: fmt(failed.length), skip: fmt(skipped) }), failed.length > 0);
     this.batchClose.focus();
   }
   /** UI8: setter bildene fra siste innliming tilbake til redigeringene de hadde før. */
@@ -460,13 +461,13 @@ export class SettingsClipboard {
     if (this.busy) return;
     const batch = this.lastBatch;
     if (!batch || batch.entries.length === 0) {
-      this.host.status("Ingen innliming å angre", true);
+      this.host.status(t("clip.noUndo"), true);
       return;
     }
     const interactive = this.batchDialog.open;
     this.busy = true;
     if (interactive) {
-      this.batchTitle.textContent = "Angrer innlimingen …";
+      this.batchTitle.textContent = t("clip.undoingTitle");
       this.setInfo([]);
       this.setErrors([]);
       this.setPhase("running");
@@ -481,7 +482,7 @@ export class SettingsClipboard {
     let done = 0;
     let next = 0;
     const progress = (): void => {
-      const text = `Angrer … ${fmt(done)} av ${fmt(total)}`;
+      const text = t("clip.undoing", { done: fmt(done), total: fmt(total) });
       if (interactive) {
         this.batchProgress.value = total ? done / total : 1;
         this.batchText.textContent = text;
@@ -524,16 +525,16 @@ export class SettingsClipboard {
       this.host.changed();
       void editedThumbs.ensure(edited);
     }
-    const parts = [`${fmt(restored)} av ${fmt(total)} bilder satt tilbake`];
-    if (changedLater) parts.push(`${fmt(changedLater)} urørt (redigert etter innlimingen)`);
-    if (failed.length) parts.push(`${fmt(failed.length)} feilet`);
-    const summary = `Angret innliming fra ${batch.from}: ${parts.join(" · ")}`;
+    const parts = [t("clip.undoRestored", { ok: fmt(restored), total: fmt(total) })];
+    if (changedLater) parts.push(t("clip.undoChangedLater", { n: fmt(changedLater) }));
+    if (failed.length) parts.push(t("clip.undoFailed", { n: fmt(failed.length) }));
+    const summary = t("clip.undoSummary", { from: batch.from, parts: parts.join(" · ") });
     this.host.status(summary, failed.length > 0);
     if (!interactive) return;
-    this.batchTitle.textContent = failed.length ? "Angring fullført med feil" : "Innlimingen er angret";
+    this.batchTitle.textContent = failed.length ? t("clip.undoDoneErr") : t("clip.undoDone");
     this.setInfo([[summary]]);
     this.batchProgress.value = 1;
-    this.batchText.textContent = failed.length ? "Bildene som feilet kan forsøkes på nytt med «Angre innlimingen»." : "";
+    this.batchText.textContent = failed.length ? t("clip.undoRetry") : "";
     this.setErrors(failed);
     this.setPhase("done", this.canUndoPaste);
     this.batchClose.focus();
@@ -559,12 +560,12 @@ export class SettingsClipboard {
     let next = 0;
     let started = 0;
     const progress = (): void => {
-      const errors = failed.length ? ` · ${fmt(failed.length)} feil` : "";
-      const text = `Limer inn … ${fmt(done)} av ${fmt(total)}${errors}`;
+      const errors = failed.length ? t("clip.pasteErrSuffix", { n: fmt(failed.length) }) : "";
+      const text = t("clip.pasteProgress", { done: fmt(done), total: fmt(total), err: errors });
       if (interactive) {
         this.batchProgress.value = total ? done / total : 1;
         this.batchText.textContent = this.cancelRequested
-          ? `Avbryter etter bildene som allerede er i gang … ${fmt(done)} av ${fmt(total)} ferdig`
+          ? t("clip.pasteCancelling", { done: fmt(done), total: fmt(total) })
           : text;
       }
       if (total > 1) this.host.status(text);
@@ -618,54 +619,51 @@ export class SettingsClipboard {
     const names = COPY_GROUPS.filter((g) => clip.groups.includes(g.id)).map((g) => g.label);
     const alreadyEdited = targets.filter((f) => f.hasEdit).length;
     const lines: InfoLine[] = [
-      [`Fra ${clip.from} til ${fmt(targets.length)} valgte bilder.`],
-      [`Endres: ${names.join(", ")}.`],
-      ["Andre innstillinger, stjerner og flagg beholdes. Originalfilene røres ikke.", "muted"],
+      [t("clip.previewFrom", { from: clip.from, n: fmt(targets.length) })],
+      [t("clip.previewChanges", { names: names.join(", ") })],
+      [t("clip.previewKeep"), "muted"],
     ];
     if (alreadyEdited > 0) {
-      lines.push([
-        `${fmt(alreadyEdited)} av bildene er redigert fra før. De kopierte gruppene overskrives der, men innlimingen kan angres etterpå.`,
-        "kr-batch-warn",
-      ]);
+      lines.push([t("clip.previewAlready", { n: fmt(alreadyEdited) }), "kr-batch-warn"]);
     }
     if (clip.groups.includes("geometry")) {
-      lines.push(["Beskjæring og rotasjon kopieres og tilpasses hvert bildes format.", "kr-batch-warn"]);
+      lines.push([t("clip.previewGeo"), "kr-batch-warn"]);
     }
     if (clip.groups.includes("local")) {
-      lines.push(["Lokale justeringer (masker) kopieres og kan treffe feil del av andre motiver.", "kr-batch-warn"]);
+      lines.push([t("clip.previewLocal"), "kr-batch-warn"]);
     }
     return lines;
   }
 
   private reportPaste(clip: Clip, total: number, r: PasteResult, interactive: boolean): void {
     const canUndo = this.lastBatch === r.batch && r.batch.entries.length > 0;
-    const undoHint = canUndo ? " · Ctrl+Shift+Z angrer" : "";
+    const undoHint = canUndo ? t("clip.undoHint") : "";
     if (r.failed.length === 0 && !r.cancelled) {
-      this.host.status(`Innstillinger fra ${clip.from} limt inn på ${fmt(r.ok)} bilde${r.ok === 1 ? "" : "r"}${undoHint}`);
+      this.host.status(r.ok === 1
+        ? t("clip.reportOne", { from: clip.from, undo: undoHint })
+        : t("clip.reportMany", { from: clip.from, n: fmt(r.ok), undo: undoHint }));
     } else {
-      const parts = [`Limt inn på ${fmt(r.ok)} av ${fmt(total)}`];
-      if (r.skipped) parts.push(`${fmt(r.skipped)} ikke påbegynt (avbrutt)`);
+      const parts = [t("clip.reportSome", { ok: fmt(r.ok), total: fmt(total) })];
+      if (r.skipped) parts.push(t("clip.reportSkipped", { n: fmt(r.skipped) }));
       if (r.failed.length) {
         const shown = r.failed.slice(0, MAX_ERRORS_SHOWN).join(" · ");
-        const more = r.failed.length > MAX_ERRORS_SHOWN ? ` · … og ${fmt(r.failed.length - MAX_ERRORS_SHOWN)} til` : "";
-        parts.push(`feilet: ${shown}${more}`);
+        const more = r.failed.length > MAX_ERRORS_SHOWN ? t("clip.reportMore", { n: fmt(r.failed.length - MAX_ERRORS_SHOWN) }) : "";
+        parts.push(t("clip.reportFailed", { shown, more }));
       }
       this.host.status(parts.join(" – ") + undoHint, r.failed.length > 0);
     }
     if (!interactive) return;
     this.batchTitle.textContent = r.cancelled
-      ? "Innliming avbrutt"
+      ? t("clip.doneCancelled")
       : r.failed.length
-        ? "Innliming fullført med feil"
-        : "Innliming fullført";
-    const lines: InfoLine[] = [[`${fmt(r.ok)} av ${fmt(total)} bilder endret med innstillinger fra ${clip.from}.`]];
-    if (r.failed.length) lines.push([`${fmt(r.failed.length)} bilder feilet og er ikke endret.`, "kr-batch-warn"]);
-    if (r.skipped) lines.push([`${fmt(r.skipped)} bilder ble ikke påbegynt fordi innlimingen ble avbrutt.`, "muted"]);
+        ? t("clip.doneErr")
+        : t("clip.doneOk");
+    const lines: InfoLine[] = [[t("clip.doneSummary", { ok: fmt(r.ok), total: fmt(total), from: clip.from })]];
+    if (r.failed.length) lines.push([t("clip.doneFailCount", { n: fmt(r.failed.length) }), "kr-batch-warn"]);
+    if (r.skipped) lines.push([t("clip.doneSkipCount", { n: fmt(r.skipped) }), "muted"]);
     this.setInfo(lines);
     this.batchProgress.value = total ? (r.ok + r.failed.length) / total : 1;
-    this.batchText.textContent = canUndo
-      ? "«Angre innlimingen» setter de endrede bildene tilbake. Mulig til LUMORA lukkes eller du limer inn på nytt (også med Ctrl+Shift+Z i biblioteket)."
-      : "";
+    this.batchText.textContent = canUndo ? t("clip.doneUndoNote") : "";
     this.setErrors(r.failed);
     this.setPhase("done", canUndo);
     this.batchClose.focus();
@@ -677,12 +675,12 @@ export class SettingsClipboard {
     this.undoConfirmPending = true;
     try {
       const ok = await this.openConfirm(
-      "Angre innlimingen",
+      t("clip.undoConfirmTitle"),
       [
-        [`Setter ${fmt(batch.entries.length)} bilder tilbake til redigeringene de hadde før innliming fra ${batch.from}.`],
-        ["Bilder du har redigert etter innlimingen, røres ikke.", "muted"],
+        [t("clip.undoConfirmLine1", { n: fmt(batch.entries.length), from: batch.from })],
+        [t("clip.undoConfirmLine2"), "muted"],
       ],
-      "Angre",
+      t("clip.undoBtn"),
     );
       if (!ok) {
       this.batchDialog.close();
@@ -708,10 +706,10 @@ export class SettingsClipboard {
     const actions = document.createElement("div");
     actions.className = "export-actions";
     const buttons: Array<[HTMLButtonElement, string, string]> = [
-      [this.batchUndo, "Angre innlimingen", "small"],
-      [this.batchCancel, "Avbryt", "small"],
-      [this.batchClose, "Lukk", "small"],
-      [this.batchGo, "Lim inn", "go"],
+      [this.batchUndo, t("clip.undoBatchBtn"), "small"],
+      [this.batchCancel, t("action.cancel"), "small"],
+      [this.batchClose, t("clip.closeBtn"), "small"],
+      [this.batchGo, t("clip.pasteBtn"), "go"],
     ];
     for (const [b, text, cls] of buttons) {
       b.type = "button";
@@ -728,7 +726,7 @@ export class SettingsClipboard {
         // Bilder som er i gang fullføres; ingen nye startes.
         this.cancelRequested = true;
         this.batchCancel.disabled = true;
-        this.batchText.textContent = "Avbryter etter bildene som allerede er i gang …";
+        this.batchText.textContent = t("clip.cancellingShort");
       } else {
         this.settleBatch(false);
       }
@@ -796,7 +794,7 @@ export class SettingsClipboard {
     });
     if (errors.length > MAX_ERRORS_LISTED) {
       const li = document.createElement("li");
-      li.textContent = `… og ${fmt(errors.length - MAX_ERRORS_LISTED)} til`;
+      li.textContent = t("clip.andMore", { n: fmt(errors.length - MAX_ERRORS_LISTED) });
       items.push(li);
     }
     this.batchErrors.replaceChildren(...items);
@@ -804,7 +802,7 @@ export class SettingsClipboard {
   }
 
   private ask(file: FileEntry): Promise<string[] | null> {
-    this.sourceLabel.textContent = `Fra ${file.folder ? `${file.folder}/` : ""}${file.fileName} – velg hva som skal kopieres:`;
+    this.sourceLabel.textContent = t("clip.askFrom", { path: `${file.folder ? `${file.folder}/` : ""}${file.fileName}` });
     return new Promise((resolve) => {
       this.resolveDialog = resolve;
       this.dialog.showModal();

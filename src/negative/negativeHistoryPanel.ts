@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { intlLocale, t } from '../i18n';
 import './negativeHistoryPanel.css';
 type Run = {id:number; started_at:number; completed_at:number|null; format:string; status:string; saved:number; skipped:number; failed:number};
 type Item = {source_path:string; output_path:string|null; status:string; error:string|null; width:number|null; height:number|null; bit_depth:number|null};
@@ -17,47 +18,47 @@ function csvFor(run: Run, items: Item[]): string {
 function button(text:string,fn:()=>void):HTMLButtonElement {const b=document.createElement('button');b.type='button';b.textContent=text;b.addEventListener('click',fn);return b;}
 export function installNegativeHistoryButton(host:HTMLElement, kr46e4Retry?: (names: string[]) => boolean):void {
   if (host.querySelector('.kr-history-open')) return;
-  const b=button('Eksporthistorikk',()=>{void openHistory(kr46e4Retry);});b.className='kr-history-open';host.append(b);
+  const b=button(t('nhp.open'),()=>{void openHistory(kr46e4Retry);});b.className='kr-history-open';host.append(b);
 }
 async function openHistory(kr46e4Retry?: (names: string[]) => boolean):Promise<void> {
   const dlg=document.createElement('dialog');dlg.className='kr-history-dialog';
-  const title=document.createElement('h2');title.textContent='Eksporthistorikk';
+  const title=document.createElement('h2');title.textContent=t('nhp.open');
   const status=document.createElement('p');status.setAttribute('aria-live','polite');
   const runs=document.createElement('div');const detail=document.createElement('div');
-  const close=button('Lukk',()=>dlg.close());
+  const close=button(t('nhp.close'),()=>dlg.close());
   dlg.append(title,status,runs,detail,close);document.body.append(dlg);
   dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   async function showRun(run:Run):Promise<void> {
-    detail.replaceChildren();status.textContent=`Henter detaljer for kjøring ${run.id}…`;
+    detail.replaceChildren();status.textContent=t('nhp.loadingRun',{id:run.id});
     try {
       const items=await invoke<Item[]>('negative_history_items',{runId:run.id});
-      const heading=document.createElement('h3');heading.textContent=`Kjøring ${run.id}: ${items.length} bilder`;
-      const save=button('Lagre CSV',()=>{
+      const heading=document.createElement('h3');heading.textContent=t('nhp.runHeading',{id:run.id,n:items.length});
+      const save=button(t('nhp.saveCsv'),()=>{
         const blob=new Blob([csvFor(run,items)],{type:'text/csv;charset=utf-8'});
         const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`lumora-eksport-${run.id}.csv`;a.click();
         window.setTimeout(()=>URL.revokeObjectURL(url),1000);
       });
       const table=document.createElement('table');
-      const tr=document.createElement('tr');for(const name of ['Original','Eksportfil','Status','Feil']){const th=document.createElement('th');th.textContent=name;tr.append(th);}table.append(tr);
+      const tr=document.createElement('tr');for(const name of [t('nhp.col.orig'),t('nhp.col.out'),t('nhp.col.status'),t('nhp.col.err')]){const th=document.createElement('th');th.textContent=name;tr.append(th);}table.append(tr);
       for(const item of items){const row=document.createElement('tr');for(const v of [item.source_path,item.output_path,item.status,item.error]){const td=document.createElement('td');td.textContent=v??'';row.append(td);}table.append(row);}
       detail.append(heading,save,table);
       const failed = [...new Set(items.filter(i => i.status === 'failed').map(i => i.source_path))];
       if (failed.length && kr46e4Retry) {
-        const retry = button(`Prøv ${failed.length} feilede på nytt…`, () => {
+        const retry = button(t('nhp.retryBtn',{n:failed.length}), () => {
           // Selection only. A separate dialog requires confirmation before exporting.
           if (kr46e4Retry(failed)) dlg.close();
         });
         retry.className = 'kr46e4-retry';
         detail.append(retry);
-      }status.textContent='Detaljer lastet';
-    } catch(e){status.textContent=`Kunne ikke hente detaljer: ${String(e)}`;}
+      }status.textContent=t('nhp.loaded');
+    } catch(e){status.textContent=t('nhp.loadRunErr',{err:String(e)});}
   }
   try {
-    status.textContent='Henter eksporthistorikk…';
+    status.textContent=t('nhp.loadingList');
     const data=await invoke<Run[]>('negative_history_list',{limit:50});
-    if(!data.length)status.textContent='Ingen eksportkjøringer registrert.';
-    else status.textContent=`${data.length} siste eksportkjøringer`;
-    for(const run of data){const date=new Date(run.started_at*1000).toLocaleString('nb-NO');
-      runs.append(button(`${date} · ${run.format} · ${run.saved} lagret · ${run.skipped} hoppet over · ${run.failed} feil`,()=>{void showRun(run);}));}
-  }catch(e){status.textContent=`Kunne ikke lese historikken: ${String(e)}`;}
+    if(!data.length)status.textContent=t('nhp.empty');
+    else status.textContent=t('nhp.count',{n:data.length});
+    for(const run of data){const date=new Date(run.started_at*1000).toLocaleString(intlLocale());
+      runs.append(button(t('nhp.runRow',{date,format:run.format,saved:run.saved,skipped:run.skipped,failed:run.failed}),()=>{void showRun(run);}));}
+  }catch(e){status.textContent=t('nhp.loadListErr',{err:String(e)});}
 }

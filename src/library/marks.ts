@@ -8,20 +8,21 @@
 import "./marks.css";
 
 import { api, type FileEntry } from "../api";
+import { intlLocale, t } from "../i18n";
 
 export interface LabelDef {
   id: string;
-  name: string;
+  readonly name: string;
   key: string | null;
   color: string;
 }
 
 export const LABELS: readonly LabelDef[] = [
-  { id: "red", name: "Rød", key: "6", color: "#d9534f" },
-  { id: "yellow", name: "Gul", key: "7", color: "#e2c044" },
-  { id: "green", name: "Grønn", key: "8", color: "#5cb85c" },
-  { id: "blue", name: "Blå", key: "9", color: "#4f86d9" },
-  { id: "purple", name: "Lilla", key: null, color: "#a265cf" },
+  { id: "red", get name() { return t("mark.color.red"); }, key: "6", color: "#d9534f" },
+  { id: "yellow", get name() { return t("mark.color.yellow"); }, key: "7", color: "#e2c044" },
+  { id: "green", get name() { return t("mark.color.green"); }, key: "8", color: "#5cb85c" },
+  { id: "blue", get name() { return t("mark.color.blue"); }, key: "9", color: "#4f86d9" },
+  { id: "purple", get name() { return t("mark.color.purple"); }, key: null, color: "#a265cf" },
 ];
 
 export interface MarkPatch {
@@ -37,11 +38,11 @@ export function labelDef(id: string): LabelDef | undefined {
 }
 
 export function describeMarks(f: MarkValues): string {
-  const parts: string[] = [f.rating > 0 ? "★".repeat(f.rating) : "ingen stjerner"];
-  if (f.flag > 0) parts.push("valgt");
-  else if (f.flag < 0) parts.push("forkastet");
+  const parts: string[] = [f.rating > 0 ? "★".repeat(f.rating) : t("mark.noStars")];
+  if (f.flag > 0) parts.push(t("mark.picked"));
+  else if (f.flag < 0) parts.push(t("mark.rejected"));
   const l = labelDef(f.label);
-  if (l) parts.push(`${l.name.toLowerCase()} etikett`);
+  if (l) parts.push(t("mark.labelSuffix", { name: l.name.toLowerCase() }));
   return parts.join(" · ");
 }
 
@@ -85,11 +86,11 @@ export function renderCellMarks(cell: HTMLElement, file: FileEntry): void {
 
 export function describePatch(p: MarkPatch): string {
   const parts: string[] = [];
-  if (p.rating !== undefined) parts.push(p.rating > 0 ? "★".repeat(p.rating) : "stjerner fjernet");
-  if (p.flag !== undefined) parts.push(p.flag > 0 ? "valgt" : p.flag < 0 ? "forkastet" : "flagg fjernet");
+  if (p.rating !== undefined) parts.push(p.rating > 0 ? "★".repeat(p.rating) : t("mark.starsRemoved"));
+  if (p.flag !== undefined) parts.push(p.flag > 0 ? t("mark.picked") : p.flag < 0 ? t("mark.rejected") : t("mark.flagRemoved"));
   if (p.label !== undefined) {
     const l = labelDef(p.label);
-    parts.push(l ? `${l.name.toLowerCase()} etikett` : "etikett fjernet");
+    parts.push(l ? t("mark.labelSuffix", { name: l.name.toLowerCase() }) : t("mark.labelRemoved"));
   }
   return parts.join(" · ");
 }
@@ -138,9 +139,9 @@ export class Marking {
     const starRow = document.createElement("div");
     starRow.className = "mark-stars";
     starRow.setAttribute("role", "group");
-    starRow.setAttribute("aria-label", "Stjerner");
+    starRow.setAttribute("aria-label", t("mark.starsGroup"));
     for (let n = 1; n <= 5; n++) {
-      const b = button("★", `${n} ${n === 1 ? "stjerne" : "stjerner"} (${n})`, "mark-star");
+      const b = button("★", n === 1 ? t("mark.starOne") : t("mark.starMany", { n }), "mark-star");
       b.addEventListener("click", () => this.clickPatch((f) => ({ rating: f.rating === n ? 0 : n })));
       this.stars.push(b);
       starRow.append(b);
@@ -148,8 +149,8 @@ export class Marking {
 
     const flagRow = document.createElement("div");
     flagRow.className = "mark-flags";
-    this.pick = button("⚑ Valgt", "Valgt (P)", "mark-flag pick");
-    this.reject = button("✕ Forkast", "Forkastet (X)", "mark-flag reject");
+    this.pick = button(t("mark.pickBtn"), t("mark.pickTip"), "mark-flag pick");
+    this.reject = button(t("mark.rejectBtn"), t("mark.rejectTip"), "mark-flag reject");
     this.pick.addEventListener("click", () => this.clickPatch((f) => ({ flag: f.flag === 1 ? 0 : 1 })));
     this.reject.addEventListener("click", () => this.clickPatch((f) => ({ flag: f.flag === -1 ? 0 : -1 })));
     flagRow.append(this.pick, this.reject);
@@ -157,7 +158,7 @@ export class Marking {
     const labelRow = document.createElement("div");
     labelRow.className = "mark-labels";
     labelRow.setAttribute("role", "group");
-    labelRow.setAttribute("aria-label", "Fargeetikett");
+    labelRow.setAttribute("aria-label", t("mark.labelGroup"));
     for (const l of LABELS) {
       const b = button("", `${l.name}${l.key ? ` (${l.key})` : ""}`, "mark-label");
       b.style.setProperty("--label", l.color);
@@ -269,11 +270,11 @@ export class Marking {
       this.afterChange(this.host.target() ?? primary);
       if (res.warnings.length > 0) this.host.status(res.warnings.join(" · "), true);
       else if (files.length === 1) this.host.status(`${primary.fileName}: ${describeMarks(primary)}`);
-      else this.host.status(`${files.length.toLocaleString("nb-NO")} bilder: ${describePatch(patch)}`);
+      else this.host.status(t("mark.batchStatus", { n: files.length.toLocaleString(intlLocale()), desc: describePatch(patch) }));
     } catch (err) {
       for (const [id, v] of before) if (this.latest.get(id) === seq) set(id, v);
       this.afterChange(this.host.target() ?? primary);
-      this.host.status(`Kunne ikke lagre merkingen: ${err instanceof Error ? err.message : String(err)}`, true);
+      this.host.status(t("mark.saveErr", { err: err instanceof Error ? err.message : String(err) }), true);
     }
   }
 

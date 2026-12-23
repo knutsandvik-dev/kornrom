@@ -1,5 +1,6 @@
 // UX-4.1: Selvstendig UI-modul for støv- og flekkfjerning i Negativlab.
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
+import { t } from '../i18n';
 
 export interface HealPanelController {
   root: HTMLDivElement;
@@ -25,11 +26,11 @@ export function createHealPanel(opts: {
 
   const toggle = document.createElement('button');
   toggle.type = 'button';
-  toggle.textContent = 'Støvfjerning: av';
+  toggle.textContent = t('nh.off');
   toggle.setAttribute('aria-pressed', 'false');
 
   const radiusRow = document.createElement('label');
-  radiusRow.textContent = 'Størrelse';
+  radiusRow.textContent = t('nh.size');
   const radius = document.createElement('input');
   radius.type = 'range';
   radius.min = '0.004';
@@ -45,16 +46,16 @@ export function createHealPanel(opts: {
 
   const info = document.createElement('span');
   info.className = 'kr-neg-heal-info';
-  info.textContent = '0 flekker';
+  info.textContent = t('nh.many', { n: 0 });
 
   const undo = document.createElement('button');
   undo.type = 'button';
-  undo.textContent = 'Angre siste';
+  undo.textContent = t('nh.undo');
   undo.disabled = true;
 
   const clear = document.createElement('button');
   clear.type = 'button';
-  clear.textContent = 'Tøm alle';
+  clear.textContent = t('nh.clear');
   clear.disabled = true;
 
   const actions = document.createElement('div');
@@ -62,7 +63,7 @@ export function createHealPanel(opts: {
   actions.append(undo, clear);
 
   const updateUi = (): void => {
-    info.textContent = spots.length === 1 ? '1 flekk' : `${spots.length} flekker`;
+    info.textContent = spots.length === 1 ? t('nh.one') : t('nh.many', { n: spots.length });
     undo.disabled = spots.length === 0;
     clear.disabled = spots.length === 0;
   };
@@ -71,10 +72,10 @@ export function createHealPanel(opts: {
     active = on;
     toggle.setAttribute('aria-pressed', String(on));
     toggle.classList.toggle('is-primary', on);
-    toggle.textContent = on ? 'Støvfjerning: på (Esc)' : 'Støvfjerning: av';
+    toggle.textContent = on ? t('nh.on') : t('nh.off');
     if (on) {
       opts.onBeforeActivate();
-      opts.onStatus('Støvfjerning aktiv: klikk på støv eller flekk ([ / ] endrer størrelse, Esc avslutter).');
+      opts.onStatus(t('nh.activeStatus'));
     }
     controller.onActiveChange?.(on);
   };

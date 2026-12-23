@@ -1,4 +1,4 @@
-import { applyHtmlTranslations, setLocale } from "./i18n";
+import { applyHtmlTranslations, intlLocale, setLocale, t } from "./i18n";
 import { getAppConfig } from "./api";
 import { initPhotoImportDialog } from "./import/photoImportDialog";
 import { initSettingsDialog } from "./ui/settingsDialog";
@@ -135,7 +135,7 @@ function showToast(text: string, isError: boolean): void {
     toast.type = "button";
     toast.setAttribute("aria-live", isError ? "assertive" : "polite");
     toast.setAttribute("aria-atomic", "true");
-    toast.title = "Klikk for å lukke";
+    toast.title = t("main.toastClose");
 
     toast.addEventListener("click", () => {
       toast?.classList.remove("visible");
@@ -167,7 +167,7 @@ function setStatus(text: string, isError = false): void {
 
   const important =
     isError ||
-    /lagret|importert|eksportert|slettet|kopiert|limt inn|oppdatert|angret|gjort om/i.test(text);
+    /lagret|importert|eksportert|slettet|kopiert|limt inn|oppdatert|angret|gjort om|saved|imported|exported|deleted|copied|pasted|updated|undone|redone|moved|relinked|created/i.test(text);
 
   if (important) showToast(text, isError);
 }
@@ -444,9 +444,7 @@ function updateOfflineBanner(): void {
 
   if (offline) {
 
-    offlineBanner.textContent =
-
-      `«${root.name}» er frakoblet. Du ser bufrede miniatyrer – redigering er slått av til disken er tilbake.`;
+    offlineBanner.textContent = t("main.offline", { name: root.name });
 
   }
 
@@ -456,8 +454,8 @@ function updateOfflineBanner(): void {
 function ui231Flash(value: string | null): string | null {
   if (!value) return null;
   const v = value.toLowerCase();
-  if (v.includes("not fired")) return v.includes("suppressed") ? "Ikke utløst (deaktivert)" : "Ikke utløst";
-  if (v.includes("fired")) return "Utløst";
+  if (v.includes("not fired")) return v.includes("suppressed") ? t("main.flash.suppressed") : t("main.flash.notFired");
+  if (v.includes("fired")) return t("main.flash.fired");
   return value;
 }
 // UI-23.2: Visningsformatering. Originale EXIF-verdier beholdes i backend.
@@ -469,15 +467,15 @@ function ui232CompactPath(path: string | null): string | null {
 function ui232WhiteBalance(value: string | null): string | null {
   if (!value) return null;
   const normalized = value.trim().toLowerCase();
-  if (normalized === "auto white balance") return "Automatisk";
-  if (normalized === "manual white balance") return "Manuell";
+  if (normalized === "auto white balance") return t("main.wb.auto");
+  if (normalized === "manual white balance") return t("main.wb.manual");
   return value;
 }
 function ui232Bits(value: string | null): string | null {
   if (!value) return null;
   const bits = value.split(",").map(v => v.trim());
   if (bits.length > 1 && bits.every(v => v !== "" && Number.isInteger(Number(v))) && bits.every(v => v === bits[0])) {
-    return `${bits[0]} bit per kanal`;
+    return t("main.bits", { n: bits[0] });
   }
   return value;
 }
@@ -488,7 +486,7 @@ function ui23Group(name: string, pairs: [string, string | null | undefined][], o
   const dl = document.createElement("dl");
   for (const [key, value] of pairs) {
     const dt = document.createElement("dt"); dt.textContent = key;
-    const dd = document.createElement("dd"); dd.textContent = value || "Ikke tilgjengelig";
+    const dd = document.createElement("dd"); dd.textContent = value || t("main.na");
     dl.append(dt, dd);
   }
   box.append(dl); return box;
@@ -496,53 +494,54 @@ function ui23Group(name: string, pairs: [string, string | null | undefined][], o
 function showInfo(file: FileEntry | null): void {
   marking.show(file); keywordEditor.show();
   const info = el("info"); const seq = ++ui23Sequence;
-  if (!file) { info.textContent = "Velg et bilde."; return; }
-  const date = (t: number, camera = false) => new Date(t * 1000).toLocaleString("nb-NO", {
+  if (!file) { info.textContent = t("main.selectPhoto"); return; }
+  const loc = intlLocale();
+  const date = (ts: number, camera = false) => new Date(ts * 1000).toLocaleString(loc, {
     ...(camera ? { timeZone: "UTC" } : {}), dateStyle: "medium", timeStyle: "short"
   });
-  info.replaceChildren(ui23Group("Filinformasjon", [["Fil", file.fileName], ["Mappe", file.folder],
-    ["Oppløsning", file.width && file.height ? `${file.width} × ${file.height}` : null]], true));
-  const wait = document.createElement("p"); wait.className = "muted"; wait.textContent = "Henter metadata…"; info.append(wait);
+  info.replaceChildren(ui23Group(t("main.info.file"), [[t("main.info.fileName"), file.fileName], [t("main.info.folder"), file.folder],
+    [t("main.info.res"), file.width && file.height ? `${file.width} × ${file.height}` : null]], true));
+  const wait = document.createElement("p"); wait.className = "muted"; wait.textContent = t("main.loadingMeta"); info.append(wait);
   void api.getPhotoInfo(file.id).then((m: PhotoInfo) => {
     if (seq !== ui23Sequence || !info.isConnected) return;
     const sections = [
-      ui23Group("Filinformasjon", [["Fil", file.fileName], ["Format", m.format],
-        ["Filstørrelse", m.bytes === null ? null : `${(m.bytes / 1048576).toLocaleString("nb-NO", { maximumFractionDigits: 2 })} MB`],
-        ["Oppløsning", file.width && file.height ? `${file.width} × ${file.height}` : null],
-        ["Mappe", file.folder], ["Filsti", ui232CompactPath(m.path)],
-        ["Tatt", file.capturedAt === null ? null : date(file.capturedAt, true)],
-        ["Endret", date(file.mtime)]], true),
-      ui23Group("Kamera og objektiv", [["Kamera", file.camera], ["Objektiv", m.lens],
-        ["ISO", m.iso], ["Blender", m.aperture], ["Lukkertid", m.shutter],
-        ["Brennvidde", m.focalLength], ["EV-komp.", m.exposureBias], ["Blits", ui231Flash(m.flash)]], true),
-      ui23Group("RAW og farger", [["Bitdybde", ui232Bits(m.bitDepth)], ["Hvitbalanse", ui232WhiteBalance(m.whiteBalance)],
-        ["Fargerom", m.colorSpace], ["Kameraprofil", m.filmSimulation ?? null], ["Orientering", m.orientation]]),
-      ui23Group("Organisering", [["Stjerner", String(file.rating)],
-        ["Flagg", file.flag === 1 ? "Valgt" : file.flag === -1 ? "Forkastet" : "Ingen"],
-        ["Farge", file.label || "Ingen"], ["Nøkkelord", file.keywords.join(", ")],
-        ["Samlinger", m.collections.join(", ")],
-        ["Filmruller", (m.filmRolls ?? []).join(", ")]]),
-      ui23Group("Redigering", [["Status", file.hasEdit ? "Har redigeringer" : "Ingen registrerte redigeringer"],
-        ["Sidecar", file.hasEdit ? "Redigeringer registrert" : null]])
+      ui23Group(t("main.info.file"), [[t("main.info.fileName"), file.fileName], [t("main.info.format"), m.format],
+        [t("main.info.size"), m.bytes === null ? null : `${(m.bytes / 1048576).toLocaleString(loc, { maximumFractionDigits: 2 })} MB`],
+        [t("main.info.res"), file.width && file.height ? `${file.width} × ${file.height}` : null],
+        [t("main.info.folder"), file.folder], [t("main.info.path"), ui232CompactPath(m.path)],
+        [t("main.info.taken"), file.capturedAt === null ? null : date(file.capturedAt, true)],
+        [t("main.info.modified"), date(file.mtime)]], true),
+      ui23Group(t("main.info.cameraGroup"), [[t("main.info.camera"), file.camera], [t("main.info.lens"), m.lens],
+        ["ISO", m.iso], [t("main.info.aperture"), m.aperture], [t("main.info.shutter"), m.shutter],
+        [t("main.info.focal"), m.focalLength], [t("main.info.ev"), m.exposureBias], [t("main.info.flash"), ui231Flash(m.flash)]], true),
+      ui23Group(t("main.info.rawGroup"), [[t("main.info.bitDepth"), ui232Bits(m.bitDepth)], [t("main.info.wb"), ui232WhiteBalance(m.whiteBalance)],
+        [t("main.info.colorSpace"), m.colorSpace], [t("main.info.profile"), m.filmSimulation ?? null], [t("main.info.orientation"), m.orientation]]),
+      ui23Group(t("main.info.orgGroup"), [[t("main.info.stars"), String(file.rating)],
+        [t("main.info.flag"), file.flag === 1 ? t("main.info.flagPick") : file.flag === -1 ? t("main.info.flagReject") : t("main.info.none")],
+        [t("main.info.color"), file.label || t("main.info.none")], [t("main.info.keywords"), file.keywords.join(", ")],
+        [t("main.info.collections"), m.collections.join(", ")],
+        [t("main.info.rolls"), (m.filmRolls ?? []).join(", ")]]),
+      ui23Group(t("main.info.editGroup"), [[t("main.info.status"), file.hasEdit ? t("main.info.hasEdit") : t("main.info.noEdit")],
+        [t("main.info.sidecar"), file.hasEdit ? t("main.info.sidecarSaved") : null]])
     ];
     const edit = document.createElement("details"); edit.className = "ui23-group";
-    const title = document.createElement("summary"); title.textContent = "Metadata (redigerbar)"; edit.append(title);
+    const title = document.createElement("summary"); title.textContent = t("main.meta.group"); edit.append(title);
     const form = document.createElement("form"); form.className = "ui23-form";
     const inputs: HTMLInputElement[] = [];
-    for (const [label, value, limit] of [["Tittel", m.title, 300], ["Beskrivelse", m.description, 2000],
-      ["Fotograf", m.photographer, 300], ["Copyright", m.copyright, 300]] as const) {
+    for (const [label, value, limit] of [[t("main.meta.title"), m.title, 300], [t("main.meta.desc"), m.description, 2000],
+      [t("main.meta.photographer"), m.photographer, 300], [t("main.meta.copyright"), m.copyright, 300]] as const) {
       const wrap = document.createElement("label"); wrap.textContent = label;
       const input = document.createElement("input"); input.type = "text"; input.maxLength = limit; input.value = value;
       wrap.append(input); form.append(wrap); inputs.push(input);
     }
-    const save = document.createElement("button"); save.type = "submit"; save.textContent = "Lagre metadata";
+    const save = document.createElement("button"); save.type = "submit"; save.textContent = t("main.meta.save");
     const metaActions = document.createElement("div"); metaActions.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:4px";
-    const copyMetaBtn = document.createElement("button"); copyMetaBtn.type = "button"; copyMetaBtn.className = "small"; copyMetaBtn.textContent = "Kopier info";
-    const pasteMetaBtn = document.createElement("button"); pasteMetaBtn.type = "button"; pasteMetaBtn.className = "small"; pasteMetaBtn.textContent = "Lim inn info";
+    const copyMetaBtn = document.createElement("button"); copyMetaBtn.type = "button"; copyMetaBtn.className = "small"; copyMetaBtn.textContent = t("main.meta.copy");
+    const pasteMetaBtn = document.createElement("button"); pasteMetaBtn.type = "button"; pasteMetaBtn.className = "small"; pasteMetaBtn.textContent = t("main.meta.paste");
     pasteMetaBtn.disabled = !copiedMetadata;
     const applyAllMetaBtn = document.createElement("button"); applyAllMetaBtn.type = "button"; applyAllMetaBtn.className = "small";
     const selMetaIds = grid.selectedIds();
-    applyAllMetaBtn.textContent = `Bruk på valgte (${selMetaIds.length})`;
+    applyAllMetaBtn.textContent = t("main.meta.applySel", { n: selMetaIds.length });
     applyAllMetaBtn.hidden = selMetaIds.length <= 1;
     copyMetaBtn.addEventListener("click", () => {
       copiedMetadata = {
@@ -553,7 +552,7 @@ function showInfo(file: FileEntry | null): void {
         copyright: inputs[3].value,
       };
       pasteMetaBtn.disabled = false;
-      setStatus(`Kopiert info fra ${file.fileName} (Tittel / Beskrivelse / Fotograf / Copyright).`);
+      setStatus(t("main.meta.copied", { name: file.fileName }));
     });
     pasteMetaBtn.addEventListener("click", () => {
       if (!copiedMetadata) return;
@@ -561,7 +560,7 @@ function showInfo(file: FileEntry | null): void {
       inputs[1].value = copiedMetadata.description;
       inputs[2].value = copiedMetadata.photographer;
       inputs[3].value = copiedMetadata.copyright;
-      setStatus(`Info fra ${copiedMetadata.from} satt inn – klikk Lagre metadata eller Bruk på valgte.`);
+      setStatus(t("main.meta.pasted", { name: copiedMetadata.from }));
     });
     applyAllMetaBtn.addEventListener("click", async () => {
       const ids = grid.selectedIds();
@@ -583,8 +582,8 @@ function showInfo(file: FileEntry | null): void {
     form.addEventListener("submit", async event => {
       event.preventDefault(); save.disabled = true;
       try { await api.savePhotoMetadata(file.id, inputs[0].value, inputs[1].value, inputs[2].value, inputs[3].value);
-        setStatus("Metadata lagret i katalogen"); }
-      catch (err) { setStatus(`Kunne ikke lagre metadata: ${errorText(err)}`, true); }
+        setStatus(t("main.meta.saved")); }
+      catch (err) { setStatus(t("main.meta.saveErr", { err: errorText(err) }), true); }
       finally { save.disabled = false; }
     });
     edit.append(form); sections.splice(3, 0, edit); info.replaceChildren(...sections);
@@ -593,19 +592,19 @@ function showInfo(file: FileEntry | null): void {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ui231-copy-path";
-      button.textContent = "Kopier filsti";
+      button.textContent = t("main.meta.copyPath");
       button.title = m.path;
       button.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(m.path!);
-          setStatus("Filsti kopiert");
+          setStatus(t("main.meta.pathCopied"));
         } catch (err) {
-          setStatus(`Kunne ikke kopiere filsti: ${errorText(err)}`, true);
+          setStatus(t("main.meta.pathErr", { err: errorText(err) }), true);
         }
       });
       fileDetails.append(button);
     }
-  }).catch(err => { if (seq === ui23Sequence) wait.textContent = `Metadatafeil: ${errorText(err)}`; });
+  }).catch(err => { if (seq === ui23Sequence) wait.textContent = t("main.metaErr", { err: errorText(err) }); });
 }
 // ---------- Modus: bibliotek ↔ redigering ----------
 
@@ -653,7 +652,7 @@ async function openSmartFromLibrary(file: FileEntry): Promise<void> {
     const negState = await negativeStatus(file, state.files.map((f) => f.fileName));
     if (negState === "ready" || negState === "exported") {
       openNegativeConverter({ fileId: file.id, fileName: file.fileName });
-      setStatus(`Åpnet i Negativlab (${file.fileName}) · høyreklikk → Åpne i Rediger for direkte redigering.`);
+      setStatus(t("main.openedNeg", { name: file.fileName }));
       return;
     }
   }
@@ -664,7 +663,7 @@ function openEditor(file: FileEntry): void {
 
   if (!selectedRoot()?.online) {
 
-    setStatus("Mappen er frakoblet – koble til disken for å redigere", true);
+    setStatus(t("main.folderOffline"), true);
 
     return;
 
@@ -690,7 +689,7 @@ function navigate(direction: 1 | -1): void {
 
   if (!next) {
 
-    setStatus(direction > 0 ? "Siste bilde i mappen" : "Første bilde i mappen");
+    setStatus(direction > 0 ? t("main.lastPhoto") : t("main.firstPhoto"));
 
     return;
 
@@ -736,9 +735,9 @@ batchExportButton.type = "button";
 
 batchExportButton.className = "small";
 
-batchExportButton.textContent = "Eksporter…";
+batchExportButton.textContent = t("main.export");
 
-batchExportButton.title = "Eksporter valgte bilder (Ctrl+E). Velg flere med Ctrl/Shift+klikk eller Ctrl+A.";
+batchExportButton.title = t("main.exportTip");
 
 batchExportButton.disabled = true;
 
@@ -750,11 +749,11 @@ function updateSelectionInfo(count: number): void {
 
   batchExportButton.disabled = count === 0;
 
-  batchExportButton.textContent = count > 1 ? `Eksporter ${count.toLocaleString("nb-NO")} bilder…` : "Eksporter…";
+  batchExportButton.textContent = count > 1 ? t("main.exportMany", { n: count.toLocaleString(intlLocale()) }) : t("main.export");
 
   if (count > 1) {
 
-    setStatus(`${count.toLocaleString("nb-NO")} bilder valgt · 1–5, P/X/U og 6–9 merker alle · Ctrl+E eksporterer · Esc velger ett`);
+    setStatus(t("main.selHint", { n: count.toLocaleString(intlLocale()) }));
 
   }
 
@@ -768,9 +767,9 @@ undoButton.type = "button";
 
 undoButton.className = "small";
 
-undoButton.textContent = "↶ Angre";
+undoButton.textContent = t("main.undo");
 
-undoButton.title = "Angre (Ctrl+Z)";
+undoButton.title = t("main.undoTip");
 
 const redoButton = document.createElement("button");
 
@@ -778,9 +777,9 @@ redoButton.type = "button";
 
 redoButton.className = "small";
 
-redoButton.textContent = "↷ Gjør om";
+redoButton.textContent = t("main.redo");
 
-redoButton.title = "Gjør om (Ctrl+Shift+Z eller Ctrl+Y)";
+redoButton.title = t("main.redoTip");
 
 undoButton.addEventListener("click", () => editor.undo());
 
@@ -864,9 +863,9 @@ copyButton.type = "button";
 
 copyButton.className = "small";
 
-copyButton.textContent = "Kopier innst.";
+copyButton.textContent = t("main.copyBtn");
 
-copyButton.title = "Kopier innstillinger fra valgt bilde (Ctrl+Shift+C)";
+copyButton.title = t("main.copyTip");
 
 const pasteButton = document.createElement("button");
 
@@ -874,9 +873,9 @@ pasteButton.type = "button";
 
 pasteButton.className = "small";
 
-pasteButton.textContent = "Lim inn";
+pasteButton.textContent = t("main.pasteBtn");
 
-pasteButton.title = "Lim inn innstillinger på valgte bilder (Ctrl+Shift+V)";
+pasteButton.title = t("main.pasteTip");
 
 copyButton.addEventListener("click", () => void settingsClipboard.copy());
 
@@ -973,13 +972,13 @@ const filterBar = new FilterBar(
 
 function updateCount(): void {
 
-  const fmt = (n: number): string => n.toLocaleString("nb-NO");
+  const fmt = (n: number): string => n.toLocaleString(intlLocale());
 
   const total = state.allFiles.length;
 
   const shown = state.files.length;
 
-  el("view-count").textContent = shown === total ? `${fmt(total)} bilder` : `${fmt(shown)} av ${fmt(total)} bilder`;
+  el("view-count").textContent = shown === total ? t("main.countAll", { n: fmt(total) }) : t("main.countFiltered", { shown: fmt(shown), total: fmt(total) });
 
 }
 
@@ -992,8 +991,8 @@ function canGroupRawJpeg(): boolean {
 const pairToggle = document.createElement("button");
 pairToggle.type = "button";
 pairToggle.className = "small kr-pair-toggle";
-pairToggle.textContent = "Grupper RAW+JPG: av";
-pairToggle.title = "Vis sikre RAW+JPG-par som én rute (bare i én bibliotekrot uten filtre).";
+pairToggle.textContent = t("main.pairOff");
+pairToggle.title = t("main.pairTip");
 pairToggle.setAttribute("aria-pressed", "false");
 const virtualCopiesByFile = new Map<number, VirtualCopy[]>();
 
@@ -1029,32 +1028,32 @@ async function refreshVirtualCopiesMap(): Promise<void> {
 async function createVirtualCopiesForSelected(): Promise<void> {
   const ids = grid.selectedIds();
   if (ids.length === 0) {
-    setStatus("Velg ett eller flere bilder i biblioteket først.");
+    setStatus(t("main.vcSelectFirst"));
     return;
   }
   try {
     const created = await invoke<VirtualCopy[]>("create_virtual_copies_bulk", {
       fileIds: ids,
-      namePrefix: "Kopi",
+      namePrefix: t("vc.defaultPrefix"),
     });
     await refreshVirtualCopiesMap();
     state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
     grid.setFiles(state.files, false);
     setStatus(
       created.length === 1
-        ? `Opprettet 1 virtuell kopi side ved side med originalen.`
-        : `Opprettet ${created.length} virtuelle kopier side ved side med originalene.`,
+        ? t("main.vcCreatedOne")
+        : t("main.vcCreatedMany", { n: created.length }),
     );
   } catch (err) {
-    setStatus(`Kunne ikke lage virtuelle kopier: ${errorText(err)}`, true);
+    setStatus(t("main.vcCreateErr", { err: errorText(err) }), true);
   }
 }
 
 const vcButton = document.createElement("button");
 vcButton.type = "button";
 vcButton.className = "small";
-vcButton.textContent = "+ Virtuell kopi";
-vcButton.title = "Lag virtuelle kopier av valgte bilder (side ved side med originalen)";
+vcButton.textContent = t("main.vcBtn");
+vcButton.title = t("main.vcTip");
 vcButton.addEventListener("click", () => void createVirtualCopiesForSelected());
 el("library-view").querySelector(".toolbar")?.append(vcButton);
 
@@ -1078,9 +1077,9 @@ async function copyMetadataFromFile(file: FileEntry): Promise<void> {
       photographer: m.photographer,
       copyright: m.copyright,
     };
-    setStatus(`Kopiert info fra ${file.fileName} (Tittel / Beskrivelse / Fotograf / Copyright).`);
+    setStatus(t("main.meta.copied", { name: file.fileName }));
   } catch (err) {
-    setStatus(`Kunne ikke lese metadata fra ${file.fileName}: ${errorText(err)}`, true);
+    setStatus(t("main.meta.readErr", { name: file.fileName, err: errorText(err) }), true);
   }
 }
 
@@ -1090,7 +1089,7 @@ async function applyMetadataToFiles(
 ): Promise<void> {
   const uniqueIds = [...new Set(ids)];
   if (!uniqueIds.length) {
-    setStatus("Velg minst ett bilde først.", true);
+    setStatus(t("main.meta.selectOne"), true);
     return;
   }
   let ok = 0;
@@ -1103,8 +1102,8 @@ async function applyMetadataToFiles(
       failed++;
     }
   }
-  if (failed > 0) setStatus(`Info lagret på ${ok} bilder (${failed} feilet).`, true);
-  else setStatus(`Info lagret på ${ok} ${ok === 1 ? "bilde" : "bilder"}.`);
+  if (failed > 0) setStatus(t("main.meta.bulkFail", { ok, failed }), true);
+  else setStatus(ok === 1 ? t("main.meta.bulkOkOne") : t("main.meta.bulkOkMany", { ok }));
 }
 
 el("grid").addEventListener("contextmenu", (ev) => {
@@ -1119,46 +1118,46 @@ el("grid").addEventListener("contextmenu", (ev) => {
   const selCount = selIds.length;
   const items: Array<{ label: string; disabled?: boolean; action: () => void }> = [];
   items.push({
-    label: "Kopier innstillinger…",
+    label: t("main.ctx.copySettings"),
     action: () => void settingsClipboard.copyFrom(target),
   });
   if (settingsClipboard.hasClip) {
     items.push({
       label: selCount <= 1
-        ? `Lim inn innstillinger fra ${settingsClipboard.clipFrom}`
-        : `Lim inn innstillinger (${selCount} bilder)…`,
+        ? t("main.ctx.pasteFrom", { name: settingsClipboard.clipFrom })
+        : t("main.ctx.pasteMany", { n: selCount }),
       action: () => void settingsClipboard.pasteTo(selEntries),
     });
   }
   items.push({
-    label: "Kopier info (metadata)",
+    label: t("main.ctx.copyMeta"),
     action: () => void copyMetadataFromFile(target),
   });
   if (copiedMetadata) {
     items.push({
       label: selCount <= 1
-        ? `Lim inn info fra ${copiedMetadata.from}`
-        : `Lim inn info (${selCount} bilder)`,
+        ? t("main.ctx.pasteMetaFrom", { name: copiedMetadata.from })
+        : t("main.ctx.pasteMetaMany", { n: selCount }),
       action: () => void applyMetadataToFiles(selIds, copiedMetadata!),
     });
   }
   if (selCount > 0) {
     items.push({
-      label: selCount === 1 ? "Lag virtuell kopi" : `Lag virtuelle kopier (${selCount} bilder)`,
+      label: selCount === 1 ? t("main.ctx.vcOne") : t("main.ctx.vcMany", { n: selCount }),
       action: () => void createVirtualCopiesForSelected(),
     });
   }
   if (target.virtualCopyId !== undefined) {
     const vcId = target.virtualCopyId;
-    const vcName = target.virtualCopyName ?? "Kopi";
+    const vcName = target.virtualCopyName ?? t("vc.defaultPrefix");
     items.push({
-      label: `Slett virtuell kopi «${vcName}»`,
+      label: t("main.ctx.vcDelete", { name: vcName }),
       action: () => {
-        void ask(`Slette den virtuelle kopien «${vcName}»?\n\nOriginalbildet påvirkes ikke.`, {
-          title: "Slett virtuell kopi?",
+        void ask(t("vc.deleteMsg", { name: vcName }), {
+          title: t("vc.deleteTitle"),
           kind: "warning",
-          okLabel: "Slett",
-          cancelLabel: "Avbryt",
+          okLabel: t("vc.deleteOk"),
+          cancelLabel: t("action.cancel"),
         }).then(async (ok) => {
           if (!ok) return;
           try {
@@ -1166,17 +1165,17 @@ el("grid").addEventListener("contextmenu", (ev) => {
             await refreshVirtualCopiesMap();
             state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
             grid.setFiles(state.files, false);
-            setStatus(`Slettet virtuell kopi «${vcName}».`);
+            setStatus(t("vc.deleted", { name: vcName }));
           } catch (err) {
-            setStatus(`Kunne ikke slette virtuell kopi: ${errorText(err)}`, true);
+            setStatus(t("vc.deleteErr", { err: errorText(err) }), true);
           }
         });
       },
     });
   } else if (selEntries.length <= 1) {
-    items.push({ label: "Åpne i Rediger", action: () => openEditor(target) });
+    items.push({ label: t("main.ctx.openEdit"), action: () => openEditor(target) });
     items.push({
-      label: "Åpne i Negativlab",
+      label: t("main.ctx.openNeg"),
       action: () => openNegativeConverter({ fileId: target.id, fileName: target.fileName }),
     });
   }
@@ -1185,7 +1184,7 @@ el("grid").addEventListener("contextmenu", (ev) => {
 
 pairToggle.addEventListener("click", () => {
   groupRawJpeg = !groupRawJpeg;
-  pairToggle.textContent = `Grupper RAW+JPG: ${groupRawJpeg ? "på" : "av"}`;
+  pairToggle.textContent = groupRawJpeg ? t("main.pairOn") : t("main.pairOff");
   pairToggle.setAttribute("aria-pressed", String(groupRawJpeg));
   grid.setPairingAllowed(canGroupRawJpeg());
   grid.setFiles(state.files, false);
@@ -1237,9 +1236,9 @@ compareButton.type = "button";
 
 compareButton.className = "small";
 
-compareButton.textContent = "Sammenlign…";
+compareButton.textContent = t("main.compare");
 
-compareButton.title = "Sammenlign 2–4 valgte bilder (C)";
+compareButton.title = t("main.compareTip");
 
 compareButton.addEventListener("click", () => compareView.open(selectedFiles()));
 
@@ -1250,8 +1249,8 @@ const backupPanel = new BackupPanel();
 const backupButton = document.createElement("button");
 backupButton.type = "button";
 backupButton.className = "small";
-backupButton.textContent = "Sikkerhetskopier";
-backupButton.title = "Vis automatiske sikkerhetskopier";
+backupButton.textContent = t("main.backups");
+backupButton.title = t("main.backupsTip");
 backupButton.addEventListener("click", () => backupPanel.open());
 
 el("library-view").querySelector(".toolbar")?.append(backupButton);
@@ -1263,7 +1262,7 @@ if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
   pill.type = "button";
   pill.className = "kr-backup-pill";
   pill.textContent = "Backup";
-  pill.title = "Åpne sikkerhetskopier";
+  pill.title = t("main.pill.openTip");
   pill.addEventListener("click", () => backupPanel.open());
   statusBar.append(pill);
   const refreshBackupPill = async (): Promise<void> => {
@@ -1274,15 +1273,15 @@ if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
       pill.classList.toggle("is-ok", ok);
       pill.classList.toggle("is-warn", !ok);
       pill.textContent = ok
-        ? "Sikret"
+        ? t("main.pill.ok")
         : audit.requestExists
-          ? "Gjenoppretting venter"
+          ? t("main.pill.pending")
           : hasValid
-            ? "Backup krever kontroll"
-            : "Ingen backup";
+            ? t("main.pill.check")
+            : t("main.pill.none");
       pill.title = ok
-        ? `${backups.filter((b) => b.valid).length} gyldige sikkerhetskopier. Klikk for å åpne.`
-        : "Klikk for å sjekke status på sikkerhetskopier.";
+        ? t("main.pill.okTip", { n: backups.filter((b) => b.valid).length })
+        : t("main.pill.checkTip");
     } catch {
       pill.textContent = "Backup";
     }
@@ -1302,8 +1301,8 @@ window.addEventListener("kornrom:negative-copy-saved", () => {
   if (!online.length) return;
   void Promise.allSettled(online.map((root) => api.rescanRoot(root.id))).then((results) => {
     const failed = results.filter((r) => r.status === "rejected").length;
-    if (failed) setStatus(`Negativkopi lagret. ${failed} mapper kunne ikke skannes automatisk.`, true);
-    else setStatus("Negativkopi lagret. Biblioteket oppdateres automatisk.");
+    if (failed) setStatus(t("main.negCopyFail", { n: failed }), true);
+    else setStatus(t("main.negCopyOk"));
   });
 });
 
@@ -1315,7 +1314,7 @@ window.addEventListener("kornrom:open-in-editor", (ev: Event) => {
     state.selectedFile = file;
     el<HTMLButtonElement>("mode-develop").disabled = false;
     openEditor(file);
-    setStatus(`Åpnet konvertert positiv i Rediger: ${file.fileName}`);
+    setStatus(t("main.negOpenedEdit", { name: file.fileName }));
   });
 });
 
@@ -1390,7 +1389,7 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
     {
 
-      label: "Skann på nytt",
+      label: t("main.root.rescan"),
 
       disabled: !root.online,
 
@@ -1400,7 +1399,7 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
           .rescanRoot(root.id)
 
-          .then(() => setStatus(`Skanner «${root.name}» på nytt`))
+          .then(() => setStatus(t("main.root.rescanning", { name: root.name })))
 
           .catch((err) => setStatus(errorText(err), true));
 
@@ -1410,7 +1409,7 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
     {
 
-      label: "Inkluder undermapper",
+      label: t("main.root.includeSub"),
 
       checked: root.includeSubfolders,
 
@@ -1420,7 +1419,7 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
     {
 
-      label: "Vis i filbehandler",
+      label: t("main.root.reveal"),
 
       disabled: !root.online,
 
@@ -1434,18 +1433,18 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
     {
 
-      label: "Koble rotmappe på nytt…",
+      label: t("main.root.relink"),
 
       action: () => {
         void (async () => {
-          const picked = await open({ directory: true, multiple: false, title: `Velg ny plassering for «${root.name}»` });
+          const picked = await open({ directory: true, multiple: false, title: t("main.root.relinkPick", { name: root.name }) });
           if (typeof picked !== "string") return;
           try {
             const count = await relinkRootFolder(root.id, picked);
-            setStatus(`Koblet «${root.name}» til ny mappe (${count} bilder beholdt med alle tagger og samlinger).`);
+            setStatus(t("main.root.relinkOk", { name: root.name, n: count }));
             await refreshAll(false);
           } catch (err) {
-            setStatus(`Kunne ikke koble rotmappe på nytt: ${errorText(err)}`, true);
+            setStatus(t("main.root.relinkErr", { err: errorText(err) }), true);
           }
         })();
       },
@@ -1454,7 +1453,7 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
     "separator",
 
-    { label: "Fjern fra biblioteket…", danger: true, action: () => void removeRoot(root) },
+    { label: t("main.root.remove"), danger: true, action: () => void removeRoot(root) },
 
   ]);
 
@@ -1464,40 +1463,40 @@ function openFolderMenu(root: RootInfo, folder: string, x: number, y: number): v
   const folderName = folder.split("/").pop() || folder;
   showContextMenu(x, y, [
     {
-      label: `Flytt «${folderName}» til…`,
+      label: t("main.folder.move", { name: folderName }),
       disabled: !root.online,
       action: () => {
         void (async () => {
-          const parent = await open({ directory: true, multiple: false, title: `Velg overordnet målmappe (f.eks. riktig år) for «${folderName}»` });
+          const parent = await open({ directory: true, multiple: false, title: t("main.folder.movePick", { name: folderName }) });
           if (typeof parent !== "string") return;
           try {
             const res = await moveFolder(root.id, folder, parent);
-            const skipNote = res.skipped.length ? ` (${res.skipped.length} hoppet over)` : "";
-            setStatus(`Flyttet ${res.updatedFiles} bilder og ${res.movedSidecars} sidecar-filer til ${res.newFolder || parent}${skipNote}. Alle tagger, samlinger og filmruller er beholdt.`);
+            const skipNote = res.skipped.length ? t("main.folder.moveSkipped", { n: res.skipped.length }) : "";
+            setStatus(t("main.folder.moveOk", { files: res.updatedFiles, sidecars: res.movedSidecars, dest: res.newFolder || parent, skip: skipNote }));
             state.selection = { rootId: res.newRootId, folder: res.newFolder };
             saveUiState();
             await refreshAll(true);
           } catch (err) {
-            setStatus(`Flytting feilet: ${errorText(err)}`, true);
+            setStatus(t("main.folder.moveErr", { err: errorText(err) }), true);
           }
         })();
       },
     },
     {
-      label: "Koble mappe på nytt…",
+      label: t("main.folder.relink"),
       action: () => {
         void (async () => {
-          const target = await open({ directory: true, multiple: false, title: `Velg ny plassering for «${folder}»` });
+          const target = await open({ directory: true, multiple: false, title: t("main.folder.relinkPick", { folder }) });
           if (typeof target !== "string") return;
           try {
             const res = await relinkSubfolder(root.id, folder, target);
-            const skipNote = res.skipped.length ? ` (${res.skipped.length} konflikter)` : "";
-            setStatus(`Koblet ${res.updatedFiles} bilder til ${res.newFolder || target}${skipNote}. Tagger, samlinger og filmruller er beholdt.`);
+            const skipNote = res.skipped.length ? t("main.folder.relinkConflicts", { n: res.skipped.length }) : "";
+            setStatus(t("main.folder.relinkOk", { files: res.updatedFiles, dest: res.newFolder || target, skip: skipNote }));
             state.selection = { rootId: res.newRootId, folder: res.newFolder };
             saveUiState();
             await refreshAll(true);
           } catch (err) {
-            setStatus(`Omkobling feilet: ${errorText(err)}`, true);
+            setStatus(t("main.folder.relinkErr", { err: errorText(err) }), true);
           }
         })();
       },
@@ -1512,13 +1511,8 @@ async function toggleSubfolders(root: RootInfo): Promise<void> {
   if (!include) {
 
     const ok = await ask(
-
-      `Bilder i undermappene til «${root.name}» fjernes fra biblioteket.\n\n` +
-
-        "Filene på disken blir ikke rørt, og du kan slå valget på igjen når som helst.",
-
-      { title: "Ta bort undermapper?", kind: "warning", okLabel: "Fortsett", cancelLabel: "Avbryt" },
-
+      t("main.sub.removeMsg", { name: root.name }),
+      { title: t("main.sub.removeTitle"), kind: "warning", okLabel: t("main.sub.continue"), cancelLabel: t("action.cancel") },
     );
 
     if (!ok) return;
@@ -1531,7 +1525,7 @@ async function toggleSubfolders(root: RootInfo): Promise<void> {
 
     if (!include && state.selection?.rootId === root.id) state.selection = { rootId: root.id, folder: "" };
 
-    setStatus(include ? `Tar med undermapper i «${root.name}» – skanner` : `Viser bare toppmappen i «${root.name}»`);
+    setStatus(include ? t("main.sub.on", { name: root.name }) : t("main.sub.off", { name: root.name }));
 
     await refreshAll(true);
 
@@ -1546,17 +1540,8 @@ async function toggleSubfolders(root: RootInfo): Promise<void> {
 async function removeRoot(root: RootInfo): Promise<void> {
 
   const ok = await ask(
-
-    `«${root.name}» fjernes fra LUMORA-biblioteket.\n\n` +
-
-      "Bildene dine på disken blir IKKE slettet. Bare katalogoppføringer og miniatyrer fjernes.\n" +
-
-      "Redigeringer (sidecar-filer ved siden av bildene) blir liggende.\n\n" +
-
-      root.path,
-
-    { title: "Fjerne mappe fra biblioteket?", kind: "warning", okLabel: "Fjern fra biblioteket", cancelLabel: "Avbryt" },
-
+    t("main.root.removeMsg", { name: root.name, path: root.path }),
+    { title: t("main.root.removeTitle"), kind: "warning", okLabel: t("main.root.removeOk"), cancelLabel: t("action.cancel") },
   );
 
   if (!ok) return;
@@ -1573,7 +1558,7 @@ async function removeRoot(root: RootInfo): Promise<void> {
 
     }
 
-    setStatus(`«${root.name}» er fjernet fra biblioteket (ingen filer slettet)`);
+    setStatus(t("main.root.removed", { name: root.name }));
 
     await refreshAll(true);
 
@@ -1581,7 +1566,7 @@ async function removeRoot(root: RootInfo): Promise<void> {
 
   } catch (err) {
 
-    setStatus(`Kunne ikke fjerne mappen: ${errorText(err)}`, true);
+    setStatus(t("main.root.removeErr", { err: errorText(err) }), true);
 
   }
 
@@ -1686,10 +1671,10 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
     el("view-title").textContent = root ? (sel.folder ? `${root.name} / ${sel.folder}` : root.name) : "";
 
-    if (collections.activeId !== null) el("view-title").textContent = `Samling: ${collections.activeName}`;
-    if (filmRolls.activeId !== null) el("view-title").textContent = `Filmrull: ${filmRolls.activeName}`;
+    if (collections.activeId !== null) el("view-title").textContent = t("main.view.collection", { name: collections.activeName });
+    if (filmRolls.activeId !== null) el("view-title").textContent = t("main.view.roll", { name: filmRolls.activeName });
 
-    if (filterBar.scopeAll) el("view-title").textContent = "Hele biblioteket";
+    if (filterBar.scopeAll) el("view-title").textContent = t("main.view.all");
 
     updateCount();
 
@@ -1701,7 +1686,7 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
   } catch (err) {
 
-    setStatus(`Kunne ikke hente bilder: ${errorText(err)}`, true);
+    setStatus(t("main.loadFilesErr", { err: errorText(err) }), true);
 
   }
 
@@ -1725,7 +1710,7 @@ async function refreshAll(resetScroll: boolean): Promise<void> {
 
   } catch (err) {
 
-    setStatus(`Kunne ikke laste biblioteket: ${errorText(err)}`, true);
+    setStatus(t("main.loadLibErr", { err: errorText(err) }), true);
 
   }
 
@@ -1735,7 +1720,7 @@ async function addFolders(): Promise<void> {
 
   try {
 
-    const result = await open({ directory: true, multiple: true, title: "Legg til bildemappe(r)" });
+    const result = await open({ directory: true, multiple: true, title: t("main.addPickTitle") });
 
     if (result === null) return;
 
@@ -1749,7 +1734,7 @@ async function addFolders(): Promise<void> {
 
     } else {
 
-      setStatus(`${res.added.length} mappe(r) lagt til – skanner i bakgrunnen`);
+      setStatus(t("main.addDone", { n: res.added.length }));
 
     }
 
@@ -1765,7 +1750,7 @@ async function addFolders(): Promise<void> {
 
   } catch (err) {
 
-    setStatus(`Kunne ikke legge til mappe: ${errorText(err)}`, true);
+    setStatus(t("main.addErr", { err: errorText(err) }), true);
 
   }
 
@@ -1797,7 +1782,7 @@ void syncCatalogSettings();
 
   el("scan-cancel").addEventListener("click", () => {
 
-    api.cancelScan().catch((err) => setStatus(`Kunne ikke avbryte: ${errorText(err)}`, true));
+    api.cancelScan().catch((err) => setStatus(t("main.cancelScanErr", { err: errorText(err) }), true));
 
   });
 
@@ -1848,7 +1833,7 @@ void syncCatalogSettings();
     closeNegativeConverter();
     if (state.mode === "develop") { syncModeTabs(); return; }
     if (state.selectedFile) openEditor(state.selectedFile);
-    else setStatus("Velg et bilde i biblioteket først");
+    else setStatus(t("main.selectFirst"));
     syncModeTabs();
   });
 
@@ -1933,14 +1918,14 @@ void syncCatalogSettings();
 
     const info = await api.appInfo();
 
-    setStatus(`LUMORA ${info.version} · klar`);
+    setStatus(t("main.ready", { version: info.version }));
       // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
       const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
       if (statusBarEl) statusBarEl.title = `LUMORA ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
 
   } catch (err) {
 
-    setStatus(`Klarte ikke å kontakte backend: ${errorText(err)}`, true);
+    setStatus(t("main.backendErr", { err: errorText(err) }), true);
 
   }
 
@@ -1955,7 +1940,7 @@ void syncCatalogSettings();
 void init().catch((error: unknown) => {
   const splash = document.getElementById("lumora-splash");
   const message = splash?.querySelector<HTMLElement>("[data-lumora-status]");
-  if (message) message.textContent = "Kunne ikke starte biblioteket. Lukk programmet og kontroller feilloggen.";
+  if (message) message.textContent = t("main.splashErr");
   console.error("LUMORA initialization failed", error);
 });
 
@@ -1974,8 +1959,9 @@ void init().catch((error: unknown) => {
     aside.dataset.kr20Ready = "1";
     const headings = Array.from(aside.children).filter((node) => node.tagName === "H2");
     for (const heading of headings) {
-      if (heading.textContent?.trim().toLowerCase() === "info") infoPane.append(heading);
-      else if (heading.textContent?.trim().toLowerCase() === "juster") adjust.append(heading);
+      const h = heading.textContent?.trim().toLowerCase() ?? "";
+      if (h === "info") infoPane.append(heading);
+      else if (h === "juster" || h === "adjust" || (heading as HTMLElement).dataset.i18n === "panel.adjust") adjust.append(heading);
     }
     infoPane.append(info);
     adjust.append(hint, panel);
@@ -2051,26 +2037,26 @@ if (krFilmstripContainer) {
       const selIds = [...new Set(selected.map((f) => f.id))];
       const selCount = selIds.length;
       const items: Array<{ label: string; action: () => void }> = [
-        { label: "Kopier innstillinger…", action: () => void settingsClipboard.copyFrom(file) },
+        { label: t("main.ctx.copySettings"), action: () => void settingsClipboard.copyFrom(file) },
       ];
       if (settingsClipboard.hasClip) {
         items.push({
           label: selCount <= 1
-            ? `Lim inn innstillinger fra ${settingsClipboard.clipFrom}`
-            : `Lim inn innstillinger (${selCount} bilder)…`,
+            ? t("main.ctx.pasteFrom", { name: settingsClipboard.clipFrom })
+            : t("main.ctx.pasteMany", { n: selCount }),
           action: () => void settingsClipboard.pasteTo(selected),
         });
       }
-      items.push({ label: "Kopier info (metadata)", action: () => void copyMetadataFromFile(file) });
+      items.push({ label: t("main.ctx.copyMeta"), action: () => void copyMetadataFromFile(file) });
       if (copiedMetadata) {
         items.push({
           label: selCount <= 1
-            ? `Lim inn info fra ${copiedMetadata.from}`
-            : `Lim inn info (${selCount} bilder)`,
+            ? t("main.ctx.pasteMetaFrom", { name: copiedMetadata.from })
+            : t("main.ctx.pasteMetaMany", { n: selCount }),
           action: () => void applyMetadataToFiles(selIds, copiedMetadata!),
         });
       }
-      items.push({ label: "Åpne i Rediger", action: () => { editor.open(file); filmstrip.sync(); } });
+      items.push({ label: t("main.ctx.openEdit"), action: () => { editor.open(file); filmstrip.sync(); } });
       showContextMenu(ev.clientX, ev.clientY, items);
     },
   });
@@ -2094,8 +2080,8 @@ const reviewMode = new ReviewMode({
 const reviewButton = document.createElement('button');
 reviewButton.type = 'button';
 reviewButton.className = 'small';
-reviewButton.textContent = 'Gjennomgang';
-reviewButton.title = 'Vurder bilder ett om gangen (Ctrl+Shift+R)';
+reviewButton.textContent = t('main.review');
+reviewButton.title = t('main.reviewTip');
 reviewButton.addEventListener('click', () => reviewMode.open());
 el('library-view').querySelector('.toolbar')?.append(reviewButton);
 document.addEventListener('keydown', ev => {
@@ -2119,8 +2105,8 @@ const seriesPicker = new SeriesPicker({
 const seriesButton = document.createElement('button');
 seriesButton.type = 'button';
 seriesButton.className = 'small';
-seriesButton.textContent = 'Velg beste…';
-seriesButton.title = 'Vurder bildepar og velg vinner';
+seriesButton.textContent = t('main.series');
+seriesButton.title = t('main.seriesTip');
 seriesButton.addEventListener('click', () => seriesPicker.open());
 el('library-view').querySelector('.toolbar')?.append(seriesButton);
 
@@ -2138,8 +2124,8 @@ window.addEventListener('kornrom:negative-roll-open', (event: Event) => {
 
 negativeButton.type = 'button';
 negativeButton.className = 'small';
-negativeButton.textContent = 'Negativ…';
-negativeButton.title = 'Konverter skannet negativ til positiv (beta)';
+negativeButton.textContent = t('main.negative');
+negativeButton.title = t('main.negativeTip');
 negativeButton.addEventListener('click', () => {
   const file = selectedFiles()[0] ?? state.selectedFile;
   if (file && RAW_NAME_RE.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
@@ -2149,46 +2135,46 @@ el('library-view').querySelector('.toolbar')?.append(negativeButton);
 // Paste negative settings to selected photos, or all visible photos after confirmation.
 const pasteNegativeButton = document.createElement('button');
 pasteNegativeButton.type = 'button'; pasteNegativeButton.className = 'small';
-pasteNegativeButton.textContent = 'Lim inn negativ';
+pasteNegativeButton.textContent = t('main.pasteNeg');
 pasteNegativeButton.addEventListener('click', async () => {
   const selected = selectedFiles();
   const targets = selected.length ? selected : (state.selectedFile ? [state.selectedFile] : []);
-  if (!targets.length) { setStatus('Velg ett eller flere negativer først.', true); return; }
+  if (!targets.length) { setStatus(t('main.pasteNegSelect'), true); return; }
   const arw = targets.filter(f => RAW_NAME_RE.test(f.fileName));
-  if (!arw.length) { setStatus('Ingen støttede RAW-filer i utvalget.', true); return; }
-  if (!(await ask(`Lagre kopierte negativinnstillinger som sidecar for ${arw.length} RAW-bilder? Eksisterende sidecar-filer kan erstattes.`, { title: "Lim inn negativ", kind: "warning" }))) return;
-  try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
-    setStatus(`${result.saved} sidecar-filer lagret, ${result.failed} feil.${result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : ''}`, result.failed > 0);
-  } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
+  if (!arw.length) { setStatus(t('main.pasteNegNoRaw'), true); return; }
+  if (!(await ask(t('main.pasteNegAsk', { n: arw.length }), { title: t('main.pasteNeg'), kind: "warning" }))) return;
+  try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
+    setStatus(t('main.sidecarResult', { saved: result.saved, failed: result.failed, extra: result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : '' }), result.failed > 0);
+  } catch (err) { setStatus(t('main.pasteErr', { err: errorText(err) }), true); }
 });
 const pasteAllNegativeButton = document.createElement('button');
 pasteAllNegativeButton.type = 'button'; pasteAllNegativeButton.className = 'small';
-pasteAllNegativeButton.textContent = 'Til alle negativer';
-pasteAllNegativeButton.title = 'Bruk på alle ARW-bilder i gjeldende bibliotekvisning';
+pasteAllNegativeButton.textContent = t('main.pasteNegAll');
+pasteAllNegativeButton.title = t('main.pasteNegAllTip');
 pasteAllNegativeButton.addEventListener('click', async () => {
   const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
-  if (!files.length) { setStatus('Ingen støttede RAW-filer i gjeldende visning.', true); return; }
-  if (!(await ask(`Lagre sidecar til alle ${files.length} RAW-bildene i denne visningen? Eksisterende sidecar-filer kan erstattes.`, { title: "Til alle negativer", kind: "warning" }))) return;
-  try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(`Lagrer sidecar ${done}/${total}…`));
-    setStatus(`${result.saved} sidecar-filer lagret, ${result.failed} feil.${result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : ''}`, result.failed > 0);
-  } catch (err) { setStatus(`Kunne ikke lime inn: ${errorText(err)}`, true); }
+  if (!files.length) { setStatus(t('main.pasteNegAllNoRaw'), true); return; }
+  if (!(await ask(t('main.pasteNegAllAsk', { n: files.length }), { title: t('main.pasteNegAll'), kind: "warning" }))) return;
+  try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
+    setStatus(t('main.sidecarResult', { saved: result.saved, failed: result.failed, extra: result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : '' }), result.failed > 0);
+  } catch (err) { setStatus(t('main.pasteErr', { err: errorText(err) }), true); }
 });
 el('library-view').querySelector('.toolbar')?.append(pasteNegativeButton, pasteAllNegativeButton);
 // KR-ROLL-BASE-V1: Paste ONLY film base, preserving per-image geometry and tone settings.
 const pasteBaseButton = document.createElement('button');
 pasteBaseButton.type = 'button'; pasteBaseButton.className = 'small';
-pasteBaseButton.textContent = 'Lim inn bare filmbase';
+pasteBaseButton.textContent = t('main.pasteBase');
 pasteBaseButton.addEventListener('click', async () => {
   const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
   const base = getRollFilmBase();
-  if (!base) { setStatus('Mål filmbase og klikk Kopier filmbase for filmrull først.', true); return; }
-  if (!selected.length) { setStatus('Velg RAW-bilder i biblioteket først.', true); return; }
-  if (!(await ask(`Kopiere bare filmbase RGB ${base.join(' / ')} til ${selected.length} valgte RAW-bilder? Eksisterende sidecar-filer oppdateres.`, { title: "Lim inn bare filmbase", kind: "warning" }))) return;
+  if (!base) { setStatus(t('main.pasteBaseNeed'), true); return; }
+  if (!selected.length) { setStatus(t('main.pasteBaseNeedRaw'), true); return; }
+  if (!(await ask(t('main.pasteBaseAsk', { base: base.join(' / '), n: selected.length }), { title: t('main.pasteBase'), kind: "warning" }))) return;
   try {
-    const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(`Filmbase ${done}/${total}`));
-    setStatus(`${result.saved} oppdatert, ${result.failed} feil. ${result.errors.slice(0,2).join(' | ')}`, result.failed > 0);
+    const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(t('main.baseProgress', { done, total })));
+    setStatus(t('main.baseResult', { saved: result.saved, failed: result.failed, extra: result.errors.slice(0,2).join(' | ') }), result.failed > 0);
   } catch (err) {
-    setStatus(`Kunne ikke lime inn filmbase: ${errorText(err)}`, true);
+    setStatus(t('main.baseErr', { err: errorText(err) }), true);
   }
 });
 el('library-view').querySelector('.toolbar')?.append(pasteBaseButton);
@@ -2196,43 +2182,43 @@ el('library-view').querySelector('.toolbar')?.append(pasteBaseButton);
 // KR-BATCH-ANALYSE-V1: Preview only, never writes sidecars.
 const inspectBatchButton = document.createElement('button');
 inspectBatchButton.type = 'button'; inspectBatchButton.className = 'small';
-inspectBatchButton.textContent = 'Smart analyse valgte (forhåndsvisning)';
+inspectBatchButton.textContent = t('main.inspectBtn');
 inspectBatchButton.addEventListener('click', async () => {
   const files = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
-  if (!files.length) { setStatus('Velg RAW-bilder først.', true); return; }
-  if (files.length > 10) { setStatus('Velg maksimalt 10 bilder i denne testen.', true); return; }
+  if (!files.length) { setStatus(t('main.inspectNeedRaw'), true); return; }
+  if (files.length > 10) { setStatus(t('main.inspectMax'), true); return; }
   inspectBatchButton.disabled = true;
   try {
-    const lines = await inspectNegativeFrames(files.map(f=>f.id), (n,total)=>setStatus(`Analyserer ${n}/${total}`));
+    const lines = await inspectNegativeFrames(files.map(f=>f.id), (n,total)=>setStatus(t('main.inspectProgress', { n, total })));
     const reportDlg = document.createElement('dialog');
-    reportDlg.setAttribute('aria-label', 'Resultat fra batchanalyse');
+    reportDlg.setAttribute('aria-label', t('main.inspectAria'));
     reportDlg.style.cssText = 'max-width:min(640px,92vw);padding:20px';
-    const heading = document.createElement('h2'); heading.textContent = 'Smart analyse (forhåndsvisning)';
+    const heading = document.createElement('h2'); heading.textContent = t('main.inspectTitle');
     const body = document.createElement('div'); body.className = 'kr-dark-dialog-body'; body.textContent = lines.join('\n');
-    const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.textContent = 'Lukk';
+    const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.textContent = t('sc.close');
     closeBtn.addEventListener('click', () => reportDlg.close());
     reportDlg.addEventListener('close', () => reportDlg.remove(), { once: true });
     reportDlg.append(heading, body, closeBtn);
     document.body.append(reportDlg); reportDlg.showModal();
-    setStatus('Batchanalyse fullført. Ingen innstillinger endret.');
-  } catch(e) { setStatus(`Batchanalyse feilet: ${errorText(e)}`, true); }
+    setStatus(t('main.inspectDone'));
+  } catch(e) { setStatus(t('main.inspectErr', { err: errorText(e) }), true); }
   finally { inspectBatchButton.disabled = false; }
 });
 el('library-view').querySelector('.toolbar')?.append(inspectBatchButton);
 const batchNegativeButton = document.createElement('button');
 batchNegativeButton.type = 'button'; batchNegativeButton.className = 'small';
-batchNegativeButton.textContent = 'Lagre konverterte negativer…';
-batchNegativeButton.title = 'Eksperimentell fulloppløselig TIFF-eksport';
+batchNegativeButton.textContent = t('main.batchNegBtn');
+batchNegativeButton.title = t('main.batchNegTip');
 batchNegativeButton.addEventListener('click', () =>
   openNegativeBatchExport(selectedFiles(), state.files, async (savedCount) => {
     // kr45cAfterExport: queue one rescan per online library root, not per TIFF.
     if (savedCount < 1) return;
     const online = state.roots.filter(root => root.online);
-    if (!online.length) { setStatus('TIFF lagret, men ingen bibliotekmapper er tilkoblet. Skann senere.', true); return; }
+    if (!online.length) { setStatus(t('main.batchNegOffline'), true); return; }
     const results = await Promise.allSettled(online.map(root => api.rescanRoot(root.id)));
     const failed = results.filter(result => result.status === 'rejected').length;
-    if (failed) setStatus(`TIFF lagret. ${failed} mapper kunne ikke skannes automatisk.`, true);
-    else setStatus(`${savedCount} TIFF-kopier lagret. Bibliotekskanning startet.`);
+    if (failed) setStatus(t('main.batchNegScanFail', { failed }), true);
+    else setStatus(t('main.batchNegScanOk', { n: savedCount }));
     // The existing library-changed event refreshes grid and thumbnails after scanning.
   }));
 el('library-view').querySelector('.toolbar')?.append(batchNegativeButton);
@@ -2241,8 +2227,8 @@ el('library-view').querySelector('.toolbar')?.append(batchNegativeButton);
 const filmrollButton = document.createElement('button');
 filmrollButton.type = 'button';
 filmrollButton.className = 'small';
-filmrollButton.textContent = 'Behandle filmrull…';
-filmrollButton.title = 'Se utvalg og start eksisterende Negativlab-trinn kontrollert';
+filmrollButton.textContent = t('main.wizardBtn');
+filmrollButton.title = t('main.wizardTip');
 filmrollButton.addEventListener('click', () =>
   openFilmrollWizard({
     selected: selectedFiles(),

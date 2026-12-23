@@ -119,7 +119,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         const picked = await openDirDialog({ directory: true, multiple: false, title: labelText });
         if (typeof picked === "string") onPick(picked);
       } catch (err) {
-        setStatus(`Kunne ikke åpne mappevelger: ${String(err)}`, true);
+        setStatus(t("settings.err.picker", { err: String(err) }), true);
       }
     });
     clearBtn.addEventListener("click", () => onClear());
@@ -178,12 +178,12 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   subfolderSelect.style.width = "260px";
   subfolderSelect.append(
     new Option(t("settings.subfolder.none"), "none"),
-    new Option("ÅÅÅÅ / ÅÅMMDD (2026/261223)", "year_yymmdd"),
-    new Option("ÅÅÅÅ / ÅÅÅÅ-MM-DD (2026/2026-12-23)", "year_date"),
-    new Option("ÅÅÅÅ / ÅÅÅÅMMDD (2026/20261223)", "year_yyyymmdd"),
-    new Option("ÅÅÅÅ / MM (2026/12)", "year_month"),
-    new Option("ÅÅÅÅ / MM / DD (2026/12/23)", "year_month_day"),
-    new Option("ÅÅÅÅ-MM-DD (2026-12-23)", "date_flat"),
+    new Option(t("settings.subfolder.opt.year_yymmdd"), "year_yymmdd"),
+    new Option(t("settings.subfolder.opt.year_date"), "year_date"),
+    new Option(t("settings.subfolder.opt.year_yyyymmdd"), "year_yyyymmdd"),
+    new Option(t("settings.subfolder.opt.year_month"), "year_month"),
+    new Option(t("settings.subfolder.opt.year_month_day"), "year_month_day"),
+    new Option(t("settings.subfolder.opt.date_flat"), "date_flat"),
     new Option(t("settings.subfolder.custom"), "custom"),
   );
   const templateInput = document.createElement("input");
@@ -250,18 +250,18 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
 
   relocPickBtn.addEventListener("click", async () => {
     try {
-      const picked = await openDirDialog({ directory: true, multiple: false, title: "Velg mappe å søke etter flyttede bilder i" });
+      const picked = await openDirDialog({ directory: true, multiple: false, title: t("settings.reloc.pickTitle") });
       if (typeof picked !== "string") return;
       relocDir = picked;
       relocPickBtn.disabled = true;
       relocApplyBtn.disabled = true;
       relocReport.hidden = false;
       relocReport.className = "kr-settings-health";
-      relocReport.textContent = "Søker etter flyttede bilder…";
+      relocReport.textContent = t("settings.reloc.scanning");
       const prev = await scanRelocatedFiles(relocDir);
       if (prev.missingCount === 0) {
         relocReport.className = "kr-settings-health is-ok";
-        relocReport.textContent = "Ingen savnede bilder i katalogen — alle filer finnes på disk.";
+        relocReport.textContent = t("settings.reloc.noneMissing");
         return;
       }
       if (prev.matchedCount === 0) {
@@ -270,12 +270,12 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       }
       const amb = prev.ambiguousCount > 0 ? ` (${prev.ambiguousCount} flertydige hoppes over)` : "";
       relocReport.className = "kr-settings-health is-ok";
-      relocReport.textContent = `Fant ${prev.matchedCount} av ${prev.missingCount} savnede bilder${amb}. Klar til å oppdatere katalogen.`;
+      relocReport.textContent = t("settings.reloc.found", { matched: prev.matchedCount, missing: prev.missingCount, amb });
       relocApplyBtn.disabled = false;
     } catch (err) {
       relocReport.hidden = false;
       relocReport.className = "kr-settings-health is-err";
-      relocReport.textContent = `Søk feilet: ${String(err)}`;
+      relocReport.textContent = t("settings.reloc.scanErr", { err: String(err) });
     } finally {
       relocPickBtn.disabled = false;
     }
@@ -360,10 +360,10 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   healthEl.hidden = true;
 
   openBackupBtn.addEventListener("click", () => {
-    void openBackupFolder().catch((err) => setStatus(`Kunne ikke åpne backup-mappe: ${String(err)}`, true));
+    void openBackupFolder().catch((err) => setStatus(t("settings.err.openBackup", { err: String(err) }), true));
   });
   openDataBtn.addEventListener("click", () => {
-    void openDataFolder().catch((err) => setStatus(`Kunne ikke åpne datamappe: ${String(err)}`, true));
+    void openDataFolder().catch((err) => setStatus(t("settings.err.openData", { err: String(err) }), true));
   });
   checkDbBtn.addEventListener("click", async () => {
     checkDbBtn.disabled = true;
@@ -551,7 +551,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       const rep = await importLightroomPresets(paths);
       const parts = [`${rep.imported} importert`, `${rep.updated} oppdatert`];
       if (rep.skippedFiles.length) parts.push(`${rep.skippedFiles.length} hoppet over`);
-      const note = rep.unsupportedNotes.length ? ` · Ikke overført 1:1: ${rep.unsupportedNotes.join(", ")}` : "";
+      const note = rep.unsupportedNotes.length ? t("settings.lrPreset.unsupported", { notes: rep.unsupportedNotes.join(", ") }) : "";
       lrPresetReport.className = `kr-settings-health ${rep.imported + rep.updated > 0 ? "is-ok" : "is-err"}`;
       lrPresetReport.textContent = `${parts.join(" · ")}${note}`;
       if (rep.imported + rep.updated > 0) {
@@ -700,7 +700,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       lrcatReport.textContent = "Leser kopi av Lightroom-katalogen…";
       const s = await scanLightroomLrcat(lrcatPath);
       if (s.matchedImages === 0) {
-        lrcatReport.textContent = `Ingen treff blant ${s.catalogImages} bilder i .lrcat (legg til bildemappene i LUMORA først).`;
+        lrcatReport.textContent = t("settings.lrcat.noMatch", { total: s.catalogImages });
         return;
       }
       lrcatReport.className = "kr-settings-health is-ok";

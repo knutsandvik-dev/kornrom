@@ -1,4 +1,5 @@
 import { installNegativeHistoryButton } from './negativeHistoryPanel';
+import { t } from '../i18n';
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
 import { ask } from '@tauri-apps/plugin-dialog';
@@ -16,30 +17,30 @@ export function openNegativeBatchExport(
   kr45cAfterExport?: (savedCount: number) => Promise<void>,
 ): void {
   const dialog = document.createElement('dialog'); dialog.className = 'kr-neg-batch';
-  const title = document.createElement('h2'); title.textContent = 'Lagre konverterte negativer';
+  const title = document.createElement('h2'); title.textContent = t('nbe.title');
   const note = document.createElement('p');
-  note.textContent = '16-bit TIFF fra original RAW (sRGB-kodet uten ICC-profil). Manuell oppretting og beskjæring matcher forhåndsvisningen.';
-  const scope = document.createElement('select'); scope.setAttribute('aria-label', 'Velg bilder');
-  scope.add(new Option('Markerte med negativinnstillinger', 'selected'));
-  scope.add(new Option('Alle gjennomgåtte i visningen', 'reviewed'));
+  note.textContent = t('nbe.note');
+  const scope = document.createElement('select'); scope.setAttribute('aria-label', t('nbe.scopeAria'));
+  scope.add(new Option(t('nbe.scopeSelected'), 'selected'));
+  scope.add(new Option(t('nbe.scopeReviewed'), 'reviewed'));
   if (!selected.some(isRaw)) scope.value = 'reviewed';
-  const existing = document.createElement('select'); existing.setAttribute('aria-label', 'Eksisterende kopier');
-  existing.add(new Option('Hopp over eksisterende', 'skip'));
-  existing.add(new Option('Lag ny kopi', 'copy'));
+  const existing = document.createElement('select'); existing.setAttribute('aria-label', t('nbe.existingAria'));
+  existing.add(new Option(t('nbe.existingSkip'), 'skip'));
+  existing.add(new Option(t('nbe.existingCopy'), 'copy'));
   const summary = document.createElement('p');
   const kr46dStatus = document.createElement('p');
   kr46dStatus.className = 'kr46d-status';
   kr46dStatus.setAttribute('aria-live', 'polite');
   const kr46dRefresh = document.createElement('button');
   kr46dRefresh.type = 'button';
-  kr46dRefresh.textContent = 'Oppdater oversikt';
+  kr46dRefresh.textContent = t('nbe.refresh');
   let kr46dGen = 0;
   async function kr46dScan(): Promise<void> {
     if (busy) return;
     const myGen = ++kr46dGen;
     kr46dRefresh.disabled = true;
     const files = targets();
-    kr46dStatus.textContent = `Kontrollerer ${files.length} negativer…`;
+    kr46dStatus.textContent = t('nbe.checking', { n: files.length });
     let ready = 0, untreated = 0, invalid = 0;
     const CONCURRENCY = 8;
     for (let i = 0; i < files.length; i += CONCURRENCY) {
@@ -62,8 +63,7 @@ export function openNegativeBatchExport(
         else invalid++;
       }
     }
-    kr46dStatus.textContent = `${ready} klare · ${untreated} ubehandlede · ${invalid} ugyldige sidecar. ` +
-      'Eksporterte kopier kontrolleres ved lagring.';
+    kr46dStatus.textContent = t('nbe.status', { ready, untreated, invalid });
     kr46dRefresh.disabled = false;
   }
   kr46dRefresh.addEventListener('click', () => { void kr46dScan(); });
@@ -71,9 +71,9 @@ export function openNegativeBatchExport(
   const progress = document.createElement('progress'); progress.max = 1; progress.value = 0;
   progress.style.width = '100%';
   const output = document.createElement('div'); output.className = 'kr-neg-batch-output'; output.setAttribute('aria-live','polite');
-  const start = document.createElement('button'); start.type = 'button'; start.textContent = 'Lagre 16-bit TIFF';
-  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Avbryt'; cancel.disabled = true;
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk';
+  const start = document.createElement('button'); start.type = 'button'; start.textContent = t('nbe.start');
+  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = t('nbe.cancel'); cancel.disabled = true;
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = t('nbe.close');
   let busy = false, stop = false;
   const targets = () => [...new Map((scope.value === 'selected' ? selected : visible)
     .filter(isRaw).map(f => [f.id, f])).values()];
@@ -90,7 +90,7 @@ export function openNegativeBatchExport(
   }
   const update = () => {
     const n = targets().length;
-    summary.textContent = `${n} RAW-bilder valgt. Sidecar kontrolleres ved eksport.` + (n > 100 ? ' Maks 100 per kjøring.' : '');
+    summary.textContent = t('nbe.summary', { n, max: n > 100 ? t('nbe.maxSuffix') : '' });
     start.disabled = busy || n === 0 || n > 100;
   };
   scope.addEventListener('change',update);
@@ -98,12 +98,12 @@ export function openNegativeBatchExport(
   cancel.addEventListener('click',() => {
     stop = true;
     cancel.disabled = true;
-    output.textContent = 'Avbryter …';
+    output.textContent = t('nbe.cancelling');
     void invoke('cancel_negative_batch_tiff').catch(() => {});
   });
   start.addEventListener('click',async () => {
     const files = targets(); if (busy || files.length < 1 || files.length > 100) return;
-    if (!(await ask(`Eksportere ${files.length} gjennomgåtte RAW-negativer som TIFF-kopier? Originalene beholdes.`, { title: 'Eksporter 16-bit TIFF', kind: 'info' }))) return;
+    if (!(await ask(t('nbe.confirmMsg', { n: files.length }), { title: t('nbe.confirmTitle'), kind: 'info' }))) return;
     busy = true; stop = false; update(); close.disabled = true; scope.disabled = true; existing.disabled = true;
     cancel.disabled = false; progress.max = files.length; progress.value = 0;
     let saved = 0, skipped = 0, failed = 0;
@@ -169,7 +169,7 @@ export function openNegativeBatchExport(
       }
     output.replaceChildren();
     const total = document.createElement('p');
-    total.textContent = `${saved} lagret, ${skipped} hoppet over (inkl. manglende sidecar), ${failed} feil${stop ? ', avbrutt' : ''}. Skann bildemappen på nytt for å se TIFF-filene.`;
+    total.textContent = t('nbe.doneSummary', { saved, skipped, failed, aborted: stop ? t('nbe.abortedSuffix') : '' });
     output.append(total);
       if (historyWarning) { const warning = document.createElement('p'); warning.textContent = historyWarning; output.append(warning); }
     for (const msg of lines.slice(0,30)) { const p = document.createElement('p'); p.textContent = msg; output.append(p); }
@@ -177,11 +177,11 @@ export function openNegativeBatchExport(
       try {
         await kr45cAfterExport(saved);
         const info = document.createElement('p');
-        info.textContent = 'Biblioteket skannes automatisk. Nye TIFF-miniatyrer vises når skanningen er ferdig.';
+        info.textContent = t('nbe.rescanInfo');
         output.append(info);
       } catch (err) {
         const info = document.createElement('p');
-        info.textContent = `Automatisk bibliotekoppdatering feilet: ${String(err)}`;
+        info.textContent = t('nbe.rescanFail', { err: String(err) });
         output.append(info);
       }
     }

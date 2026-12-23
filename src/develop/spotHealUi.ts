@@ -1,8 +1,11 @@
 // UI-kontroller og overlegg for ikke-destruktiv støv-, hår- og ripefjerning i Rediger.
 // Klikk for rundt punkt, eller klikk-og-dra for linjestrøk (riper / hår).
 import "./spotHealUi.css";
+import { getLocale, t } from "../i18n";
 import type { Geometry } from "./geometry";
 import { MAX_SPOT_HEALS, type SpotHeal } from "./spotHeals";
+
+const fmtDec = (s: string): string => (getLocale() === "en" ? s : s.replace(".", ","));
 
 export interface SpotHealHost {
   spots(): readonly SpotHeal[];
@@ -40,29 +43,29 @@ export class SpotHealTool {
     this.toggleBtn = document.createElement("button");
     this.toggleBtn.type = "button";
     this.toggleBtn.className = "small kr-spot-heal-toggle";
-    this.toggleBtn.textContent = "Støvfjerning";
-    this.toggleBtn.title = "Klikk for støvpunkt, eller dra en strek for hår/ripe ([ og ] endrer størrelse)";
+    this.toggleBtn.textContent = t("heal.toggle");
+    this.toggleBtn.title = t("heal.toggleTip");
     this.toggleBtn.setAttribute("aria-pressed", "false");
     this.toggleBtn.addEventListener("click", () => this.toggle());
 
     this.undoBtn = document.createElement("button");
     this.undoBtn.type = "button";
     this.undoBtn.className = "small";
-    this.undoBtn.textContent = "Angre";
-    this.undoBtn.title = "Fjern siste støv-/ripepunkt";
+    this.undoBtn.textContent = t("heal.undo");
+    this.undoBtn.title = t("heal.undoTip");
     this.undoBtn.addEventListener("click", () => this.undoLast());
 
     this.clearBtn = document.createElement("button");
     this.clearBtn.type = "button";
     this.clearBtn.className = "small";
-    this.clearBtn.textContent = "Tøm";
-    this.clearBtn.title = "Fjern alle støv-/ripepunkter på dette bildet";
+    this.clearBtn.textContent = t("heal.clear");
+    this.clearBtn.title = t("heal.clearTip");
     this.clearBtn.addEventListener("click", () => this.clearAll());
     row.append(this.toggleBtn, this.undoBtn, this.clearBtn);
 
     const sizeRow = document.createElement("label");
     sizeRow.className = "kr-spot-heal-size";
-    sizeRow.textContent = "Pensel";
+    sizeRow.textContent = t("heal.brush");
     this.sizeInput = document.createElement("input");
     this.sizeInput.type = "range";
     this.sizeInput.min = "0.4";
@@ -70,10 +73,10 @@ export class SpotHealTool {
     this.sizeInput.step = "0.1";
     this.sizeInput.value = (this.brushRadius * 100).toFixed(1);
     this.sizeOut = document.createElement("output");
-    this.sizeOut.textContent = `${this.sizeInput.value.replace(".", ",")} %`;
+    this.sizeOut.textContent = `${fmtDec(this.sizeInput.value)} %`;
     this.sizeInput.addEventListener("input", () => {
       this.brushRadius = Number(this.sizeInput.value) / 100;
-      this.sizeOut.textContent = `${this.sizeInput.value.replace(".", ",")} %`;
+      this.sizeOut.textContent = `${fmtDec(this.sizeInput.value)} %`;
     });
     sizeRow.append(this.sizeInput, this.sizeOut);
 
@@ -103,7 +106,7 @@ export class SpotHealTool {
 
   setActive(on: boolean): void {
     if (on && (this.host.locked() || !this.host.source())) {
-      this.host.status("Åpne et bilde for å bruke støvfjerning.", true);
+      this.host.status(t("heal.openFirst"), true);
       return;
     }
     this._active = on;
@@ -111,7 +114,7 @@ export class SpotHealTool {
     this.toggleBtn.setAttribute("aria-pressed", String(on));
     this.host.canvas().classList.toggle("spot-heal-active", on);
     if (on) {
-      this.host.status("Støvfjerning: klikk for støv · dra en strek for hår/ripe · [ / ] størrelse · Esc avslutter");
+      this.host.status(t("heal.activeStatus"));
     }
     this.layout();
   }
@@ -139,8 +142,8 @@ export class SpotHealTool {
       this.brushRadius = Math.max(0.004, Math.min(0.05, this.brushRadius + delta));
       const pct = (this.brushRadius * 100).toFixed(1);
       this.sizeInput.value = pct;
-      this.sizeOut.textContent = `${pct.replace(".", ",")} %`;
-      this.host.status(`Støvfjerningspensel: ${pct.replace(".", ",")} %`);
+      this.sizeOut.textContent = `${fmtDec(pct)} %`;
+      this.host.status(t("heal.brushStatus", { pct: fmtDec(pct) }));
       return true;
     }
     return false;
@@ -169,7 +172,7 @@ export class SpotHealTool {
     const pt = this.clientToNormalized(ev.clientX, ev.clientY);
     if (!pt || this.host.locked()) return;
     if (this.host.spots().length >= MAX_SPOT_HEALS) {
-      this.host.status(`Maks ${MAX_SPOT_HEALS} støv-/ripepunkter per bilde.`, true);
+      this.host.status(t("heal.maxLimit", { max: MAX_SPOT_HEALS }), true);
       return;
     }
     this.host.canvas().setPointerCapture(ev.pointerId);
@@ -199,7 +202,7 @@ export class SpotHealTool {
     if (!pt || this.host.locked()) return;
     const spots = this.host.spots();
     if (spots.length >= MAX_SPOT_HEALS) {
-      this.host.status(`Maks ${MAX_SPOT_HEALS} støv-/ripepunkter per bilde.`, true);
+      this.host.status(t("heal.maxLimit", { max: MAX_SPOT_HEALS }), true);
       return;
     }
     const nr = Math.round(this.brushRadius * 1e4) / 1e4;
@@ -226,8 +229,8 @@ export class SpotHealTool {
     this.undoBtn.disabled = n === 0 || this.host.locked();
     this.clearBtn.disabled = n === 0 || this.host.locked();
     this.meta.textContent = n === 0
-      ? `Klikk eller dra en strek (maks ${MAX_SPOT_HEALS}).`
-      : `${n} av ${MAX_SPOT_HEALS} merker · klikk på en markør for å fjerne`;
+      ? t("heal.metaEmpty", { max: MAX_SPOT_HEALS })
+      : t("heal.metaCount", { n, max: MAX_SPOT_HEALS });
     this.layout();
   }
 
@@ -283,8 +286,8 @@ export class SpotHealTool {
         btn.style.width = `${diam}px`;
         btn.style.height = `${diam}px`;
       }
-      btn.title = `Fjern merke ${idx + 1}`;
-      btn.setAttribute("aria-label", `Fjern merke ${idx + 1}`);
+      btn.title = t("heal.remove", { n: idx + 1 });
+      btn.setAttribute("aria-label", t("heal.remove", { n: idx + 1 }));
       btn.addEventListener("pointerdown", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();

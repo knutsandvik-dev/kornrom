@@ -7,6 +7,7 @@
 //
 // Kurven gjelder i perseptuelt rom per kanal (samme som preset-kurvene) og lagres i sidecar-filen.
 import "./curveEditor.css";
+import { t } from "../i18n";
 
 import { IDENTITY_CURVE, MAX_CURVE_POINTS, normalizeCurve, sampleCurve, type CurvePoint } from "./curve";
 
@@ -16,11 +17,11 @@ const MIN_GAP = 0.02;
 /** Hvor nær (andel) et klikk må være et punkt for å treffe det. */
 const HIT = 0.06;
 
-const SHAPES: { label: string; title: string; points: CurvePoint[] }[] = [
-  { label: "Lineær", title: "Ingen kurve", points: [[0, 0], [1, 1]] },
-  { label: "Mild S", title: "Litt mer kontrast", points: [[0, 0], [0.25, 0.22], [0.75, 0.79], [1, 1]] },
-  { label: "Sterk S", title: "Mye kontrast", points: [[0, 0], [0.25, 0.17], [0.75, 0.84], [1, 1]] },
-  { label: "Matt", title: "Løftet svart og dempet hvitt (filmlook)", points: [[0, 0.07], [0.25, 0.27], [0.75, 0.76], [1, 0.95]] },
+const SHAPES: { readonly label: string; readonly title: string; points: CurvePoint[] }[] = [
+  { get label() { return t("curve.linear"); }, get title() { return t("curve.linearTip"); }, points: [[0, 0], [1, 1]] },
+  { get label() { return t("panel.curve.softS"); }, get title() { return t("panel.curve.softS"); }, points: [[0, 0], [0.25, 0.22], [0.75, 0.79], [1, 1]] },
+  { get label() { return t("panel.curve.contrastS"); }, get title() { return t("panel.curve.contrastS"); }, points: [[0, 0], [0.25, 0.17], [0.75, 0.84], [1, 1]] },
+  { get label() { return t("curve.matte"); }, get title() { return t("curve.matteTip"); }, points: [[0, 0.07], [0.25, 0.27], [0.75, 0.76], [1, 0.95]] },
 ];
 
 const clone = (c: readonly CurvePoint[]): CurvePoint[] => c.map((p): CurvePoint => [p[0], p[1]]);
@@ -49,7 +50,7 @@ export class CurveEditor {
     wrap.className = "curve-editor";
 
     this.svg = svgEl("svg", { viewBox: "0 0 100 100", class: "curve-editor-svg", role: "img" });
-    this.svg.setAttribute("aria-label", "Tonekurve – klikk for å legge til punkt, dra for å flytte, dobbeltklikk for å fjerne");
+    this.svg.setAttribute("aria-label", t("curve.aria"));
     for (const v of [25, 50, 75]) {
       this.svg.append(svgEl("line", { x1: String(v), y1: "0", x2: String(v), y2: "100", class: "curve-grid" }));
       this.svg.append(svgEl("line", { x1: "0", y1: String(v), x2: "100", y2: String(v), class: "curve-grid" }));

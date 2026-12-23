@@ -1,6 +1,7 @@
 import { addNegativeBadge, buildPositiveStemSet } from './negativeStatus';
 // Kornrom 31B-2: filmstripe for raskt bildebytte, merking og arbeidsflyt.
 import { api, thumbUrl, type FileEntry } from '../api';
+import { intlLocale, t } from '../i18n';
 import './filmstrip.css';
 import './filmstrip33b.css';
 import { persistCatalogSetting } from '../util/catalogSettings';
@@ -49,7 +50,7 @@ export class Filmstrip {
     this.label.className = 'kr-filmstrip-count';
     const sizeLabel = document.createElement('label');
     sizeLabel.className = 'kr-filmstrip-size';
-    sizeLabel.textContent = 'Høyde';
+    sizeLabel.textContent = t('strip.height');
     const size = document.createElement('input');
     size.type = 'range'; size.min = '60'; size.max = '140'; size.step = '10';
     size.value = String(this.thumbHeight);
@@ -65,7 +66,7 @@ export class Filmstrip {
     sizeLabel.append(size);
       this.prev.type = this.next.type = 'button';
       this.prev.textContent = '‹'; this.next.textContent = '›';
-      this.prev.title = 'Forrige bilde'; this.next.title = 'Neste bilde';
+      this.prev.title = t('strip.prev'); this.next.title = t('strip.next');
       this.prev.setAttribute('aria-label', 'Forrige bilde');
       this.next.setAttribute('aria-label', 'Neste bilde');
       this.prev.addEventListener('click', () => this.navigate(-1));
@@ -84,12 +85,16 @@ export class Filmstrip {
     const current = this.host.current();
     this.root.hidden = !current;
     if (!current) return;
-    this.toggle.textContent = this.visible ? 'Skjul filmstripe' : 'Vis filmstripe';
+    this.toggle.textContent = this.visible ? t('strip.hide') : t('strip.show');
     this.toggle.setAttribute('aria-expanded', String(this.visible));
     this.track.hidden = !this.visible;
       const atIndex = files.findIndex(f => f.id === current.id);
       const selCount = this.selectedIds.size;
-      this.label.textContent = `${atIndex + 1} av ${files.length.toLocaleString('nb-NO')} bilder${selCount > 1 ? ` · ${selCount} valgt` : ''}`;
+      this.label.textContent = t('strip.count', {
+        pos: atIndex + 1,
+        total: files.length.toLocaleString(intlLocale()),
+        sel: selCount > 1 ? t('strip.selected', { n: selCount }) : '',
+      });
       this.prev.disabled = atIndex <= 0;
       this.next.disabled = atIndex < 0 || atIndex >= files.length - 1;
     if (!this.visible) return;
@@ -129,7 +134,7 @@ export class Filmstrip {
     item.className = 'kr-filmstrip-item'; item.dataset.id = String(file.id);
     item.setAttribute('role', 'option');
     const open = document.createElement('button'); open.type = 'button'; open.className = 'kr-filmstrip-open';
-    open.title = file.fileName; open.setAttribute('aria-label', `Åpne ${file.fileName}`);
+    open.title = file.fileName; open.setAttribute('aria-label', t('strip.open', { name: file.fileName }));
     const img = document.createElement('img'); img.loading = 'lazy'; img.src = thumbUrl(file); img.alt = '';
     const name = document.createElement('span'); name.textContent = file.fileName;
     const photo = document.createElement('span'); photo.className = 'kr-filmstrip-photo';
@@ -157,10 +162,10 @@ export class Filmstrip {
     const check = document.createElement('button');
     check.type = 'button'; check.className = 'kr-filmstrip-check';
     check.textContent = '✓';
-    check.title = 'Velg flere bilder (eller Ctrl/Shift+klikk)';
+    check.title = t('strip.selectTip');
     check.setAttribute('aria-label', `Velg ${file.fileName} for flervalg`);
     check.addEventListener('click', (ev) => { ev.stopPropagation(); toggleSelect(file.id, ev.shiftKey); });
-    photo.append(img, type); if (file.hasEdit) { const dot = document.createElement('span'); dot.className = 'kr-filmstrip-edited'; dot.title = 'Redigert'; dot.setAttribute('aria-label', 'Redigert'); photo.append(dot); } // UI2B
+    photo.append(img, type); if (file.hasEdit) { const dot = document.createElement('span'); dot.className = 'kr-filmstrip-edited'; dot.title = t('strip.edited'); dot.setAttribute('aria-label', t('strip.edited')); photo.append(dot); } // UI2B
     open.append(photo, name);
     open.addEventListener('click', (ev) => {
       if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
@@ -191,14 +196,14 @@ export class Filmstrip {
     const marks = document.createElement('div'); marks.className = 'kr-filmstrip-marks';
     const stars = document.createElement('button'); stars.type = 'button';
     stars.textContent = file.rating > 0 ? `${'★'.repeat(Math.min(5, file.rating))}` : '☆☆☆☆☆';
-    stars.title = 'Gi én stjerne mer (etter 5: nullstill)';
+    stars.title = t('strip.starTip');
     stars.setAttribute('aria-label', `${file.rating} stjerner, klikk for neste nivå`);
     stars.addEventListener('click', () => void this.mark(file, { rating: (file.rating + 1) % 6 }));
     const flag = document.createElement('button'); flag.type = 'button';
     flag.textContent = file.flag === -1 ? '✕' : file.flag === 1 ? '⚑' : '○';
     flag.classList.toggle('picked', file.flag === 1);
     flag.classList.toggle('rejected', file.flag === -1);
-    flag.title = 'Bytt valgt / forkastet / umerket';
+    flag.title = t('strip.flagTip');
     flag.setAttribute('aria-label', flag.title);
     flag.addEventListener('click', () => void this.mark(file, { flag: file.flag === 1 ? -1 : file.flag === -1 ? 0 : 1 }));
     marks.append(stars, flag); item.append(open, check, marks);

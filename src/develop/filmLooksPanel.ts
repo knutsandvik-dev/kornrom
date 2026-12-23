@@ -2,6 +2,7 @@
 // (M-Film .tab, krever RAW) og stilistiske looks (presets/LUT), live miniatyrkort
 // fra gjeldende bilde via én delt offscreen WebGL2-kontekst, og én styrkeglider.
 import "./filmLooksPanel.css";
+import { t } from "../i18n";
 import { loadFilmTable } from "../filmsim/filmTable";
 import { Pipeline } from "../gl/pipeline";
 import { BUILTIN_LUTS, generateBuiltin, type LutData } from "./lut";
@@ -121,7 +122,7 @@ export class FilmLooksPanel {
     head.className = "kr-looks-strength-head";
     this.strengthLabel = document.createElement("label");
     this.strengthLabel.htmlFor = "kr-looks-strength-input";
-    this.strengthLabel.textContent = "Styrke";
+    this.strengthLabel.textContent = t("looks.strength");
     this.strengthOut = document.createElement("output");
     this.strengthOut.htmlFor.add("kr-looks-strength-input");
     head.append(this.strengthLabel, this.strengthOut);
@@ -143,7 +144,7 @@ export class FilmLooksPanel {
     const filmHead = document.createElement("div");
     filmHead.className = "kr-looks-section-head";
     const filmTitle = document.createElement("span");
-    filmTitle.textContent = "Filmsimulering";
+    filmTitle.textContent = t("looks.filmSim");
     const filmBadge = document.createElement("span");
     filmBadge.className = "kr-looks-badge";
     filmBadge.textContent = "M-Film .tab";
@@ -151,7 +152,7 @@ export class FilmLooksPanel {
 
     this.rawNote = document.createElement("p");
     this.rawNote.className = "kr-looks-note";
-    this.rawNote.textContent = "Spektrale M-Film-simuleringer (.tab) krever en RAW-fil. Stilistiske looks fungerer på alle bilder.";
+    this.rawNote.textContent = t("looks.rawNote");
     this.rawNote.hidden = true;
 
     this.filmGrid = document.createElement("div");
@@ -171,22 +172,22 @@ export class FilmLooksPanel {
     const presetHead = document.createElement("div");
     presetHead.className = "kr-looks-section-head";
     const presetTitle = document.createElement("span");
-    presetTitle.textContent = "Stilistiske looks";
+    presetTitle.textContent = t("looks.stylistic");
     const presetBadge = document.createElement("span");
     presetBadge.className = "kr-looks-badge subtle";
-    presetBadge.textContent = "Presets";
+    presetBadge.textContent = t("looks.presets");
     presetHead.append(presetTitle, presetBadge);
 
     const filterRow = document.createElement("div");
     filterRow.className = "kr-looks-filters";
     filterRow.setAttribute("role", "group");
-    filterRow.setAttribute("aria-label", "Filtrer looks");
+    filterRow.setAttribute("aria-label", t("looks.filterAria"));
     for (const [id, label] of [
-      ["all", "Alle"],
-      ["color", "Farge"],
-      ["cine", "Kino"],
-      ["bw", "S/H"],
-      ["user", "Egne"],
+      ["all", t("looks.filter.all")],
+      ["color", t("looks.filter.color")],
+      ["cine", t("looks.filter.cine")],
+      ["bw", t("looks.filter.bw")],
+      ["user", t("looks.filter.user")],
     ] as const) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -225,7 +226,7 @@ export class FilmLooksPanel {
 
   private buildFilmCards(): void {
     const entries: Array<{ id: string; label: string; short: string }> = [
-      { id: "", label: "Ingen filmsimulering", short: "Original" },
+      { id: "", label: t("looks.noFilm"), short: t("looks.original") },
       ...FILM_STOCKS,
     ];
     for (const f of entries) {
@@ -359,7 +360,7 @@ export class FilmLooksPanel {
     if (filmActive) {
       this.strengthKey = "filmStrength";
       const stock = FILM_STOCKS.find((f) => f.id === this.settings.filmStock);
-      this.strengthLabel.textContent = `Styrke · ${stock?.short ?? "Filmsimulering"}`;
+      this.strengthLabel.textContent = t("looks.strengthFor", { name: stock?.short ?? t("looks.filmSim") });
       this.strengthInput.value = String(this.settings.filmStrength);
       this.strengthOut.textContent = `${Math.round(this.settings.filmStrength)} %`;
       this.strengthInput.disabled = !this.enabled;
@@ -367,14 +368,14 @@ export class FilmLooksPanel {
     } else if (lutActive) {
       this.strengthKey = "lutStrength";
       const lutInfo = BUILTIN_LUTS.find((l) => l.id === this.settings.lut);
-      this.strengthLabel.textContent = `Styrke · ${lutInfo?.name ?? "LUT / Look"}`;
+      this.strengthLabel.textContent = t("looks.strengthFor", { name: lutInfo?.name ?? "LUT / Look" });
       this.strengthInput.value = String(this.settings.lutStrength);
       this.strengthOut.textContent = `${Math.round(this.settings.lutStrength)} %`;
       this.strengthInput.disabled = !this.enabled;
       this.strengthWrap.classList.remove("is-empty");
     } else {
       this.strengthKey = null;
-      this.strengthLabel.textContent = "Styrke · velg et look";
+      this.strengthLabel.textContent = t("looks.strengthPick");
       this.strengthInput.value = "100";
       this.strengthOut.textContent = "—";
       this.strengthInput.disabled = true;

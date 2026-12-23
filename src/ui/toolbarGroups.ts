@@ -1,11 +1,12 @@
 // UI2: grupperer bibliotekets verktøylinje i menyer.
 // Knappene flyttes som de er, så klikk, snarveier, title og disabled-tilstand virker som før.
 import "./toolbarGroups.css";
+import { t } from "../i18n";
 
-interface Rule { group: string; label: string; test: (text: string) => boolean }
+interface Rule { group: string; readonly label: string; test: (text: string) => boolean }
 
 const RULES: Rule[] = [
-  { group: "more", label: "Mer", test: () => true },
+  { group: "more", get label() { return t("tb.more"); }, test: () => true },
 ];
 
 function menuItems(menu: HTMLElement): HTMLButtonElement[] {
@@ -71,15 +72,15 @@ function ensureGroup(toolbar: HTMLElement, rule: Rule, before: Element): HTMLEle
 }
 
 function sectionFor(text: string): "selection" | "negative" | "tools" {
-  if (/sammenlign|gjennomsyn|serie|beste|merk|plukk|flagg/i.test(text)) return "selection";
-  if (/negativ|filmbase|smart analyse|filmrull/i.test(text)) return "negative";
+  if (/sammenlign|gjennomsyn|gjennomgang|serie|beste|merk|plukk|flagg|compare|review|pick best/i.test(text)) return "selection";
+  if (/negativ|filmbase|smart analyse|smart analyze|filmrull|film roll|negative/i.test(text)) return "negative";
   return "tools";
 }
 
-const SECTION_META: Array<{ id: "selection" | "negative" | "tools"; label: string }> = [
-  { id: "selection", label: "Utvalg og vurdering" },
-  { id: "negative", label: "Negativlab" },
-  { id: "tools", label: "Verktøy og system" },
+const SECTION_META: Array<{ id: "selection" | "negative" | "tools"; readonly label: string }> = [
+  { id: "selection", get label() { return t("tb.sec.selection"); } },
+  { id: "negative", get label() { return t("tb.sec.negative"); } },
+  { id: "tools", get label() { return t("tb.sec.tools"); } },
 ];
 
 function rebuildMenuSections(menu: HTMLElement): void {
@@ -113,11 +114,11 @@ function processToolbar(toolbar: HTMLElement): void {
     child.dataset.krTb = "1";
 
     // UI-25E / UX-1: Eksport er hovedhandling; Gjennomgang og Sammenlign ligger synlig på verktøylinjen.
-    if (/eksport/i.test(text) && !/negativ|konverter/i.test(text)) {
+    if (/^(eksporter|export)/i.test(text) && !/negativ|konverter|convert/i.test(text)) {
       child.classList.add("kr-tb-primary");
       continue;
     }
-    if (/^(gjennomgang|sammenlign)/i.test(text)) {
+    if (/^(gjennomgang|sammenlign|review|compare)/i.test(text)) {
       continue;
     }
 
