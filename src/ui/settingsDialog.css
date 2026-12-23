@@ -214,6 +214,47 @@
 }
 .kr-settings-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex: none;
+}
+
+/* Ensartede, kompakte knapper inne i Innstillinger (overstyrer stor velkomst-CTA fra styles.css) */
+.kr-settings-dialog button.small,
+.kr-settings-dialog button.primary {
+  margin: 0;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.kr-settings-dialog button.small {
+  border: 1px solid var(--panel-border, #32323a);
+  background: #26262a;
+  color: var(--text, #e6e6ea);
+}
+.kr-settings-dialog button.small:hover:not(:disabled) {
+  border-color: var(--accent, #c9a26b);
+}
+.kr-settings-dialog button.primary {
+  border: 1px solid transparent;
+  background: var(--accent, #c9a26b);
+  color: #171410;
+  font-weight: 600;
+}
+.kr-settings-dialog button.primary:hover:not(:disabled) {
+  background: var(--accent-hover, #d8b580);
+}
+.kr-settings-dialog button.small:disabled,
+.kr-settings-dialog button.primary:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
