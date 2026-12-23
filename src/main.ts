@@ -25,6 +25,7 @@ import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
 import { Filmstrip } from "./ui/filmstrip";
 import { initCompactWorkspace } from "./ui/compactWorkspace";
+import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
 
 import { listen } from "@tauri-apps/api/event";
 
@@ -342,6 +343,8 @@ const grid = new VirtualGrid(el("grid"), {
 
 });
 
+let secondScreen: SecondScreenClient | null = null;
+
 const editor = new Editor(
 
   {
@@ -396,6 +399,10 @@ const editor = new Editor(
 
       }
 
+    },
+
+    onPreviewChanged: (file, settings, grainSeed, bypass) => {
+      secondScreen?.sendDevelop(file, settings, grainSeed, bypass);
     },
 
   },
@@ -493,6 +500,9 @@ function ui23Group(name: string, pairs: [string, string | null | undefined][], o
 }
 function showInfo(file: FileEntry | null): void {
   marking.show(file); keywordEditor.show();
+  if (state.mode === "library") {
+    secondScreen?.sendLibrary(file);
+  }
   const info = el("info"); const seq = ++ui23Sequence;
   if (!file) { info.textContent = t("main.selectPhoto"); return; }
   const loc = intlLocale();
@@ -2015,6 +2025,45 @@ if (document.readyState === "loading") {
   initCompactWorkspace();
 
 }
+
+secondScreen = initSecondScreenClient({
+  onStatus: setStatus,
+  onNavigate: (direction) => {
+    if (state.mode === "develop") {
+      navigate(direction);
+      return;
+    }
+    const list = state.files;
+    if (!list.length) return;
+    const cur = state.selectedFile ? list.findIndex((f) => f.id === state.selectedFile!.id && f.virtualCopyId === state.selectedFile!.virtualCopyId) : -1;
+    const nextIdx = cur < 0 ? 0 : Math.min(list.length - 1, Math.max(0, cur + direction));
+    const next = list[nextIdx];
+    if (!next) return;
+    grid.selectById(next.id);
+    showInfo(next);
+  },
+  getCurrentSnapshot: () => ({
+    mode: state.mode,
+    file: state.selectedFile
+      ? {
+          id: state.selectedFile.id,
+          fileName: state.selectedFile.fileName,
+          folder: state.selectedFile.folder,
+          mtime: state.selectedFile.mtime,
+          width: state.selectedFile.width,
+          height: state.selectedFile.height,
+          camera: state.selectedFile.camera,
+          rating: state.selectedFile.rating,
+          flag: state.selectedFile.flag,
+          label: state.selectedFile.label,
+          hasEdit: state.selectedFile.hasEdit,
+          virtualCopyId: state.selectedFile.virtualCopyId,
+          virtualCopyName: state.selectedFile.virtualCopyName,
+        }
+      : null,
+    settings: null,
+  }),
+});
 
 // Trinn 31B-2: filmstripe, kun i redigeringsvisningen.
 const krFilmstripContainer = document.getElementById("develop-view") ?? document.getElementById("editor-view");

@@ -101,6 +101,8 @@ export interface EditorCallbacks {
   onNavigate(direction: 1 | -1): void;
   /** Redigeringer lagret (`true`) eller fjernet (`false`) for en fil. */
   onEditsChanged(fileId: number, hasEdit: boolean): void;
+  /** Optional hook for dual-monitor secondary preview sync. */
+  onPreviewChanged?(file: FileEntry, settings: DevelopSettings, grainSeed: number, bypass: boolean): void;
 }
 
 interface Drag {
@@ -1581,6 +1583,9 @@ export class Editor {
     };
     this.pipeline?.render(this.viewport, input, this.bypass);
     this.histo?.schedule(input, this.bypass);
+    if (this.file && !this.grainTest) {
+      this.cb.onPreviewChanged?.(this.file, input.settings, input.grainSeed, this.bypass);
+    }
   }
 
   private requestRender(): void {

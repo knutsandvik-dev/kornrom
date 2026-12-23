@@ -1568,6 +1568,25 @@ const NB = {
   "qh.color.q": "farge:rød  farge:ingen", "qh.color.d": "fargeetikett",
   "qh.type.q": "type:raw  type:jpeg  type:heic", "qh.type.d": "filtype",
   "qh.orient.q": "format:stående  format:liggende", "qh.orient.d": "også format:kvadrat",
+
+  // Second screen (dual-monitor)
+  "ss.title": "2. skjerm",
+  "ss.btn": "2. skjerm",
+  "ss.btnTip": "Åpne eller lukk forhåndsvisning på andre skjerm (F2)",
+  "ss.empty": "Velg et bilde i hovedvinduet.",
+  "ss.loading": "Laster…",
+  "ss.before": "Før",
+  "ss.bgDark": "Mørk",
+  "ss.bgGray": "Grå",
+  "ss.bgLight": "Lys",
+  "ss.nextMonitor": "Neste skjerm",
+  "ss.nextMonitorTip": "Flytt vinduet til neste skjerm",
+  "ss.fullscreen": "Fullskjerm",
+  "ss.exitFullscreen": "Avslutt fullskjerm",
+  "ss.close": "Lukk",
+  "ss.err": "Kunne ikke åpne 2. skjerm: {err}",
+  "sc.global.second": "F2",
+  "sc.global.secondD": "Åpne / lukk 2. skjerm",
 } as const;
 
 export type I18nKey = keyof typeof NB;
@@ -3135,6 +3154,25 @@ const EN: Record<I18nKey, string> = {
   "qh.color.q": "color:red  color:none", "qh.color.d": "color label",
   "qh.type.q": "type:raw  type:jpeg  type:heic", "qh.type.d": "file type",
   "qh.orient.q": "format:portrait  format:landscape", "qh.orient.d": "also format:square",
+
+  // Second screen (dual-monitor)
+  "ss.title": "2nd Screen",
+  "ss.btn": "2nd screen",
+  "ss.btnTip": "Open or close preview on secondary monitor (F2)",
+  "ss.empty": "Select a photo in the main window.",
+  "ss.loading": "Loading…",
+  "ss.before": "Before",
+  "ss.bgDark": "Dark",
+  "ss.bgGray": "Gray",
+  "ss.bgLight": "Light",
+  "ss.nextMonitor": "Next monitor",
+  "ss.nextMonitorTip": "Move window to next monitor",
+  "ss.fullscreen": "Fullscreen",
+  "ss.exitFullscreen": "Exit fullscreen",
+  "ss.close": "Close",
+  "ss.err": "Could not open 2nd screen: {err}",
+  "sc.global.second": "F2",
+  "sc.global.secondD": "Open / close 2nd screen",
 };
 
 export const DICTS: Readonly<Record<Locale, Readonly<Record<I18nKey, string>>>> = { nb: NB, en: EN };

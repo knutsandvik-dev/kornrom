@@ -18,6 +18,7 @@ const SECTIONS: Section[] = [
       ["sc.lib.click", "sc.lib.clickD"],
       ["sc.lib.cp", "sc.lib.cpD"],
       ["sc.lib.undo", "sc.lib.undoD"],
+      ["sc.global.second", "sc.global.secondD"],
     ],
   },
   {

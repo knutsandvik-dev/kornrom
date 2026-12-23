@@ -16,6 +16,10 @@ export default defineConfig({
     target: "es2021",
     sourcemap: true,
     rollupOptions: {
+      input: {
+        main: "index.html",
+        secondary: "secondary.html",
+      },
       output: {
         manualChunks(id) {
           if (id.includes("node_modules")) return "vendor";

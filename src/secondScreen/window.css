@@ -1,0 +1,243 @@
+* { box-sizing: border-box; }
+
+html,
+body.kr-ss-body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #101010;
+  color: #e6e2dc;
+  font-family: system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+  user-select: none;
+}
+
+.kr-ss-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  --ss-bg: #101010;
+  --ss-ink: #e6e2dc;
+  --ss-muted: rgba(230, 226, 220, 0.72);
+  background: var(--ss-bg);
+  color: var(--ss-ink);
+  transition: background 140ms ease;
+}
+
+.kr-ss-root[data-bg="dark"] {
+  --ss-bg: #101010;
+  --ss-ink: #e6e2dc;
+  --ss-muted: rgba(230, 226, 220, 0.72);
+}
+
+.kr-ss-root[data-bg="gray"] {
+  --ss-bg: #7a7a7a;
+  --ss-ink: #121212;
+  --ss-muted: rgba(18, 18, 18, 0.76);
+}
+
+.kr-ss-root[data-bg="light"] {
+  --ss-bg: #e6e6e6;
+  --ss-ink: #141414;
+  --ss-muted: rgba(20, 20, 20, 0.72);
+}
+
+.kr-ss-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.kr-ss-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 16px;
+  pointer-events: none;
+  opacity: 0.98;
+}
+
+.kr-ss-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: default;
+}
+
+.kr-ss-canvas.can-pan { cursor: grab; }
+.kr-ss-canvas.panning { cursor: grabbing; }
+
+.kr-ss-empty {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--ss-muted);
+  pointer-events: none;
+}
+
+.kr-ss-empty strong {
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  color: #c9a26b;
+}
+
+.kr-ss-loading {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 5;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(18, 18, 18, 0.72);
+  color: #e6e2dc;
+  font-size: 12px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.kr-ss-hud {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  z-index: 6;
+  max-width: min(68vw, 680px);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(16, 16, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #eeeae4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.kr-ss-hud-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kr-ss-hud-meta {
+  font-size: 11px;
+  color: rgba(238, 234, 228, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kr-ss-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 28px);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(20, 20, 20, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ece8e1;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.kr-ss-bar.idle {
+  opacity: 0;
+  transform: translate(-50%, -8px);
+  pointer-events: none;
+}
+
+.kr-ss-bar-name {
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(236, 232, 225, 0.92);
+}
+
+.kr-ss-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.kr-ss-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ece8e1;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.kr-ss-btn:hover {
+  border-color: #c9a26b;
+  background: rgba(201, 162, 107, 0.14);
+}
+
+.kr-ss-btn[aria-pressed="true"] {
+  border-color: #c9a26b;
+  background: rgba(201, 162, 107, 0.24);
+  color: #f3d7ab;
+}
+
+.kr-ss-close:hover {
+  border-color: #e07a6a;
+  background: rgba(224, 122, 106, 0.2);
+}
+
+.kr-ss-seg {
+  display: inline-flex;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.kr-ss-seg button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(236, 232, 225, 0.8);
+  padding: 4px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kr-ss-seg button[aria-pressed="true"] {
+  background: rgba(201, 162, 107, 0.28);
+  color: #f3d7ab;
+}
+
+.kr-ss-seg button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+[hidden] { display: none !important; }

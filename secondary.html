@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LUMORA — Secondary Display</title>
+  </head>
+  <body class="kr-ss-body">
+    <div id="ss-root" class="kr-ss-root" data-bg="dark">
+      <div id="ss-stage" class="kr-ss-stage">
+        <img id="ss-thumb" class="kr-ss-thumb" alt="" hidden />
+        <canvas id="ss-canvas" class="kr-ss-canvas"></canvas>
+        <div id="ss-empty" class="kr-ss-empty">
+          <strong id="ss-empty-title">LUMORA</strong>
+          <span id="ss-empty-text">Velg et bilde i hovedvinduet.</span>
+        </div>
+        <div id="ss-loading" class="kr-ss-loading" hidden></div>
+      </div>
+
+      <div id="ss-hud" class="kr-ss-hud" hidden>
+        <span id="ss-hud-title" class="kr-ss-hud-title"></span>
+        <span id="ss-hud-meta" class="kr-ss-hud-meta"></span>
+      </div>
+
+      <div id="ss-bar" class="kr-ss-bar" role="toolbar">
+        <span id="ss-bar-name" class="kr-ss-bar-name"></span>
+        <div class="kr-ss-bar-actions">
+          <button id="ss-fit" type="button" class="kr-ss-btn"></button>
+          <button id="ss-100" type="button" class="kr-ss-btn"></button>
+          <button id="ss-before" type="button" class="kr-ss-btn" aria-pressed="false" hidden></button>
+          <div class="kr-ss-seg" role="group">
+            <button id="ss-bg-dark" type="button" data-bg="dark"></button>
+            <button id="ss-bg-gray" type="button" data-bg="gray"></button>
+            <button id="ss-bg-light" type="button" data-bg="light"></button>
+          </div>
+          <button id="ss-info" type="button" class="kr-ss-btn" aria-pressed="true"></button>
+          <button id="ss-monitor" type="button" class="kr-ss-btn" hidden></button>
+          <button id="ss-fullscreen" type="button" class="kr-ss-btn" aria-pressed="false"></button>
+          <button id="ss-close" type="button" class="kr-ss-btn kr-ss-close"></button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/secondScreen/main.ts"></script>
+  </body>
+</html>

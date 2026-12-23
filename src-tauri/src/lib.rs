@@ -21,6 +21,7 @@ pub mod photo_import;
 pub mod ui23_metadata;
 pub mod presets;
 pub mod raw;
+pub mod second_screen;
 pub mod thumbs;
 pub mod timeutil;
 
@@ -75,8 +76,23 @@ pub fn run() {
             let source = app.path().app_data_dir()?.join("katalog.sqlite");
             app.manage(library::auto_backup::spawn_with_keep(source, backups, backup_keep)?);
             app.manage(develop::loader::PreviewLoader::default());
+            app.manage(second_screen::SecondScreenState::default());
             app.manage(library::watch::spawn_monitor(app.handle().clone())?);
             Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Destroyed if window.label() == second_screen::SECONDARY_LABEL => {
+                let app = window.app_handle();
+                if let Some(state) = app.try_state::<second_screen::SecondScreenState>() {
+                    state.mark_closed(app);
+                }
+            }
+            tauri::WindowEvent::CloseRequested { .. } if window.label() == "main" => {
+                if let Some(sec) = window.app_handle().get_webview_window(second_screen::SECONDARY_LABEL) {
+                    let _ = sec.close();
+                }
+            }
+            _ => {}
         })
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
             thumbs::protocol::handle(ctx.app_handle(), request, responder);
@@ -183,6 +199,14 @@ pub fn run() {
             export::export_write,
             export::get_export_options,
             export::set_export_options,
+            second_screen::get_second_screen_info,
+            second_screen::open_second_screen,
+            second_screen::close_second_screen,
+            second_screen::toggle_second_screen,
+            second_screen::move_second_screen,
+            second_screen::set_second_screen_fullscreen,
+            second_screen::update_second_screen,
+            second_screen::get_second_screen_snapshot,
         ])
         .build(tauri::generate_context!());
 
