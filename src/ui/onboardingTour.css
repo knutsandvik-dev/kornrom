@@ -253,35 +253,46 @@ dialog.kr-tour-dlg::backdrop {
   margin-left: auto;
 }
 
-.kr-tour-btn {
-  padding: 5px 11px;
+dialog.kr-tour-dlg button.kr-tour-btn {
+  margin: 0;
+  height: 30px;
+  padding: 0 12px;
   border-radius: 6px;
   border: 1px solid #38342e;
   background: #24221e;
   color: #ece6dc;
   font-size: 12px;
-  line-height: 1.3;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.kr-tour-btn:hover {
+dialog.kr-tour-dlg button.kr-tour-btn:hover:not(:disabled) {
   border-color: #c9a26b;
 }
 
-.kr-tour-btn:disabled {
+dialog.kr-tour-dlg button.kr-tour-btn:disabled {
   opacity: 0.42;
   cursor: default;
 }
 
-.kr-tour-btn.primary {
+dialog.kr-tour-dlg button.kr-tour-btn.primary {
+  margin: 0;
+  padding: 0 13px;
+  font-size: 12px;
   background: #c9a26b;
-  border-color: #c9a26b;
+  border: 1px solid #c9a26b;
   color: #171512;
   font-weight: 600;
 }
 
-.kr-tour-btn.primary:hover {
+dialog.kr-tour-dlg button.kr-tour-btn.primary:hover:not(:disabled) {
   background: #d8b47f;
+  border-color: #d8b47f;
 }
 
 /* Soft spotlight glow on the real topbar button behind the welcome dialog */

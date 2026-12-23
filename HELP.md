@@ -32,7 +32,7 @@ Skimre er en rask, lokal og ikke-destruktiv fotoeditor med analog filmfølelse. 
 - **Kopier / lim inn**: Kopier valgte innstillingsgrupper (inkl. Filmsimulering og Negativ) over til mange bilder.
 - **Sammenligning**: `\` for før/etter, `Y` for delt visning, `Ctrl+Z` / `Ctrl+Shift+Z` for angre/gjør om.
 
-## 4. Negativlab
+## 4. Negativ
 
 - **Filmruller**: Grupper skannede filmruter per rull med filmnavn, ISO og modus (Farge, S/H eller Dias/Positiv).
 - **Auto-filmbase**: Mål og lagre filmbase på rullen, eller juster manuelt.
@@ -60,7 +60,7 @@ Skimre er en rask, lokal og ikke-destruktiv fotoeditor med analog filmfølelse. 
 
 - **Library**: Add folders, import with custom date templates, search/filter, rate (`1–5`), flag (`P`/`X`/`U`), create virtual copies, import Lightroom `.lrcat`/`.xmp`/presets, and relink moved folders.
 - **Develop**: Real-time WebGL2 (`RGBA16F`) tone, curve, compact 8-color HSL, local masks, spot healing, crop presets (`XPan`, `4×5`, `8×10`), film simulations, `.cube` LUTs, halation, vignette, and deterministic grain (`G`).
-- **Negative Lab**: Film rolls (Color, B&W, Slide), auto film base, dust/scratch healing, edit history, batch 16-bit TIFF export, and PDF contact sheets.
+- **Negatives**: Film rolls (Color, B&W, Slide), auto film base, dust/scratch healing, edit history, batch 16-bit TIFF export, and PDF contact sheets.
 - **2nd Screen (`F2`)**: Fullscreen live WebGL2 preview on a secondary monitor with zoom/pan, Dark/Gray/Light background, info HUD (`I`), and arrow-key navigation.
 - **Export (`Ctrl+E`)**: JPEG, TIFF (16-bit), PNG (8/16-bit), WebP, and AVIF with reusable export profiles.
 - **Settings (`Ctrl+,`)**: Switch between **Norsk** and **English**, set import/export/backup folders, and run catalog checks.

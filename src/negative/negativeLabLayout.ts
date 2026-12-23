@@ -122,7 +122,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   rightGroup.className = 'kr-neg-actions-right';
   const toolbarLabel = document.createElement('span');
   toolbarLabel.className = 'kr-negative-lab-actions-label';
-  toolbarLabel.textContent = 'Negativlab';
+  toolbarLabel.textContent = t('mode.negative');
   leftGroup.append(toolbarLabel);
 
   const classifyButton = (btn: HTMLButtonElement): 'left' | 'right' | 'more' => {
