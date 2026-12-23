@@ -1,3 +1,5 @@
+import { applyHtmlTranslations, setLocale } from "./i18n";
+import { getAppConfig } from "./api";
 import { initPhotoImportDialog } from "./import/photoImportDialog";
 import { initSettingsDialog } from "./ui/settingsDialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -1785,6 +1787,8 @@ async function init(): Promise<void> {
 
 initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 initSettingsDialog(setStatus);
+applyHtmlTranslations();
+void getAppConfig().then((cfg) => { setLocale(cfg.language); applyHtmlTranslations(); }).catch(() => {});
 window.addEventListener("kornrom:lightroom-imported", () => { void refreshAll(false); });
 window.addEventListener("kornrom:lightroom-presets-imported", () => { void editor.reloadPresets(); });
 void syncCatalogSettings();

@@ -16,6 +16,7 @@ const CONFIG_FILE: &str = "config.json";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
+    pub language: String,
     pub import_dest_dir: Option<String>,
     pub import_subfolder_mode: String,
     pub import_subfolder_template: String,
@@ -30,6 +31,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            language: "nb".into(),
             import_dest_dir: None,
             import_subfolder_mode: "none".into(),
             import_subfolder_template: "{YYYY}/{YY}{MM}{DD}".into(),
@@ -46,6 +48,7 @@ impl Default for AppConfig {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfigView {
+    pub language: String,
     pub import_dest_dir: Option<String>,
     pub import_subfolder_mode: String,
     pub import_subfolder_template: String,
@@ -115,6 +118,10 @@ pub fn sanitize_subfolder_template(raw: &str) -> Result<String, String> {
 }
 
 pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
+    let language = match cfg.language.as_str() {
+        "en" => "en".into(),
+        _ => "nb".into(),
+    };
     let import_subfolder_mode = match cfg.import_subfolder_mode.as_str() {
         "year_yymmdd" | "year_date" | "year_yyyymmdd" | "year_month" | "year_month_day" | "date_flat" | "custom" => {
             cfg.import_subfolder_mode
@@ -131,6 +138,7 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
         _ => "color".into(),
     };
     Ok(AppConfig {
+        language,
         import_dest_dir: clean_opt_path(cfg.import_dest_dir, "Import-målmappe")?,
         import_subfolder_mode,
         import_subfolder_template,
@@ -207,6 +215,7 @@ fn to_view(data_dir: &Path, doc_dir: &Path, cfg: AppConfig) -> AppConfigView {
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| default_dir.clone());
     AppConfigView {
+        language: cfg.language,
         import_dest_dir: cfg.import_dest_dir,
         import_subfolder_mode: cfg.import_subfolder_mode,
         import_subfolder_template: cfg.import_subfolder_template,
@@ -329,6 +338,7 @@ mod tests {
         let docs = temp_dir("docs");
         let custom = temp_dir("custom-backup");
         let cfg = AppConfig {
+            language: "en".into(),
             import_dest_dir: Some(data.display().to_string()),
             export_dest_dir: Some("   ".into()),
             backup_dir: Some(custom.display().to_string()),
@@ -341,6 +351,7 @@ mod tests {
         };
         let saved = save_to_dir(&data, cfg).unwrap();
         assert_eq!(saved.auto_backup_keep, MAX_AUTO_BACKUP_KEEP);
+        assert_eq!(saved.language, "en");
         assert_eq!(saved.export_dest_dir, None);
         assert_eq!(saved.import_subfolder_mode, "year_yymmdd");
         assert_eq!(saved.import_subfolder_template, "{YYYY}/{YY}{MM}{DD}");

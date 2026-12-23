@@ -19,6 +19,7 @@ import {
   type ImportSubfolderMode,
 } from "../api";
 import { persistCatalogSetting } from "../util/catalogSettings";
+import { getLocale, setLocale, t, type Locale } from "../i18n";
 import "./settingsDialog.css";
 
 const EDITOR_MODE_KEY = "kornrom.ui31.mode.v1";
@@ -48,9 +49,9 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   trigger.id = "kr-settings-open";
   trigger.type = "button";
   trigger.className = "kr-settings-btn";
-  trigger.title = "Innstillinger (Ctrl+,)";
-  trigger.setAttribute("aria-label", "Innstillinger");
-  trigger.textContent = "⚙ Innstillinger";
+  trigger.title = `${t("settings.title")} (Ctrl+,)`;
+  trigger.setAttribute("aria-label", t("settings.title"));
+  trigger.textContent = t("settings.button");
   document.querySelector(".topbar")?.append(trigger);
 
   const dialog = document.createElement("dialog");
@@ -64,7 +65,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   head.className = "kr-settings-head";
   const h2 = document.createElement("h2");
   h2.id = "kr-settings-title";
-  h2.textContent = "Innstillinger";
+  h2.textContent = t("settings.title");
   const shortcut = document.createElement("span");
   shortcut.className = "kr-settings-shortcut";
   shortcut.textContent = "Ctrl+,";
@@ -79,6 +80,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
 
   // Draft state
   let loaded: AppConfigView | null = null;
+  let language: Locale = getLocale();
   let importDestDir: string | null = null;
   let importSubfolderMode: ImportSubfolderMode = "none";
   let importSubfolderTemplate = "{YYYY}/{YY}{MM}{DD}";
@@ -110,7 +112,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     const pathEl = document.createElement("div");
     pathEl.className = "kr-settings-path is-empty";
     pathEl.textContent = emptyText;
-    const pickBtn = btn("Velg mappe…");
+    const pickBtn = btn(t("action.chooseFolder"));
     const clearBtn = btn(clearLabel);
     pickBtn.addEventListener("click", async () => {
       try {
@@ -150,37 +152,39 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   pathsPane.setAttribute("role", "tabpanel");
 
   const importPicker = makePathPicker(
-    "Standard import-målmappe",
-    "Forhåndsutfylles når du åpner «Importer bilder…». Du kan fortsatt velge en annen mappe ved import.",
-    "Ingen standardmappe valgt",
+    t("settings.importDest.label"),
+    t("settings.importDest.hint"),
+    t("settings.importDest.empty"),
     (p) => { importDestDir = p; syncUi(); },
     () => { importDestDir = null; syncUi(); },
+    t("action.reset"),
   );
   const exportPicker = makePathPicker(
-    "Standard eksportmappe",
-    "Brukes som forslag i «Eksporter…» når ingen eksportmappe er satt i denne økten.",
-    "Ingen standardmappe valgt",
+    t("settings.exportDest.label"),
+    t("settings.exportDest.hint"),
+    t("settings.exportDest.empty"),
     (p) => { exportDestDir = p; syncUi(); },
     () => { exportDestDir = null; syncUi(); },
+    t("action.reset"),
   );
   const subfolderField = document.createElement("div");
   subfolderField.className = "kr-settings-field";
   const subfolderLabel = document.createElement("label");
   subfolderLabel.htmlFor = "kr-settings-subfolder";
-  subfolderLabel.textContent = "Undermappe ved import";
+  subfolderLabel.textContent = t("settings.subfolder.label");
   const subfolderSelect = document.createElement("select");
   subfolderSelect.id = "kr-settings-subfolder";
   subfolderSelect.className = "kr-settings-number";
   subfolderSelect.style.width = "260px";
   subfolderSelect.append(
-    new Option("Ingen (behold kildestruktur)", "none"),
+    new Option(t("settings.subfolder.none"), "none"),
     new Option("ÅÅÅÅ / ÅÅMMDD (2026/261223)", "year_yymmdd"),
     new Option("ÅÅÅÅ / ÅÅÅÅ-MM-DD (2026/2026-12-23)", "year_date"),
     new Option("ÅÅÅÅ / ÅÅÅÅMMDD (2026/20261223)", "year_yyyymmdd"),
     new Option("ÅÅÅÅ / MM (2026/12)", "year_month"),
     new Option("ÅÅÅÅ / MM / DD (2026/12/23)", "year_month_day"),
     new Option("ÅÅÅÅ-MM-DD (2026-12-23)", "date_flat"),
-    new Option("Egendefinert mal…", "custom"),
+    new Option(t("settings.subfolder.custom"), "custom"),
   );
   const templateInput = document.createElement("input");
   templateInput.type = "text";
@@ -207,7 +211,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         .replace(/\{MM\}/g, "12")
         .replace(/\{DD\}/g, "23")}/IMG_0001.RAF`,
     };
-    subfolderPreview.textContent = `Eksempel: ${exampleMap[importSubfolderMode]} · Bruker EXIF-opptaksdato (fallback til fildato).`;
+    subfolderPreview.textContent = t("settings.subfolder.example", { path: exampleMap[importSubfolderMode] });
   };
   const VALID_SUBFOLDER_MODES = new Set<ImportSubfolderMode>([
     "none", "year_yymmdd", "year_date", "year_yyyymmdd", "year_month", "year_month_day", "date_flat", "custom",
@@ -223,21 +227,21 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   });
   const subfolderHint = document.createElement("p");
   subfolderHint.className = "kr-settings-hint";
-  subfolderHint.textContent = "Plassholdere for egendefinert mal: {YYYY}, {YY}, {MM}, {DD}.";
+  subfolderHint.textContent = t("settings.subfolder.hint");
   subfolderField.append(subfolderLabel, subfolderSelect, templateInput, subfolderPreview, subfolderHint);
 
   const relocField = document.createElement("div");
   relocField.className = "kr-settings-field";
   const relocLabel = document.createElement("div");
   relocLabel.className = "kr-settings-label";
-  relocLabel.textContent = "Finn flyttede bilder (oppdater katalogen)";
+  relocLabel.textContent = t("settings.reloc.label");
   const relocHint = document.createElement("p");
   relocHint.className = "kr-settings-hint";
-  relocHint.textContent = "Skanner en valgt mappe etter savnede bilder fra katalogen (matcher på filnavn + eksakt filstørrelse) og oppdaterer stiene uten å miste tagger, samlinger, filmruller eller redigeringer.";
+  relocHint.textContent = t("settings.reloc.hint");
   const relocRow = document.createElement("div");
   relocRow.className = "kr-settings-inline";
-  const relocPickBtn = btn("Velg mappe å søke i…");
-  const relocApplyBtn = btn("Oppdater katalog", "primary");
+  const relocPickBtn = btn(t("settings.reloc.pick"));
+  const relocApplyBtn = btn(t("settings.reloc.apply"), "primary");
   relocApplyBtn.disabled = true;
   const relocReport = document.createElement("p");
   relocReport.className = "kr-settings-health";
@@ -309,19 +313,19 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   backupPane.setAttribute("role", "tabpanel");
 
   const backupPicker = makePathPicker(
-    "Mappe for sikkerhetskopier",
-    "Lagres utenfor katalogen i config.json slik at oppstartsgjenoppretting finner den før databasen åpnes. Eksisterende kopier blir liggende trygt i den gamle mappen.",
-    "Standardmappe (Dokumenter/Kornrom-backup/automatisk)",
+    t("settings.backupDir.label"),
+    t("settings.backupDir.hint"),
+    t("settings.backupDir.empty"),
     (p) => { backupDir = p; syncUi(); },
     () => { backupDir = null; syncUi(); },
-    "Bruk standard",
+    t("action.useDefault"),
   );
 
   const keepField = document.createElement("div");
   keepField.className = "kr-settings-field";
   const keepLabel = document.createElement("label");
   keepLabel.htmlFor = "kr-settings-keep";
-  keepLabel.textContent = "Automatiske sikkerhetskopier å beholde";
+  keepLabel.textContent = t("settings.backupKeep.label");
   const keepRow = document.createElement("div");
   keepRow.className = "kr-settings-inline";
   const keepInput = document.createElement("input");
@@ -337,7 +341,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   });
   const keepNote = document.createElement("span");
   keepNote.className = "kr-settings-hint";
-  keepNote.textContent = "stykker (standard: 14, gjelder ved neste automatiske backup)";
+  keepNote.textContent = t("settings.backupKeep.note");
   keepRow.append(keepInput, keepNote);
   keepField.append(keepLabel, keepRow);
 
@@ -345,12 +349,12 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   toolsField.className = "kr-settings-field";
   const toolsLabel = document.createElement("div");
   toolsLabel.className = "kr-settings-label";
-  toolsLabel.textContent = "Mapper og katalogkontroll";
+  toolsLabel.textContent = t("settings.tools.label");
   const toolsRow = document.createElement("div");
   toolsRow.className = "kr-settings-inline";
-  const openBackupBtn = btn("Åpne backup-mappe");
-  const openDataBtn = btn("Åpne datamappe");
-  const checkDbBtn = btn("Kjør katalogsjekk");
+  const openBackupBtn = btn(t("settings.tools.openBackup"));
+  const openDataBtn = btn(t("settings.tools.openData"));
+  const checkDbBtn = btn(t("settings.tools.checkDb"));
   const healthEl = document.createElement("p");
   healthEl.className = "kr-settings-health";
   healthEl.hidden = true;
@@ -428,19 +432,19 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   };
 
   const modeSeg = makeSegmented(
-    "Standard redigeringsmodus",
-    "Enkel viser Lys og farge, Filmlook og Utsnitt. Avansert viser også Detaljer, Lokale justeringer og Objektiv/RAW. Gjelder neste gang Rediger åpnes.",
-    [{ value: "simple", label: "Enkel" }, { value: "advanced", label: "Avansert" }],
+    t("settings.editorMode.label"),
+    t("settings.editorMode.hint"),
+    [{ value: "simple", label: t("wf.simple") }, { value: "advanced", label: t("wf.advanced") }],
     () => editorMode,
     (v) => { editorMode = v; },
   );
   const bgSeg = makeSegmented(
-    "Standard bakgrunn i Rediger",
-    "Bakgrunnsfarge rundt fotografiet (proofing-flate). Gjelder neste gang Rediger åpnes.",
+    t("settings.bg.label"),
+    t("settings.bg.hint"),
     [
-      { value: "dark", label: "Mørk" },
-      { value: "gray", label: "Grå" },
-      { value: "light", label: "Lys" },
+      { value: "dark", label: t("settings.bg.dark") },
+      { value: "gray", label: t("settings.bg.gray") },
+      { value: "light", label: t("settings.bg.light") },
     ],
     () => proofingBg,
     (v) => { proofingBg = v; },
@@ -449,7 +453,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   exportDefField.className = "kr-settings-field";
   const exportDefLabel = document.createElement("label");
   exportDefLabel.htmlFor = "kr-settings-exp-format";
-  exportDefLabel.textContent = "Standard eksportformat og kvalitet";
+  exportDefLabel.textContent = t("settings.expDef.label");
   const exportDefRow = document.createElement("div");
   exportDefRow.className = "kr-settings-inline";
   const expFormatSelect = document.createElement("select");
@@ -482,23 +486,34 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   });
   const expQualNote = document.createElement("span");
   expQualNote.className = "kr-settings-hint";
-  expQualNote.textContent = "kvalitet (1–100, gjelder når ingen eksportvalg er lagret ennå)";
+  expQualNote.textContent = t("settings.expDef.note");
   exportDefRow.append(expFormatSelect, expQualInput, expQualNote);
   exportDefField.append(exportDefLabel, exportDefRow);
 
   const negSeg = makeSegmented<DefaultNegativeMode>(
-    "Standard negativtype i Negativlab",
-    "Brukes for nye filer uten sidecar og uten arvet prosess fra filmrull (B&W / E-6 fra rull prioriteres alltid).",
+    t("settings.negMode.label"),
+    t("settings.negMode.hint"),
     [
-      { value: "color", label: "Farge" },
-      { value: "bw", label: "S/H" },
-      { value: "slide", label: "Dias" },
+      { value: "color", label: t("settings.negMode.color") },
+      { value: "bw", label: t("settings.negMode.bw") },
+      { value: "slide", label: t("settings.negMode.slide") },
     ],
     () => defaultNegativeMode,
     (v) => { defaultNegativeMode = v; },
   );
 
-  editorPane.append(modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
+  const langSeg = makeSegmented<Locale>(
+    t("settings.lang.label"),
+    t("settings.lang.hint"),
+    [
+      { value: "nb", label: "Norsk" },
+      { value: "en", label: "English" },
+    ],
+    () => language,
+    (v) => { language = v; },
+  );
+
+  editorPane.append(langSeg.field, modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
 
   // --- Pane 4: Lightroom ---
   const lrPane = document.createElement("div");
@@ -509,13 +524,13 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   lrPresetField.className = "kr-settings-field";
   const lrPresetLabel = document.createElement("div");
   lrPresetLabel.className = "kr-settings-label";
-  lrPresetLabel.textContent = "Lightroom-presets (.xmp / .lrtemplate)";
+  lrPresetLabel.textContent = t("settings.lrPreset.label");
   const lrPresetHint = document.createElement("p");
   lrPresetHint.className = "kr-settings-hint";
-  lrPresetHint.textContent = "Importerer tone, kurve, 8-fargers HSL, splitt-toning, vignett, korn, skarphet og støyreduksjon som egne LUMORA-presets.";
+  lrPresetHint.textContent = t("settings.lrPreset.hint");
   const lrPresetRow = document.createElement("div");
   lrPresetRow.className = "kr-settings-inline";
-  const lrPresetBtn = btn("Importer LR-presets…");
+  const lrPresetBtn = btn(t("settings.lrPreset.btn"));
   const lrPresetReport = document.createElement("p");
   lrPresetReport.className = "kr-settings-health";
   lrPresetReport.hidden = true;
@@ -557,10 +572,10 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   lrXmpField.className = "kr-settings-field";
   const lrXmpLabel = document.createElement("div");
   lrXmpLabel.className = "kr-settings-label";
-  lrXmpLabel.textContent = "Lightroom XMP-sidecars (.xmp ved siden av bildene)";
+  lrXmpLabel.textContent = t("settings.lrXmp.label");
   const lrXmpHint = document.createElement("p");
   lrXmpHint.className = "kr-settings-hint";
-  lrXmpHint.textContent = "I Lightroom: merk bildene og trykk Ctrl+S (Lagre metadata til fil). LUMORA leser .xmp skrivebeskyttet og rører aldri originalfilene.";
+  lrXmpHint.textContent = t("settings.lrXmp.hint");
 
   const mkCheck = (labelText: string, checked: boolean) => {
     const lbl = document.createElement("label");
@@ -575,14 +590,14 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     lbl.append(cb, document.createTextNode(labelText));
     return { lbl, cb };
   };
-  const cbMeta = mkCheck("Tagger, stjerner, fargeetiketter, tittel, beskrivelse, fotograf og copyright", true);
-  const cbEdits = mkCheck("Redigeringer (tone, kurve, HSL, splitt-toning, vignett, korn, beskjæring)", true);
-  const cbSkipExisting = mkCheck("Ikke overskriv bilder som allerede har redigeringer i LUMORA", true);
+  const cbMeta = mkCheck(t("settings.lrXmp.cbMeta"), true);
+  const cbEdits = mkCheck(t("settings.lrXmp.cbEdits"), true);
+  const cbSkipExisting = mkCheck(t("settings.lrXmp.cbSkip"), true);
 
   const lrXmpRow = document.createElement("div");
   lrXmpRow.className = "kr-settings-inline";
-  const lrScanBtn = btn("Skann biblioteket for .xmp");
-  const lrImportBtn = btn("Importer fra .xmp", "primary");
+  const lrScanBtn = btn(t("settings.lrXmp.scan"));
+  const lrImportBtn = btn(t("settings.lrXmp.import"), "primary");
   lrImportBtn.disabled = true;
   const lrXmpReport = document.createElement("p");
   lrXmpReport.className = "kr-settings-health";
@@ -651,17 +666,17 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   lrcatField.className = "kr-settings-field";
   const lrcatLabel = document.createElement("div");
   lrcatLabel.className = "kr-settings-label";
-  lrcatLabel.textContent = "Lightroom-katalog (.lrcat) — flagg og samlinger";
+  lrcatLabel.textContent = t("settings.lrcat.label");
   const lrcatHint = document.createElement("p");
   lrcatHint.className = "kr-settings-hint";
-  lrcatHint.textContent = "Lager alltid en midlertidig kopi og åpner den skrivebeskyttet — originalkatalogen din låses eller endres aldri.";
-  const cbCatFlags = mkCheck("Flagg (Valgt/Forkastet), stjerner og fargeetiketter (beholder eksisterende merker)", true);
-  const cbCatCols = mkCheck("Samlinger (Collections)", true);
-  const cbCatKw = mkCheck("Nøkkelord/tagger fra katalogen", true);
+  lrcatHint.textContent = t("settings.lrcat.hint");
+  const cbCatFlags = mkCheck(t("settings.lrcat.cbFlags"), true);
+  const cbCatCols = mkCheck(t("settings.lrcat.cbCols"), true);
+  const cbCatKw = mkCheck(t("settings.lrcat.cbKw"), true);
   const lrcatRow = document.createElement("div");
   lrcatRow.className = "kr-settings-inline";
-  const lrcatPickBtn = btn("Velg .lrcat…");
-  const lrcatImportBtn = btn("Importer fra .lrcat", "primary");
+  const lrcatPickBtn = btn(t("settings.lrcat.pick"));
+  const lrcatImportBtn = btn(t("settings.lrcat.import"), "primary");
   lrcatImportBtn.disabled = true;
   const lrcatReport = document.createElement("p");
   lrcatReport.className = "kr-settings-health";
@@ -731,10 +746,10 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   lrPane.append(lrPresetField, lrXmpField, lrcatField);
 
   const tabs: Array<{ id: TabId; label: string; pane: HTMLElement; btnEl: HTMLButtonElement }> = [
-    { id: "paths", label: "Mapper og import", pane: pathsPane, btnEl: document.createElement("button") },
-    { id: "backup", label: "Sikkerhetskopi og data", pane: backupPane, btnEl: document.createElement("button") },
-    { id: "editor", label: "Redigering", pane: editorPane, btnEl: document.createElement("button") },
-    { id: "lightroom", label: "Lightroom", pane: lrPane, btnEl: document.createElement("button") },
+    { id: "paths", label: t("settings.tab.paths"), pane: pathsPane, btnEl: document.createElement("button") },
+    { id: "backup", label: t("settings.tab.backup"), pane: backupPane, btnEl: document.createElement("button") },
+    { id: "editor", label: t("settings.tab.editor"), pane: editorPane, btnEl: document.createElement("button") },
+    { id: "lightroom", label: t("settings.tab.lightroom"), pane: lrPane, btnEl: document.createElement("button") },
   ];
   for (const t of tabs) {
     t.btnEl.type = "button";
@@ -762,8 +777,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   statusEl.setAttribute("aria-live", "polite");
   const actions = document.createElement("div");
   actions.className = "kr-settings-actions";
-  const cancelBtn = btn("Avbryt");
-  const saveBtn = btn("Lagre", "primary");
+  const cancelBtn = btn(t("action.cancel"));
+  const saveBtn = btn(t("action.save"), "primary");
   actions.append(cancelBtn, saveBtn);
   foot.append(statusEl, actions);
 
@@ -783,6 +798,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     negSeg.sync();
     backupPicker.setValue(backupDir, loaded ? `Standard: ${loaded.defaultBackupDir}` : undefined);
     keepInput.value = String(autoBackupKeep);
+    langSeg.sync();
     modeSeg.sync();
     bgSeg.sync();
   };
@@ -790,7 +806,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const openModal = async () => {
     if (dialog.open) return;
     healthEl.hidden = true;
-    setStatus("Laster innstillinger…");
+    setStatus(t("settings.loading"));
     saveBtn.disabled = true;
     selectTab(activeTab);
     try {
@@ -802,6 +818,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     dialog.showModal();
     try {
       loaded = await getAppConfig();
+      language = loaded.language;
       importDestDir = loaded.importDestDir;
       importSubfolderMode = loaded.importSubfolderMode;
       importSubfolderTemplate = loaded.importSubfolderTemplate;
@@ -821,9 +838,11 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
 
   saveBtn.addEventListener("click", async () => {
     saveBtn.disabled = true;
-    setStatus("Lagrer…");
+    setStatus(t("settings.saving"));
     try {
+      const langChanged = loaded !== null && loaded.language !== language;
       const next = await saveAppConfig({
+        language,
         importDestDir,
         importSubfolderMode,
         importSubfolderTemplate,
@@ -841,8 +860,9 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       } catch { /* optional */ }
       persistCatalogSetting("editor_mode", editorMode);
       persistCatalogSetting("proofing_bg", proofingBg);
+      setLocale(next.language);
       window.dispatchEvent(new CustomEvent<AppConfigView>("kornrom:app-config-changed", { detail: next }));
-      setGlobalStatus("Innstillinger lagret.");
+      setGlobalStatus(langChanged ? t("settings.savedRestart") : t("settings.saved"));
       dialog.close();
     } catch (err) {
       setStatus(`Lagring feilet: ${String(err)}`, true);

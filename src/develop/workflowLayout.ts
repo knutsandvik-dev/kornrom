@@ -2,17 +2,18 @@
 // Flytter eksisterende seksjoner i DOM. Ingen glidere eller lyttere opprettes på nytt.
 import './workflowLayout.css';
 import { persistCatalogSetting } from '../util/catalogSettings';
+import { t } from '../i18n';
 
 const KEY = 'kornrom.ui31.open.v1';
 const MODE_KEY = 'kornrom.ui31.mode.v1';
 const SIMPLE_GROUPS = new Set<string>(['basic', 'film', 'geometry']);
 const GROUPS = [
-  { id: 'basic', title: 'Lys og farge', defaultOpen: true, match: /eksponering|lys|farge|hvitbalanse|hsl|tone|kurve/i },
-  { id: 'film', title: 'Filmlook', defaultOpen: false, match: /preset|film|korn|lut|halation|split|vignett/i },
-  { id: 'local', title: 'Lokale justeringer', defaultOpen: false, match: /lokale|maske|pensel|gradert|radielt/i },
-  { id: 'detail', title: 'Detaljer', defaultOpen: false, match: /detalj|skarphet|støy/i },
-  { id: 'raw', title: 'Objektiv og RAW', defaultOpen: false, match: /objektiv|raw|fremkalling/i },
-  { id: 'geometry', title: 'Utsnitt og geometri', defaultOpen: false, match: /utsnitt|beskjær|geometri|rotasjon/i },
+  { id: 'basic', title: t('wf.basic'), defaultOpen: true, match: /eksponering|lys|farge|hvitbalanse|hsl|tone|kurve|exposure|light|color|white balance|curve/i },
+  { id: 'film', title: t('wf.film'), defaultOpen: false, match: /preset|film|korn|grain|lut|halation|split|vignett|vignette/i },
+  { id: 'local', title: t('wf.local'), defaultOpen: false, match: /lokale|local|maske|mask|pensel|brush|gradert|radielt/i },
+  { id: 'detail', title: t('wf.detail'), defaultOpen: false, match: /detalj|detail|skarphet|sharp|støy|noise/i },
+  { id: 'raw', title: t('wf.raw'), defaultOpen: false, match: /objektiv|lens|raw|fremkalling|development/i },
+  { id: 'geometry', title: t('wf.geometry'), defaultOpen: false, match: /utsnitt|beskjær|crop|straighten|geometri|geometry|rotasjon|rotate/i },
 ] as const;
 
 type GroupId = (typeof GROUPS)[number]['id'];
@@ -67,7 +68,7 @@ export function applyWorkflowLayout(container: HTMLElement): void {
   other.className = 'kr31-accordion';
   other.open = false;
   const otherSummary = document.createElement('summary');
-  otherSummary.textContent = 'Flere verktøy';
+  otherSummary.textContent = t('wf.other');
   const otherBody = document.createElement('div');
   otherBody.className = 'kr31-body';
   other.append(otherSummary, otherBody);
@@ -96,10 +97,10 @@ export function applyWorkflowLayout(container: HTMLElement): void {
   modeBar.setAttribute('aria-label', 'Redigeringsnivå');
   const simpleBtn = document.createElement('button');
   simpleBtn.type = 'button';
-  simpleBtn.textContent = 'Enkel';
+  simpleBtn.textContent = t('wf.simple');
   const advBtn = document.createElement('button');
   advBtn.type = 'button';
-  advBtn.textContent = 'Avansert';
+  advBtn.textContent = t('wf.advanced');
   const applyMode = (next: 'simple' | 'advanced', save: boolean): void => {
     mode = next;
     simpleBtn.setAttribute('aria-pressed', String(mode === 'simple'));

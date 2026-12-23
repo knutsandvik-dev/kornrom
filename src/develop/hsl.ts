@@ -2,16 +2,17 @@
 // Innstillingene er vanlige tall-felt (hslRedHue, hslRedSat, …), så lagring, angre, kopier/lim inn,
 // eksport og miniatyrer virker automatisk. Panelet viser én av tre faner om gangen.
 import type { SliderDef } from "./settings";
+import { t } from "../i18n";
 
 export const HSL_COLORS = [
-  { id: "Red", name: "Rød", hue: 0, css: "#e0504a" },
-  { id: "Orange", name: "Oransje", hue: 30, css: "#e8913c" },
-  { id: "Yellow", name: "Gul", hue: 60, css: "#e3cf45" },
-  { id: "Green", name: "Grønn", hue: 120, css: "#58b85a" },
-  { id: "Aqua", name: "Cyan", hue: 180, css: "#4cc3c3" },
-  { id: "Blue", name: "Blå", hue: 240, css: "#4f72dd" },
-  { id: "Purple", name: "Lilla", hue: 280, css: "#9a5cd6" },
-  { id: "Magenta", name: "Magenta", hue: 320, css: "#d655b4" },
+  { id: "Red", name: t("hsl.color.Red"), hue: 0, css: "#e0504a" },
+  { id: "Orange", name: t("hsl.color.Orange"), hue: 30, css: "#e8913c" },
+  { id: "Yellow", name: t("hsl.color.Yellow"), hue: 60, css: "#e3cf45" },
+  { id: "Green", name: t("hsl.color.Green"), hue: 120, css: "#58b85a" },
+  { id: "Aqua", name: t("hsl.color.Aqua"), hue: 180, css: "#4cc3c3" },
+  { id: "Blue", name: t("hsl.color.Blue"), hue: 240, css: "#4f72dd" },
+  { id: "Purple", name: t("hsl.color.Purple"), hue: 280, css: "#9a5cd6" },
+  { id: "Magenta", name: t("hsl.color.Magenta"), hue: 320, css: "#d655b4" },
 ] as const;
 
 export type HslColorId = (typeof HSL_COLORS)[number]["id"];
@@ -20,9 +21,9 @@ export type HslKey = `hsl${HslColorId}${HslChannel}`;
 export type HslSettings = Record<HslKey, number>;
 
 export const HSL_CHANNELS: readonly { id: HslChannel; label: string }[] = [
-  { id: "Hue", label: "Fargetone" },
-  { id: "Sat", label: "Metning" },
-  { id: "Lum", label: "Lysstyrke" },
+  { id: "Hue", label: t("hsl.hue") },
+  { id: "Sat", label: t("hsl.sat") },
+  { id: "Lum", label: t("hsl.lum") },
 ];
 
 export const hslKey = (color: HslColorId, channel: HslChannel): HslKey => `hsl${color}${channel}`;
@@ -105,7 +106,7 @@ export function mountHslTabs(slot: HTMLElement): void {
   const allBtn = document.createElement("button");
   allBtn.type = "button";
   allBtn.className = "hsl-mode-all";
-  allBtn.textContent = "Alle";
+  allBtn.textContent = t("hsl.all");
   allBtn.title = "Bytt mellom kompakt én-farge-visning og alle 8 glidere";
   allBtn.addEventListener("click", () => {
     viewMode = viewMode === "single" ? "all" : "single";
@@ -178,7 +179,7 @@ export function mountHslTabs(slot: HTMLElement): void {
         const matchColor = id.startsWith(`slider-hsl${currentColor}`);
         r.row.hidden = !matchColor;
         if (matchColor && r.label) {
-          r.label.textContent = id.endsWith("Hue") ? "Fargetone" : id.endsWith("Sat") ? "Metning" : "Lysstyrke";
+          r.label.textContent = id.endsWith("Hue") ? t("hsl.hue") : id.endsWith("Sat") ? t("hsl.sat") : t("hsl.lum");
         }
       } else {
         r.row.hidden = !id.endsWith(currentChannel);

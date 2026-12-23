@@ -4,6 +4,7 @@ import { sanitizeGeometry } from "./geometry";
 import { cloneMasks, masksEqual, sanitizeMasks, type LocalMask } from "./localMasks";
 import { cloneSpotHeals, sanitizeSpotHeals, spotHealsEqual, type SpotHeal } from "./spotHeals";
 import { HSL_DEFAULTS, HSL_SLIDERS, type HslSettings } from "./hsl";
+import { t } from "../i18n";
 
 export interface DevelopSettings extends HslSettings {
   /** Hvitbalanse relativt til utgangspunktet (kamera-WB). −100 = kjølig, +100 = varm. */
@@ -192,94 +193,94 @@ const HUE_TRACK =
   "linear-gradient(90deg, #e05555, #e0c055, #77d055, #55d0c0, #5577e0, #b055e0, #e05555)";
 
 export const SLIDER_GROUPS: SliderGroup[] = [
-  { title: "Beskjær og rett opp", extra: "crop", sliders: [] },
+  { title: t("dev.group.crop"), extra: "crop", sliders: [] },
   {
-    title: "Hvitbalanse",
+    title: t("dev.group.wb"),
     sliders: [
-      { key: "temperature", label: "Temperatur", min: -100, max: 100, step: 1, format: pct, track: "linear-gradient(90deg, #4f7fd6, #c9c9c9, #e0b347)" },
-      { key: "tint", label: "Tint", min: -100, max: 100, step: 1, format: pct, track: "linear-gradient(90deg, #4fae5a, #c9c9c9, #c75bb8)" },
+      { key: "temperature", label: t("slider.temperature"), min: -100, max: 100, step: 1, format: pct, track: "linear-gradient(90deg, #4f7fd6, #c9c9c9, #e0b347)" },
+      { key: "tint", label: t("slider.tint"), min: -100, max: 100, step: 1, format: pct, track: "linear-gradient(90deg, #4fae5a, #c9c9c9, #c75bb8)" },
     ],
   },
   {
-    title: "Tone",
+    title: t("dev.group.tone"),
     sliders: [
-      { key: "exposure", label: "Eksponering", min: -5, max: 5, step: 0.01, format: (v) => `${signed(v, 2)} EV` },
-      { key: "contrast", label: "Kontrast", min: -100, max: 100, step: 1, format: pct },
-      { key: "highlights", label: "Høylys", min: -100, max: 100, step: 1, format: pct },
-      { key: "shadows", label: "Skygger", min: -100, max: 100, step: 1, format: pct },
-      { key: "whites", label: "Hvitt punkt", min: -100, max: 100, step: 1, format: pct },
-      { key: "blacks", label: "Svart punkt", min: -100, max: 100, step: 1, format: pct },
+      { key: "exposure", label: t("slider.exposure"), min: -5, max: 5, step: 0.01, format: (v) => `${signed(v, 2)} EV` },
+      { key: "contrast", label: t("slider.contrast"), min: -100, max: 100, step: 1, format: pct },
+      { key: "highlights", label: t("slider.highlights"), min: -100, max: 100, step: 1, format: pct },
+      { key: "shadows", label: t("slider.shadows"), min: -100, max: 100, step: 1, format: pct },
+      { key: "whites", label: t("slider.whites"), min: -100, max: 100, step: 1, format: pct },
+      { key: "blacks", label: t("slider.blacks"), min: -100, max: 100, step: 1, format: pct },
     ],
   },
-  { title: "Kurve", extra: "curve", sliders: [] },
+  { title: t("dev.group.curve"), extra: "curve", sliders: [] },
   {
-    title: "Farge",
+    title: t("dev.group.color"),
     sliders: [
-      { key: "vibrance", label: "Vibrance", min: -100, max: 100, step: 1, format: pct },
-      { key: "saturation", label: "Metning", min: -100, max: 100, step: 1, format: pct },
+      { key: "vibrance", label: t("slider.vibrance"), min: -100, max: 100, step: 1, format: pct },
+      { key: "saturation", label: t("slider.saturation"), min: -100, max: 100, step: 1, format: pct },
     ],
   },
-  { title: "HSL-farger", extra: "hsl", sliders: HSL_SLIDERS },
-  { title: "Lokale justeringer", extra: "local", sliders: [] },
-  { title: "RAW-fremkalling", sliders: [
-    { key: "rawHighlight", label: "Høylys (0 av, 1 bland, 3 rekonstruer)", min: 0, max: 3, step: 1, format: (v) => String(v) },
-    { key: "rawWhiteBalance", label: "RAW-hvitbalanse (0 kamera, 1 auto)", min: 0, max: 1, step: 1, format: (v) => String(v) },
+  { title: t("dev.group.hsl"), extra: "hsl", sliders: HSL_SLIDERS },
+  { title: t("dev.group.local"), extra: "local", sliders: [] },
+  { title: t("dev.group.raw"), sliders: [
+    { key: "rawHighlight", label: t("slider.rawHighlight"), min: 0, max: 3, step: 1, format: (v) => String(v) },
+    { key: "rawWhiteBalance", label: t("slider.rawWhiteBalance"), min: 0, max: 1, step: 1, format: (v) => String(v) },
   ] },
-  { title: "Objektivkorrigering", sliders: [
-    { key: "lensDistortion", label: "Fortegning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
-    { key: "lensVignette", label: "Korriger vignettering", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-    { key: "lensCA", label: "Rød/blå fargeforskyvning", min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
-  ] },
-  {
-    title: "Detalj",
-    sliders: [
-      { key: "sharpAmount", label: "Skarphet", min: 0, max: 150, step: 1, format: (v) => plain(v, 0) },
-      { key: "sharpRadius", label: "Radius", min: 0.5, max: 3, step: 0.1, format: (v) => `${plain(v, 1)} px` },
-      { key: "sharpMasking", label: "Maske (bare kanter)", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-      { key: "noiseLuma", label: "Støy – lysstyrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-      { key: "noiseColor", label: "Støy – farge", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-    ],
-  },
-  {
-    title: "Splitt-toning",
-    sliders: [
-      { key: "splitShadowHue", label: "Skygger – nyanse", min: 0, max: 360, step: 1, format: degrees, track: HUE_TRACK },
-      { key: "splitShadowSat", label: "Skygger – styrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-      { key: "splitHighlightHue", label: "Høylys – nyanse", min: 0, max: 360, step: 1, format: degrees, track: HUE_TRACK },
-      { key: "splitHighlightSat", label: "Høylys – styrke", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-    ],
-  },
-  { title: "Filmsimulering", extra: "film", sliders: [
-    { key: "filmStrength", label: "Styrke", min: 0, max: 100, step: 1, format: (v) => `${Math.round(v)} %` },
-    { key: "filmExposure", label: "Filmeksponering", min: -3, max: 3, step: 0.05, format: (v) => `${v.toFixed(2)} EV` },
+  { title: t("dev.group.lens"), sliders: [
+    { key: "lensDistortion", label: t("slider.lensDistortion"), min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensVignette", label: t("slider.lensVignette"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensCA", label: t("slider.lensCA"), min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
   ] },
   {
-    title: "Fargeprofil (LUT)",
+    title: t("dev.group.detail"),
+    sliders: [
+      { key: "sharpAmount", label: t("slider.sharpAmount"), min: 0, max: 150, step: 1, format: (v) => plain(v, 0) },
+      { key: "sharpRadius", label: t("slider.sharpRadius"), min: 0.5, max: 3, step: 0.1, format: (v) => `${plain(v, 1)} px` },
+      { key: "sharpMasking", label: t("slider.sharpMasking"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "noiseLuma", label: t("slider.noiseLuma"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "noiseColor", label: t("slider.noiseColor"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    ],
+  },
+  {
+    title: t("dev.group.split"),
+    sliders: [
+      { key: "splitShadowHue", label: t("slider.splitShadowHue"), min: 0, max: 360, step: 1, format: degrees, track: HUE_TRACK },
+      { key: "splitShadowSat", label: t("slider.splitShadowSat"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "splitHighlightHue", label: t("slider.splitHighlightHue"), min: 0, max: 360, step: 1, format: degrees, track: HUE_TRACK },
+      { key: "splitHighlightSat", label: t("slider.splitHighlightSat"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    ],
+  },
+  { title: t("dev.group.film"), extra: "film", sliders: [
+    { key: "filmStrength", label: t("slider.strength"), min: 0, max: 100, step: 1, format: (v) => `${Math.round(v)} %` },
+    { key: "filmExposure", label: t("slider.filmExposure"), min: -3, max: 3, step: 0.05, format: (v) => `${v.toFixed(2)} EV` },
+  ] },
+  {
+    title: t("dev.group.lut"),
     extra: "lut",
-    sliders: [{ key: "lutStrength", label: "Styrke", min: 0, max: 100, step: 1, format: (v) => `${Math.round(v)} %` }],
+    sliders: [{ key: "lutStrength", label: t("slider.strength"), min: 0, max: 100, step: 1, format: (v) => `${Math.round(v)} %` }],
   },
   {
-    title: "Halation",
+    title: t("dev.group.halation"),
     sliders: [
-      { key: "halationAmount", label: "Mengde", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-      { key: "halationRadius", label: "Radius", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-      { key: "halationThreshold", label: "Terskel", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "halationAmount", label: t("slider.amount"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "halationRadius", label: t("slider.sharpRadius"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "halationThreshold", label: t("slider.threshold"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
     ],
   },
   {
-    title: "Vignett",
+    title: t("dev.group.vignette"),
     sliders: [
-      { key: "vignetteAmount", label: "Mengde", min: -100, max: 100, step: 1, format: pct },
-      { key: "vignetteMidpoint", label: "Midtpunkt", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "vignetteAmount", label: t("slider.amount"), min: -100, max: 100, step: 1, format: pct },
+      { key: "vignetteMidpoint", label: t("slider.midpoint"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
     ],
   },
   {
-    title: "Korn",
+    title: t("dev.group.grain"),
     sliders: [
-      { key: "grainAmount", label: "Mengde", min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
-      { key: "grainSize", label: "Størrelse", min: 0.5, max: 4, step: 0.1, format: (v) => `${plain(v, 1)} px` },
-      { key: "grainRoughness", label: "Ruhet", min: 0, max: 1, step: 0.01, format: percent01 },
-      { key: "grainColor", label: "Farge", min: 0, max: 1, step: 0.01, format: percent01 },
+      { key: "grainAmount", label: t("slider.amount"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "grainSize", label: t("slider.grainSize"), min: 0.5, max: 4, step: 0.1, format: (v) => `${plain(v, 1)} px` },
+      { key: "grainRoughness", label: t("slider.grainRoughness"), min: 0, max: 1, step: 0.01, format: percent01 },
+      { key: "grainColor", label: t("slider.grainColor"), min: 0, max: 1, step: 0.01, format: percent01 },
     ],
   },
 ];

@@ -12,43 +12,43 @@
         <img src="/lumora-icon.png" alt="" aria-hidden="true" />
         <strong>LUMORA</strong>
         <span>Shape the light.</span>
-        <p data-lumora-status>Åpner biblioteket…</p>
+        <p data-lumora-status data-i18n="splash.opening">Åpner biblioteket…</p>
       </div>
     </div>
     <div id="app">
       <header class="topbar">
         <span class="lumora-brand"><img class="lumora-brand-symbol" src="/lumora-icon.png" alt="" aria-hidden="true" /><span class="logo">LUMORA</span></span>
         <nav class="modes" aria-label="Modus">
-          <button id="mode-library" type="button" class="mode active" aria-pressed="true">Bibliotek</button>
-          <button id="mode-develop" type="button" class="mode" aria-pressed="false" disabled>Rediger</button>
-          <button id="mode-negative" type="button" class="mode" aria-pressed="false">Negativlab</button>
+          <button id="mode-library" type="button" class="mode active" aria-pressed="true" data-i18n="mode.library">Bibliotek</button>
+          <button id="mode-develop" type="button" class="mode" aria-pressed="false" disabled data-i18n="mode.develop">Rediger</button>
+          <button id="mode-negative" type="button" class="mode" aria-pressed="false" data-i18n="mode.negative">Negativlab</button>
         </nav>
       </header>
 
       <aside class="panel left">
         <nav id="kr25-left-tabs" class="kr25-left-tabs" aria-label="Venstrepanel" hidden>
-          <button type="button" data-tab="library" aria-pressed="false">Bibliotek</button>
-          <button type="button" data-tab="looks" aria-pressed="true">Utseende</button>
+          <button type="button" data-tab="library" aria-pressed="false" data-i18n="nav.left.library">Bibliotek</button>
+          <button type="button" data-tab="looks" aria-pressed="true" data-i18n="nav.left.looks">Utseende</button>
         </nav>
         <div class="panel-head">
-          <h2>Bibliotek</h2>
-          <button id="add-root" type="button" class="small">+ Legg til bildemappe…</button>
+          <h2 data-i18n="panel.library">Bibliotek</h2>
+          <button id="add-root" type="button" class="small" data-i18n="action.addFolder">+ Legg til bildemappe…</button>
         </div>
         <div id="tree" class="tree" role="tree" aria-label="Bildemapper"></div>
         <div id="scan-status" class="scan-status" hidden>
           <div id="scan-text" class="scan-text" aria-live="polite"></div>
           <div class="progress"><div id="scan-bar" class="bar"></div></div>
-          <button id="scan-cancel" type="button" class="link">Avbryt</button>
+          <button id="scan-cancel" type="button" class="link" data-i18n="action.cancel">Avbryt</button>
         </div>
       <div id="develop-left" class="develop-left" hidden></div>
       </aside>
 
       <main class="center">
         <section id="welcome" class="welcome" hidden>
-          <h1>Velkommen til LUMORA</h1>
-          <p class="muted">Legg til en eller flere mapper med bilder for å komme i gang.<br />
-            Originalfilene dine blir aldri endret.</p>
-          <button id="welcome-add" type="button" class="primary">Legg til bildemappe…</button>
+          <h1 data-i18n="welcome.title">Velkommen til LUMORA</h1>
+          <p class="muted"><span data-i18n="welcome.body">Legg til en eller flere mapper med bilder for å komme i gang.</span><br />
+            <span data-i18n="welcome.note">Originalfilene dine blir aldri endret.</span></p>
+          <button id="welcome-add" type="button" class="primary" data-i18n="action.addFolderPrimary">Legg til bildemappe…</button>
         </section>
 
         <section id="library-view" class="library-view" hidden>
@@ -57,11 +57,11 @@
               <span id="view-title"></span>
               <span id="view-count" class="muted"></span>
             </div>
-            <label class="opt"><input type="checkbox" id="opt-recursive" checked /> Ta med undermapper</label>
-            <label class="opt">Sorter
+            <label class="opt"><input type="checkbox" id="opt-recursive" checked /> <span data-i18n="toolbar.includeSubfolders">Ta med undermapper</span></label>
+            <label class="opt"><span data-i18n="toolbar.sort">Sorter</span>
               <select id="opt-sort">
-                <option value="date">Opptaksdato (nyeste først)</option>
-                <option value="name">Filnavn</option>
+                <option value="date" data-i18n="toolbar.sort.date">Opptaksdato (nyeste først)</option>
+                <option value="name" data-i18n="toolbar.sort.name">Filnavn</option>
               </select>
             </label>
           </div>
@@ -70,17 +70,17 @@
 
         <section id="editor-view" class="editor-view" hidden>
           <div class="toolbar editor-toolbar">
-            <button id="editor-back" type="button" class="small" title="Tilbake til biblioteket (Esc)">← Bibliotek</button>
+            <button id="editor-back" type="button" class="small" title="Tilbake til biblioteket (Esc)" data-i18n="editor.back">← Bibliotek</button>
             <div class="title">
               <span id="editor-title"></span>
               <span id="editor-size" class="muted"></span>
             </div>
-            <button id="editor-before" type="button" class="small" aria-pressed="false">Før/etter (\)</button>
-            <button id="editor-grain-test" type="button" class="small" aria-pressed="false" title="Vis kornet på en grå gradient (G)">Korntest</button>
-            <button id="editor-export" type="button" class="small" title="Eksporter (Ctrl+E)">Eksporter…</button>
+            <button id="editor-before" type="button" class="small" aria-pressed="false" data-i18n="editor.beforeAfter">Før/etter (\)</button>
+            <button id="editor-grain-test" type="button" class="small" aria-pressed="false" title="Vis kornet på en grå gradient (G)" data-i18n="editor.grainTest">Korntest</button>
+            <button id="editor-export" type="button" class="small" title="Eksporter (Ctrl+E)" data-i18n="editor.export">Eksporter…</button>
             <div class="zoom-controls">
-              <button id="editor-fit" type="button" class="small" title="Tilpass (0)">Tilpass</button>
-              <button id="editor-100" type="button" class="small" title="100 % (Z)">100 %</button>
+              <button id="editor-fit" type="button" class="small" title="Tilpass (0)" data-i18n="editor.fit">Tilpass</button>
+              <button id="editor-100" type="button" class="small" title="100 % (Z)" data-i18n="editor.zoom100">100 %</button>
               <span id="editor-zoom" class="muted zoom-label" aria-live="polite"></span>
             </div>
           </div>

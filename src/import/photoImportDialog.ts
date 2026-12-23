@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getAppConfig } from "../api";
+import { t } from "../i18n";
 import "./photoImportDialog.css";
 
 type Candidate = { relativePath: string; size: number };
@@ -29,7 +30,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   trigger.id = "kr22-import-open";
   trigger.type = "button";
   trigger.className = "small";
-  trigger.textContent = "Importer bilder…";
+  trigger.textContent = t("import.open");
   add.insertAdjacentElement("afterend", trigger);
 
   const dialog = document.createElement("dialog");
@@ -37,15 +38,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   dialog.setAttribute("aria-label", "Importer bilder");
 
   const title = document.createElement("h2");
-  title.textContent = "Importer bilder";
+  title.textContent = t("import.title");
   const sourceBtn = document.createElement("button");
   sourceBtn.type = "button";
-  sourceBtn.textContent = "Velg kilde (mappe eller minnekort)…";
+  sourceBtn.textContent = t("import.pickSource");
   const sourceText = document.createElement("p");
   sourceText.className = "kr22-path";
   const destBtn = document.createElement("button");
   destBtn.type = "button";
-  destBtn.textContent = "Velg målmappe…";
+  destBtn.textContent = t("import.pickDest");
   const destText = document.createElement("p");
   destText.className = "kr22-path";
 
@@ -53,7 +54,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   rollRow.className = "kr22-roll-row";
   const rollLabel = document.createElement("label");
   rollLabel.htmlFor = "kr22-roll-select";
-  rollLabel.textContent = "Filmrull (valgfritt)";
+  rollLabel.textContent = t("import.rollOptional");
   const rollSelect = document.createElement("select");
   rollSelect.id = "kr22-roll-select";
   const newRollWrap = document.createElement("div");
