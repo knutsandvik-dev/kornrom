@@ -754,9 +754,9 @@ fn collect_catalog_files(
 ) -> Result<Vec<(i64, PathBuf)>, String> {
     let mut rows = Vec::new();
     let sql = if root_id.is_some() {
-        "SELECT f.id, r.path, f.rel_path FROM files f JOIN roots r ON r.id = f.root_id WHERE f.root_id = ?1"
+        "SELECT f.id, r.path, f.rel_path FROM files f JOIN library_roots r ON r.id = f.root_id WHERE f.root_id = ?1"
     } else {
-        "SELECT f.id, r.path, f.rel_path FROM files f JOIN roots r ON r.id = f.root_id"
+        "SELECT f.id, r.path, f.rel_path FROM files f JOIN library_roots r ON r.id = f.root_id"
     };
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
     let mut map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(i64, PathBuf)> {

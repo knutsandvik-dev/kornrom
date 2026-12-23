@@ -423,3 +423,55 @@ export function importLightroomLrcat(opts: {
 }): Promise<LrcatImportResult> {
   return invoke<LrcatImportResult>("import_lightroom_lrcat", opts);
 }
+
+export interface FolderOpResult {
+  updatedFiles: number;
+  movedSidecars: number;
+  newRootId: number;
+  newFolder: string;
+  skipped: string[];
+}
+
+export interface RelocatePreview {
+  missingCount: number;
+  matchedCount: number;
+  ambiguousCount: number;
+  samples: string[];
+}
+
+export interface RelocateApplyResult {
+  updatedFiles: number;
+  skippedConflicts: number;
+  newRootId: number;
+}
+
+export function relinkRootFolder(rootId: number, newPath: string): Promise<number> {
+  return invoke<number>("relink_root_folder", { rootId, newPath });
+}
+export function relinkSubfolder(rootId: number, oldFolder: string, newDir: string): Promise<FolderOpResult> {
+  return invoke<FolderOpResult>("relink_subfolder", { rootId, oldFolder, newDir });
+}
+export function moveFolder(rootId: number, oldFolder: string, targetParentDir: string): Promise<FolderOpResult> {
+  return invoke<FolderOpResult>("move_folder", { rootId, oldFolder, targetParentDir });
+}
+export function scanRelocatedFiles(searchDir: string): Promise<RelocatePreview> {
+  return invoke<RelocatePreview>("scan_relocated_files", { searchDir });
+}
+export function applyRelocatedFiles(searchDir: string): Promise<RelocateApplyResult> {
+  return invoke<RelocateApplyResult>("apply_relocated_files", { searchDir });
+}
+
+export interface MissingFolderInfo {
+  rootId: number;
+  folder: string;
+  missingCount: number;
+}
+
+export interface MissingSummary {
+  totalMissing: number;
+  folders: MissingFolderInfo[];
+}
+
+export function getMissingSummary(): Promise<MissingSummary> {
+  return invoke<MissingSummary>("get_missing_summary");
+}

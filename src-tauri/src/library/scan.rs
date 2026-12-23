@@ -281,15 +281,30 @@ impl<R: Runtime> Worker<R> {
         // feilfri og disken fortsatt er der (ellers kunne en frakoblet NAS tømt katalogen).
         if self.cancelled() { return Ok(Outcome::Cancelled); }
         if walk_errors == 0 && root.path.is_dir() {
-            let gone: Vec<db::FileLocation> = db::locations_under(&conn, root_id, "")?
+            let existing = db::locations_under(&conn, root_id, "")?;
+            let total_existing = existing.len();
+            let gone: Vec<db::FileLocation> = existing
                 .into_iter()
                 .filter(|loc| !seen.contains(&loc.abs_path))
                 .collect();
             if !gone.is_empty() {
-                let ids: Vec<i64> = gone.iter().map(|l| l.id).collect();
-                db::delete_files(&mut conn, &ids)?;
-                thumbs::remove_cached(&self.cache_dir, &gone);
-                progress.removed = gone.len() as u64;
+                // Sikkerhetslås: hvis >= 10 bilder og minst halvparten av rotmappen plutselig er borte,
+                // slettes ikke katalogoppføringene automatisk (unngår tap av tagger/samlinger ved mappeflytting).
+                if gone.len() >= 10 && gone.len() * 2 >= total_existing {
+                    let msg = format!(
+                        "{} av {} bilder i «{}» ble ikke funnet – hoppet over automatisk sletting. Bruk «Koble rotmappe på nytt…» eller «Finn flyttede bilder».",
+                        gone.len(),
+                        total_existing,
+                        db::root_name(&root.path),
+                    );
+                    eprintln!("[kornrom] {msg}");
+                    progress.message = Some(msg);
+                } else {
+                    let ids: Vec<i64> = gone.iter().map(|l| l.id).collect();
+                    db::delete_files(&mut conn, &ids)?;
+                    thumbs::remove_cached(&self.cache_dir, &gone);
+                    progress.removed = gone.len() as u64;
+                }
             }
         } else if walk_errors > 0 {
             eprintln!("{walk_errors} mapper/filer kunne ikke leses i {} – sletter ingen oppføringer", root.path.display());
@@ -460,10 +475,21 @@ impl<R: Runtime> Worker<R> {
             let mut ids: Vec<i64> = removed.iter().map(|l| l.id).collect();
             ids.sort_unstable();
             ids.dedup();
-            db::delete_files(&mut conn, &ids)?;
-            thumbs::remove_cached(&self.cache_dir, &removed);
-            progress.removed = ids.len() as u64;
-            changed = true;
+            // Sikkerhetslås ved masseforsvinning (f.eks. en flyttet undermappe): behold katalogdata til brukeren kobler på nytt.
+            if ids.len() >= 10 {
+                let msg = format!(
+                    "{} bilder forsvant samtidig i «{}» – beholdt katalogdata. Bruk «Koble mappe på nytt…» eller «Finn flyttede bilder».",
+                    ids.len(),
+                    db::root_name(&root.path),
+                );
+                eprintln!("[kornrom] {msg}");
+                progress.message = Some(msg);
+            } else {
+                db::delete_files(&mut conn, &ids)?;
+                thumbs::remove_cached(&self.cache_dir, &removed);
+                progress.removed = ids.len() as u64;
+                changed = true;
+            }
         }
         progress.found = upserts.len() as u64;
 

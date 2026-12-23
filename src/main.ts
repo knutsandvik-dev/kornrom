@@ -11,7 +11,7 @@ import "./ui/toolbarGroups";
 import "./ui/tokens.css";
 import { BackupPanel } from "./ui/backupPanel";
 import "./ui/backupPanel.css";
-import { thumbUrl } from './api';
+import { getMissingSummary, moveFolder, relinkRootFolder, relinkSubfolder, thumbUrl } from './api';
 import { setNegativeRoll } from './negative/negativeRoll';
 import { isNegativeCandidate, negativeStatus } from "./ui/negativeStatus";
 import { openNegativeConverterFromArw } from './negative/negativeConverter';
@@ -316,6 +316,7 @@ const tree = new LibraryTree(
   },
 
   (root, x, y) => openRootMenu(root, x, y),
+  (root, folder, x, y) => openFolderMenu(root, folder, x, y),
 
 );
 
@@ -1429,12 +1430,77 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 
     },
 
+    {
+
+      label: "Koble rotmappe på nytt…",
+
+      action: () => {
+        void (async () => {
+          const picked = await open({ directory: true, multiple: false, title: `Velg ny plassering for «${root.name}»` });
+          if (typeof picked !== "string") return;
+          try {
+            const count = await relinkRootFolder(root.id, picked);
+            setStatus(`Koblet «${root.name}» til ny mappe (${count} bilder beholdt med alle tagger og samlinger).`);
+            await refreshAll(false);
+          } catch (err) {
+            setStatus(`Kunne ikke koble rotmappe på nytt: ${errorText(err)}`, true);
+          }
+        })();
+      },
+
+    },
+
     "separator",
 
     { label: "Fjern fra biblioteket…", danger: true, action: () => void removeRoot(root) },
 
   ]);
 
+}
+
+function openFolderMenu(root: RootInfo, folder: string, x: number, y: number): void {
+  const folderName = folder.split("/").pop() || folder;
+  showContextMenu(x, y, [
+    {
+      label: `Flytt «${folderName}» til…`,
+      disabled: !root.online,
+      action: () => {
+        void (async () => {
+          const parent = await open({ directory: true, multiple: false, title: `Velg overordnet målmappe (f.eks. riktig år) for «${folderName}»` });
+          if (typeof parent !== "string") return;
+          try {
+            const res = await moveFolder(root.id, folder, parent);
+            const skipNote = res.skipped.length ? ` (${res.skipped.length} hoppet over)` : "";
+            setStatus(`Flyttet ${res.updatedFiles} bilder og ${res.movedSidecars} sidecar-filer til ${res.newFolder || parent}${skipNote}. Alle tagger, samlinger og filmruller er beholdt.`);
+            state.selection = { rootId: res.newRootId, folder: res.newFolder };
+            saveUiState();
+            await refreshAll(true);
+          } catch (err) {
+            setStatus(`Flytting feilet: ${errorText(err)}`, true);
+          }
+        })();
+      },
+    },
+    {
+      label: "Koble mappe på nytt…",
+      action: () => {
+        void (async () => {
+          const target = await open({ directory: true, multiple: false, title: `Velg ny plassering for «${folder}»` });
+          if (typeof target !== "string") return;
+          try {
+            const res = await relinkSubfolder(root.id, folder, target);
+            const skipNote = res.skipped.length ? ` (${res.skipped.length} konflikter)` : "";
+            setStatus(`Koblet ${res.updatedFiles} bilder til ${res.newFolder || target}${skipNote}. Tagger, samlinger og filmruller er beholdt.`);
+            state.selection = { rootId: res.newRootId, folder: res.newFolder };
+            saveUiState();
+            await refreshAll(true);
+          } catch (err) {
+            setStatus(`Omkobling feilet: ${errorText(err)}`, true);
+          }
+        })();
+      },
+    },
+  ]);
 }
 
 async function toggleSubfolders(root: RootInfo): Promise<void> {
@@ -1647,6 +1713,14 @@ async function refreshAll(resetScroll: boolean): Promise<void> {
 
     await refreshFiles(resetScroll);
 
+    void getMissingSummary()
+      .then((summary) => {
+        const map = new Map<string, number>();
+        for (const f of summary.folders) map.set(`${f.rootId}:${f.folder}`, f.missingCount);
+        tree.setMissingFolders(map);
+      })
+      .catch(() => { /* valgfritt varsel */ });
+
   } catch (err) {
 
     setStatus(`Kunne ikke laste biblioteket: ${errorText(err)}`, true);
@@ -1711,7 +1785,7 @@ async function init(): Promise<void> {
 
 initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 initSettingsDialog(setStatus);
-window.addEventListener("kornrom:lightroom-imported", () => { void refreshFiles(false); });
+window.addEventListener("kornrom:lightroom-imported", () => { void refreshAll(false); });
 window.addEventListener("kornrom:lightroom-presets-imported", () => { void editor.reloadPresets(); });
 void syncCatalogSettings();
 

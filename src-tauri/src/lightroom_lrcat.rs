@@ -229,7 +229,7 @@ fn build_lumora_index(
 ) -> Result<HashMap<String, Vec<LumoraFileRef>>, String> {
     let mut map: HashMap<String, Vec<LumoraFileRef>> = HashMap::new();
     let mut stmt = conn
-        .prepare("SELECT f.id, r.path, f.rel_path FROM files f JOIN roots r ON r.id = f.root_id")
+        .prepare("SELECT f.id, r.path, f.rel_path FROM files f JOIN library_roots r ON r.id = f.root_id")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))

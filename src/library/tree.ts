@@ -48,11 +48,13 @@ export class LibraryTree {
   private expanded = new Set<string>();
   private known = new Set<number>();
   private selected: Selection | null = null;
+  private missing = new Map<string, number>();
 
   constructor(
     private readonly container: HTMLElement,
     private readonly onSelect: (selection: Selection) => void,
     private readonly onRootMenu: (root: RootInfo, x: number, y: number) => void,
+    private readonly onFolderMenu?: (root: RootInfo, folder: string, x: number, y: number) => void,
   ) {
     container.addEventListener("click", (ev) => this.handleClick(ev));
     container.addEventListener("contextmenu", (ev) => this.handleContextMenu(ev));
@@ -76,17 +78,19 @@ export class LibraryTree {
   }
 
   private handleContextMenu(ev: MouseEvent | KeyboardEvent): void {
-    const row = (ev.target as HTMLElement).closest<HTMLElement>(".tree-row.tree-root");
+    const row = (ev.target as HTMLElement).closest<HTMLElement>(".tree-row");
     if (!row) return;
-    ev.preventDefault();
     const root = this.roots.find((r) => r.id === Number(row.dataset.root));
     if (!root) return;
-    if (ev instanceof MouseEvent && ev.type === "contextmenu" && ev.clientX + ev.clientY > 0) {
-      this.onRootMenu(root, ev.clientX, ev.clientY);
-    } else {
-      const rect = row.getBoundingClientRect();
-      this.onRootMenu(root, rect.left + 24, rect.bottom);
-    }
+    const isRoot = row.classList.contains("tree-root");
+    const folder = row.dataset.folder ?? "";
+    if (!isRoot && !this.onFolderMenu) return;
+    ev.preventDefault();
+    const pos = ev instanceof MouseEvent && ev.type === "contextmenu" && ev.clientX + ev.clientY > 0
+      ? { x: ev.clientX, y: ev.clientY }
+      : (() => { const rect = row.getBoundingClientRect(); return { x: rect.left + 24, y: rect.bottom }; })();
+    if (isRoot) this.onRootMenu(root, pos.x, pos.y);
+    else this.onFolderMenu?.(root, folder, pos.x, pos.y);
   }
 
   setData(roots: RootInfo[], folders: Map<number, FolderInfo[]>): void {
@@ -103,6 +107,11 @@ export class LibraryTree {
 
   setSelected(selection: Selection | null): void {
     this.selected = selection;
+    this.render();
+  }
+
+  setMissingFolders(counts: Map<string, number>): void {
+    this.missing = counts;
     this.render();
   }
 
@@ -159,7 +168,16 @@ export class LibraryTree {
     count.className = "tree-count";
     count.textContent = node.total.toLocaleString("nb-NO");
 
-    row.append(toggle, name, count);
+    const missingCount = this.missing.get(k) ?? 0;
+    if (missingCount > 0) {
+      const badge = document.createElement("span");
+      badge.className = "tree-missing";
+      badge.textContent = `! ${missingCount.toLocaleString("nb-NO")}`;
+      badge.title = `${missingCount} bilde${missingCount === 1 ? "" : "r"} mangler på disk – høyreklikk for å koble på nytt`;
+      row.append(toggle, name, badge, count);
+    } else {
+      row.append(toggle, name, count);
+    }
     target.append(row);
 
     if (isExpanded) {

@@ -12,6 +12,7 @@ pub mod startup_restore;
 mod restore_execution_gate;
 pub mod commands;
 pub mod db;
+pub mod relocate;
 pub mod scan;
 pub mod watch;
 

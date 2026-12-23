@@ -1,6 +1,7 @@
 // Sentral Innstillinger-dialog (Ctrl+,): mapper for import/eksport, sikkerhetskopi og redigeringsvalg.
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import {
+  applyRelocatedFiles,
   getAppConfig,
   importLightroomLrcat,
   importLightroomPresets,
@@ -11,6 +12,7 @@ import {
   saveAppConfig,
   scanLightroomLrcat,
   scanLightroomXmp,
+  scanRelocatedFiles,
   type AppConfigView,
   type DefaultExportFormat,
   type DefaultNegativeMode,
@@ -183,7 +185,82 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   subfolderHint.textContent = "Sorterer importerte filer etter fildato i undermapper inne i målmappen.";
   subfolderField.append(subfolderLabel, subfolderSelect, subfolderHint);
 
-  pathsPane.append(importPicker.wrap, subfolderField, exportPicker.wrap);
+  const relocField = document.createElement("div");
+  relocField.className = "kr-settings-field";
+  const relocLabel = document.createElement("div");
+  relocLabel.className = "kr-settings-label";
+  relocLabel.textContent = "Finn flyttede bilder (oppdater katalogen)";
+  const relocHint = document.createElement("p");
+  relocHint.className = "kr-settings-hint";
+  relocHint.textContent = "Skanner en valgt mappe etter savnede bilder fra katalogen (matcher på filnavn + eksakt filstørrelse) og oppdaterer stiene uten å miste tagger, samlinger, filmruller eller redigeringer.";
+  const relocRow = document.createElement("div");
+  relocRow.className = "kr-settings-inline";
+  const relocPickBtn = btn("Velg mappe å søke i…");
+  const relocApplyBtn = btn("Oppdater katalog", "primary");
+  relocApplyBtn.disabled = true;
+  const relocReport = document.createElement("p");
+  relocReport.className = "kr-settings-health";
+  relocReport.hidden = true;
+  let relocDir = "";
+
+  relocPickBtn.addEventListener("click", async () => {
+    try {
+      const picked = await openDirDialog({ directory: true, multiple: false, title: "Velg mappe å søke etter flyttede bilder i" });
+      if (typeof picked !== "string") return;
+      relocDir = picked;
+      relocPickBtn.disabled = true;
+      relocApplyBtn.disabled = true;
+      relocReport.hidden = false;
+      relocReport.className = "kr-settings-health";
+      relocReport.textContent = "Søker etter flyttede bilder…";
+      const prev = await scanRelocatedFiles(relocDir);
+      if (prev.missingCount === 0) {
+        relocReport.className = "kr-settings-health is-ok";
+        relocReport.textContent = "Ingen savnede bilder i katalogen — alle filer finnes på disk.";
+        return;
+      }
+      if (prev.matchedCount === 0) {
+        relocReport.textContent = `Fant ingen entydige treff for ${prev.missingCount} savnede bilder i valgt mappe.`;
+        return;
+      }
+      const amb = prev.ambiguousCount > 0 ? ` (${prev.ambiguousCount} flertydige hoppes over)` : "";
+      relocReport.className = "kr-settings-health is-ok";
+      relocReport.textContent = `Fant ${prev.matchedCount} av ${prev.missingCount} savnede bilder${amb}. Klar til å oppdatere katalogen.`;
+      relocApplyBtn.disabled = false;
+    } catch (err) {
+      relocReport.hidden = false;
+      relocReport.className = "kr-settings-health is-err";
+      relocReport.textContent = `Søk feilet: ${String(err)}`;
+    } finally {
+      relocPickBtn.disabled = false;
+    }
+  });
+
+  relocApplyBtn.addEventListener("click", async () => {
+    if (!relocDir) return;
+    relocPickBtn.disabled = true;
+    relocApplyBtn.disabled = true;
+    relocReport.hidden = false;
+    relocReport.className = "kr-settings-health";
+    relocReport.textContent = "Oppdaterer stier i katalogen…";
+    try {
+      const r = await applyRelocatedFiles(relocDir);
+      const conf = r.skippedConflicts > 0 ? ` (${r.skippedConflicts} konflikter hoppet over)` : "";
+      relocReport.className = "kr-settings-health is-ok";
+      relocReport.textContent = `Oppdatert ${r.updatedFiles} bilder${conf}. Tagger, samlinger, filmruller og metadata er beholdt.`;
+      window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
+    } catch (err) {
+      relocReport.className = "kr-settings-health is-err";
+      relocReport.textContent = `Oppdatering feilet: ${String(err)}`;
+    } finally {
+      relocPickBtn.disabled = false;
+    }
+  });
+
+  relocRow.append(relocPickBtn, relocApplyBtn);
+  relocField.append(relocLabel, relocHint, relocRow, relocReport);
+
+  pathsPane.append(importPicker.wrap, subfolderField, exportPicker.wrap, relocField);
 
   // --- Pane 2: Sikkerhetskopi og data ---
   const backupPane = document.createElement("div");
