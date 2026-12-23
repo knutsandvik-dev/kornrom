@@ -1,5 +1,6 @@
 // Searchable, bilingual (nb/en) in-app user guide for Skimre.
 import "./helpDialog.css";
+import { api, openBackupFolder, openDataFolder } from "../api";
 import { t, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
@@ -9,6 +10,7 @@ interface HelpSection {
   labelKey: I18nKey;
   bodyKey: I18nKey;
   tipKey?: I18nKey;
+  isAbout?: boolean;
 }
 
 const SECTIONS: HelpSection[] = [
@@ -18,6 +20,7 @@ const SECTIONS: HelpSection[] = [
   { id: "negative", labelKey: "help.tab.negative", bodyKey: "help.negative.body" },
   { id: "export", labelKey: "help.tab.export", bodyKey: "help.export.body" },
   { id: "safety", labelKey: "help.tab.safety", bodyKey: "help.safety.body" },
+  { id: "about", labelKey: "help.tab.about", bodyKey: "help.about.moreBody", isAbout: true },
 ];
 
 let activeDialog: HTMLDialogElement | null = null;
@@ -88,7 +91,61 @@ export function openHelpDialog(initialSection = "start"): void {
     return { id: sec.id, el: b };
   });
 
+  const renderAbout = (): HTMLElement => {
+    const wrap = document.createElement("div");
+    wrap.className = "kr-help-about";
+
+    const hero = document.createElement("div");
+    hero.className = "kr-help-about-hero";
+    const logo = document.createElement("img");
+    logo.src = "/skimre-logo.jpg";
+    logo.alt = "SKIMRE";
+    const tag = document.createElement("div");
+    tag.className = "kr-help-about-tag";
+    tag.textContent = t("help.about.tagline");
+    const ver = document.createElement("div");
+    ver.className = "kr-help-about-ver";
+    ver.textContent = "Skimre";
+    void api.appInfo().then((info) => {
+      ver.textContent = `Skimre v${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw}`;
+    }).catch(() => { /* ignore */ });
+    hero.append(logo, tag, ver);
+
+    const addBlock = (titleKey: I18nKey, bodyKey: I18nKey, extra?: HTMLElement): void => {
+      const sec = document.createElement("section");
+      sec.className = "kr-help-section";
+      const h = document.createElement("h3");
+      h.textContent = t(titleKey);
+      const p = document.createElement("p");
+      p.textContent = t(bodyKey);
+      sec.append(h, p);
+      if (extra) sec.append(extra);
+      wrap.append(sec);
+    };
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "kr-help-about-btns";
+    const dataBtn = document.createElement("button");
+    dataBtn.type = "button";
+    dataBtn.className = "kr-help-btn";
+    dataBtn.textContent = t("help.about.openData");
+    dataBtn.addEventListener("click", () => { void openDataFolder().catch(() => {}); });
+    const backupBtn = document.createElement("button");
+    backupBtn.type = "button";
+    backupBtn.className = "kr-help-btn";
+    backupBtn.textContent = t("help.about.openBackup");
+    backupBtn.addEventListener("click", () => { void openBackupFolder().catch(() => {}); });
+    btnRow.append(dataBtn, backupBtn);
+
+    wrap.append(hero);
+    addBlock("help.about.whereTitle", "help.about.whereBody", btnRow);
+    addBlock("help.about.moreTitle", "help.about.moreBody");
+    addBlock("help.about.licenseTitle", "help.about.licenseBody");
+    return wrap;
+  };
+
   const renderSection = (sec: HelpSection): HTMLElement => {
+    if (sec.isAbout) return renderAbout();
     const box = document.createElement("section");
     box.className = "kr-help-section";
     const h = document.createElement("h3");
@@ -116,7 +173,10 @@ export function openHelpDialog(initialSection = "start"): void {
       return;
     }
     const matches = SECTIONS.filter((s) => {
-      const text = `${t(s.labelKey)} ${t(s.bodyKey)} ${s.tipKey ? t(s.tipKey) : ""}`.toLowerCase();
+      const extra = s.isAbout
+        ? `${t("help.about.whereTitle")} ${t("help.about.whereBody")} ${t("help.about.moreTitle")} ${t("help.about.licenseTitle")} ${t("help.about.licenseBody")}`
+        : "";
+      const text = `${t(s.labelKey)} ${t(s.bodyKey)} ${s.tipKey ? t(s.tipKey) : ""} ${extra}`.toLowerCase();
       return text.includes(q);
     });
     if (!matches.length) {
