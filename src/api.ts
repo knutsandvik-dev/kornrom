@@ -302,3 +302,46 @@ export function getRestoreAudit(): Promise<RestoreAudit> {
 export function cancelPendingCatalogRestore(): Promise<void> {
   return invoke<void>("cancel_pending_catalog_restore");
 }
+
+export type ImportSubfolderMode = "none" | "year_date" | "year_month";
+export type DefaultNegativeMode = "color" | "bw" | "slide";
+export type DefaultExportFormat = "jpeg" | "png" | "tiff" | "webp" | "avif";
+
+export interface AppConfig {
+  importDestDir: string | null;
+  importSubfolderMode: ImportSubfolderMode;
+  exportDestDir: string | null;
+  defaultExportFormat: DefaultExportFormat;
+  defaultExportQuality: number;
+  defaultNegativeMode: DefaultNegativeMode;
+  backupDir: string | null;
+  autoBackupKeep: number;
+}
+
+export interface AppConfigView extends AppConfig {
+  effectiveBackupDir: string;
+  defaultBackupDir: string;
+  dataDir: string;
+}
+
+export interface CatalogHealth {
+  ok: boolean;
+  quickCheck: string;
+  tables: number;
+  files: number;
+  filmRolls: number;
+  bytes: number;
+}
+
+export function getAppConfig(): Promise<AppConfigView> {
+  return invoke<AppConfigView>("get_app_config");
+}
+export function saveAppConfig(config: AppConfig): Promise<AppConfigView> {
+  return invoke<AppConfigView>("save_app_config", { config });
+}
+export function openDataFolder(): Promise<void> {
+  return invoke<void>("open_data_folder");
+}
+export function runCatalogQuickCheck(): Promise<CatalogHealth> {
+  return invoke<CatalogHealth>("run_catalog_quick_check");
+}

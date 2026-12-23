@@ -1,10 +1,11 @@
 // UI-22 + UX-2.4: trygg kopiering med miniatyrbilder og duplikatindikator.
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getAppConfig } from "../api";
 import "./photoImportDialog.css";
 
 type Candidate = { relativePath: string; size: number };
-type Outcome = { relativePath: string; copied: boolean; message: string };
+type Outcome = { relativePath: string; destRelativePath?: string; copied: boolean; message: string };
 type DuplicateInfo = { relativePath: string; sameSize: boolean; existingSize: number };
 type RollOption = { id: number; name: string; filmStock: string };
 
@@ -127,6 +128,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
 
   let source = "";
   let destination = "";
+  let subfolderMode: "none" | "year_date" | "year_month" = "none";
   let files: Candidate[] = [];
   let duplicates = new Map<string, DuplicateInfo>();
   const selected = new Set<string>();
@@ -300,6 +302,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         source,
         destination,
         files: files.map((f) => ({ relativePath: f.relativePath })),
+        subfolderMode,
       });
       duplicates = new Map(found.map((d) => [d.relativePath, d]));
       if (autoUncheckExact) {
@@ -381,6 +384,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         source,
         destination,
         files: files.filter((f) => selected.has(f.relativePath)).map((f) => ({ relativePath: f.relativePath })),
+        subfolderMode,
       });
       const copiedItems = results.filter((r) => r.copied);
       const copied = copiedItems.length;
@@ -405,7 +409,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
             if (Number.isInteger(parsed) && parsed > 0) rollId = parsed;
           }
           if (rollId !== null) {
-            const rels = copiedItems.map((r) => r.relativePath);
+            const rels = copiedItems.map((r) => r.destRelativePath || r.relativePath);
             // Gi skanneren et kort øyeblikk hvis mappen er helt ny.
             let linked = await invoke<number>("film_roll_add_by_paths", { rollId, destination, relativePaths: rels });
             if (linked === 0) {
@@ -434,7 +438,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
 
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => clearThumbs());
-  trigger.addEventListener("click", () => {
+  trigger.addEventListener("click", async () => {
+    try {
+      const cfg = await getAppConfig();
+      subfolderMode = cfg.importSubfolderMode;
+      if (!destination && cfg.importDestDir) {
+        destination = cfg.importDestDir;
+        destText.textContent = cfg.importDestDir;
+      }
+    } catch { /* optional default */ }
     void loadRolls();
     if (files.length > 0 && thumbUrls.size === 0) render(false);
     else update();

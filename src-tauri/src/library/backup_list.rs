@@ -155,14 +155,7 @@ mod tests {
 pub async fn list_catalog_backups(
     app: tauri::AppHandle,
 ) -> Result<Vec<BackupInfo>, String> {
-    use tauri::Manager;
-
-    let dir = app
-        .path()
-        .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Kornrom-backup")
-        .join("automatisk");
+    let dir = crate::app_config::resolve_backup_dir(&app)?;
 
     tauri::async_runtime::spawn_blocking(move || list_backups(&dir))
         .await

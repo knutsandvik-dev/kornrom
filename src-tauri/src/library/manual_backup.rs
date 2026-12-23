@@ -158,12 +158,7 @@ fn queue_restore_checked(backup_dir: &Path, data_dir: &Path, name: &str) -> Resu
 #[tauri::command]
 pub async fn create_manual_catalog_backup(app: tauri::AppHandle) -> Result<BackupInfo, String> {
     let source = app.path().app_data_dir().map_err(|e| e.to_string())?.join("katalog.sqlite");
-    let backup_dir = app
-        .path()
-        .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Kornrom-backup")
-        .join("automatisk");
+    let backup_dir = crate::app_config::resolve_backup_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || create_manual_in_dir(&source, &backup_dir))
         .await
         .map_err(|e| e.to_string())?
@@ -218,12 +213,7 @@ fn delete_manual_in_dir(backup_dir: &Path, data_dir: &Path, name: &str) -> Resul
 
 #[tauri::command]
 pub fn open_backup_folder(app: tauri::AppHandle) -> Result<(), String> {
-    let backup_dir = app
-        .path()
-        .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Kornrom-backup")
-        .join("automatisk");
+    let backup_dir = crate::app_config::resolve_backup_dir(&app)?;
     std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
     super::commands::open_in_file_manager(&backup_dir)
         .map_err(|e| format!("Kunne ikke åpne backup-mappe: {e}"))
@@ -231,12 +221,7 @@ pub fn open_backup_folder(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn delete_manual_catalog_backup(app: tauri::AppHandle, name: String) -> Result<(), String> {
-    let backup_dir = app
-        .path()
-        .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Kornrom-backup")
-        .join("automatisk");
+    let backup_dir = crate::app_config::resolve_backup_dir(&app)?;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || delete_manual_in_dir(&backup_dir, &data_dir, &name))
         .await
@@ -245,12 +230,7 @@ pub async fn delete_manual_catalog_backup(app: tauri::AppHandle, name: String) -
 
 #[tauri::command]
 pub async fn queue_catalog_restore(app: tauri::AppHandle, name: String) -> Result<(), String> {
-    let backup_dir = app
-        .path()
-        .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Kornrom-backup")
-        .join("automatisk");
+    let backup_dir = crate::app_config::resolve_backup_dir(&app)?;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || queue_restore_checked(&backup_dir, &data_dir, &name))
         .await

@@ -6,7 +6,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { darkPrompt } from "../ui/darkDialogs";
 import { persistCatalogSetting } from "../util/catalogSettings";
 
-import { api, type FileEntry } from "../api";
+import { api, getAppConfig, type FileEntry } from "../api";
 import { exportFiles } from "./batchExport";
 import type { Editor } from "./editor";
 import { ExportCancelled, type ExportFormat, type ExportOptions } from "./exporter";
@@ -160,13 +160,31 @@ export class ExportDialog {
 
   private async show(): Promise<void> {
     if (!this.loaded) {
+      let hasSaved = false;
       try {
         const json = await api.getExportOptions();
-        if (json) this.options = sanitize(JSON.parse(json));
+        if (json) {
+          this.options = sanitize(JSON.parse(json));
+          hasSaved = true;
+        }
       } catch (err) {
         console.warn("Kunne ikke lese eksportvalg", err);
       }
+      if (!hasSaved) {
+        try {
+          const cfg = await getAppConfig();
+          this.options.format = cfg.defaultExportFormat;
+          this.options.quality = cfg.defaultExportQuality;
+          if (cfg.exportDestDir) this.options.dir = cfg.exportDestDir;
+        } catch { /* optional default */ }
+      }
       this.loaded = true;
+    }
+    if (!this.options.dir) {
+      try {
+        const cfg = await getAppConfig();
+        if (cfg.exportDestDir) this.options.dir = cfg.exportDestDir;
+      } catch { /* optional default */ }
     }
     this.describe();
     this.resultReport.hidden = true;

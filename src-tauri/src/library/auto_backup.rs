@@ -22,7 +22,7 @@ fn copies(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files.into_iter().map(|(_, p)| p).collect())
 }
 
-fn run(source: &Path, dir: &Path, cancel: &AtomicBool) -> Result<String, String> {
+fn run(source: &Path, dir: &Path, keep: usize, cancel: &AtomicBool) -> Result<String, String> {
     if cancel.load(Ordering::Relaxed) { return Err("Backup avbrutt ved avslutning".into()); }
     if !source.is_file() { return Err("Katalogdatabase mangler".into()); }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -71,7 +71,7 @@ fn run(source: &Path, dir: &Path, cancel: &AtomicBool) -> Result<String, String>
     })();
     if result.is_err() { let _ = std::fs::remove_file(&tmp); }
     result?;
-    for old in copies(dir)?.into_iter().skip(KEEP) {
+    for old in copies(dir)?.into_iter().skip(keep.max(1)) {
         if let Err(e) = std::fs::remove_file(&old) { eprintln!("Kornrom backup: kunne ikke rydde {}: {e}", old.display()); }
     }
     Ok(format!("Backup opprettet: {}", target.display()))
@@ -111,10 +111,14 @@ impl BackupWorkerState {
 }
 
 pub fn spawn(source: PathBuf, backup_dir: PathBuf) -> std::io::Result<BackupWorkerState> {
+    spawn_with_keep(source, backup_dir, KEEP)
+}
+
+pub fn spawn_with_keep(source: PathBuf, backup_dir: PathBuf, keep: usize) -> std::io::Result<BackupWorkerState> {
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let handle = std::thread::Builder::new().name("kornrom-catalog-backup".into())
-        .spawn(move || match run(&source, &backup_dir, &worker_cancel) {
+        .spawn(move || match run(&source, &backup_dir, keep, &worker_cancel) {
             Ok(msg) => println!("Kornrom backup: {msg}"),
             Err(err) => eprintln!("Kornrom backup: {err}"),
         })?;
@@ -134,8 +138,8 @@ mod tests {
         src.execute_batch("CREATE TABLE example(id INTEGER); INSERT INTO example VALUES(42);").unwrap();
         drop(src);
         let dest = dir.join("backup");
-        assert!(run(&source,&dest,&AtomicBool::new(false)).unwrap().contains("opprettet"));
-        assert!(run(&source,&dest,&AtomicBool::new(false)).unwrap().contains("hoppet over"));
+        assert!(run(&source,&dest,KEEP,&AtomicBool::new(false)).unwrap().contains("opprettet"));
+        assert!(run(&source,&dest,KEEP,&AtomicBool::new(false)).unwrap().contains("hoppet over"));
         let saved = copies(&dest).unwrap();
         assert_eq!(saved.len(),1);
         let check = Connection::open(&saved[0]).unwrap();

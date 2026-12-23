@@ -1,4 +1,5 @@
 import { initPhotoImportDialog } from "./import/photoImportDialog";
+import { initSettingsDialog } from "./ui/settingsDialog";
 import { invoke } from "@tauri-apps/api/core";
 import { syncCatalogSettings } from "./util/catalogSettings";
 import { RAW_EXTENSIONS } from "./library/query";
@@ -1709,6 +1710,7 @@ async function init(): Promise<void> {
   el("add-root").addEventListener("click", () => void addFolders());
 
 initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
+initSettingsDialog(setStatus);
 void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());

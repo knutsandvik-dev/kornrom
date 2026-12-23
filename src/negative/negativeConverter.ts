@@ -1,4 +1,6 @@
-import { getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
+import { getNegativeRoll, getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
+import { applyLookToRollSidecars } from './negativeSidecarBatch';
+import { getAppConfig } from '../api';
 import { applyHealSpots } from './negativeHeal';
 import { createHealPanel } from './negativeHealUi';
 import { renderNegativeHistoryList } from './negativeHistoryUi';
@@ -990,7 +992,12 @@ cropMode = 'auto';
   quickPasteBtn.textContent = 'Lim inn look';
   quickPasteBtn.title = 'Limer inn kopierte innstillinger på dette negativet og beholder filmbase, utsnitt og geometri.';
   quickPasteBtn.disabled = !getCopiedNegativeSettings();
-  clipRow.append(quickCopyBtn, quickPasteBtn);
+  const applyRollBtn = document.createElement('button');
+  applyRollBtn.type = 'button';
+  applyRollBtn.textContent = 'Bruk look på rullen';
+  applyRollBtn.title = 'Bruker gjeldende lys-, farge- og filmtypeinnstillinger på resten av bildene i rullen. Filmbase, utsnitt og støvfjerning beholdes.';
+  applyRollBtn.disabled = !raw || getNegativeRoll().filter(f => f.id !== raw.fileId).length === 0;
+  clipRow.append(quickCopyBtn, quickPasteBtn, applyRollBtn);
 
   const updatePresetUi = (selectId?: string): void => {
     const prevId = selectId ?? presetSelect.value;
@@ -1115,6 +1122,36 @@ cropMode = 'auto';
     }
     applyPresetValues(extractPresetValues(copied));
     status.textContent = 'Kopierte innstillinger limt inn. Filmbase, utsnitt og geometri beholdes.';
+  });
+
+  applyRollBtn.addEventListener('click', async () => {
+    if (!source || !raw) { status.textContent = 'Åpne et bilde fra en filmrull først.'; return; }
+    const targets = getNegativeRoll().filter(f => f.id !== raw.fileId);
+    if (targets.length === 0) {
+      status.textContent = 'Ingen andre bilder i den åpne filmrullen.';
+      return;
+    }
+    const ok = await ask(
+      `Bruke nåværende look (lys, farge og filmtype) på ${targets.length} andre bilde${targets.length === 1 ? '' : 'r'} i filmrullen?\n\nFilmbase, utsnitt, geometri og støvfjerning beholdes på hvert bilde.`,
+      { title: 'Bruk look på resten av rullen', kind: 'info' },
+    );
+    if (!ok) return;
+    applyRollBtn.disabled = true;
+    const look = extractPresetValues(snapshot());
+    try {
+      const res = await applyLookToRollSidecars(
+        targets.map(f => f.id),
+        look,
+        (done, total) => { status.textContent = `Oppdaterer filmrull ${done}/${total}…`; },
+      );
+      status.textContent = res.failed === 0
+        ? `Look brukt på ${res.saved} andre bilde${res.saved === 1 ? '' : 'r'} i rullen. Filmbase, utsnitt og støvfjerning beholdes.`
+        : `Look lagret på ${res.saved} bilder, ${res.failed} feilet.`;
+    } catch (err) {
+      status.textContent = `Kunne ikke oppdatere filmrullen: ${String(err)}`;
+    } finally {
+      applyRollBtn.disabled = false;
+    }
   });
 
   presetBox.append(presetSelect, presetDesc, presetActions, clipRow);
@@ -1784,27 +1821,36 @@ renderHealOverlay();
               : getNegativeSettings(raw.fileId);
             if (stored) applySettings(stored);
             else if (source) {
-              if (opts?.initialMode) {
-                colorMode.value = opts.initialMode;
+              let effectiveInitialMode = opts?.initialMode;
+              if (!effectiveInitialMode) {
+                try {
+                  const cfg = await getAppConfig();
+                  if (cfg.defaultNegativeMode === 'bw' || cfg.defaultNegativeMode === 'slide') {
+                    effectiveInitialMode = cfg.defaultNegativeMode;
+                  }
+                } catch { /* fallback til standard */ }
+              }
+              if (effectiveInitialMode) {
+                colorMode.value = effectiveInitialMode;
                 updateDensityControls();
               }
               const autoBase = measureInitialBase(source);
-              if (autoBase && opts?.initialMode !== 'slide') {
+              if (autoBase && effectiveInitialMode !== 'slide') {
                 base = autoBase;
                 baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (automatisk ved åpning)`;
-                status.textContent = opts?.initialMode === 'bw'
-                  ? 'Svart-hvitt-modus arvet fra filmrull. Kontroller eksponering og kontrast.'
+                status.textContent = effectiveInitialMode === 'bw'
+                  ? (opts?.initialMode === 'bw' ? 'Svart-hvitt-modus arvet fra filmrull. Kontroller eksponering og kontrast.' : 'Svart-hvitt-modus (fra Innstillinger). Kontroller eksponering og kontrast.')
                   : 'Automatisk filmbase foreslått. Kontroller mot manuell måling.';
-              } else if (opts?.initialMode === 'slide') {
+              } else if (effectiveInitialMode === 'slide') {
                 baseText.textContent = 'Filmbase: ikke brukt i Dias / Positiv-modus';
-                status.textContent = 'Dias / Positiv-modus arvet fra filmrull.';
+                status.textContent = opts?.initialMode === 'slide' ? 'Dias / Positiv-modus arvet fra filmrull.' : 'Dias / Positiv-modus (fra Innstillinger).';
               } else {
                 baseText.textContent = 'Filmbase: nøytral (ingen sikker automatisk måling).';
               }
             }
               // NEGATIVLAB8G-RESET: stored EV/gamma must not override a remembered UltraMax preset (men ikke overstyr arvet S/H eller Dias fra filmrull).
               try {
-                if (!opts?.initialMode && localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') applyUltramaxPreset();
+                if (!opts?.initialMode && colorMode.value !== 'bw' && colorMode.value !== 'slide' && localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') applyUltramaxPreset();
               } catch { /* ignore */ }
             sidecarStatus.textContent = sidecar ? 'Innstillinger: lastet' : 'Innstillinger: klar (lokale innstillinger beholdt)';
             sidecarEnabled = true;

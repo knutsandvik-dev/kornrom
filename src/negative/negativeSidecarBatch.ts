@@ -1,8 +1,71 @@
 /** v4.5A-3: Save copied negative settings to per-image sidecars, one at a time. */
 import { invoke } from '@tauri-apps/api/core';
-import { getCopiedNegativeSettings, pasteNegativeSettings } from './negativeBatch';
+import { getCopiedNegativeSettings, getNegativeSettings, pasteNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import type { FilmPresetValues } from './negativePresets';
 
 export interface SidecarBatchResult { saved: number; failed: number; errors: string[] }
+
+function baseDefaultSettings(): NegativeSettings {
+  return sanitizeNegativeSettings({});
+}
+
+/**
+ * Merges look parameters (tone, color, mode, balance) onto existing per-image settings
+ * while preserving each frame's own filmBase, crop, geometry and healSpots.
+ */
+export function mergeLookOntoNegative(existing: NegativeSettings | null, look: FilmPresetValues): NegativeSettings {
+  const base = existing ? sanitizeNegativeSettings(existing) : baseDefaultSettings();
+  return sanitizeNegativeSettings({
+    ...base,
+    colorMode: look.colorMode,
+    exposure: look.exposure,
+    gamma: look.gamma,
+    autoBalance: look.autoBalance,
+    rgbMidtones: [...look.rgbMidtones] as [number, number, number],
+    densityStrength: look.densityStrength,
+    densityHighlights: look.densityHighlights,
+    densityColor: look.densityColor,
+    rawRoiCheck: look.rawRoiCheck,
+    rawToneCheck: look.rawToneCheck,
+    rawToneStrength: look.rawToneStrength,
+    rawChannelBalance: look.rawChannelBalance,
+    useMotifBox: look.useMotifBox,
+    excludeTopBox: look.excludeTopBox,
+    rollCheck: look.rollCheck,
+  });
+}
+
+export async function applyLookToRollSidecars(
+  fileIds: readonly number[],
+  look: FilmPresetValues,
+  onProgress?: (done: number, total: number) => void,
+): Promise<SidecarBatchResult> {
+  const ids = [...new Set(fileIds.filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (!ids.length) throw new Error('Ingen andre bilder i filmrullen.');
+  if (ids.length > 1000) throw new Error('Maks 1000 bilder per operasjon.');
+  let saved = 0;
+  const errors: string[] = [];
+  for (const [index, fileId] of ids.entries()) {
+    try {
+      const rawSidecar = await invoke<string | null>('load_negative_sidecar', { fileId });
+      const existing = rawSidecar
+        ? sanitizeNegativeSettings((JSON.parse(rawSidecar) as { settings: unknown }).settings)
+        : getNegativeSettings(fileId);
+      const merged = mergeLookOntoNegative(existing, look);
+      const json = JSON.stringify({ version: 1, settings: merged });
+      await invoke<void>('save_negative_sidecar', { fileId, json });
+      try {
+        localStorage.setItem(`kornrom.negative.settings.v1.${fileId}`, JSON.stringify(merged));
+      } catch { /* best effort local mirror */ }
+      saved++;
+    } catch (err) {
+      errors.push(`Bilde-ID ${fileId}: ${String(err)}`);
+    }
+    onProgress?.(index + 1, ids.length);
+  }
+  return { saved, failed: errors.length, errors };
+}
+
 export async function saveCopiedNegativeSidecars(
   fileIds: readonly number[],
   onProgress?: (done: number, total: number) => void,

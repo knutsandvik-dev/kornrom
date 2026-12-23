@@ -39,8 +39,7 @@ fn assess_preview(backup_dir: &std::path::Path, data_dir: &std::path::Path, name
 
 #[tauri::command]
 pub async fn preview_catalog_restore(app: tauri::AppHandle, name: String) -> Result<RestorePreview, String> {
-    let backup_dir = app.path().document_dir().map_err(|e| e.to_string())?
-        .join("Kornrom-backup").join("automatisk");
+    let backup_dir = crate::app_config::resolve_backup_dir(&app)?;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || assess_preview(&backup_dir, &data_dir, &name))
         .await

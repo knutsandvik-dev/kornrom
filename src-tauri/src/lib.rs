@@ -1,6 +1,7 @@
 use serde::Serialize;
 use tauri::Manager;
 
+pub mod app_config;
 pub mod decode;
 pub mod contact_sheet;
 pub mod develop;
@@ -61,14 +62,16 @@ pub fn run() {
         .setup(|app| {
             // v4.7E-7-4: check and prepare queued restore before the catalog is opened.
             let restore_data_dir = app.path().app_data_dir()?;
-            let backups = app.path().document_dir()?.join("Kornrom-backup").join("automatisk");
+            let default_doc_dir = app.path().document_dir()?;
+            let backups = app_config::resolve_backup_dir_from(&restore_data_dir, &default_doc_dir);
+            let backup_keep = app_config::load_from_dir(&restore_data_dir).auto_backup_keep;
             let _restore_decision = library::startup_restore::run_on_startup_in(&restore_data_dir, &backups);
             eprintln!("[kornrom] E7 P2 restore diagnostic: {}", library::startup_restore::diagnose_after_startup(&restore_data_dir));
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
             // Backup runs after the catalog is initialized, without blocking startup.
             let source = app.path().app_data_dir()?.join("katalog.sqlite");
-            app.manage(library::auto_backup::spawn(source, backups)?);
+            app.manage(library::auto_backup::spawn_with_keep(source, backups, backup_keep)?);
             app.manage(develop::loader::PreviewLoader::default());
             app.manage(library::watch::spawn_monitor(app.handle().clone())?);
             Ok(())
@@ -78,6 +81,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            app_config::get_app_config,
+            app_config::save_app_config,
+            app_config::open_data_folder,
+            app_config::run_catalog_quick_check,
             ui23_metadata::get_photo_info,
             ui23_metadata::save_photo_metadata,
         photo_import::scan_import_source,

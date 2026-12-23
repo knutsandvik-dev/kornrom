@@ -11,6 +11,9 @@ export function setNegativeRoll(files: RollPhoto[], metaLabel?: string | null): 
   roll = files.filter(f => RAW_RE.test(f.fileName));
   rollMetaLabel = metaLabel ? metaLabel.trim() : null;
 }
+export function getNegativeRoll(): readonly RollPhoto[] {
+  return roll;
+}
 export function getNegativeRollMeta(): string | null {
   return rollMetaLabel;
 }

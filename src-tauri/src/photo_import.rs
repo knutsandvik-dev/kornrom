@@ -33,6 +33,7 @@ pub struct CopyRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CopyOutcome {
     pub relative_path: String,
+    pub dest_relative_path: String,
     pub copied: bool,
     pub message: String,
 }
@@ -51,6 +52,45 @@ fn safe_relative(value: &str) -> Result<PathBuf, String> {
         return Err("Ugyldig relativ filsti".into());
     }
     Ok(path.to_path_buf())
+}
+
+/// Converts Unix days since 1970-01-01 to (year, month, day) (Howard Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m, d)
+}
+
+fn dest_relative_path(source_file: &Path, rel: &Path, subfolder_mode: &str) -> PathBuf {
+    if subfolder_mode != "year_date" && subfolder_mode != "year_month" {
+        return rel.to_path_buf();
+    }
+    let secs = fs::metadata(source_file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    let Some(secs) = secs else {
+        return rel.to_path_buf();
+    };
+    let Some(file_name) = rel.file_name() else {
+        return rel.to_path_buf();
+    };
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let folder = if subfolder_mode == "year_date" {
+        PathBuf::from(format!("{y:04}")).join(format!("{y:04}-{m:02}-{d:02}"))
+    } else {
+        PathBuf::from(format!("{y:04}")).join(format!("{m:02}"))
+    };
+    folder.join(file_name)
 }
 
 fn sha256(path: &Path) -> Result<[u8; 32], String> {
@@ -93,8 +133,10 @@ pub async fn copy_import_files(
     source: String,
     destination: String,
     files: Vec<CopyRequest>,
+    subfolder_mode: Option<String>,
 ) -> Result<Vec<CopyOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let mode = subfolder_mode.unwrap_or_else(|| "none".into());
         if files.len() > MAX_FILES { return Err("For mange filer".into()); }
         let source_root = fs::canonicalize(&source).map_err(|e| e.to_string())?;
         if !source_root.is_dir() { return Err("Ugyldig kilde".into()); }
@@ -112,7 +154,9 @@ pub async fn copy_import_files(
                 || crate::formats::kind_for_path(&canonical).is_none() {
                 return Err(format!("Ugyldig bildefil: {}", item.relative_path));
             }
-            let to = dest_root.join(&rel);
+            let dest_rel = dest_relative_path(&canonical, &rel, &mode);
+            let dest_rel_str = dest_rel.to_string_lossy().replace('\\', "/");
+            let to = dest_root.join(&dest_rel);
             let parent = to.parent().ok_or("Mangler målmappe")?;
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             let parent_real = fs::canonicalize(parent).map_err(|e| e.to_string())?;
@@ -120,7 +164,7 @@ pub async fn copy_import_files(
             let mut output = match OpenOptions::new().write(true).create_new(true).open(&to) {
                 Ok(f) => f,
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    outcomes.push(CopyOutcome {relative_path:item.relative_path, copied:false, message:"Finnes allerede, ikke overskrevet".into()});
+                    outcomes.push(CopyOutcome {relative_path:item.relative_path, dest_relative_path: dest_rel_str, copied:false, message:"Finnes allerede, ikke overskrevet".into()});
                     continue;
                 }
                 Err(e) => return Err(e.to_string()),
@@ -138,7 +182,7 @@ pub async fn copy_import_files(
                 let _ = fs::remove_file(&to);
                 return Err(format!("Importfeil for {}: {error}", item.relative_path));
             }
-            outcomes.push(CopyOutcome {relative_path:item.relative_path, copied:true, message:"Kopiert og SHA-256-verifisert".into()});
+            outcomes.push(CopyOutcome {relative_path:item.relative_path, dest_relative_path: dest_rel_str, copied:true, message:"Kopiert og SHA-256-verifisert".into()});
         }
         Ok(outcomes)
     }).await.map_err(|e| e.to_string())?
@@ -149,8 +193,10 @@ pub async fn check_import_duplicates(
     source: String,
     destination: String,
     files: Vec<CopyRequest>,
+    subfolder_mode: Option<String>,
 ) -> Result<Vec<ImportDuplicate>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let mode = subfolder_mode.unwrap_or_else(|| "none".into());
         if files.len() > MAX_FILES {
             return Err("For mange filer".into());
         }
@@ -164,7 +210,9 @@ pub async fn check_import_duplicates(
             let Ok(rel) = safe_relative(&item.relative_path) else {
                 continue;
             };
-            let to = dest_root.join(&rel);
+            let src_file = source_root.join(&rel);
+            let dest_rel = dest_relative_path(&src_file, &rel, &mode);
+            let to = dest_root.join(&dest_rel);
             let Ok(dest_meta) = fs::symlink_metadata(&to) else {
                 continue;
             };
@@ -172,7 +220,7 @@ pub async fn check_import_duplicates(
                 continue;
             }
             let existing_size = dest_meta.len();
-            let same_size = fs::metadata(source_root.join(&rel))
+            let same_size = fs::metadata(&src_file)
                 .map(|m| m.len() == existing_size)
                 .unwrap_or(false);
             duplicates.push(ImportDuplicate {
@@ -285,6 +333,7 @@ mod tests {
             src.to_string_lossy().into_owned(),
             dst.to_string_lossy().into_owned(),
             request(),
+            None,
         ));
         let first = call().expect("first import should succeed");
         assert_eq!(first.len(), 1);
@@ -298,6 +347,14 @@ mod tests {
         assert_eq!(fs::read(&copy).unwrap(), bytes);
         assert_eq!(fs::read(&original).unwrap(), bytes);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn civil_date_and_subfolder_modes_work() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        let rel = Path::new("DCIM/IMG_0001.RAF");
+        assert_eq!(dest_relative_path(Path::new("/nonexistent"), rel, "none"), rel);
     }
 
     #[test]
@@ -323,6 +380,7 @@ mod tests {
             src.to_string_lossy().into_owned(),
             dst.to_string_lossy().into_owned(),
             req,
+            None,
         ))
         .unwrap();
         assert_eq!(dups.len(), 2);
