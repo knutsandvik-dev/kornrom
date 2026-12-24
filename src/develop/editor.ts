@@ -241,6 +241,26 @@ export class Editor {
     });
     el.before.addEventListener("click", () => this.toggleBypass());
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
+    const compBtn = document.createElement("button");
+    compBtn.type = "button";
+    compBtn.className = "small";
+    compBtn.textContent = "⊞";
+    compBtn.title = t("comp.cycleTip");
+    compBtn.setAttribute("aria-label", t("comp.label"));
+    compBtn.setAttribute("aria-pressed", "false");
+    compBtn.addEventListener("click", (ev) => {
+      if (ev.shiftKey) {
+        this.crop.cycleGuide();
+        if (!this.crop.active && !this.crop.pinnedOverlay) {
+          compBtn.setAttribute("aria-pressed", String(this.crop.togglePinnedOverlay()));
+        }
+        return;
+      }
+      const on = this.crop.togglePinnedOverlay();
+      compBtn.setAttribute("aria-pressed", String(on));
+      compBtn.classList.toggle("active", on);
+    });
+    el.grainTest.after(compBtn);
 
     new ResizeObserver(() => this.resize()).observe(el.stage);
     // UX-1: Diskret veksling av proofing-bakgrunn (mørk / nøytral grå / lys papirflate).
@@ -422,6 +442,12 @@ export class Editor {
         this.commit(true);
       },
       status: (text, isError) => this.cb.onStatus(text, isError),
+      onActivate: () => {
+        if (this.wbPicking) this.setWbPicking(false);
+        if (this.hslPicking) this.setHslPicking(false);
+        if (this.crop.active) this.crop.exit();
+        this.local?.stopPainting();
+      },
     });
     this.panel.localSlot.append(this.spotHeal.element);
     this.compare = new CompareSplit(el.stage, el.before, () => this.requestRender());
@@ -682,7 +708,12 @@ export class Editor {
       case "o":
       case "O":
         ev.preventDefault();
-        this.local.toggleOverlay();
+        if (this.crop.active) {
+          if (ev.shiftKey) this.crop.rotateGuide();
+          else this.crop.cycleGuide();
+        } else {
+          this.local.toggleOverlay();
+        }
         return;
       case "m":
       case "M":
@@ -700,6 +731,7 @@ export class Editor {
       case "r":
       case "R":
         ev.preventDefault();
+        if (!this.crop.active && this.spotHeal?.active) this.spotHeal.setActive(false);
         this.crop.toggle();
         return;
       case "Enter":
@@ -1634,9 +1666,11 @@ export class Editor {
     if (this.wbPicking === on) return;
     if (on && (this.editsLocked || !this.preview || this.grainTest)) return;
     if (on && this.hslPicking) this.setHslPicking(false);
+    if (on && this.spotHeal?.active) this.spotHeal.setActive(false);
     this.wbPicking = on;
     this.panel.setWbPickActive(on);
-    this.el.canvas.style.cursor = on ? "crosshair" : "";
+    this.el.canvas.classList.toggle("kr-pipette-cursor", on);
+    this.el.canvas.style.cursor = "";
     if (on) {
       if (this.crop.active) this.crop.exit();
       this.cb.onStatus(t("ed.wbPickActive"));
@@ -1647,9 +1681,11 @@ export class Editor {
     if (this.hslPicking === on) return;
     if (on && (this.editsLocked || !this.preview || this.grainTest)) return;
     if (on && this.wbPicking) this.setWbPicking(false);
+    if (on && this.spotHeal?.active) this.spotHeal.setActive(false);
     this.hslPicking = on;
     this.hslTabs?.setPickActive(on);
-    this.el.canvas.style.cursor = on ? "crosshair" : "";
+    this.el.canvas.classList.toggle("kr-pipette-cursor", on);
+    this.el.canvas.style.cursor = "";
     if (on) {
       if (this.crop.active) this.crop.exit();
       this.cb.onStatus(t("hsl.pickActive"));
@@ -1786,6 +1822,7 @@ export class Editor {
   }
 
   private onPointerMove(ev: PointerEvent): void {
+    if (this.spotHeal?.pointerMove(ev)) return;
     const d = this.drag;
     if (!d || d.id !== ev.pointerId) return;
     const dx = ev.clientX - d.x;

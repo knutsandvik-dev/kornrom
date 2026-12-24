@@ -11,6 +11,16 @@ import "./cropTool.css";
 import { getLocale, t } from "../i18n";
 import { CROP_ASPECTS, populateAspectSelect } from "./cropAspects";
 import {
+  COMPOSITION_GUIDES,
+  guideSupportsOrientation,
+  loadCompositionGuide,
+  loadGuideOrientation,
+  renderCompositionSvg,
+  saveCompositionGuide,
+  saveGuideOrientation,
+  type CompositionGuide,
+} from "./compositionOverlay";
+import {
   MAX_ANGLE,
   clampAngle,
   constrainRect,
@@ -71,9 +81,15 @@ export class CropTool {
   /** Låst sideforhold (bredde/høyde) eller null = fritt. */
   private ratio: number | null = null;
   private drag: Drag | null = null;
+  private guide: CompositionGuide = loadCompositionGuide();
+  private guideOrient = loadGuideOrientation();
+  private pinOverlay = false;
 
   private readonly overlay: HTMLDivElement;
   private readonly box: HTMLDivElement;
+  private readonly compSvg: SVGSVGElement;
+  private readonly staticOverlay: HTMLDivElement;
+  private readonly staticSvg: SVGSVGElement;
   private readonly hint: HTMLDivElement;
   private readonly svg: SVGSVGElement;
   private readonly line: SVGLineElement;
@@ -83,6 +99,9 @@ export class CropTool {
   private readonly angleOut: HTMLOutputElement;
   private readonly flipBtn: HTMLButtonElement;
   private readonly aspectSelect: HTMLSelectElement;
+  private readonly guideSelect: HTMLSelectElement;
+  private readonly guideFlipBtn: HTMLButtonElement;
+  private readonly guidePinCheck: HTMLInputElement;
 
   constructor(
     stage: HTMLElement,
@@ -95,18 +114,16 @@ export class CropTool {
     this.overlay.hidden = true;
     this.box = document.createElement("div");
     this.box.className = "crop-box";
-    for (const cls of ["v1", "v2", "h1", "h2"]) {
-      const l = document.createElement("div");
-      l.className = `crop-third ${cls}`;
-      this.box.append(l);
-    }
+    const ns = "http://www.w3.org/2000/svg";
+    this.compSvg = document.createElementNS(ns, "svg");
+    this.compSvg.setAttribute("class", "comp-svg");
+    this.box.append(this.compSvg);
     for (const h of HANDLES) {
       const el = document.createElement("div");
       el.className = `crop-handle ${h}`;
       el.dataset.handle = h;
       this.box.append(el);
     }
-    const ns = "http://www.w3.org/2000/svg";
     this.svg = document.createElementNS(ns, "svg");
     this.svg.setAttribute("class", "crop-level");
     this.line = document.createElementNS(ns, "line");
@@ -115,7 +132,13 @@ export class CropTool {
     this.hint = document.createElement("div");
     this.hint.className = "crop-hint";
     this.overlay.append(this.box, this.svg, this.hint);
-    stage.append(this.overlay);
+    this.staticOverlay = document.createElement("div");
+    this.staticOverlay.className = "comp-static-overlay";
+    this.staticOverlay.hidden = true;
+    this.staticSvg = document.createElementNS(ns, "svg");
+    this.staticSvg.setAttribute("class", "comp-svg");
+    this.staticOverlay.append(this.staticSvg);
+    stage.append(this.staticOverlay, this.overlay);
 
     this.overlay.addEventListener("pointerdown", (ev) => this.onDown(ev));
     this.overlay.addEventListener("pointermove", (ev) => this.onMove(ev));
@@ -173,6 +196,34 @@ turnRow.append(ccw, cw, this.flipBtn);
     swap.addEventListener("click", () => this.swapOrientation());
     aspectRow.append(this.aspectSelect, swap);
 
+    const guideRow = document.createElement("div");
+    guideRow.className = "crop-buttons";
+    this.guideSelect = document.createElement("select");
+    this.guideSelect.setAttribute("aria-label", t("comp.label"));
+    this.guideSelect.title = t("comp.cycleTip");
+    for (const g of COMPOSITION_GUIDES) {
+      this.guideSelect.append(new Option(t(`comp.opt.${g}` as Parameters<typeof t>[0]), g));
+    }
+    this.guideSelect.value = this.guide;
+    this.guideSelect.addEventListener("change", () => this.setGuide(this.guideSelect.value as CompositionGuide));
+    this.guideFlipBtn = button("↻", t("comp.flipTip"));
+    this.guideFlipBtn.disabled = !guideSupportsOrientation(this.guide);
+    this.guideFlipBtn.addEventListener("click", () => this.rotateGuide());
+    guideRow.append(this.guideSelect, this.guideFlipBtn);
+
+    const pinLabel = document.createElement("label");
+    pinLabel.className = "crop-help";
+    pinLabel.style.cssText = "display:flex;align-items:center;gap:6px;cursor:pointer;";
+    this.guidePinCheck = document.createElement("input");
+    this.guidePinCheck.type = "checkbox";
+    this.guidePinCheck.checked = false;
+    this.guidePinCheck.title = t("comp.pinTip");
+    this.guidePinCheck.addEventListener("change", () => {
+      this.pinOverlay = this.guidePinCheck.checked;
+      this.layout();
+    });
+    pinLabel.append(this.guidePinCheck, document.createTextNode(t("comp.pin")));
+
     const reset = button(t("crop.reset"));
     reset.addEventListener("click", () => this.resetGeometry());
 
@@ -180,7 +231,7 @@ turnRow.append(ccw, cw, this.flipBtn);
     help.className = "crop-help";
     help.textContent = t("crop.help");
 
-    slot.replaceChildren(this.toggleBtn, angleRow, turnRow, aspectRow, reset, help);
+    slot.replaceChildren(this.toggleBtn, angleRow, turnRow, aspectRow, guideRow, pinLabel, reset, help);
     this.sync();
   }
 
@@ -249,10 +300,65 @@ turnRow.append(ccw, cw, this.flipBtn);
     this.layout();
   }
 
-  /** Plasserer rammen over bildet. Kalles når visningen eller utsnittet endres. */
+  setGuide(guide: CompositionGuide): void {
+    this.guide = guide;
+    this.guideSelect.value = guide;
+    this.guideFlipBtn.disabled = !guideSupportsOrientation(guide);
+    saveCompositionGuide(guide);
+    this.layout();
+    this.host.status(t("comp.status", { name: t(`comp.opt.${guide}` as Parameters<typeof t>[0]) }));
+  }
+
+  cycleGuide(): void {
+    const idx = COMPOSITION_GUIDES.indexOf(this.guide);
+    const next = COMPOSITION_GUIDES[(idx + 1) % COMPOSITION_GUIDES.length]!;
+    this.setGuide(next);
+  }
+
+  rotateGuide(): void {
+    if (!guideSupportsOrientation(this.guide)) return;
+    this.guideOrient = (this.guideOrient + 1) % 4;
+    saveGuideOrientation(this.guideOrient);
+    this.layout();
+  }
+
+  get pinnedOverlay(): boolean {
+    return this.pinOverlay;
+  }
+
+  togglePinnedOverlay(): boolean {
+    this.pinOverlay = !this.pinOverlay;
+    this.guidePinCheck.checked = this.pinOverlay;
+    if (this.pinOverlay && this.guide === "none") {
+      this.setGuide("thirds");
+    } else {
+      this.layout();
+    }
+    return this.pinOverlay;
+  }
+
+  /** Plasserer rammen og komposisjonsoverlegget over bildet. */
   layout(): void {
-    if (!this._active) return;
     const f = this.frame();
+    const v = this.host.view();
+    if (!this._active) {
+      if (this.pinOverlay && f && this.guide !== "none") {
+        const s = this.host.settings();
+        const r = cropRect(s, f.w, f.h);
+        const bw = (r.w * v.scale) / v.dpr;
+        const bh = (r.h * v.scale) / v.dpr;
+        this.staticOverlay.hidden = false;
+        this.staticOverlay.style.left = `${v.offsetX / v.dpr}px`;
+        this.staticOverlay.style.top = `${v.offsetY / v.dpr}px`;
+        this.staticOverlay.style.width = `${bw}px`;
+        this.staticOverlay.style.height = `${bh}px`;
+        renderCompositionSvg(this.staticSvg, this.guide, bw, bh, this.guideOrient);
+      } else {
+        this.staticOverlay.hidden = true;
+      }
+      return;
+    }
+    this.staticOverlay.hidden = true;
     if (!f) {
       this.overlay.hidden = true;
       return;
@@ -260,11 +366,13 @@ turnRow.append(ccw, cw, this.flipBtn);
     this.overlay.hidden = false;
     const s = this.host.settings();
     const r = cropRect(s, f.w, f.h);
-    const v = this.host.view();
+    const bw = (r.w * v.scale) / v.dpr;
+    const bh = (r.h * v.scale) / v.dpr;
     this.box.style.left = `${(v.offsetX + r.x * v.scale) / v.dpr}px`;
     this.box.style.top = `${(v.offsetY + r.y * v.scale) / v.dpr}px`;
-    this.box.style.width = `${(r.w * v.scale) / v.dpr}px`;
-    this.box.style.height = `${(r.h * v.scale) / v.dpr}px`;
+    this.box.style.width = `${bw}px`;
+    this.box.style.height = `${bh}px`;
+    renderCompositionSvg(this.compSvg, this.guide, bw, bh, this.guideOrient);
     const pct = Math.round(((r.w * r.h) / (f.w * f.h)) * 100);
     this.hint.textContent = t("crop.hint", { angle: fmtAngle(s.angle), pct });
   }

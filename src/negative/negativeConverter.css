@@ -3,6 +3,21 @@
 #kr-negative-dialog h2 { margin:0 0 8px; font-size:18px; }
 #kr-negative-dialog p { font-size:13px; color:#bbb; }
 #kr-negative-dialog canvas { display:block; max-width:100%; max-height:55vh; width:auto; height:auto; margin:12px auto; cursor:crosshair; background:#111; }
+#kr-negative-dialog canvas.kr-pipette-cursor {
+  cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAA10lEQVR4nO2UMQ6CQBREB2NlN9tY2nocT+AVuJMn8AqcQlo7aZaERNpv9cnusqjAQsUkhITAm53Z/QCb1pCICElZDK5KZqIgiWi2CUlpilxICsmYh2eyGwt/3q8AAL0bY3rvWWu7lNmUBK7B6XLroCpjDOq6zkYncFeo4DCJCx8t7fzxenddN0Xu7Un4zd8JSIq1FmXVAgDKqo0mmWQQwgHgfDz0NnjI5Cdca9ErPIpa1SLwydrgg1JYeN6TwAH/Z5YC/nUOZo19KHfcU1ayV7g+SLbitfQBO+8r7Ki9pugAAAAASUVORK5CYII=") 2 22, crosshair !important;
+}
+.kr-neg-heal-cursor {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid #c9a26b;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  z-index: 6;
+}
+.kr-neg-heal-cursor.mode-patch { border-color: #5cb89d; }
+.kr-neg-heal-cursor.mode-clone { border-color: #6aa2e8; }
+.kr-neg-heal-cursor.mode-erase { border-color: #e07a6a; background: rgba(224, 122, 106, 0.16); }
 .kr-negative-controls { display:flex; flex-wrap:wrap; gap:18px; margin:12px 0; }
 .kr-negative-controls label { display:flex; align-items:center; gap:8px; font-size:12px; }
 .kr-negative-controls input { accent-color:#d7a85c; }

@@ -9,6 +9,7 @@ import { convertBwNegative, convertSlidePositive } from './negativeToneModes';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
+import '../develop/spotHealUi.css';
 import './negativeNumericInputs'; // NEGATIVLAB8M-NUMERIC
 import { balancePositive, drawGeometry, estimateBalance, estimateStraighten, type Geometry } from './negativeV2';
 import './negativeV2.css';
@@ -386,20 +387,85 @@ updateDensityControls();
   const geometry: Geometry = { quarterTurns: 0, mirrorX: false, mirrorY: false, straighten: 0 };
   const rgbInputs = [...rgbGroup.querySelectorAll<HTMLInputElement>('input[type=range]')];
   let grayPicking = false;
+  let colorPicking = false;
+  const dropperRow = document.createElement('div');
+  dropperRow.className = 'kr-neg-dropper-row';
+  dropperRow.style.display = 'flex';
+  dropperRow.style.gap = '6px';
+  dropperRow.style.flexWrap = 'wrap';
+  dropperRow.style.alignItems = 'center';
+  dropperRow.style.marginTop = '6px';
+
   const grayPickBtn = document.createElement('button');
   grayPickBtn.type = 'button';
   grayPickBtn.textContent = `⌖ ${t('neg.grayPick')}`;
   grayPickBtn.title = t('neg.grayPickTip');
   grayPickBtn.setAttribute('aria-pressed', 'false');
+
+  const colorPickBtn = document.createElement('button');
+  colorPickBtn.type = 'button';
+  colorPickBtn.textContent = `⌖ ${t('neg.colorPick')}`;
+  colorPickBtn.title = t('neg.colorPickTip');
+  colorPickBtn.setAttribute('aria-pressed', 'false');
+
+  const pickSwatch = document.createElement('span');
+  pickSwatch.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted,#9a9aa2);';
+  pickSwatch.hidden = true;
+  const pickDot = document.createElement('span');
+  pickDot.style.cssText = 'display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,0.35);background:#808080;';
+  const pickText = document.createElement('span');
+  pickSwatch.append(pickDot, pickText);
+
+  const pickLoupe = document.createElement('div');
+  pickLoupe.style.cssText = 'position:absolute;z-index:12;pointer-events:none;display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border-radius:5px;background:rgba(20,20,24,0.92);border:1px solid rgba(255,255,255,0.22);color:#eee;font-size:11px;font-variant-numeric:tabular-nums;transform:translate(14px,-28px);white-space:nowrap;';
+  pickLoupe.hidden = true;
+  const loupeDot = document.createElement('span');
+  loupeDot.style.cssText = 'width:11px;height:11px;border-radius:2px;border:1px solid rgba(255,255,255,0.45);display:inline-block;';
+  const loupeText = document.createElement('span');
+  pickLoupe.append(loupeDot, loupeText);
+
+  const updateCursorForPick = (): void => {
+    const pickActive = grayPicking || colorPicking || measuringBase || (showOriginalNegative && !cropEditing && !healPanel.isActive());
+    canvas.classList.toggle('kr-pipette-cursor', pickActive);
+    canvas.style.cursor = '';
+    if (!grayPicking && !colorPicking && !measuringBase) pickLoupe.hidden = true;
+  };
   const setGrayPicking = (on: boolean): void => {
+    if (on) {
+      colorPicking = false;
+      colorPickBtn.setAttribute('aria-pressed', 'false');
+      colorPickBtn.classList.remove('active');
+      if (healPanel.isActive()) healPanel.setActive(false);
+      if (measuringBase) endMeasure();
+      if (showOriginalNegative) {
+        status.textContent = t('neg.grayPickNeedPos');
+        return;
+      }
+    }
     grayPicking = on;
     grayPickBtn.setAttribute('aria-pressed', String(on));
     grayPickBtn.classList.toggle('active', on);
-    canvas.style.cursor = on ? 'crosshair' : '';
+    updateCursorForPick();
     if (on) status.textContent = t('neg.grayPickActive');
   };
+  const setColorPicking = (on: boolean): void => {
+    if (on) {
+      grayPicking = false;
+      grayPickBtn.setAttribute('aria-pressed', 'false');
+      grayPickBtn.classList.remove('active');
+      if (healPanel.isActive()) healPanel.setActive(false);
+      if (measuringBase) endMeasure();
+    }
+    colorPicking = on;
+    colorPickBtn.setAttribute('aria-pressed', String(on));
+    colorPickBtn.classList.toggle('active', on);
+    updateCursorForPick();
+    if (on) status.textContent = t('neg.colorPickActive');
+  };
   grayPickBtn.addEventListener('click', () => setGrayPicking(!grayPicking));
-  rgbGroup.append(grayPickBtn);
+  colorPickBtn.addEventListener('click', () => setColorPicking(!colorPicking));
+  dropperRow.append(grayPickBtn, colorPickBtn, pickSwatch);
+  rgbGroup.append(dropperRow);
   const geomControls = document.createElement('div'); geomControls.className = 'kr-negative-geometry';
   const geoButton = (text: string, action: () => void) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
@@ -449,9 +515,9 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   const auto = geoButton(t('neg.autoStraighten'), () => {
     if (!source) return;
     const frame = analyzeFilmFrame(source); // NEGATIVLAB8L-V4
-      const estimate = frame && frame.confidence >= 0.3
-        ? { angle: Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10, confidence: frame.confidence }
-        : estimateStraighten(source);
+    const estimate = frame && frame.confidence >= 0.3
+      ? { angle: Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10, confidence: frame.confidence }
+      : estimateStraighten(source);
     if (estimate.confidence < 0.24) {
       status.textContent = t('neg.status.noEdge');
       return;
@@ -460,11 +526,13 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     straighten.value = String(estimate.angle);
     straightenOut.textContent = `${estimate.angle.toFixed(1)}°`;
     status.textContent = t('neg.straightenProposed', { deg: estimate.angle.toFixed(1) });
+    schedule();
   });
   auto.title = t('neg.tip.autoStraighten'); // NEGATIVLAB8L-V4
   geoButton(t('neg.resetGeo'), () => {
     geometry.quarterTurns = 0; geometry.mirrorX = geometry.mirrorY = false;
     geometry.straighten = 0; straighten.value = '0'; straightenOut.textContent = '0°';
+    schedule();
   });
   // v3: Crop is applied after geometry, before preview/export.
   let cropMode: 'none' | 'auto' | 'manual' | 'visual' = 'none';
@@ -677,14 +745,19 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     const endMeasure = (): void => {
       if (!measuringBase) return;
       measuringBase = false; cropMode = modeBeforeMeasure;
+      canvas.classList.toggle('kr-pipette-cursor', grayPicking || colorPicking);
+      if (!grayPicking && !colorPicking) pickLoupe.hidden = true;
       canvas.style.cursor = ''; measureBaseButton.textContent = t('neg.measureBase');
     };
     measureBaseButton.addEventListener('click', () => {
       if (!source) return;
       if (measuringBase) { endMeasure(); status.textContent = t('neg.measureAborted'); render(); return; }
       if (cropEditing) { if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) confirmVisual(); else cancelVisual(); }
+      if (grayPicking) setGrayPicking(false);
+      if (colorPicking) setColorPicking(false);
+      if (healPanel.isActive()) healPanel.setActive(false);
       modeBeforeMeasure = cropMode; cropMode = 'none'; measuringBase = true;
-      canvas.style.cursor = 'crosshair'; measureBaseButton.textContent = t('neg.measureCancel');
+      canvas.classList.add('kr-pipette-cursor'); measureBaseButton.textContent = t('neg.measureCancel');
       status.textContent = t('neg.measurePrompt');
       render();
     });
@@ -740,6 +813,13 @@ dialog.addEventListener('keydown', ev => {
     return;
   }
   if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    if (grayPicking || colorPicking) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setGrayPicking(false);
+      setColorPicking(false);
+      return;
+    }
     if (healPanel.isActive()) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1174,10 +1254,11 @@ cropMode = 'auto';
 
   presetBox.append(presetSelect, presetDesc, presetActions, clipRow);
 
-  // UX-4.1: Ikke-destruktiv støv- og flekkfjerning
+  // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
     const spots = healPanel.getSpots();
-    if (!healPanel.isActive() || !source || spots.length === 0 || !canvas.width || !canvas.height) {
+    const activeSrc = healPanel.getSource();
+    if (!healPanel.isActive() || !source || (spots.length === 0 && !activeSrc) || !canvas.width || !canvas.height) {
       healOverlay.hidden = true;
       healOverlay.replaceChildren();
       return;
@@ -1185,32 +1266,79 @@ cropMode = 'auto';
     const long = Math.max(source.width, source.height);
     const cropX = activeCrop?.x ?? 0;
     const cropY = activeCrop?.y ?? 0;
-    const nodes: HTMLSpanElement[] = [];
-    for (const s of spots) {
-      const pt = new DOMPoint(s.x * source.width - source.width / 2, s.y * source.height - source.height / 2)
+    const toPx = (nx: number, ny: number): { x: number; y: number } => {
+      const pt = new DOMPoint(nx * source!.width - source!.width / 2, ny * source!.height - source!.height / 2)
         .matrixTransform(imageTransform);
-      const px = pt.x - cropX;
-      const py = pt.y - cropY;
-      if (px < -10 || py < -10 || px > canvas.width + 10 || py > canvas.height + 10) continue;
-      const d = Math.max(4, s.r * long * 2);
+      return { x: pt.x - cropX, y: pt.y - cropY };
+    };
+    const nodes: HTMLElement[] = [];
+    spots.forEach((s, idx) => {
+      const p1 = toPx(s.x, s.y);
+      const p2 = s.x2 !== undefined && s.y2 !== undefined ? toPx(s.x2, s.y2) : p1;
+      if (Math.min(p1.x, p2.x) > canvas.width + 20 || Math.max(p1.x, p2.x) < -20) return;
+      if (Math.min(p1.y, p2.y) > canvas.height + 20 || Math.max(p1.y, p2.y) < -20) return;
+      const d = Math.max(6, s.r * long * 2);
+      const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const marker = document.createElement('span');
-      marker.className = 'kr-neg-heal-marker';
-      marker.style.left = `${(px / canvas.width) * 100}%`;
-      marker.style.top = `${(py / canvas.height) * 100}%`;
-      marker.style.width = `${(d / canvas.width) * 100}%`;
+      const mCls = s.mode === 'clone' ? ' mode-clone' : s.mode === 'patch' ? ' mode-patch' : '';
+      marker.className = `kr-neg-heal-marker${mCls}`;
+      marker.style.left = `${(((p1.x + p2.x) * 0.5) / canvas.width) * 100}%`;
+      marker.style.top = `${(((p1.y + p2.y) * 0.5) / canvas.height) * 100}%`;
+      marker.style.width = `${((len + d) / canvas.width) * 100}%`;
       marker.style.height = `${(d / canvas.height) * 100}%`;
+      marker.style.pointerEvents = healPanel.getMode() === 'erase' ? 'none' : 'auto';
+      marker.style.cursor = 'pointer';
+      marker.title = t('heal.remove', { n: idx + 1 });
+      if (len > 2) {
+        const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        marker.style.borderRadius = '999px';
+        marker.style.transform = `translate(-50%, -50%) rotate(${ang}rad)`;
+      }
+      if (s.mode === 'clone') marker.style.borderColor = '#6aa2e8';
+      else if (s.mode === 'patch') marker.style.borderColor = '#5cb89d';
+      marker.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (ev.altKey || healPanel.getMode() === 'erase') {
+          healPanel.removeAt(idx);
+        }
+      });
       nodes.push(marker);
+    });
+    if (activeSrc && (healPanel.getMode() === 'clone' || healPanel.getMode() === 'patch')) {
+      const sp = toPx(activeSrc.x, activeSrc.y);
+      const pin = document.createElement('span');
+      pin.className = `kr-spot-heal-pin mode-${healPanel.getMode()}`;
+      pin.style.left = `${(sp.x / canvas.width) * 100}%`;
+      pin.style.top = `${(sp.y / canvas.height) * 100}%`;
+      nodes.push(pin);
     }
     healOverlay.replaceChildren(...nodes);
     healOverlay.hidden = nodes.length === 0;
   };
+  const negHealCursor = document.createElement('div');
+  negHealCursor.className = 'kr-neg-heal-cursor';
+  negHealCursor.hidden = true;
   const healPanel = createHealPanel({
-    onBeforeActivate: () => { if (measuringBase) endMeasure(); },
+    onBeforeActivate: () => {
+      if (measuringBase) endMeasure();
+      if (grayPicking) setGrayPicking(false);
+      if (colorPicking) setColorPicking(false);
+      if (showOriginalNegative) {
+        showOriginalNegative = false;
+        negativeViewButton.textContent = t('neg.viewOrig');
+        render();
+      }
+      updateCursorForPick();
+    },
     onSpotsChange: () => { renderHealOverlay(); schedule(); },
     onStatus: (text) => { status.textContent = text; },
   });
-  healPanel.onActiveChange = () => renderHealOverlay();
-  cropWrap.append(healOverlay);
+  healPanel.onActiveChange = () => {
+    if (!healPanel.isActive()) negHealCursor.hidden = true;
+    updateCursorForPick();
+    renderHealOverlay();
+  };
+  cropWrap.append(healOverlay, pickLoupe, negHealCursor);
 
   // UX-4.3: Klikkbart redigeringshistorikk-panel i Negativlab
   const historyList = document.createElement('div');
@@ -1484,6 +1612,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   let activeCrop: CropRect | null = null;
   const scratch = document.createElement('canvas');
   const render = () => {
+    updateCursorForPick();
     if (showOriginalNegative && source) {
       // KR-NEG-GEOMETRY-FIX-1: Apply the same geometry and crop in negative view.
       const negSource = document.createElement('canvas');
@@ -1496,12 +1625,33 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
       const fullW = canvas.width, fullH = canvas.height;
       activeCrop = null;
       if (cropMode === 'auto') {
-        const found = detectFrame(negCtx.getImageData(0, 0, fullW, fullH));
-        if (found) {
-          visualRect = { x: found.x / fullW, y: found.y / fullH,
-            w: found.w / fullW, h: found.h / fullH };
-          cropMode = 'visual';
-        } else cropInfo.textContent = t('neg.crop.noSafeFrame');
+        const frame = analyzeFilmFrame(source);
+        if (frame && frame.confidence >= 0.35) {
+          const corners = [
+            [frame.x, frame.y], [frame.x + frame.w, frame.y],
+            [frame.x, frame.y + frame.h], [frame.x + frame.w, frame.y + frame.h],
+          ].map(([x, y]) => new DOMPoint(x - source!.width / 2, y - source!.height / 2)
+            .matrixTransform(imageTransform));
+          const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+          const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(fullW, Math.max(...xs));
+          const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(fullH, Math.max(...ys));
+          const marginX = (maxX - minX) * 0.015, marginY = (maxY - minY) * 0.015;
+          const x = Math.ceil(minX + marginX), y = Math.ceil(minY + marginY);
+          const right = Math.floor(maxX - marginX), bottom = Math.floor(maxY - marginY);
+          if ([x, y, right, bottom].every(Number.isFinite) && right > x && bottom > y &&
+              right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
+            visualRect = { x: x / fullW, y: y / fullH, w: (right - x) / fullW, h: (bottom - y) / fullH };
+            cropMode = 'visual';
+          }
+        }
+        if (cropMode === 'auto') {
+          const found = detectFrame(negCtx.getImageData(0, 0, fullW, fullH));
+          if (found) {
+            visualRect = { x: found.x / fullW, y: found.y / fullH,
+              w: found.w / fullW, h: found.h / fullH };
+            cropMode = 'visual';
+          } else cropInfo.textContent = t('neg.crop.noSafeFrame');
+        }
       }
       if (cropMode === 'manual') activeCrop = insetRect(fullW, fullH, Number(inset.value) / 100);
       else if (cropMode === 'visual' && visualRect) {
@@ -1653,7 +1803,7 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
   // Map its corners through the same transform used for the rendered positive.
   const frame = analyzeFilmFrame(source);
   autoCrop = null;
-  if (frame && frame.confidence >= 0.6) {
+  if (frame && frame.confidence >= 0.35) {
     const corners = [
       [frame.x, frame.y], [frame.x + frame.w, frame.y],
       [frame.x, frame.y + frame.h], [frame.x + frame.w, frame.y + frame.h],
@@ -1669,6 +1819,12 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
     if ([x,y,right,bottom].every(Number.isFinite) && right > x && bottom > y &&
         right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
       autoCrop = { x, y, w: right - x, h: bottom - y };
+    }
+  }
+  if (!autoCrop) {
+    const fallback = detectFrame(ctx.getImageData(0, 0, fullW, fullH));
+    if (fallback && fallback.w >= fullW * 0.2 && fallback.h >= fullH * 0.2) {
+      autoCrop = fallback;
     }
   }
         if (!autoCrop) {
@@ -1938,38 +2094,140 @@ renderHealOverlay();
     input.files = transfer.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-canvas.addEventListener('click', ev => {
-  if (grayPicking && source) {
+  let healDragStart: { x: number; y: number } | null = null;
+  const clientToNegNorm = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    if (!source) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const px = (clientX - rect.left) * canvas.width / rect.width;
+    const py = (clientY - rect.top) * canvas.height / rect.height;
+    const orig = new DOMPoint(px + (activeCrop?.x ?? 0), py + (activeCrop?.y ?? 0)).matrixTransform(imageTransform.inverse());
+    const cx = Math.max(0, Math.min(source.width - 1, orig.x + source.width / 2));
+    const cy = Math.max(0, Math.min(source.height - 1, orig.y + source.height / 2));
+    return { x: cx / source.width, y: cy / source.height };
+  };
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || !healPanel.isActive() || measuringBase || cropEditing || !source || ev.altKey) return;
+    if (healPanel.getMode() === 'erase') {
+      const pt = clientToNegNorm(ev.clientX, ev.clientY);
+      if (pt) {
+        const long = Math.max(source.width, source.height);
+        healPanel.eraseNear(pt.x, pt.y, source.width / long, source.height / long);
+      }
+      return;
+    }
+    healDragStart = clientToNegNorm(ev.clientX, ev.clientY);
+  });
+  const readCanvasRgb = (clientX: number, clientY: number): { r: number; g: number; b: number; hex: string } | null => {
     const r = canvas.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    const cx = Math.max(0, Math.min(canvas.width - 1, Math.floor((ev.clientX - r.left) * canvas.width / r.width)));
-    const cy = Math.max(0, Math.min(canvas.height - 1, Math.floor((ev.clientY - r.top) * canvas.height / r.height)));
+    if (!r.width || !r.height) return null;
+    const cx = Math.max(0, Math.min(canvas.width - 1, Math.floor((clientX - r.left) * canvas.width / r.width)));
+    const cy = Math.max(0, Math.min(canvas.height - 1, Math.floor((clientY - r.top) * canvas.height / r.height)));
     const ctx2d = canvas.getContext('2d');
-    if (ctx2d) {
-      const x0 = Math.max(0, cx - 2), y0 = Math.max(0, cy - 2);
-      const pw = Math.min(5, canvas.width - x0), ph = Math.min(5, canvas.height - y0);
-      const imgData = ctx2d.getImageData(x0, y0, pw, ph).data;
-      let sr = 0, sg = 0, sb = 0, cnt = 0;
-      for (let i = 0; i < imgData.length; i += 4) {
-        sr += imgData[i]; sg += imgData[i + 1]; sb += imgData[i + 2]; cnt++;
+    if (!ctx2d) return null;
+    const x0 = Math.max(0, cx - 2), y0 = Math.max(0, cy - 2);
+    const pw = Math.min(5, canvas.width - x0), ph = Math.min(5, canvas.height - y0);
+    const imgData = ctx2d.getImageData(x0, y0, pw, ph).data;
+    let sr = 0, sg = 0, sb = 0, cnt = 0;
+    for (let i = 0; i < imgData.length; i += 4) {
+      sr += imgData[i]!; sg += imgData[i + 1]!; sb += imgData[i + 2]!; cnt++;
+    }
+    if (!cnt) return null;
+    const rr = Math.round(sr / cnt), gg = Math.round(sg / cnt), bb = Math.round(sb / cnt);
+    const hex = `#${rr.toString(16).padStart(2, '0')}${gg.toString(16).padStart(2, '0')}${bb.toString(16).padStart(2, '0')}`.toUpperCase();
+    return { r: rr, g: gg, b: bb, hex };
+  };
+  canvas.addEventListener('pointerleave', () => {
+    pickLoupe.hidden = true;
+    negHealCursor.hidden = true;
+  });
+  canvas.addEventListener('pointerup', (ev) => {
+    if (ev.button !== 0 || !healPanel.isActive() || measuringBase || cropEditing || !source || ev.altKey) return;
+    if (healPanel.getMode() === 'erase') return;
+    if (!healDragStart) return;
+    const end = clientToNegNorm(ev.clientX, ev.clientY) ?? healDragStart;
+    const start = healDragStart;
+    healDragStart = null;
+    const count = Math.hypot(end.x - start.x, end.y - start.y) > 0.004
+      ? healPanel.addSpotAt(start.x, start.y, end.x, end.y)
+      : healPanel.addSpotAt(start.x, start.y);
+    status.textContent = t('neg.status.spotRemoved', { n: count });
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    if ((grayPicking || colorPicking || measuringBase) && source) {
+      negHealCursor.hidden = true;
+      const sample = readCanvasRgb(ev.clientX, ev.clientY);
+      const wrapRect = cropWrap.getBoundingClientRect();
+      if (sample && wrapRect.width > 0) {
+        pickLoupe.hidden = false;
+        pickLoupe.style.left = `${ev.clientX - wrapRect.left}px`;
+        pickLoupe.style.top = `${ev.clientY - wrapRect.top}px`;
+        loupeDot.style.background = sample.hex;
+        loupeText.textContent = `${sample.hex} · ${sample.r},${sample.g},${sample.b}`;
       }
-      if (cnt > 0) {
-        const rr = Math.round(sr / cnt), gg = Math.round(sg / cnt), bb = Math.round(sb / cnt);
-        const avg = (rr + gg + bb) / 3;
-        const sampled = [rr, gg, bb];
-        for (let i = 0; i < 3; i++) {
-          const delta = ((avg - sampled[i]) / 255) * 1.4;
-          rgbShifts[i] = Math.max(-1, Math.min(1, rgbShifts[i] + delta));
-          if (rgbInputs[i]) {
-            rgbInputs[i].value = String(Math.round(rgbShifts[i] * 100));
-            const out = rgbInputs[i].nextElementSibling;
-            if (out) out.textContent = rgbInputs[i].value;
-          }
+      return;
+    }
+    if (!healPanel.isActive() || measuringBase || cropEditing || !source) {
+      negHealCursor.hidden = true;
+      return;
+    }
+    const cRect = canvas.getBoundingClientRect();
+    const wrapRect = cropWrap.getBoundingClientRect();
+    if (cRect.width > 0 && wrapRect.width > 0) {
+      const long = Math.max(cRect.width, cRect.height);
+      const diam = Math.max(8, healPanel.getRadius() * long * 2);
+      negHealCursor.hidden = false;
+      negHealCursor.className = `kr-neg-heal-cursor mode-${healPanel.getMode()}`;
+      negHealCursor.style.left = `${ev.clientX - wrapRect.left}px`;
+      negHealCursor.style.top = `${ev.clientY - wrapRect.top}px`;
+      negHealCursor.style.width = `${diam}px`;
+      negHealCursor.style.height = `${diam}px`;
+    }
+    if (healPanel.getMode() === 'erase' && (ev.buttons & 1)) {
+      const pt = clientToNegNorm(ev.clientX, ev.clientY);
+      if (pt) {
+        const long = Math.max(source.width, source.height);
+        healPanel.eraseNear(pt.x, pt.y, source.width / long, source.height / long);
+      }
+    }
+  });
+canvas.addEventListener('click', ev => {
+  if (colorPicking && source) {
+    const sample = readCanvasRgb(ev.clientX, ev.clientY);
+    if (sample) {
+      pickSwatch.hidden = false;
+      pickDot.style.background = sample.hex;
+      pickText.textContent = `${sample.hex} (${sample.r}, ${sample.g}, ${sample.b})`;
+      void navigator.clipboard?.writeText(sample.hex).catch(() => {});
+      status.textContent = t('neg.colorPickDone', { hex: sample.hex, r: sample.r, g: sample.g, b: sample.b });
+    }
+    setColorPicking(false);
+    return;
+  }
+  if (grayPicking && source) {
+    if (showOriginalNegative) {
+      status.textContent = t('neg.grayPickNeedPos');
+      setGrayPicking(false);
+      return;
+    }
+    const sample = readCanvasRgb(ev.clientX, ev.clientY);
+    if (sample) {
+      const avg = (sample.r + sample.g + sample.b) / 3;
+      const sampled = [sample.r, sample.g, sample.b];
+      for (let i = 0; i < 3; i++) {
+        const delta = ((avg - sampled[i]!) / 255) * 1.4;
+        rgbShifts[i] = Math.max(-1, Math.min(1, rgbShifts[i]! + delta));
+        if (rgbInputs[i]) {
+          rgbInputs[i]!.value = String(Math.round(rgbShifts[i]! * 100));
+          const out = rgbInputs[i]!.nextElementSibling;
+          if (out) out.textContent = rgbInputs[i]!.value;
         }
-        const hex = `#${rr.toString(16).padStart(2, '0')}${gg.toString(16).padStart(2, '0')}${bb.toString(16).padStart(2, '0')}`.toUpperCase();
-        void navigator.clipboard?.writeText(hex).catch(() => {});
-        status.textContent = t('neg.grayPickDone', { hex, r: rr, g: gg, b: bb });
       }
+      pickSwatch.hidden = false;
+      pickDot.style.background = sample.hex;
+      pickText.textContent = `${sample.hex} (${sample.r}, ${sample.g}, ${sample.b})`;
+      void navigator.clipboard?.writeText(sample.hex).catch(() => {});
+      status.textContent = t('neg.grayPickDone', { hex: sample.hex, r: sample.r, g: sample.g, b: sample.b });
     }
     setGrayPicking(false);
     render();
@@ -1994,8 +2252,20 @@ canvas.addEventListener('click', ev => {
     const x = Math.max(0, Math.min(source.width - 1, Math.floor(original.x + source.width / 2)));
     const y = Math.max(0, Math.min(source.height - 1, Math.floor(original.y + source.height / 2)));
     if (healPanel.isActive() && !measuringBase) {
-      const count = healPanel.addSpotAt(x / source.width, y / source.height);
-      status.textContent = t('neg.status.spotRemoved', { n: count });
+      const nx = x / source.width;
+      const ny = y / source.height;
+      if (healDragStart) return;
+      // Only handle Alt+click (set source) and erase click here; dots/scratches commit on pointerup.
+      if (ev.altKey || healPanel.getMode() === 'erase') {
+        if (ev.altKey) {
+          healPanel.setSource({ x: nx, y: ny });
+          if (healPanel.getMode() === 'heal' || healPanel.getMode() === 'erase') healPanel.setMode('clone');
+          status.textContent = t('heal.sourceSet');
+        } else {
+          const long = Math.max(source.width, source.height);
+          healPanel.eraseNear(nx, ny, source.width / long, source.height / long);
+        }
+      }
       return;
     }
     // Sample from ORIGINAL, not the already-converted canvas.

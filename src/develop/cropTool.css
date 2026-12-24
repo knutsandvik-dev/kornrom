@@ -26,7 +26,42 @@
 .crop-third.v2 { left: 66.666%; }
 .crop-third.h1 { top: 33.333%; }
 .crop-third.h2 { top: 66.666%; }
-.crop-box.moving .crop-third { background: rgba(255, 255, 255, 0.5); }
+.crop-box.moving .comp-line { stroke: rgba(255, 255, 255, 0.72); }
+
+.comp-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  filter: drop-shadow(0 0 1.2px rgba(0, 0, 0, 0.92));
+}
+.comp-line {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.78);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.comp-line.is-strong {
+  stroke: rgba(255, 255, 255, 0.96);
+  stroke-width: 2;
+}
+.comp-line.is-soft {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1.15;
+}
+.comp-dot {
+  fill: rgba(255, 255, 255, 0.95);
+  stroke: rgba(0, 0, 0, 0.75);
+  stroke-width: 1.2;
+}
+.comp-static-overlay {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
 
 .crop-handle {
   position: absolute;

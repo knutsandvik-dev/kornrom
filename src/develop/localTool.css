@@ -19,7 +19,7 @@
   stroke-width: 1.2;
   stroke-dasharray: 5 4;
   pointer-events: visibleStroke;
-  cursor: pointer;
+  cursor: crosshair;
 }
 .local-shape.selected { stroke: rgba(255, 255, 255, 0.95); stroke-dasharray: none; filter: drop-shadow(0 0 1px #000); }
 .local-overlay.painting .local-shape { pointer-events: none; }
@@ -28,10 +28,10 @@
   stroke: #1a1a1a;
   stroke-width: 1.5;
   pointer-events: all;
-  cursor: grab;
+  cursor: crosshair;
 }
-.local-handle.center { fill: var(--accent, #c9a26b); cursor: move; }
-.local-handle:active { cursor: grabbing; }
+.local-handle.center { fill: var(--accent, #c9a26b); cursor: crosshair; }
+.local-handle:active { cursor: crosshair; }
 
 .brush-cursor {
   fill: none;

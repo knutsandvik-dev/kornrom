@@ -1,3 +1,8 @@
+/* Global high-contrast PNG pipette cursor (WebKitGTK, WebView2 & WKWebView) */
+.kr-pipette-cursor {
+  cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAA10lEQVR4nO2UMQ6CQBREB2NlN9tY2nocT+AVuJMn8AqcQlo7aZaERNpv9cnusqjAQsUkhITAm53Z/QCb1pCICElZDK5KZqIgiWi2CUlpilxICsmYh2eyGwt/3q8AAL0bY3rvWWu7lNmUBK7B6XLroCpjDOq6zkYncFeo4DCJCx8t7fzxenddN0Xu7Un4zd8JSIq1FmXVAgDKqo0mmWQQwgHgfDz0NnjI5Cdca9ErPIpa1SLwydrgg1JYeN6TwAH/Z5YC/nUOZo19KHfcU1ayV7g+SLbitfQBO+8r7Ki9pugAAAAASUVORK5CYII=") 2 22, crosshair !important;
+}
+
 :root {
   --bg: #161616;
   --panel: #1e1e1e;
