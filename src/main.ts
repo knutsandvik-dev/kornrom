@@ -846,6 +846,34 @@ function handleUndoKey(ev: KeyboardEvent): void {
 
 // ---------- Trinn 14: kopier og lim inn innstillinger ----------
 
+function fileInstances(id: number): FileEntry[] {
+  const out: FileEntry[] = [];
+  for (let i = 0; i < state.allFiles.length; i++) {
+    const f = state.allFiles[i]!;
+    if (f.id === id) out.push(f);
+  }
+  if (state.files !== state.allFiles) {
+    for (let i = 0; i < state.files.length; i++) {
+      const f = state.files[i]!;
+      if (f.id === id) out.push(f);
+    }
+  }
+  return out;
+}
+
+function syncFileMarks(file: { id: number; rating: number; flag: number; label: string }): void {
+  for (let i = 0; i < state.allFiles.length; i++) {
+    const f = state.allFiles[i]!;
+    if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
+  }
+  if (state.files !== state.allFiles) {
+    for (let i = 0; i < state.files.length; i++) {
+      const f = state.files[i]!;
+      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
+    }
+  }
+}
+
 const settingsClipboard = new SettingsClipboard({
 
   mode: () => state.mode,
@@ -868,7 +896,7 @@ const settingsClipboard = new SettingsClipboard({
 
   },
 
-  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+  instances: (id) => fileInstances(id),
 
   changed: () => grid.setFiles(state.files, false),
 
@@ -916,7 +944,7 @@ const keywordEditor = new KeywordEditor(el("info"), {
 
   },
 
-  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+  instances: (id) => fileInstances(id),
 
   changed: () => {
 
@@ -1233,11 +1261,7 @@ const compareView = new CompareView({
 
   updated: (file) => {
 
-    for (const f of [...state.allFiles, ...state.files]) {
-
-      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
-
-    }
+    syncFileMarks(file);
 
     grid.setFiles(state.files, false);
 
@@ -1350,7 +1374,7 @@ const marking = new Marking(el("info"), {
 
   mode: () => state.mode,
 
-  instances: (id) => [...state.allFiles, ...state.files].filter((f) => f.id === id),
+  instances: (id) => fileInstances(id),
 
   changed: (file) => onMarked(file),
 
@@ -1867,7 +1891,7 @@ void syncCatalogSettings();
 
   document.getElementById("mode-negative")?.addEventListener("click", () => {
     if (document.body.classList.contains("kr-negative-mode")) return;
-    setNegativeRoll(state.allFiles.map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
+    setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
     const file = selectedFiles()[0] ?? state.selectedFile;
     if (file && RAW_NAME_RE.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
     else openNegativeConverter();
@@ -2093,9 +2117,7 @@ if (krFilmstripContainer) {
     current: () => editor.active ? editor.currentFile : null,
     open: (file) => { editor.open(file); filmstrip.sync(); },
     changed: (file) => {
-      for (const f of [...state.allFiles, ...state.files]) {
-        if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
-      }
+      syncFileMarks(file);
       grid.setFiles(state.files, false);
     },
     status: (text, error) => setStatus(text, error),
@@ -2138,9 +2160,7 @@ const reviewMode = new ReviewMode({
   files: () => state.files,
   selected: () => selectedFiles()[0] ?? state.selectedFile,
   updated: (file) => {
-    for (const f of [...state.allFiles, ...state.files]) {
-      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
-    }
+    syncFileMarks(file);
     grid.setFiles(state.files, false);
   },
   status: (text, error) => setStatus(text, error),
@@ -2210,9 +2230,7 @@ const seriesPicker = new SeriesPicker({
   files: () => state.files,
   selected: () => selectedFiles()[0] ?? state.selectedFile,
   updated: (file) => {
-    for (const f of [...state.allFiles, ...state.files]) {
-      if (f.id === file.id) { f.rating = file.rating; f.flag = file.flag; f.label = file.label; }
-    }
+    syncFileMarks(file);
     grid.setFiles(state.files, false);
   },
   status: (text, error) => setStatus(text, error),
@@ -2229,7 +2247,7 @@ el('library-view').querySelector('.toolbar')?.append(seriesButton);
 const negativeButton = document.createElement('button');
 // v4.6C-1: Capture the current library order when Negativlab opens.
 negativeButton.addEventListener('click', () => {
-  setNegativeRoll(state.allFiles.map(f => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
+  setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map(f => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
 }, { capture: true });
 window.addEventListener('kornrom:negative-roll-open', (event: Event) => {
   const id = (event as CustomEvent<{ id: number }>).detail?.id;

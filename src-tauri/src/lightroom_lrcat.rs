@@ -339,6 +339,7 @@ pub async fn import_lightroom_lrcat(
 
     let conn = library.lock_db();
     let index = build_lumora_index(&conn)?;
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Kunne ikke starte transaksjon: {e}"))?;
     let mut res = LrcatImportResult {
         matched_images: 0,
         flags_updated: 0,
@@ -439,6 +440,7 @@ pub async fn import_lightroom_lrcat(
         }
     }
 
+    tx.commit().map_err(|e| format!("Kunne ikke lagre Lightroom-import: {e}"))?;
     Ok(res)
 }
 

@@ -488,6 +488,17 @@ export function getMissingSummary(): Promise<MissingSummary> {
 
 export type PrintImposition = "single" | "half_fold" | "booklet" | "trifold" | "mini_zine_8";
 export type PrintFontFamily = "sans" | "serif" | "mono";
+export type PrintStyleKind =
+  | "punk"
+  | "bw"
+  | "elegant"
+  | "landscape"
+  | "diary"
+  | "coffee"
+  | "noir"
+  | "book"
+  | "exhibition"
+  | "magazine";
 
 export interface PrintSlotInput {
   fileId: number;
@@ -524,6 +535,7 @@ export interface PrintLayoutRequest {
   grayscale: boolean;
   textColorHex: string;
   accentHex: string;
+  styleKind?: PrintStyleKind;
   pages: PrintPageInput[];
 }
 

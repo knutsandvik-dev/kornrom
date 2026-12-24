@@ -1,5 +1,5 @@
 // Curated publication presets for Zines, Photo Books, Coffee Table Books, Exhibition Catalogs & Editorial Blogs.
-import type { PrintFontFamily, PrintImposition } from "../api";
+import type { PrintFontFamily, PrintImposition, PrintStyleKind } from "../api";
 import type { I18nKey } from "../i18n";
 
 export type PageTemplateId =
@@ -32,6 +32,7 @@ export interface PublicationPreset {
   textColorHex: string;
   accentHex: string;
   fontFamily: PrintFontFamily;
+  styleKind: PrintStyleKind;
   grayscale: boolean;
   fit: "cover" | "contain";
   bleedMm: number;
@@ -51,6 +52,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#111113",
     accentHex: "#D92B2B",
     fontFamily: "mono",
+    styleKind: "punk",
     grayscale: false,
     fit: "cover",
     bleedMm: 0,
@@ -77,6 +79,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#111113",
     accentHex: "#1A1A1D",
     fontFamily: "sans",
+    styleKind: "bw",
     grayscale: true,
     fit: "contain",
     bleedMm: 3,
@@ -103,6 +106,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#23201C",
     accentHex: "#9C7A4C",
     fontFamily: "serif",
+    styleKind: "elegant",
     grayscale: false,
     fit: "contain",
     bleedMm: 3,
@@ -129,6 +133,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#1C1E22",
     accentHex: "#4E6B7A",
     fontFamily: "sans",
+    styleKind: "landscape",
     grayscale: false,
     fit: "cover",
     bleedMm: 3,
@@ -153,6 +158,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#2C251F",
     accentHex: "#8C6248",
     fontFamily: "serif",
+    styleKind: "diary",
     grayscale: false,
     fit: "contain",
     bleedMm: 0,
@@ -179,6 +185,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#18181C",
     accentHex: "#8B7355",
     fontFamily: "serif",
+    styleKind: "coffee",
     grayscale: false,
     fit: "contain",
     bleedMm: 5,
@@ -207,6 +214,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#F0EFEA",
     accentHex: "#C9A26B",
     fontFamily: "serif",
+    styleKind: "noir",
     grayscale: false,
     fit: "contain",
     bleedMm: 5,
@@ -233,6 +241,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#1B1B1F",
     accentHex: "#5B554E",
     fontFamily: "serif",
+    styleKind: "book",
     grayscale: false,
     fit: "contain",
     bleedMm: 3,
@@ -259,6 +268,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#161618",
     accentHex: "#2F3542",
     fontFamily: "sans",
+    styleKind: "exhibition",
     grayscale: false,
     fit: "contain",
     bleedMm: 3,
@@ -285,6 +295,7 @@ export const PUBLICATION_PRESETS: readonly PublicationPreset[] = [
     textColorHex: "#1A1A1F",
     accentHex: "#C85A3A",
     fontFamily: "sans",
+    styleKind: "magazine",
     grayscale: false,
     fit: "cover",
     bleedMm: 3,

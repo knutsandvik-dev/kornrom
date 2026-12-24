@@ -51,8 +51,20 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(10))?;
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
+    // Tuned for large 100k+ photo Lightroom catalogs: 64 MB page cache, in-memory temp tables, 256 MB mmap.
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA cache_size = -64000;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 268435456;",
+    )?;
     migrate(&conn)?;
+    // Idempotent fast lookup index for large-catalog search and .lrcat matching.
+    let _ = conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_files_name ON files(file_name COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS idx_file_keywords_fid ON file_keywords(file_id);",
+    );
     Ok(conn)
 }
 

@@ -85,6 +85,8 @@ pub struct PrintLayoutRequest {
     #[serde(default)]
     pub accent_hex: String,
     #[serde(default)]
+    pub style_kind: String, // "punk" | "bw" | "elegant" | "landscape" | "diary" | "coffee" | "noir" | "book" | "exhibition" | "magazine"
+    #[serde(default)]
     pub pages: Vec<PrintPageInput>,
     // Legacy single-page fallback fields (used only if `pages` is empty)
     #[serde(default)]
@@ -323,6 +325,172 @@ fn encode_slot_image(
     }
 }
 
+fn draw_style_background(ops: &mut Vec<u8>, style: &str, w: f32, h: f32, cmyk: bool) {
+    match style {
+        "punk" => {
+            // Xerox halftone dot grid + diagonal corner hazard stripes
+            push_color(ops, "#181818", cmyk, false);
+            let step = mm(10.0);
+            let mut y = step * 0.5;
+            while y < h {
+                let mut x = step * 0.5;
+                while x < w {
+                    let _ = writeln!(ops, "{x:.1} {y:.1} 0.9 0.9 re f");
+                    x += step;
+                }
+                y += step;
+            }
+            push_color(ops, "#F2D600", cmyk, false);
+            let _ = writeln!(ops, "0 {:.1} {w:.1} {:.1} re f", h - mm(7.0), mm(7.0));
+            push_color(ops, "#D92B2B", cmyk, false);
+            let _ = writeln!(ops, "0 0 {w:.1} {:.1} re f", mm(4.5));
+        }
+        "bw" => {
+            // Subtle 35mm film sprocket holes along left and right edges
+            push_color(ops, "#141416", cmyk, false);
+            let _ = writeln!(ops, "0 0 {:.1} {h:.1} re f {:.1} 0 {:.1} {h:.1} re f", mm(6.5), w - mm(6.5), mm(6.5));
+            push_color(ops, "#FFFFFF", cmyk, false);
+            let mut y = mm(5.0);
+            while y + mm(4.0) < h {
+                let _ = writeln!(ops, "{:.1} {y:.1} {:.1} {:.1} re f", mm(1.8), mm(2.8), mm(3.6));
+                let _ = writeln!(ops, "{:.1} {y:.1} {:.1} {:.1} re f", w - mm(4.6), mm(2.8), mm(3.6));
+                y += mm(9.5);
+            }
+        }
+        "diary" => {
+            // Ruled notebook lines + subtle pink margin line
+            push_color(ops, "#D5C8B2", cmyk, true);
+            let _ = writeln!(ops, "0.35 w");
+            let mut y = mm(12.0);
+            while y < h - mm(8.0) {
+                let _ = writeln!(ops, "0 {y:.1} m {w:.1} {y:.1} l S");
+                y += mm(7.5);
+            }
+            push_color(ops, "#C98574", cmyk, true);
+            let _ = writeln!(ops, "0.5 w {:.1} 0 m {:.1} {h:.1} l S", mm(14.0), mm(14.0));
+        }
+        "exhibition" => {
+            // Architectural drafting grid
+            push_color(ops, "#E5E5E8", cmyk, true);
+            let _ = writeln!(ops, "0.25 w");
+            let step = mm(12.0);
+            let mut x = step;
+            while x < w {
+                let _ = writeln!(ops, "{x:.1} 0 m {x:.1} {h:.1} l S");
+                x += step;
+            }
+            let mut y = step;
+            while y < h {
+                let _ = writeln!(ops, "0 {y:.1} m {w:.1} {y:.1} l S");
+                y += step;
+            }
+        }
+        "landscape" => {
+            // Subtle topographic horizon lines
+            push_color(ops, "#C9D3D8", cmyk, true);
+            let _ = writeln!(ops, "0.35 w");
+            for i in 0..5 {
+                let by = mm(8.0) + i as f32 * mm(3.8);
+                let _ = writeln!(ops, "0 {by:.1} m {:.1} {:.1} {:.1} {:.1} {w:.1} {by:.1} c S", w * 0.3, by + mm(2.5), w * 0.7, by - mm(2.0));
+            }
+        }
+        "elegant" => {
+            // Outer double hairline bronze page border
+            push_color(ops, "#B89A6C", cmyk, true);
+            let m1 = mm(5.5);
+            let m2 = mm(7.0);
+            let _ = writeln!(ops, "0.6 w {m1:.1} {m1:.1} {:.1} {:.1} re S 0.25 w {m2:.1} {m2:.1} {:.1} {:.1} re S", w - 2.0 * m1, h - 2.0 * m1, w - 2.0 * m2, h - 2.0 * m2);
+        }
+        "noir" => {
+            // Subtle darkroom gold perimeter rule
+            push_color(ops, "#C9A26B", cmyk, true);
+            let m = mm(6.0);
+            let _ = writeln!(ops, "0.4 w {m:.1} {m:.1} {:.1} {:.1} re S", w - 2.0 * m, h - 2.0 * m);
+        }
+        "magazine" => {
+            // Bold editorial top stripe
+            push_color(ops, "#C85A3A", cmyk, false);
+            let _ = writeln!(ops, "0 {:.1} {w:.1} {:.1} re f", h - mm(5.5), mm(5.5));
+        }
+        _ => {}
+    }
+}
+
+fn draw_style_frame(ops: &mut Vec<u8>, style: &str, dx: f32, dy: f32, dw: f32, dh: f32, idx: usize, cmyk: bool) {
+    match style {
+        "punk" => {
+            // Bold jagged/offset photocopy shadow + ragged border + masking tape corners
+            push_color(ops, "#111113", cmyk, false);
+            let _ = writeln!(ops, "{:.1} {:.1} {dw:.1} {dh:.1} re f", dx + mm(1.6), dy - mm(1.6));
+            push_color(ops, "#111113", cmyk, true);
+            let _ = writeln!(ops, "1.8 w");
+            // Hand-torn jagged border approximation
+            let j = mm(1.4);
+            let _ = writeln!(ops, "{:.1} {:.1} m {:.1} {:.1} l {:.1} {:.1} l {:.1} {:.1} l {:.1} {:.1} l {:.1} {:.1} l {:.1} {:.1} l {:.1} {:.1} l h S",
+                dx - j * 0.5, dy,
+                dx + dw * 0.35, dy - j,
+                dx + dw * 0.72, dy + j * 0.4,
+                dx + dw + j * 0.4, dy - j * 0.3,
+                dx + dw, dy + dh * 0.55,
+                dx + dw + j * 0.6, dy + dh + j * 0.3,
+                dx + dw * 0.48, dy + dh - j * 0.6,
+                dx - j * 0.4, dy + dh + j * 0.4,
+            );
+            // Masking tape strips at top-left & bottom-right
+            push_color(ops, "#F2D600", cmyk, false);
+            let tw = mm(12.0);
+            let th = mm(4.2);
+            let _ = writeln!(ops, "q 0.96 -0.26 0.26 0.96 {:.1} {:.1} cm 0 0 {tw:.1} {th:.1} re f Q", dx - mm(2.5), dy + dh - mm(1.5));
+            let _ = writeln!(ops, "q 0.96 0.26 -0.26 0.96 {:.1} {:.1} cm 0 0 {tw:.1} {th:.1} re f Q", dx + dw - mm(9.5), dy - mm(2.0));
+        }
+        "diary" => {
+            // Polaroid thick white bottom mat + washi tape
+            push_color(ops, "#FFFFFF", cmyk, false);
+            let p = mm(2.5);
+            let bot = mm(8.0);
+            let _ = writeln!(ops, "{:.1} {:.1} {:.1} {:.1} re f", dx - p, dy - bot, dw + 2.0 * p, dh + p + bot);
+            push_color(ops, "#CBB99B", cmyk, true);
+            let _ = writeln!(ops, "0.4 w {:.1} {:.1} {:.1} {:.1} re S", dx - p, dy - bot, dw + 2.0 * p, dh + p + bot);
+            push_color(ops, "#D8BFA3", cmyk, false);
+            let _ = writeln!(ops, "q 0.98 0.17 -0.17 0.98 {:.1} {:.1} cm 0 0 {:.1} {:.1} re f Q", dx + dw * 0.5 - mm(7.0), dy + dh + mm(0.8), mm(14.0), mm(3.8));
+        }
+        "bw" => {
+            push_color(ops, "#111113", cmyk, true);
+            let _ = writeln!(ops, "1.1 w {dx:.1} {dy:.1} {dw:.1} {dh:.1} re S");
+        }
+        "elegant" => {
+            push_color(ops, "#9C7A4C", cmyk, true);
+            let g = mm(1.2);
+            let _ = writeln!(ops, "0.5 w {:.1} {:.1} {:.1} {:.1} re S", dx - g, dy - g, dw + 2.0 * g, dh + 2.0 * g);
+        }
+        "noir" => {
+            // Champagne gold L-brackets around floating plate
+            push_color(ops, "#C9A26B", cmyk, true);
+            let b = mm(4.5);
+            let o = mm(1.5);
+            let _ = writeln!(ops, "0.9 w");
+            let _ = writeln!(ops, "{:.1} {:.1} m {:.1} {:.1} l {:.1} {:.1} l S", dx - o, dy - o + b, dx - o, dy - o, dx - o + b, dy - o);
+            let _ = writeln!(ops, "{:.1} {:.1} m {:.1} {:.1} l {:.1} {:.1} l S", dx + dw + o - b, dy - o, dx + dw + o, dy - o, dx + dw + o, dy - o + b);
+            let _ = writeln!(ops, "{:.1} {:.1} m {:.1} {:.1} l {:.1} {:.1} l S", dx - o, dy + dh + o - b, dx - o, dy + dh + o, dx - o + b, dy + dh + o);
+            let _ = writeln!(ops, "{:.1} {:.1} m {:.1} {:.1} l {:.1} {:.1} l S", dx + dw + o - b, dy + dh + o, dx + dw + o, dy + dh + o, dx + dw + o, dy + dh + o - b);
+        }
+        "exhibition" => {
+            push_color(ops, "#202026", cmyk, true);
+            let _ = writeln!(ops, "0.8 w {dx:.1} {dy:.1} {dw:.1} {dh:.1} re S");
+            if idx == 0 {
+                // Signature red gallery dot
+                push_color(ops, "#D92B2B", cmyk, false);
+                let _ = writeln!(ops, "{:.1} {:.1} {:.1} {:.1} re f", dx + dw - mm(3.6), dy - mm(4.6), mm(2.8), mm(2.8));
+            }
+        }
+        "coffee" | "book" => {
+            push_color(ops, "#D8D4CC", cmyk, true);
+            let _ = writeln!(ops, "0.4 w {:.1} {:.1} {:.1} {:.1} re S", dx - mm(0.8), dy - mm(0.8), dw + mm(1.6), dh + mm(1.6));
+        }
+        _ => {}
+    }
+}
+
 /// Renders one logical page in local coordinates [0..page_w_pt, 0..page_h_pt].
 #[allow(clippy::too_many_arguments)]
 fn draw_logical_page(
@@ -333,12 +501,14 @@ fn draw_logical_page(
     cmyk: bool,
     text_hex: &str,
     accent_hex: &str,
+    style_kind: &str,
     img_map: &HashMap<(usize, usize), (usize, u32, u32)>,
     page_idx: usize,
     used_xobjs: &mut Vec<usize>,
 ) {
     // Clip to logical page rect so full-bleed photos stay tidy inside panel borders
     let _ = writeln!(ops, "q 0 0 {page_w_pt:.2} {page_h_pt:.2} re W n");
+    draw_style_background(ops, style_kind, page_w_pt, page_h_pt, cmyk);
 
     for (slot_idx, slot) in page.slots.iter().enumerate() {
         let Some(&(im_id, iw, ih)) = img_map.get(&(page_idx, slot_idx)) else { continue };
@@ -360,26 +530,56 @@ fn draw_logical_page(
         } else {
             (sw, sh, sx, sy)
         };
-        let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{im_id} Do Q");
+        if style_kind == "diary" {
+            draw_style_frame(ops, style_kind, dx, dy, dw, dh, slot_idx, cmyk);
+            let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{im_id} Do Q");
+        } else {
+            let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{im_id} Do Q");
+            draw_style_frame(ops, style_kind, dx, dy, dw, dh, slot_idx, cmyk);
+        }
         if !used_xobjs.contains(&im_id) {
             used_xobjs.push(im_id);
         }
     }
 
-    // Typography (title, subtitle, body) + optional accent rule
+    // Typography (title, subtitle, body) + style-specific label/accent treatment
     let tx = mm(page.text_x_mm);
     let mut cursor_y = page_h_pt - mm(page.text_y_mm) - 18.0;
-    if !accent_hex.trim().is_empty() && (!page.title.trim().is_empty() || !page.subtitle.trim().is_empty()) {
-        push_color(ops, accent_hex, cmyk, false);
-        let _ = writeln!(ops, "{tx:.2} {:.2} {:.2} 2.2 re f", cursor_y + 18.0, mm(18.0));
-    }
-    if !page.title.trim().is_empty() {
-        push_text(ops, "F2", 20.0, tx, cursor_y, &page.title, text_hex, cmyk);
-        cursor_y -= 18.0;
+    if style_kind == "punk" && !page.title.trim().is_empty() {
+        // Real black Dymo embossed tape label behind title!
+        let est_w = (page.title.chars().count() as f32 * 11.8 + 16.0).min(mm(page.text_w_mm));
+        push_color(ops, "#111113", cmyk, false);
+        let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} 26.0 re f", tx - 5.0, cursor_y - 6.0);
+        push_text(ops, "F2", 18.0, tx + 2.0, cursor_y + 1.0, &page.title.to_uppercase(), "#F5F5F0", cmyk);
+        cursor_y -= 24.0;
+    } else if style_kind == "magazine" && !page.title.trim().is_empty() {
+        let est_w = (page.title.chars().count() as f32 * 11.5 + 16.0).min(mm(page.text_w_mm));
+        push_color(ops, if accent_hex.is_empty() { "#C85A3A" } else { accent_hex }, cmyk, false);
+        let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} 26.0 re f", tx - 5.0, cursor_y - 6.0);
+        push_text(ops, "F2", 18.5, tx + 2.0, cursor_y + 1.0, &page.title, "#FFFFFF", cmyk);
+        cursor_y -= 22.0;
+    } else {
+        if !accent_hex.trim().is_empty() && (!page.title.trim().is_empty() || !page.subtitle.trim().is_empty()) {
+            push_color(ops, accent_hex, cmyk, false);
+            let _ = writeln!(ops, "{tx:.2} {:.2} {:.2} 2.2 re f", cursor_y + 18.0, mm(18.0));
+        }
+        if !page.title.trim().is_empty() {
+            let ttxt = if style_kind == "bw" { page.title.to_uppercase() } else { page.title.clone() };
+            push_text(ops, "F2", 20.0, tx, cursor_y, &ttxt, text_hex, cmyk);
+            cursor_y -= 18.0;
+        }
     }
     if !page.subtitle.trim().is_empty() {
-        push_text(ops, "F1", 11.5, tx, cursor_y, &page.subtitle, text_hex, cmyk);
-        cursor_y -= 16.0;
+        if style_kind == "punk" {
+            let est_w = (page.subtitle.chars().count() as f32 * 7.2 + 12.0).min(mm(page.text_w_mm));
+            push_color(ops, "#D92B2B", cmyk, false);
+            let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} 16.0 re f", tx - 3.0, cursor_y - 4.0);
+            push_text(ops, "F2", 10.0, tx + 2.0, cursor_y + 0.5, &page.subtitle.to_uppercase(), "#FFFFFF", cmyk);
+            cursor_y -= 18.0;
+        } else {
+            push_text(ops, "F1", 11.5, tx, cursor_y, &page.subtitle, text_hex, cmyk);
+            cursor_y -= 16.0;
+        }
     }
     if !page.body.trim().is_empty() {
         let chars_per_line = ((page.text_w_mm.max(30.0) / 1.9).round() as usize).clamp(22, 110);
@@ -794,7 +994,7 @@ fn build_print_pdf(
             } else {
                 let _ = writeln!(ops, "q {sc:.5} 0 0 {sc:.5} {:.2} {:.2} cm", cx + ox, cy + oy);
             }
-            draw_logical_page(&mut ops, page, log_w_pt, log_h_pt, cmyk, &req.text_color_hex, &req.accent_hex, &img_meta, pidx, &mut used_xobjs);
+            draw_logical_page(&mut ops, page, log_w_pt, log_h_pt, cmyk, &req.text_color_hex, &req.accent_hex, &req.style_kind, &img_meta, pidx, &mut used_xobjs);
             let _ = writeln!(ops, "Q");
         }
 
@@ -1007,6 +1207,7 @@ mod tests {
             grayscale: false,
             text_color_hex: "#18181C".into(),
             accent_hex: String::new(),
+            style_kind: "punk".into(),
             pages: vec![sample_page("Forside", "Testutstilling")],
             title: String::new(),
             subtitle: String::new(),
@@ -1073,6 +1274,7 @@ mod tests {
             grayscale: false,
             text_color_hex: "#18181C".into(),
             accent_hex: "#9C7A4C".into(),
+            style_kind: "elegant".into(),
             pages: (0..8).map(|i| sample_page(&format!("S{}", i + 1), &format!("Side {}", i + 1))).collect(),
             title: String::new(),
             subtitle: String::new(),

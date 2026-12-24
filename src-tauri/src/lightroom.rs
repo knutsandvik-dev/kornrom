@@ -879,6 +879,7 @@ pub async fn import_lightroom_xmp(
     };
 
     let conn = library.lock_db();
+    let tx = conn.unchecked_transaction().map_err(|e| format!("Kunne ikke starte transaksjon: {e}"))?;
     for (file_id, img_path, parsed) in parsed_items {
         if import_metadata && parsed.has_metadata() {
             let mut touched = false;
@@ -991,6 +992,8 @@ pub async fn import_lightroom_xmp(
             }
         }
     }
+
+    tx.commit().map_err(|e| format!("Kunne ikke lagre XMP-import: {e}"))?;
 
     // Touch Marks type import usage check cleanly
     let _: fn() -> Marks = Marks::default;

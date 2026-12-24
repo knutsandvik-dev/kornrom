@@ -8,6 +8,7 @@ import {
   type PrintImposition,
   type PrintPageInput,
   type PrintSlotInput,
+  type PrintStyleKind,
 } from "../api";
 import { t } from "../i18n";
 import { createHelpBadge } from "../ui/helpDialog";
@@ -282,6 +283,7 @@ export class LayoutModule {
   private textColorHex = "#18181C";
   private accentHex = "";
   private fontFamily: PrintFontFamily = "sans";
+  private styleKind: PrintStyleKind = "elegant";
   private grayscale = false;
   private bleedMm = 3;
   private cropMarks = true;
@@ -293,6 +295,7 @@ export class LayoutModule {
   private activeSpread = 0;
 
   private pool: FileEntry[] = [];
+  private poolLimit = 120;
   private pages: PageState[] = [];
   private activePage = 0;
   private activeSlot = 0;
@@ -678,6 +681,7 @@ export class LayoutModule {
     this.pool = sel.length > 0
       ? [...sel, ...all.filter((f) => !sel.some((s) => s.id === f.id))]
       : [...all];
+    this.poolLimit = 120;
     if (!this.pool.length) {
       this.host.status(t("lay.empty"), true);
       return;
@@ -827,6 +831,7 @@ export class LayoutModule {
     this.textColorHex = preset.textColorHex;
     this.accentHex = preset.accentHex;
     this.fontFamily = preset.fontFamily;
+    this.styleKind = preset.styleKind;
     this.grayscale = preset.grayscale;
     this.fit = preset.fit;
     this.bleedMm = preset.bleedMm;
@@ -984,7 +989,8 @@ export class LayoutModule {
         if (id != null) usedCount.set(id, (usedCount.get(id) ?? 0) + 1);
       }
     }
-    const nodes = this.pool.map((file) => {
+    const visible = this.pool.slice(0, this.poolLimit);
+    const nodes: HTMLElement[] = visible.map((file) => {
       const btn = document.createElement("button");
       btn.type = "button";
       const count = usedCount.get(file.id) ?? 0;
@@ -992,6 +998,7 @@ export class LayoutModule {
       btn.title = `${file.fileName} — ${t("lay.poolTip")}`;
       const img = document.createElement("img");
       img.src = thumbUrl(file);
+      img.loading = "lazy";
       img.alt = file.fileName;
       btn.append(img);
       if (count > 0) {
@@ -1012,18 +1019,31 @@ export class LayoutModule {
       });
       return btn;
     });
+    if (this.pool.length > this.poolLimit) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "kr-lay-btn";
+      more.style.cssText = "grid-column:1 / -1;padding:6px;font-size:11px;";
+      more.textContent = `+ ${Math.min(120, this.pool.length - this.poolLimit)} / ${this.pool.length - this.poolLimit}`;
+      more.addEventListener("click", () => {
+        this.poolLimit += 120;
+        this.renderPool();
+      });
+      nodes.push(more);
+    }
     this.poolGrid.replaceChildren(...nodes);
   }
 
   private buildPageContentEl(page: PageState, interactiveSlots: boolean): HTMLElement {
     const wrap = document.createElement("div");
-    wrap.style.cssText = `position:relative;width:100%;height:100%;background:${this.paperHex};overflow:hidden;`;
+    wrap.className = `kr-lay-page kr-style-${this.styleKind}`;
+    wrap.style.cssText = `position:relative;width:100%;height:100%;background-color:${this.paperHex};overflow:hidden;`;
     const spec = templateSpec(page.template);
 
     spec.slots.forEach((slot, idx) => {
       const box = document.createElement("div");
       const isSelected = interactiveSlots && idx === this.activeSlot;
-      box.className = `kr-lay-slot${this.colorMode === "cmyk" ? " is-cmyk" : ""}${this.grayscale ? " is-bw" : ""}${isSelected ? " is-selected" : ""}`;
+      box.className = `kr-lay-slot kr-slot-idx-${idx % 4}${this.colorMode === "cmyk" ? " is-cmyk" : ""}${this.grayscale ? " is-bw" : ""}${isSelected ? " is-selected" : ""}`;
       box.style.left = `${slot.x * 100}%`;
       box.style.top = `${slot.y * 100}%`;
       box.style.width = `${slot.w * 100}%`;
@@ -1404,6 +1424,7 @@ export class LayoutModule {
         imposition: this.imposition,
         paperHex: this.paperHex,
         fontFamily: this.fontFamily,
+        styleKind: this.styleKind,
         grayscale: this.grayscale,
         textColorHex: this.textColorHex,
         accentHex: this.accentHex,
