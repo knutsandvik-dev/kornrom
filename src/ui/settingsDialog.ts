@@ -192,13 +192,13 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   templateInput.className = "kr-settings-number";
   templateInput.style.width = "260px";
   templateInput.placeholder = "{YYYY}/{YY}{MM}{DD}";
-  templateInput.setAttribute("aria-label", "Egendefinert undermappemal");
+  templateInput.setAttribute("aria-label", t("settings.subfolder.customAria"));
   const subfolderPreview = document.createElement("p");
   subfolderPreview.className = "kr-settings-hint";
   const renderSubfolderPreview = () => {
     templateInput.hidden = importSubfolderMode !== "custom";
     const exampleMap: Record<ImportSubfolderMode, string> = {
-      none: "DCIM/IMG_0001.RAF (uendret)",
+      none: t("settings.subfolder.noneExample"),
       year_yymmdd: "2026/261223/IMG_0001.RAF",
       year_date: "2026/2026-12-23/IMG_0001.RAF",
       year_yyyymmdd: "2026/20261223/IMG_0001.RAF",
@@ -265,10 +265,10 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         return;
       }
       if (prev.matchedCount === 0) {
-        relocReport.textContent = `Fant ingen entydige treff for ${prev.missingCount} savnede bilder i valgt mappe.`;
+        relocReport.textContent = t("settings.reloc.noMatch", { n: prev.missingCount });
         return;
       }
-      const amb = prev.ambiguousCount > 0 ? ` (${prev.ambiguousCount} flertydige hoppes over)` : "";
+      const amb = prev.ambiguousCount > 0 ? t("settings.reloc.ambSuffix", { n: prev.ambiguousCount }) : "";
       relocReport.className = "kr-settings-health is-ok";
       relocReport.textContent = t("settings.reloc.found", { matched: prev.matchedCount, missing: prev.missingCount, amb });
       relocApplyBtn.disabled = false;
@@ -287,16 +287,16 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     relocApplyBtn.disabled = true;
     relocReport.hidden = false;
     relocReport.className = "kr-settings-health";
-    relocReport.textContent = "Oppdaterer stier i katalogen…";
+    relocReport.textContent = t("settings.reloc.applying");
     try {
       const r = await applyRelocatedFiles(relocDir);
-      const conf = r.skippedConflicts > 0 ? ` (${r.skippedConflicts} konflikter hoppet over)` : "";
+      const conf = r.skippedConflicts > 0 ? t("settings.reloc.confSuffix", { n: r.skippedConflicts }) : "";
       relocReport.className = "kr-settings-health is-ok";
-      relocReport.textContent = `Oppdatert ${r.updatedFiles} bilder${conf}. Tagger, samlinger, filmruller og metadata er beholdt.`;
+      relocReport.textContent = t("settings.reloc.applied", { n: r.updatedFiles, conf });
       window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
     } catch (err) {
       relocReport.className = "kr-settings-health is-err";
-      relocReport.textContent = `Oppdatering feilet: ${String(err)}`;
+      relocReport.textContent = t("settings.reloc.applyErr", { err: String(err) });
     } finally {
       relocPickBtn.disabled = false;
     }
@@ -369,16 +369,16 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     checkDbBtn.disabled = true;
     healthEl.hidden = false;
     healthEl.className = "kr-settings-health";
-    healthEl.textContent = "Kontrollerer katalogen (skrivebeskyttet)…";
+    healthEl.textContent = t("settings.health.checking");
     try {
       const res = await runCatalogQuickCheck();
       healthEl.className = `kr-settings-health ${res.ok ? "is-ok" : "is-err"}`;
       healthEl.textContent = res.ok
-        ? `OK · ${res.files} bilder · ${res.filmRolls} filmruller · ${res.tables} tabeller · ${formatMb(res.bytes)}`
-        : `Avvik i quick_check: ${res.quickCheck}`;
+        ? t("settings.health.ok", { files: res.files, rolls: res.filmRolls, tables: res.tables, size: formatMb(res.bytes) })
+        : t("settings.health.mismatch", { msg: res.quickCheck });
     } catch (err) {
       healthEl.className = "kr-settings-health is-err";
-      healthEl.textContent = `Kunne ikke kontrollere katalogen: ${String(err)}`;
+      healthEl.textContent = t("settings.health.err", { err: String(err) });
     } finally {
       checkDbBtn.disabled = false;
     }
@@ -479,7 +479,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   expQualInput.max = "100";
   expQualInput.step = "1";
   expQualInput.className = "kr-settings-number";
-  expQualInput.setAttribute("aria-label", "Standard eksportkvalitet");
+  expQualInput.setAttribute("aria-label", t("settings.expDef.qualAria"));
   expQualInput.addEventListener("input", () => {
     const n = Math.round(Number(expQualInput.value));
     if (Number.isFinite(n)) defaultExportQuality = Math.min(100, Math.max(1, n));
@@ -540,18 +540,23 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       const picked = await openDirDialog({
         multiple: true,
         directory: false,
-        title: "Velg Lightroom-presets (.xmp / .lrtemplate)",
-        filters: [{ name: "Lightroom-presets", extensions: ["xmp", "lrtemplate"] }],
+        title: t("settings.lrPreset.pickTitle"),
+        filters: [{ name: t("settings.lrPreset.filterName"), extensions: ["xmp", "lrtemplate"] }],
       });
       const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
       if (!paths.length) return;
       lrPresetBtn.disabled = true;
       lrPresetReport.hidden = false;
       lrPresetReport.className = "kr-settings-health";
-      lrPresetReport.textContent = `Importerer ${paths.length} presetfil${paths.length === 1 ? "" : "er"}…`;
+      lrPresetReport.textContent = paths.length === 1
+        ? t("settings.lrPreset.importingOne")
+        : t("settings.lrPreset.importingMany", { n: paths.length });
       const rep = await importLightroomPresets(paths);
-      const parts = [`${rep.imported} importert`, `${rep.updated} oppdatert`];
-      if (rep.skippedFiles.length) parts.push(`${rep.skippedFiles.length} hoppet over`);
+      const parts = [
+        t("settings.lrPreset.imported", { n: rep.imported }),
+        t("settings.lrPreset.updated", { n: rep.updated }),
+      ];
+      if (rep.skippedFiles.length) parts.push(t("settings.lrPreset.skipped", { n: rep.skippedFiles.length }));
       const note = rep.unsupportedNotes.length ? t("settings.lrPreset.unsupported", { notes: rep.unsupportedNotes.join(", ") }) : "";
       lrPresetReport.className = `kr-settings-health ${rep.imported + rep.updated > 0 ? "is-ok" : "is-err"}`;
       lrPresetReport.textContent = `${parts.join(" · ")}${note}`;
@@ -561,7 +566,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     } catch (err) {
       lrPresetReport.hidden = false;
       lrPresetReport.className = "kr-settings-health is-err";
-      lrPresetReport.textContent = `Preset-import feilet: ${String(err)}`;
+      lrPresetReport.textContent = t("settings.lrPreset.err", { err: String(err) });
     } finally {
       lrPresetBtn.disabled = false;
     }
@@ -609,21 +614,29 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     lrImportBtn.disabled = true;
     lrXmpReport.hidden = false;
     lrXmpReport.className = "kr-settings-health";
-    lrXmpReport.textContent = "Skanner biblioteket for .xmp-filer…";
+    lrXmpReport.textContent = t("settings.lrXmp.scanning");
     try {
       const s = await scanLightroomXmp();
       if (s.xmpFound === 0) {
-        lrXmpReport.textContent = `Fant ingen .xmp-filer blant ${s.totalFiles} bilder i biblioteket.`;
+        lrXmpReport.textContent = t("settings.lrXmp.none", { n: s.totalFiles });
         return;
       }
-      const skipNote = s.existingLumoraEdits > 0 ? ` (${s.existingLumoraEdits} har allerede Skimre-redigeringer)` : "";
-      const unsup = s.unsupportedNotes.length ? ` · Hoppes over: ${s.unsupportedNotes.join(", ")}` : "";
+      const skipNote = s.existingLumoraEdits > 0 ? t("settings.lrXmp.skipNote", { n: s.existingLumoraEdits }) : "";
+      const unsup = s.unsupportedNotes.length ? t("settings.lrXmp.unsupNote", { notes: s.unsupportedNotes.join(", ") }) : "";
       lrXmpReport.className = "kr-settings-health is-ok";
-      lrXmpReport.textContent = `Fant ${s.xmpFound} .xmp-filer: ${s.withKeywords} med tagger · ${s.withMarks} med stjerner/etikett · ${s.withTextMeta} med tekst · ${s.withEdits} med redigeringer${skipNote}${unsup}`;
+      lrXmpReport.textContent = t("settings.lrXmp.found", {
+        xmp: s.xmpFound,
+        kw: s.withKeywords,
+        marks: s.withMarks,
+        text: s.withTextMeta,
+        edits: s.withEdits,
+        skipNote,
+        unsup,
+      });
       lrImportBtn.disabled = false;
     } catch (err) {
       lrXmpReport.className = "kr-settings-health is-err";
-      lrXmpReport.textContent = `Skanning feilet: ${String(err)}`;
+      lrXmpReport.textContent = t("settings.lrXmp.scanErr", { err: String(err) });
     } finally {
       lrScanBtn.disabled = false;
     }
@@ -633,27 +646,34 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     if (!cbMeta.cb.checked && !cbEdits.cb.checked) {
       lrXmpReport.hidden = false;
       lrXmpReport.className = "kr-settings-health is-err";
-      lrXmpReport.textContent = "Velg minst metadata eller redigeringer.";
+      lrXmpReport.textContent = t("settings.lrXmp.needOne");
       return;
     }
     lrScanBtn.disabled = true;
     lrImportBtn.disabled = true;
     lrXmpReport.hidden = false;
     lrXmpReport.className = "kr-settings-health";
-    lrXmpReport.textContent = "Importerer fra .xmp-filer…";
+    lrXmpReport.textContent = t("settings.lrXmp.importing");
     try {
       const r = await importLightroomXmp({
         importMetadata: cbMeta.cb.checked,
         importEdits: cbEdits.cb.checked,
         skipExistingEdits: cbSkipExisting.cb.checked,
       });
-      const errNote = r.errors.length ? ` · ${r.errors.length} feil` : "";
+      const errNote = r.errors.length ? t("settings.lrXmp.errSuffix", { n: r.errors.length }) : "";
       lrXmpReport.className = `kr-settings-health ${r.errors.length === 0 ? "is-ok" : "is-err"}`;
-      lrXmpReport.textContent = `Ferdig (${r.processed} .xmp): ${r.metadataUpdated} bilder oppdatert (${r.keywordsAdded} nye tagger) · ${r.editsWritten} redigeringer lagret · ${r.editsSkippedExisting} eksisterende beholdt${errNote}`;
+      lrXmpReport.textContent = t("settings.lrXmp.done", {
+        processed: r.processed,
+        meta: r.metadataUpdated,
+        kw: r.keywordsAdded,
+        written: r.editsWritten,
+        skipped: r.editsSkippedExisting,
+        errNote,
+      });
       window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
     } catch (err) {
       lrXmpReport.className = "kr-settings-health is-err";
-      lrXmpReport.textContent = `Import feilet: ${String(err)}`;
+      lrXmpReport.textContent = t("settings.lrXmp.importErr", { err: String(err) });
     } finally {
       lrScanBtn.disabled = false;
       lrImportBtn.disabled = false;
@@ -689,8 +709,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       const picked = await openDirDialog({
         multiple: false,
         directory: false,
-        title: "Velg Lightroom Classic-katalog (.lrcat)",
-        filters: [{ name: "Lightroom-katalog", extensions: ["lrcat"] }],
+        title: t("settings.lrcat.pickTitle"),
+        filters: [{ name: t("settings.lrcat.filterName"), extensions: ["lrcat"] }],
       });
       if (typeof picked !== "string") return;
       lrcatPath = picked;
@@ -698,19 +718,27 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       lrcatImportBtn.disabled = true;
       lrcatReport.hidden = false;
       lrcatReport.className = "kr-settings-health";
-      lrcatReport.textContent = "Leser kopi av Lightroom-katalogen…";
+      lrcatReport.textContent = t("settings.lrcat.reading");
       const s = await scanLightroomLrcat(lrcatPath);
       if (s.matchedImages === 0) {
         lrcatReport.textContent = t("settings.lrcat.noMatch", { total: s.catalogImages });
         return;
       }
       lrcatReport.className = "kr-settings-health is-ok";
-      lrcatReport.textContent = `Fant ${s.matchedImages} av ${s.catalogImages} bilder: ${s.withFlags} med flagg · ${s.withRatings} med stjerner · ${s.withLabels} med etikett · ${s.withKeywords} med tagger · ${s.collectionsCount} samlinger`;
+      lrcatReport.textContent = t("settings.lrcat.found", {
+        matched: s.matchedImages,
+        total: s.catalogImages,
+        flags: s.withFlags,
+        ratings: s.withRatings,
+        labels: s.withLabels,
+        kw: s.withKeywords,
+        cols: s.collectionsCount,
+      });
       lrcatImportBtn.disabled = false;
     } catch (err) {
       lrcatReport.hidden = false;
       lrcatReport.className = "kr-settings-health is-err";
-      lrcatReport.textContent = `Kunne ikke lese .lrcat: ${String(err)}`;
+      lrcatReport.textContent = t("settings.lrcat.readErr", { err: String(err) });
     } finally {
       lrcatPickBtn.disabled = false;
     }
@@ -722,7 +750,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     lrcatImportBtn.disabled = true;
     lrcatReport.hidden = false;
     lrcatReport.className = "kr-settings-health";
-    lrcatReport.textContent = "Importerer fra .lrcat…";
+    lrcatReport.textContent = t("settings.lrcat.importing");
     try {
       const r = await importLightroomLrcat({
         path: lrcatPath,
@@ -731,11 +759,18 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         importKeywords: cbCatKw.cb.checked,
       });
       lrcatReport.className = "kr-settings-health is-ok";
-      lrcatReport.textContent = `Ferdig (${r.matchedImages} bilder): ${r.flagsUpdated} flagg · ${r.marksUpdated} merker oppdatert · ${r.keywordsAdded} nye tagger · ${r.collectionsCreated} samlinger opprettet (${r.collectionLinksAdded} koblinger)`;
+      lrcatReport.textContent = t("settings.lrcat.done", {
+        matched: r.matchedImages,
+        flags: r.flagsUpdated,
+        marks: r.marksUpdated,
+        kw: r.keywordsAdded,
+        cols: r.collectionsCreated,
+        links: r.collectionLinksAdded,
+      });
       window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
     } catch (err) {
       lrcatReport.className = "kr-settings-health is-err";
-      lrcatReport.textContent = `Import feilet: ${String(err)}`;
+      lrcatReport.textContent = t("settings.lrcat.importErr", { err: String(err) });
     } finally {
       lrcatPickBtn.disabled = false;
       lrcatImportBtn.disabled = false;

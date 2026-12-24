@@ -2,6 +2,7 @@
  * sRGB-coded input and output; image-dependent effects intentionally excluded.
  */
 import { Pipeline } from '../gl/pipeline';
+import { t } from '../i18n';
 import type { PassStages, RenderInput } from '../gl/pass';
 import { whiteBalancePass } from '../gl/passes/whiteBalance';
 import { exposurePass } from '../gl/passes/exposure';
@@ -35,7 +36,7 @@ function decodeSrgb(v: number): number {
 }
 /** Returns an actual 33^3 GPU-derived .cube. No fake CPU color approximation. */
 export function generateGlobalCube(settings: DevelopSettings, size = 33): string {
-  if (size !== 33) throw new Error('Denne versjonen støtter bare 33 punkter');
+  if (size !== 33) throw new Error(t('cube.err.only33'));
   const count = size * size * size;
   // 1089 x 33; 1089 = 33 * 33, so rows are blue slices.
   const width = size * size;
@@ -48,7 +49,7 @@ export function generateGlobalCube(settings: DevelopSettings, size = 33): string
   let targetFbo: WebGLFramebuffer | null = null;
   let targetTex: WebGLTexture | null = null;
   try {
-    if (gl.getParameter(gl.MAX_TEXTURE_SIZE) < width) throw new Error('GPU støtter ikke LUT-teksturen');
+    if (gl.getParameter(gl.MAX_TEXTURE_SIZE) < width) throw new Error(t('cube.err.gpuLut'));
     const pixels = new Uint16Array(count * 4);
     for (let i = 0; i < count; i++) {
       const r = (i % size) / (size - 1);
@@ -101,7 +102,7 @@ export function generateGlobalCube(settings: DevelopSettings, size = 33): string
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, out);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       const error = gl.getError();
-      if (error !== gl.NO_ERROR) throw new Error(`GPU-avlesning feilet (${error})`);
+      if (error !== gl.NO_ERROR) throw new Error(t('cube.err.readback', { code: error }));
       for (let i = 0; i < count; i++) {
         const x = i % width;
         const y = Math.floor(i / width);
@@ -117,7 +118,7 @@ export function generateGlobalCube(settings: DevelopSettings, size = 33): string
       const out = new Uint8Array(count * 4);
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
       const error = gl.getError();
-      if (error !== gl.NO_ERROR) throw new Error(`GPU-avlesning feilet (${error})`);
+      if (error !== gl.NO_ERROR) throw new Error(t('cube.err.readback', { code: error }));
       for (let i = 0; i < count; i++) {
         const x = i % width;
         const y = Math.floor(i / width);

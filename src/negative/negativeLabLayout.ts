@@ -127,21 +127,23 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
 
   const classifyButton = (btn: HTMLButtonElement): 'left' | 'right' | 'more' => {
     const txt = (btn.textContent ?? '').trim().toLowerCase();
-    if (txt === 'eksporter png' || txt === 'export png') {
+    const is = (key: Parameters<typeof t>[0]) => txt === t(key).trim().toLowerCase();
+    const starts = (key: Parameters<typeof t>[0]) => txt.startsWith(t(key).trim().toLowerCase());
+    if (is('neg.exportPng') || txt === 'eksporter png' || txt === 'export png') {
       btn.classList.add('is-primary');
       return 'right';
     }
     if (
-      txt === 'lukk' || txt === 'close' ||
-      txt === 'lagre kopi i bibliotek' || txt === 'save copy to library' ||
-      txt === 'åpne i rediger' || txt === 'open in develop'
+      is('neg.close') || txt === 'lukk' || txt === 'close' ||
+      is('neg.saveCopy') || txt === 'lagre kopi i bibliotek' || txt === 'save copy to library' ||
+      is('neg.openInEditor') || txt === 'åpne i rediger' || txt === 'open in develop'
     ) return 'right';
     if (
-      txt.startsWith('mål filmbase') || txt.startsWith('sample film base') ||
-      txt.startsWith('avbryt måling') || txt.startsWith('cancel sampling') ||
-      txt.startsWith('vis positiv') || txt.startsWith('show positive') ||
-      txt.startsWith('vis originalnegativ') || txt.startsWith('show original negative') ||
-      txt.startsWith('smart konvertering') || txt.startsWith('smart convert')
+      starts('neg.measureBase') || txt.startsWith('mål filmbase') || txt.startsWith('sample film base') ||
+      starts('neg.measureCancel') || txt.startsWith('avbryt måling') || txt.startsWith('cancel sampling') ||
+      starts('neg.viewPos') || txt.startsWith('vis positiv') || txt.startsWith('show positive') ||
+      starts('neg.viewOrig') || txt.startsWith('vis originalnegativ') || txt.startsWith('show original negative') ||
+      starts('neg.smartConvert') || txt.startsWith('smart konvertering') || txt.startsWith('smart convert')
     ) {
       return 'left';
     }

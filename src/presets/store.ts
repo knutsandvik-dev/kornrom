@@ -1,5 +1,6 @@
 // Presets: fem innebygde filmpresets (JSON i denne mappen) + brukerens egne (lagret i katalogen).
 import { extractLook, sanitizeLook, type DevelopSettings, type Look } from "../develop/settings";
+import { t } from "../i18n";
 import dias100 from "./dias-100.json";
 import hverdag200 from "./hverdag-200.json";
 import kunstlys800 from "./kunstlys-800.json";
@@ -111,20 +112,20 @@ export class PresetStore {
   /** Lagrer gjeldende look som ny preset (eller overskriver en egen preset med samme navn). */
   async saveCurrent(name: string, settings: DevelopSettings): Promise<Preset> {
     const clean = name.trim().slice(0, MAX_NAME);
-    if (!clean) throw new Error("Presetet må ha et navn");
+    if (!clean) throw new Error(t("preset.err.needName"));
     if (BUILTIN_PRESETS.some((p) => p.name.toLowerCase() === clean.toLowerCase())) {
-      throw new Error(`«${clean}» er navnet på en innebygd preset – velg et annet navn`);
+      throw new Error(t("preset.err.builtinClash", { name: clean }));
     }
     const existing = this.user.find((p) => p.name.toLowerCase() === clean.toLowerCase());
     const preset: Preset = {
       id: existing?.id ?? `user-${Date.now().toString(36)}`,
       name: clean,
-      description: "Egen preset",
+      description: t("preset.userDesc"),
       builtin: false,
       look: extractLook(settings),
     };
     const next = existing ? this.user.map((p) => (p.id === existing.id ? preset : p)) : [...this.user, preset];
-    if (next.length > MAX_USER_PRESETS) throw new Error(`Maks ${MAX_USER_PRESETS} egne presets`);
+    if (next.length > MAX_USER_PRESETS) throw new Error(t("preset.err.max", { max: MAX_USER_PRESETS }));
     await this.persist(next);
     return preset;
   }

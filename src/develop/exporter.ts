@@ -5,6 +5,7 @@
 //
 // Piksler: rad for rad ovenfra, RGB interleaved, 8 bit (u8) eller 16 bit (u16 little-endian).
 import type { PassStages, RenderInput } from "../gl/pass";
+import { t } from "../i18n";
 import { Pipeline } from "../gl/pipeline";
 import type { LutData } from "./lut";
 import { loadFilmTable } from "../filmsim/filmTable";
@@ -89,12 +90,12 @@ function createTarget(gl: WebGL2RenderingContext, size: number, wantFloat: boole
   };
   // 16-bit TIFF krever float-rendering (EXT_color_buffer_float). Ellers: 8-bit reserve.
   if (wantFloat && gl.getExtension("EXT_color_buffer_float")) {
-    const t = tryMake(true);
-    if (t) return t;
+    const target = tryMake(true);
+    if (target) return target;
   }
-  const t = tryMake(false);
-  if (!t) throw new Error("Kunne ikke opprette eksportbuffer på GPU-en");
-  return t;
+  const target = tryMake(false);
+  if (!target) throw new Error(t("exp.err.gpuBuffer"));
+  return target;
 }
 
 const yieldToUi = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));

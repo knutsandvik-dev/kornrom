@@ -1,4 +1,5 @@
 // Tolker binær forhåndsvisning fra backend («KRP1»-format, se src-tauri/src/develop/preview.rs).
+import { t } from "../i18n";
 
 export interface PreviewImage {
   width: number;
@@ -13,16 +14,16 @@ const HEADER_LEN = 16;
 const FLAG_RAW = 1;
 
 export function parsePreview(buf: ArrayBuffer): PreviewImage {
-  if (buf.byteLength < HEADER_LEN) throw new Error("Ugyldig forhåndsvisning (for kort)");
+  if (buf.byteLength < HEADER_LEN) throw new Error(t("prev.err.short"));
   const view = new DataView(buf);
   const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
-  if (magic !== "KRP1") throw new Error(`Ugyldig forhåndsvisning (format «${magic}»)`);
+  if (magic !== "KRP1") throw new Error(t("prev.err.format", { magic }));
   const width = view.getUint32(4, true);
   const height = view.getUint32(8, true);
   const flags = view.getUint32(12, true);
   const expected = HEADER_LEN + width * height * 8;
   if (width === 0 || height === 0 || buf.byteLength !== expected) {
-    throw new Error(`Ugyldig forhåndsvisning (${width}×${height}, ${buf.byteLength} byte)`);
+    throw new Error(t("prev.err.size", { w: width, h: height, bytes: buf.byteLength }));
   }
   return {
     width,

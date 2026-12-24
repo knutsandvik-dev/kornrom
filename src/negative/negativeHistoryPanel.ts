@@ -10,7 +10,7 @@ function csvCell(value: unknown): string {
   return '"'+safe.replace(/"/g,'""')+'"';
 }
 function csvFor(run: Run, items: Item[]): string {
-  const head=['Kjøring','Tidspunkt','Original','Eksportfil','Status','Feil','Bredde','Høyde','Bitdybde'];
+  const head=[t('nhp.csv.run'),t('nhp.csv.time'),t('nhp.csv.orig'),t('nhp.csv.out'),t('nhp.csv.status'),t('nhp.csv.err'),t('nhp.csv.width'),t('nhp.csv.height'),t('nhp.csv.bitDepth')];
   const date=new Date(run.started_at*1000).toISOString();
   return '\ufeff'+[head,...items.map(i=>[run.id,date,i.source_path,i.output_path,i.status,i.error,i.width,i.height,i.bit_depth])]
     .map(row=>row.map(csvCell).join(';')).join('\r\n');

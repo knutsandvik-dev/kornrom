@@ -1,5 +1,6 @@
 // KR-BATCH-ANALYSE-V1: Read-only preview of per-image frame detection.
 import { api } from '../api';
+import { t } from '../i18n';
 import { parsePreview } from '../develop/previewData';
 import { analyzeFilmFrame } from './negativeFrame';
 /** Read-only per-frame result. Coordinates are in decoded preview pixels. */
@@ -15,14 +16,14 @@ function half(v: number): number {
 }
 export async function inspectNegativeFrames(ids: readonly number[], onProgress?: (done:number,total:number)=>void, onResult?: (result: FilmrollAnalysis) => void): Promise<string[]> {
   const unique = [...new Set(ids.filter(v=>Number.isSafeInteger(v) && v>0))];
-  if (!unique.length || unique.length > 10) throw new Error('Velg 1–10 RAW-bilder for første test.');
+  if (!unique.length || unique.length > 10) throw new Error(t('nbatch.pick1to10'));
   const lines: string[] = [];
   for (const [index,id] of unique.entries()) {
     try {
       // analyzeFilmFrame downscales to 400 px immediately, so request 512 px instead of 2800 px.
       const decoded = parsePreview(await api.loadPreview(id, 512));
       const {width:w,height:h,data} = decoded;
-      if (w<120 || h<120 || w*h>12000000) throw new Error('Ugyldig bildestørrelse');
+      if (w<120 || h<120 || w*h>12000000) throw new Error(t('neg.badSize'));
       const bytes = new Uint8ClampedArray(w*h*4);
       for (let i=0;i<w*h;i++) {
         for(let c=0;c<3;c++) {
@@ -36,8 +37,8 @@ export async function inspectNegativeFrames(ids: readonly number[], onProgress?:
  // KR_ROLL_ANALYSIS_V2: report actual crop coordinates without writing sidecars.
  onResult?.(f ? { id, status: f.confidence >= 0.8 ? 'review' : 'uncertain', frame: { ...f }, width: w, height: h }
               : { id, status: 'no-frame', frame: null, width: w, height: h });
-      lines.push(f ? `ID ${id}: sikkerhet ${f.confidence.toFixed(2)}, vinkel ${f.angle.toFixed(1)}°, ramme ${f.w} × ${f.h}` : `ID ${id}: ingen filmramme funnet`);
-    } catch(e) { onResult?.({ id, status: 'error', frame: null, error: String(e) }); lines.push(`ID ${id}: feil ${String(e)}`); }
+      lines.push(f ? t('nbatch.lineFrame', { id, conf: f.confidence.toFixed(2), deg: f.angle.toFixed(1), w: f.w, h: f.h }) : t('nbatch.lineNoFrame', { id }));
+    } catch(e) { onResult?.({ id, status: 'error', frame: null, error: String(e) }); lines.push(t('nbatch.lineErr', { id, err: String(e) })); }
     onProgress?.(index+1,unique.length);
   }
   return lines;

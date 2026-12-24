@@ -114,11 +114,11 @@ function processToolbar(toolbar: HTMLElement): void {
     child.dataset.krTb = "1";
 
     // UI-25E / UX-1: Eksport er hovedhandling; Gjennomgang og Sammenlign ligger synlig på verktøylinjen.
-    if (/^(eksporter|export)/i.test(text) && !/negativ|konverter|convert/i.test(text)) {
+    if (/^(eksporter|export|sádde olggos)/i.test(text) && !/negativ|konverter|convert|negatiiv/i.test(text)) {
       child.classList.add("kr-tb-primary");
       continue;
     }
-    if (/^(gjennomgang|sammenlign|review|compare)/i.test(text)) {
+    if (/^(gjennomgang|sammenlign|review|compare|čađačájehus|buohtastahte)/i.test(text)) {
       continue;
     }
 

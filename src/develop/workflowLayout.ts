@@ -8,12 +8,12 @@ const KEY = 'kornrom.ui31.open.v1';
 const MODE_KEY = 'kornrom.ui31.mode.v1';
 const SIMPLE_GROUPS = new Set<string>(['basic', 'film', 'geometry']);
 const GROUPS = [
-  { id: 'basic', title: t('wf.basic'), defaultOpen: true, match: /eksponering|lys|farge|hvitbalanse|hsl|tone|kurve|exposure|light|color|white balance|curve/i },
-  { id: 'film', title: t('wf.film'), defaultOpen: false, match: /preset|film|korn|grain|lut|halation|split|vignett|vignette/i },
-  { id: 'local', title: t('wf.local'), defaultOpen: false, match: /lokale|local|maske|mask|pensel|brush|gradert|radielt/i },
-  { id: 'detail', title: t('wf.detail'), defaultOpen: false, match: /detalj|detail|skarphet|sharp|støy|noise/i },
-  { id: 'raw', title: t('wf.raw'), defaultOpen: false, match: /objektiv|lens|raw|fremkalling|development/i },
-  { id: 'geometry', title: t('wf.geometry'), defaultOpen: false, match: /utsnitt|beskjær|crop|straighten|geometri|geometry|rotasjon|rotate/i },
+  { id: 'basic', title: t('wf.basic'), defaultOpen: true, match: /eksponering|lys|farge|hvitbalanse|hsl|tone|kurve|exposure|light|color|white balance|curve|vilgesbalánsa|tona|gárrá|gávva|ivdni|ivnnit/i },
+  { id: 'film', title: t('wf.film'), defaultOpen: false, match: /preset|film|korn|grain|lut|halation|split|vignett|vignette|ovdaheivehus|ovdaásahus|filbma|gorna|juohke-tonen|vigneahtta/i },
+  { id: 'local', title: t('wf.local'), defaultOpen: false, match: /lokale|local|maske|mask|pensel|brush|gradert|radielt|báikkálaš/i },
+  { id: 'detail', title: t('wf.detail'), defaultOpen: false, match: /detalj|detail|skarphet|sharp|støy|noise|detálj/i },
+  { id: 'raw', title: t('wf.raw'), defaultOpen: false, match: /objektiv|lens|raw|fremkalling|development|objektiiva/i },
+  { id: 'geometry', title: t('wf.geometry'), defaultOpen: false, match: /utsnitt|beskjær|crop|straighten|geometri|geometry|rotasjon|rotate|čuohpa|njuolgga/i },
 ] as const;
 
 type GroupId = (typeof GROUPS)[number]['id'];

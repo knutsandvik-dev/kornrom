@@ -3,6 +3,7 @@
  */
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
+import { t } from '../i18n';
 
 export interface NegativeSettings {
   filmBase: [number, number, number];
@@ -79,10 +80,10 @@ export function copyNegativeSettings(settings: NegativeSettings): void {
 }
 export function pasteNegativeSettings(fileIds: readonly number[]): number {
   const raw = localStorage.getItem(COPY);
-  if (!raw) throw new Error('Kopier innstillingene fra et negativ først.');
+  if (!raw) throw new Error(t('nbatch.copyFirst'));
   const settings = sanitizeNegativeSettings(JSON.parse(raw) as unknown);
   const ids = [...new Set(fileIds.filter(id => Number.isSafeInteger(id) && id > 0))];
-  if (ids.length > 10000) throw new Error('Maks 10 000 bilder per operasjon');
+  if (ids.length > 10000) throw new Error(t('nbatch.max10k'));
   for (const id of ids) localStorage.setItem(PREFIX + id, JSON.stringify(settings));
   return ids.length;
 }

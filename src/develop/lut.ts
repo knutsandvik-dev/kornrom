@@ -3,6 +3,7 @@
 //
 // LUT-er brukes i perseptuelt rom (sRGB-kodet 0–1, etter tonekurven) – samme som de fleste
 // kreative .cube-filer for foto/video med Rec.709/sRGB-inndata forventer.
+import { t } from "../i18n";
 
 export interface LutData {
   size: number;
@@ -36,36 +37,36 @@ export function parseCube(text: string): LutData {
         case "LUT_3D_SIZE":
           size = Number(parts[1]);
           if (!Number.isInteger(size) || size < MIN_LUT_SIZE || size > MAX_LUT_SIZE) {
-            throw new Error(`Ugyldig LUT_3D_SIZE (${parts[1] ?? "mangler"}) – må være ${MIN_LUT_SIZE}–${MAX_LUT_SIZE}`);
+            throw new Error(t("lut.err.badSize", { val: parts[1] ?? t("lut.err.missing"), min: MIN_LUT_SIZE, max: MAX_LUT_SIZE }));
           }
           break;
         case "LUT_1D_SIZE":
-          throw new Error("1D-LUT støttes ikke – bruk en 3D-LUT (.cube med LUT_3D_SIZE)");
+          throw new Error(t("lut.err.no1d"));
         case "DOMAIN_MIN":
         case "DOMAIN_MAX": {
           const expect = head === "DOMAIN_MIN" ? 0 : 1;
           const ok = parts.slice(1, 4).every((v) => Math.abs(Number(v) - expect) < 1e-6);
-          if (!ok) throw new Error(`${head} ${parts.slice(1).join(" ")} støttes ikke (bare 0–1)`);
+          if (!ok) throw new Error(t("lut.err.domain", { head, vals: parts.slice(1).join(" ") }));
           break;
         }
         case "LUT_3D_INPUT_RANGE":
-          throw new Error("LUT_3D_INPUT_RANGE støttes ikke");
+          throw new Error(t("lut.err.inputRange"));
         default:
           break; // TITLE og ukjente nøkkelord ignoreres
       }
       continue;
     }
-    if (parts.length < 3) throw new Error(`Linje ${n + 1}: forventet tre tall`);
+    if (parts.length < 3) throw new Error(t("lut.err.lineCount", { line: n + 1 }));
     for (let i = 0; i < 3; i++) {
       const v = Number(parts[i]);
-      if (!Number.isFinite(v)) throw new Error(`Linje ${n + 1}: «${parts[i] ?? ""}» er ikke et tall`);
+      if (!Number.isFinite(v)) throw new Error(t("lut.err.lineNan", { line: n + 1, val: parts[i] ?? "" }));
       values.push(v);
     }
   }
-  if (size === 0) throw new Error("Mangler LUT_3D_SIZE");
+  if (size === 0) throw new Error(t("lut.err.noSize"));
   const expected = size * size * size * 3;
   if (values.length !== expected) {
-    throw new Error(`Feil antall verdier: ${values.length / 3} rader, forventet ${size ** 3}`);
+    throw new Error(t("lut.err.badCount", { got: values.length / 3, expected: size ** 3 }));
   }
   return { size, data: Float32Array.from(values) };
 }
@@ -183,7 +184,7 @@ function applyProfile(profile: BuiltinProfile, r: number, g: number, b: number):
 
 export function generateBuiltin(id: string, size = BUILTIN_SIZE): LutData {
   const profile = BUILTIN_PROFILES.find((p) => p.id === id);
-  if (!profile) throw new Error(`Ukjent innebygd LUT «${id}»`);
+  if (!profile) throw new Error(t("lut.err.unknownBuiltin", { id }));
   const data = new Float32Array(size * size * size * 3);
   let i = 0;
   for (let bi = 0; bi < size; bi++) {

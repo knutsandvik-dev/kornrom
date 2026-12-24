@@ -1,5 +1,6 @@
 /** v4.5A-3: Save copied negative settings to per-image sidecars, one at a time. */
 import { invoke } from '@tauri-apps/api/core';
+import { t } from '../i18n';
 import { getCopiedNegativeSettings, getNegativeSettings, pasteNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import type { FilmPresetValues } from './negativePresets';
 
@@ -41,8 +42,8 @@ export async function applyLookToRollSidecars(
   onProgress?: (done: number, total: number) => void,
 ): Promise<SidecarBatchResult> {
   const ids = [...new Set(fileIds.filter(id => Number.isSafeInteger(id) && id > 0))];
-  if (!ids.length) throw new Error('Ingen andre bilder i filmrullen.');
-  if (ids.length > 1000) throw new Error('Maks 1000 bilder per operasjon.');
+  if (!ids.length) throw new Error(t('nbatch.noOthersRoll'));
+  if (ids.length > 1000) throw new Error(t('nbatch.max1k'));
   let saved = 0;
   const errors: string[] = [];
   for (const [index, fileId] of ids.entries()) {
@@ -59,7 +60,7 @@ export async function applyLookToRollSidecars(
       } catch { /* best effort local mirror */ }
       saved++;
     } catch (err) {
-      errors.push(`Bilde-ID ${fileId}: ${String(err)}`);
+      errors.push(t('nbatch.itemErr', { id: fileId, err: String(err) }));
     }
     onProgress?.(index + 1, ids.length);
   }
@@ -71,10 +72,10 @@ export async function saveCopiedNegativeSidecars(
   onProgress?: (done: number, total: number) => void,
 ): Promise<SidecarBatchResult> {
   const settings = getCopiedNegativeSettings();
-  if (!settings) throw new Error('Kopier negativinnstillinger fra et bilde først.');
+  if (!settings) throw new Error(t('nbatch.copyFromImgFirst'));
   const ids = [...new Set(fileIds.filter(id => Number.isSafeInteger(id) && id > 0))];
-  if (!ids.length) throw new Error('Ingen RAW-bilder valgt.');
-  if (ids.length > 1000) throw new Error('Maks 1000 bilder per operasjon.');
+  if (!ids.length) throw new Error(t('nbatch.noRawSelected'));
+  if (ids.length > 1000) throw new Error(t('nbatch.max1k'));
   const json = JSON.stringify({ version: 1, settings });
   let saved = 0;
   const errors: string[] = [];
@@ -85,7 +86,7 @@ export async function saveCopiedNegativeSidecars(
       pasteNegativeSettings([fileId]);
       saved++;
     } catch (err) {
-      errors.push(`Bilde-ID ${fileId}: ${String(err)}`);
+      errors.push(t('nbatch.itemErr', { id: fileId, err: String(err) }));
     }
     onProgress?.(index + 1, ids.length);
   }

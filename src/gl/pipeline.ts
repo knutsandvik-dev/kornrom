@@ -1,6 +1,7 @@
 // WebGL2-pipeline: laster lineær RGBA16F-tekstur og tegner den gjennom piksel-passene
 // direkte til lerretet, med zoom/panorering. Gjengis kun ved behov (ingen animasjonsløkke).
 import { CURVE_SAMPLES, isIdentityCurve, sampleCurve } from "../develop/curve";
+import { t } from "../i18n";
 import type { LutData } from "../develop/lut";
 import type { FilmTable } from "../filmsim/filmTable";
 import { HalationRenderer } from "./halation";
@@ -118,7 +119,7 @@ void main() {
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type);
-  if (!shader) throw new Error("Kunne ikke opprette shader");
+  if (!shader) throw new Error(t("gl.err.shader"));
   // GLSL ES tillater bare ASCII. Norske tegn finnes kun i kommentarer – fjern dem for sikkerhets skyld.
   gl.shaderSource(shader, source.replace(/[^\x00-\x7F]/g, ""));
   gl.compileShader(shader);
@@ -126,7 +127,7 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
     const log = gl.getShaderInfoLog(shader) ?? "ukjent feil";
     gl.deleteShader(shader);
     console.error(source);
-    throw new Error(`Shaderfeil: ${log}`);
+    throw new Error(t("gl.err.shaderLog", { log }));
   }
   return shader;
 }
@@ -169,7 +170,7 @@ export class Pipeline {
       preserveDrawingBuffer: false,
       powerPreference: "high-performance",
     });
-    if (!gl) throw new Error("WebGL2 er ikke tilgjengelig");
+    if (!gl) throw new Error(t("gl.err.noWebgl2"));
     this.gl = gl;
     this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.init();
@@ -185,7 +186,7 @@ export class Pipeline {
     const vs = compile(gl, gl.VERTEX_SHADER, VERTEX);
     const fs = compile(gl, gl.FRAGMENT_SHADER, fragmentSource(this.stages));
     const program = gl.createProgram();
-    if (!program) throw new Error("Kunne ikke opprette shaderprogram");
+    if (!program) throw new Error(t("gl.err.program"));
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
@@ -194,10 +195,10 @@ export class Pipeline {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(program) ?? "ukjent feil";
       gl.deleteProgram(program);
-      throw new Error(`Lenkefeil: ${log}`);
+      throw new Error(t("gl.err.linkLog", { log }));
     }
     const vao = gl.createVertexArray();
-    if (!vao) throw new Error("Kunne ikke opprette VAO");
+    if (!vao) throw new Error(t("gl.err.vao"));
     this.program = program;
     this.vao = vao;
     this.uniforms.clear();
@@ -220,7 +221,7 @@ export class Pipeline {
 
   setImage(width: number, height: number, data: Uint16Array): void {
     if (width > this.maxTextureSize || height > this.maxTextureSize) {
-      throw new Error(`Bildet (${width}×${height}) er større enn GPU-en støtter (${this.maxTextureSize})`);
+      throw new Error(t("gl.err.tooBig", { w: width, h: height, max: this.maxTextureSize }));
     }
     this.image = { width, height, data };
     this.upload(this.image);
@@ -259,7 +260,7 @@ export class Pipeline {
   /** Registrerer LUT-data. Teksturen lages ved første bruk. */
   setLut(id: string, lut: LutData): void {
     const size = lut.size;
-    if (size > 256 || lut.data.length !== size * size * size * 3) throw new Error("Ugyldig LUT-data");
+    if (size > 256 || lut.data.length !== size * size * size * 3) throw new Error(t("gl.err.badLut"));
     this.lutData.set(id, lut);
     const old = this.lutTextures.get(id);
     if (old) this.gl.deleteTexture(old);
@@ -296,7 +297,7 @@ export class Pipeline {
   private createCurveTexture(): WebGLTexture {
     const gl = this.gl;
     const tex = gl.createTexture();
-    if (!tex) throw new Error("Kunne ikke opprette kurvetekstur");
+    if (!tex) throw new Error(t("gl.err.curveTex"));
     gl.activeTexture(gl.TEXTURE0 + UNIT_CURVE);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     const identity = new Float32Array(CURVE_SAMPLES).map((_, i) => i / (CURVE_SAMPLES - 1));
@@ -311,7 +312,7 @@ export class Pipeline {
   private createLutTexture(lut: LutData): WebGLTexture {
     const gl = this.gl;
     const tex = gl.createTexture();
-    if (!tex) throw new Error("Kunne ikke opprette LUT-tekstur");
+    if (!tex) throw new Error(t("gl.err.lutTex"));
     gl.activeTexture(gl.TEXTURE0 + UNIT_LUT);
     gl.bindTexture(gl.TEXTURE_3D, tex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);

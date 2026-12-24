@@ -1,5 +1,6 @@
 // NEGATIVLAB7B-LINEAR: experimental negative conversion on the linear RAW preview (float32).
 import { onCatalogSettingsSynced, persistCatalogSetting } from '../util/catalogSettings';
+import { t } from '../i18n';
 // Unlike Klassisk, nothing is clipped or sRGB-encoded before inversion, and film base
 // correction works on linear transmission. Not a calibrated film profile.
 
@@ -67,7 +68,7 @@ export function convertLinearNegative(
     return D_MAX;
   };
   // A very small or empty ROI is not valid for normalization.
-  if (count < 128) throw new Error('For lite motivområde for RAW-normalisering. Utvid markeringen eller slå av valget.');
+  if (count < 128) throw new Error(t('nbatch.roiTooSmall'));
   const lo = pct(region ? 0.01 : 0.005);
   const hi = Math.max(lo + 0.05, pct(region ? 0.99 : 0.995));
   // NEGATIVLAB7F-CHANNEL: per-channel black/white point in density space, before the tone curve.
@@ -184,12 +185,28 @@ const toneP = 1 + strength * (fullToneP - 1); // NEGATIVLAB7E-TONESTRENGTH
     }
   }
   const balanceInfo = bal > 0
-    ? ` \u00b7 kanalbalanse ${Math.round(bal * 100)} % (R ${loC[0].toFixed(2)}-${hiC[0].toFixed(2)}, G ${loC[1].toFixed(2)}-${hiC[1].toFixed(2)}, B ${loC[2].toFixed(2)}-${hiC[2].toFixed(2)})`
+    ? t('nbatch.linBalInfo', {
+      pct: Math.round(bal * 100),
+      rLo: loC[0].toFixed(2), rHi: hiC[0].toFixed(2),
+      gLo: loC[1].toFixed(2), gHi: hiC[1].toFixed(2),
+      bLo: loC[2].toFixed(2), bHi: hiC[2].toFixed(2),
+    })
     : '';
-  const info = (profile ? ` \u00b7 referanseprofil (${pairProfiles.length} bilde${pairProfiles.length === 1 ? '' : 'r'}; tonekurve og kanalbalanse ignoreres)` : '') + balanceInfo + ` · ${region ? "Motivbasert tetthet" : "Hele negativet"} · RAW lineær: base ${baseLin.map((v) => v.toFixed(3)).join('/')} · tetthet ${lo.toFixed(2)}–${hi.toFixed(2)} · skulder ${Math.round((shouldered / (n * 3)) * 100)} %`;
+  const refInfo = profile
+    ? (pairProfiles.length === 1 ? t('nbatch.linRefOne') : t('nbatch.linRefMany', { n: pairProfiles.length }))
+    : '';
+  const info = refInfo + balanceInfo + t('nbatch.linBaseInfo', {
+    region: t(region ? 'nbatch.linRegionMotif' : 'nbatch.linRegionFull'),
+    base: baseLin.map((v) => v.toFixed(3)).join('/'),
+    lo: lo.toFixed(2),
+    hi: hi.toFixed(2),
+    sh: Math.round((shouldered / (n * 3)) * 100),
+  });
   return {
     image: new ImageData(out, width, height),
-    info: strength > 0 ? `${info} · naturlig tone ${Math.round(strength * 100)} % (mellomtone ${mid.toFixed(2)}, p ${toneP.toFixed(2)})` : info,
+    info: strength > 0
+      ? info + t('nbatch.linNatTone', { pct: Math.round(strength * 100), mid: mid.toFixed(2), p: toneP.toFixed(2) })
+      : info,
   };
 }
 // NEGATIVLAB7D-TONE: lets the caller choose the tone curve without changing the 7B/7C call.

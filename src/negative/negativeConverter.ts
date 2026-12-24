@@ -227,23 +227,25 @@ refInput.addEventListener('change', async () => {
     refCanvas.width = Math.max(1, Math.round(bmp.width * scale));
     refCanvas.height = Math.max(1, Math.round(bmp.height * scale));
     const refCtx = refCanvas.getContext('2d');
-    if (!refCtx) throw new Error('Canvas er ikke tilgjengelig');
+    if (!refCtx) throw new Error(t('neg.err.noCanvas'));
     refCtx.drawImage(bmp, 0, 0, refCanvas.width, refCanvas.height);
     bmp.close();
     requestReferenceLearning(refCtx.getImageData(0, 0, refCanvas.width, refCanvas.height), () => {
       refCheck.disabled = false;
       refCheck.checked = true;
       const count = referenceProfileCount();
-      status.textContent = `Referanseprofil oppdatert: ${count} bilde${count === 1 ? '' : 'r'}.`;
+      status.textContent = count === 1
+        ? t('neg.status.refUpdatedOne')
+        : t('neg.status.refUpdatedMany', { n: count });
     });
     if (colorMode.value !== 'rawlinear') {
       colorMode.value = 'rawlinear';
       colorMode.dispatchEvent(new Event('change'));
     }
-    status.textContent = `L\u00e6rer profil fra ${file.name} \u2026`;
+    status.textContent = t('neg.status.refLearning', { name: file.name });
     schedule();
   } catch (err) {
-    status.textContent = `Kunne ikke lese referansebildet: ${String(err)}`;
+    status.textContent = t('neg.status.refReadErr', { err: String(err) });
   }
 });
 refCheck.addEventListener('change', () => { setReferenceProfileEnabled(refCheck.checked); schedule(); });
@@ -251,10 +253,10 @@ const refReset = document.createElement('button'); refReset.type = 'button';
 refReset.textContent = t('neg.refReset');
 refReset.addEventListener('click', async () => {
   if (!hasReferenceProfile()) return;
-  if (!(await ask(`Fjerne referanseprofilen (${referenceProfileCount()} bilder)?`, { title: 'Nullstill referanseprofil', kind: 'warning' }))) return;
+  if (!(await ask(t('neg.ref.resetAsk', { n: referenceProfileCount() }), { title: t('neg.ref.resetTitle'), kind: 'warning' }))) return;
   clearReferenceProfile();
   refCheck.checked = false; refCheck.disabled = true;
-  status.textContent = 'Referanseprofilen er fjernet.';
+  status.textContent = t('neg.status.refCleared');
   schedule();
 });
 refRow.append(refButton, refReset, refLabel, refInput);
@@ -284,20 +286,20 @@ const applyUltramaxPreset = (): void => {
   rollCheck.checked = true;
   try { localStorage.setItem('kornrom.negative.ultramaxPreset', '1'); } catch { /* ignore */ }
   status.textContent = visualRect
-    ? 'UltraMax-oppsett brukt.'
-    : 'UltraMax-oppsett brukt. M\u00e5l filmbasen og marker filmruta.';
+    ? t('neg.status.ultramaxApplied')
+    : t('neg.status.ultramaxNeedFrame');
   schedule();
 };
 const rollPreset = document.createElement('button'); rollPreset.type = 'button';
 rollPreset.textContent = t('neg.rollPreset');
-rollPreset.title = 'Setter RAW line\u00e6r, EV 0, gamma 1, auto-fargebalanse 0, kanalbalanse 0, normalisering fra filmrute p\u00e5, tonekurve og referanseprofil av, rullprofil p\u00e5. Huskes for neste negativ.';
+rollPreset.title = t('neg.tip.rollPreset');
 rollPreset.addEventListener('click', applyUltramaxPreset);
 controls.append(rollPreset);
 try {
   if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') queueMicrotask(applyUltramaxPreset);
 } catch { /* ignore */ }
 rawToneStrength.parentElement!.hidden = false;
-colorMode.title = 'Klassisk beholder tidligere resultat. Naturlig demper fargemetning og beskytter lyse partier. Dias / Positiv hopper over invertering.';
+colorMode.title = t('neg.tip.colorMode');
 let lastColorMotor: 'classic' | 'natural' | 'density' | 'rawlinear' = 'classic';
 const negTypeBar = document.createElement('div');
 negTypeBar.className = 'kr-mode-switch kr-neg-mode-switch';
@@ -451,7 +453,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
         ? { angle: Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10, confidence: frame.confidence }
         : estimateStraighten(source);
     if (estimate.confidence < 0.24) {
-      status.textContent = 'Fant ingen tydelig filmkant. Bruk manuell retting.';
+      status.textContent = t('neg.status.noEdge');
       return;
     }
     geometry.straighten = estimate.angle;
@@ -459,7 +461,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     straightenOut.textContent = `${estimate.angle.toFixed(1)}°`;
     status.textContent = t('neg.straightenProposed', { deg: estimate.angle.toFixed(1) });
   });
-  auto.title = 'Finner filmruta og estimerer skjevhet fra kantene. Kontroller resultatet manuelt.'; // NEGATIVLAB8L-V4
+  auto.title = t('neg.tip.autoStraighten'); // NEGATIVLAB8L-V4
   geoButton(t('neg.resetGeo'), () => {
     geometry.quarterTurns = 0; geometry.mirrorX = geometry.mirrorY = false;
     geometry.straighten = 0; straighten.value = '0'; straightenOut.textContent = '0°';
@@ -490,7 +492,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     if (input === null) return;
     const pct = Number(input.replace(',', '.'));
     if (!Number.isFinite(pct) || pct < 0 || pct > 10) {
-      cropInfo.textContent = 'Skriv et tall mellom 0 og 10.';
+      cropInfo.textContent = t('neg.crop.range010');
       return;
     }
     const before = { ...visualRect };
@@ -503,7 +505,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     };
     if (next.w <= 0 || next.h <= 0 || next.x < 0 || next.y < 0 ||
         next.x + next.w > 1.00001 || next.y + next.h > 1.00001) {
-      cropInfo.textContent = 'Ugyldig utsnitt. Ingen endring.';
+      cropInfo.textContent = t('neg.crop.invalidNoChange');
       return;
     }
     visualRect = next;
@@ -573,7 +575,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     cropAspectRatio = nextRatio;
     if (!cropEditing) cropMode = 'visual';
     if (cropEditing) showSelection();
-    cropInfo.textContent = `Orientering byttet · ${Math.round(visualRect.w * f.w)} × ${Math.round(visualRect.h * f.h)}`;
+    cropInfo.textContent = t('neg.crop.swapped', { w: Math.round(visualRect.w * f.w), h: Math.round(visualRect.h * f.h) });
     schedule();
   });
   cropAspectRow.append(cropAspectSelect, cropSwapBtn);
@@ -770,7 +772,7 @@ dialog.addEventListener('keydown', ev => {
       if (prev) {
         applyingHistory = true;
         try { applySettings(prev); } finally { applyingHistory = false; }
-        status.textContent = 'Angret siste endring.';
+        status.textContent = t('neg.status.undone');
       }
       return;
     }
@@ -780,7 +782,7 @@ dialog.addEventListener('keydown', ev => {
       if (next) {
         applyingHistory = true;
         try { applySettings(next); } finally { applyingHistory = false; }
-        status.textContent = 'Gjorde om endring.';
+        status.textContent = t('neg.status.redone');
       }
       return;
     }
@@ -857,7 +859,7 @@ smartConvertButton.addEventListener('click', async () => {
     const img = source!;
     const frame = analyzeFilmFrame(img);
     if (!frame || frame.confidence < 0.30) {
-      status.textContent = 'V6: Usikker filmramme. Ingen filmbase endret.';
+      status.textContent = t('neg.v6Uncertain');
       return null;
     }
     type Patch = { rgb: RGB; spread: number };
@@ -915,7 +917,7 @@ smartConvertButton.addEventListener('click', async () => {
     // KR-SMART-AUTOCROP-FIX-V2: Same crop path as the working Auto beskjær button.
 const frame = analyzeFilmFrame(source!);
 if (!frame || frame.confidence < 0.30) {
-  status.textContent = 'Usikker filmramme i originalnegativet. Ingen endring.';
+  status.textContent = t('neg.status.uncertainFrameOrig');
   return;
 }
 const proposedAngle = Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10;
@@ -924,7 +926,7 @@ if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) return;
     if (!(await ask(t('neg.smartConfirm', { base: proposedBase.join(' / '), deg: proposedAngle.toFixed(1) }), { title: t('neg.smartConvert'), kind: 'info' }))) return;
     // Commit only after all independent analyses succeed and user accepts.
     base = proposedBase;
-    baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (Smart konvertering)`;
+    baseText.textContent = t('neg.base.smart', { base: base.join(' / ') });
     geometry.straighten = proposedAngle;
 straighten.value = String(geometry.straighten);
 straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`;
@@ -936,7 +938,7 @@ cropMode = 'auto';
     negativeViewButton.textContent = t('neg.viewOrig');
     applyUltramaxPreset();
     schedule();
-    status.textContent = 'Smart konvertering brukt. Kontroller farger og utsnitt.';
+    status.textContent = t('neg.status.smartApplied');
   });
   actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
 
@@ -1057,7 +1059,7 @@ cropMode = 'auto';
     } else {
       applyPresetValues(chosen.values);
     }
-    status.textContent = `Preset «${chosen.name}» brukt. Filmbase og utsnitt beholdes.`;
+    status.textContent = t('neg.status.presetApplied', { name: chosen.name });
   });
 
   presetSaveBtn.addEventListener('click', () => {
@@ -1088,7 +1090,7 @@ cropMode = 'auto';
       try {
         const saved = saveUserFilmPreset(nameInput.value, extractPresetValues(snapshot()));
         updatePresetUi(saved.id);
-        status.textContent = `Lagret preset «${saved.name}».`;
+        status.textContent = t('neg.status.presetSaved', { name: saved.name });
         modal.close();
       } catch (err) {
         modalError.textContent = String(err);
@@ -1110,14 +1112,14 @@ cropMode = 'auto';
   presetDeleteBtn.addEventListener('click', async () => {
     const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
     if (!chosen || chosen.builtin) return;
-    const confirmed = await ask(`Vil du slette preseten «${chosen.name}»?`, {
+    const confirmed = await ask(t('neg.status.presetDeleteAsk', { name: chosen.name }), {
       title: 'Slett preset',
       kind: 'warning',
     });
     if (!confirmed) return;
     if (deleteUserFilmPreset(chosen.id)) {
       updatePresetUi('builtin:classic');
-      status.textContent = `Preset «${chosen.name}» slettet.`;
+      status.textContent = t('neg.status.presetDeleted', { name: chosen.name });
     }
   });
 
@@ -1137,7 +1139,7 @@ cropMode = 'auto';
       return;
     }
     applyPresetValues(extractPresetValues(copied));
-    status.textContent = 'Kopierte innstillinger limt inn. Filmbase, utsnitt og geometri beholdes.';
+    status.textContent = t('neg.status.lookPasted');
   });
 
   applyRollBtn.addEventListener('click', async () => {
@@ -1158,13 +1160,13 @@ cropMode = 'auto';
       const res = await applyLookToRollSidecars(
         targets.map(f => f.id),
         look,
-        (done, total) => { status.textContent = `Oppdaterer filmrull ${done}/${total}…`; },
+        (done, total) => { status.textContent = t('neg.status.rollUpdating', { done, total }); },
       );
       status.textContent = res.failed === 0
         ? t('neg.rollApplyOk', { n: res.saved })
         : t('neg.rollApplyPartial', { saved: res.saved, failed: res.failed });
     } catch (err) {
-      status.textContent = `Kunne ikke oppdatere filmrullen: ${String(err)}`;
+      status.textContent = t('neg.status.rollUpdateErr', { err: String(err) });
     } finally {
       applyRollBtn.disabled = false;
     }
@@ -1241,12 +1243,12 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
    if (!source) { status.textContent = t('neg.openFirst'); return; }
    const frame = analyzeFilmFrame(source);
    if (!frame || frame.confidence < 0.65) {
-     status.textContent = 'Usikker filmramme. Ingen automatisk endring.';
+     status.textContent = t('neg.status.uncertainFrameAuto');
      return;
    }
    const proposedAngle = Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10;
    if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) {
-     status.textContent = 'Ugyldig vinkel. Ingen endring.';
+     status.textContent = t('neg.status.invalidAngle');
      return;
    }
    // Measure crop in the same transformed coordinate system as export.
@@ -1255,7 +1257,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
    const srcCtx = srcCanvas.getContext('2d');
    const geoCanvas = document.createElement('canvas');
    const geoCtx = geoCanvas.getContext('2d', { willReadFrequently: true });
-   if (!srcCtx || !geoCtx) { status.textContent = 'Canvas utilgjengelig.'; return; }
+   if (!srcCtx || !geoCtx) { status.textContent = t('neg.status.canvasUnavail'); return; }
    srcCtx.putImageData(source, 0, 0);
    const proposedGeometry = { ...geometry, straighten: proposedAngle };
    drawGeometry(geoCtx, srcCanvas, proposedGeometry);
@@ -1271,7 +1273,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
    if (proposedCrop.x < 0 || proposedCrop.y < 0 || proposedCrop.w < 0.55 ||
        proposedCrop.h < 0.55 || proposedCrop.x + proposedCrop.w > 1 ||
        proposedCrop.y + proposedCrop.h > 1) {
-     status.textContent = 'Utrygt utsnitt. Ingen endring.';
+     status.textContent = t('neg.status.unsafeCrop');
      return;
    }
    // SMARTANALYSE-BASE-3: Test top/bottom unexposed film border in ORIGINAL pixels.
@@ -1323,10 +1325,10 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
      ? t('neg.smartAnalyseAskBase', { base: proposedBase.join(' / ') })
      : t('neg.smartAnalyseAskNoBase');
    void (async () => {
-     if (!(await ask(message, { title: 'Smart analyse', kind: 'info' }))) return;
+     if (!(await ask(message, { title: t('neg.status.smartAnalyseTitle'), kind: 'info' }))) return;
      if (proposedBase) {
        base = [...proposedBase] as RGB;
-       baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (automatisk)`;
+       baseText.textContent = t('neg.base.autoLabel', { base: base.join(' / ') });
      }
      geometry.straighten = proposedAngle;
      straighten.value = String(proposedAngle);
@@ -1409,18 +1411,18 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   copyBaseOnly.addEventListener('click', () => {
     if (!source || base.every(v => v === 255)) { status.textContent = t('neg.measureManualFirst'); return; }
     copyRollFilmBase([...base] as RGB);
-    status.textContent = `Filmbase RGB ${base.join(' / ')} kopiert. Velg RAW-bilder i biblioteket.`;
+    status.textContent = t('neg.status.baseCopied', { base: base.join(' / ') });
   });
   actions.append(copyBaseOnly);
   copyAll.addEventListener('click', () => {
     if (!source) { status.textContent = t('neg.openFirst'); return; }
     copyNegativeSettings(snapshot());
     quickPasteBtn.disabled = false;
-    status.textContent = 'Negativinnstillinger kopiert. Velg bilder i biblioteket og trykk «Lim inn negativ». ';
+    status.textContent = t('neg.status.negCopied');
   });
   const applySettings = (v: NegativeSettings): void => {
     base = [...v.filmBase] as RGB;
-    baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`;
+    baseText.textContent = t('neg.base.plain', { base: base.join(' / ') });
     exposure.value = String(v.exposure); gamma.value = String(v.gamma);
     balanceStrength.value = String(v.autoBalance);
     if (v.colorMode !== undefined) {
@@ -1499,7 +1501,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
           visualRect = { x: found.x / fullW, y: found.y / fullH,
             w: found.w / fullW, h: found.h / fullH };
           cropMode = 'visual';
-        } else cropInfo.textContent = 'Ingen sikker filmramme funnet.';
+        } else cropInfo.textContent = t('neg.crop.noSafeFrame');
       }
       if (cropMode === 'manual') activeCrop = insetRect(fullW, fullH, Number(inset.value) / 100);
       else if (cropMode === 'visual' && visualRect) {
@@ -1518,7 +1520,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
         const cut = cropCanvas(full, activeCrop);
         canvas.width = cut.width; canvas.height = cut.height;
         negCtx.drawImage(cut, 0, 0);
-        cropInfo.textContent = `Utsnitt ${cut.width} × ${cut.height}`;
+        cropInfo.textContent = t('neg.cropSize', { w: cut.width, h: cut.height });
       } else if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
       showSelection();
       status.textContent = t('neg.showingNeg');
@@ -1576,11 +1578,11 @@ if (colorMode.value === 'density') {
       if (useMotifBox.checked && visualRect && visualRect.w >= .02 && visualRect.h >= .02 /* NEGATIVLAB5D-ROI: analysis selection independent of export crop */) {
         const analysisCanvas = document.createElement('canvas');
         const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
-        if (!analysisCtx) throw new Error('Analyse-canvas er ikke tilgjengelig');
+        if (!analysisCtx) throw new Error(t('neg.err.noAnalysisCanvas'));
         const inputCanvas = document.createElement('canvas');
         inputCanvas.width = converted.width; inputCanvas.height = converted.height;
         const inputCtx = inputCanvas.getContext('2d');
-        if (!inputCtx) throw new Error('Analyse-canvas er ikke tilgjengelig');
+        if (!inputCtx) throw new Error(t('neg.err.noAnalysisCanvas'));
         inputCtx.putImageData(converted, 0, 0);
         drawGeometry(analysisCtx, inputCanvas, geometry);
         const x = Math.max(0, Math.floor(visualRect.x * analysisCanvas.width));
@@ -1614,7 +1616,7 @@ if (rollCheck.checked && colorMode.value === 'rawlinear' && linearResult) {
       rollInput = rolled.image;
       linearInfo += rolled.info;
     }
-  } else linearInfo += ' \u00b7 rullprofil: marker filmruta f\u00f8rst';
+  } else linearInfo += t('neg.lin.rollNeedFrame');
 }
 const balanced = isBwMode ? rollInput : adjustRgbMidtones(rollInput, rgbShifts);
 // Sample channel differences before RGB midtone controls, without modifying image pixels.
@@ -1637,7 +1639,7 @@ const roiState = useMotifBox.checked
 const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), analysis: motifSample ? 'ROI' : excludeTopBox.checked ? '-top12%' : 'full', roi: roiState, sh: bounds.shadows.join('/'), hi: bounds.highlights.join('/'), ch: changedChannels, max: maxDelta });
       scratch.width = source.width; scratch.height = source.height;
       const scratchCtx = scratch.getContext('2d');
-      if (!scratchCtx) throw new Error('Canvas er ikke tilgjengelig');
+      if (!scratchCtx) throw new Error(t('neg.err.noCanvas'));
       const spots = healPanel.getSpots();
       const healed = spots.length > 0 ? applyHealSpots(balanced, spots) : balanced;
       scratchCtx.putImageData(healed, 0, 0);
@@ -1670,7 +1672,7 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
     }
   }
         if (!autoCrop) {
-          cropInfo.textContent = 'Ingen sikker filmramme funnet. Bruk Manuell kant.';
+          cropInfo.textContent = t('neg.crop.noSafeFrameManual');
         } else {
             activeCrop = autoCrop;
             visualRect = { x: autoCrop.x / fullW, y: autoCrop.y / fullH,
@@ -1693,7 +1695,7 @@ if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
         const full = document.createElement('canvas');
         full.width = fullW; full.height = fullH;
         const fullCtx = full.getContext('2d');
-        if (!fullCtx) throw new Error('Canvas er ikke tilgjengelig');
+        if (!fullCtx) throw new Error(t('neg.err.noCanvas'));
         fullCtx.drawImage(canvas, 0, 0);
         const cropped = cropCanvas(full, activeCrop);
         canvas.width = cropped.width; canvas.height = cropped.height;
@@ -1704,7 +1706,7 @@ if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
       status.textContent = t('neg.converted', { w: source.width, h: source.height });
 balanceDiagnostic.textContent = diagnosticText + linearInfo;
 renderHealOverlay();
-    } catch (err) { status.textContent = `Feil under konvertering: ${String(err)}`; }
+    } catch (err) { status.textContent = t('neg.status.convertErr', { err: String(err) }); }
   };
   // Serialize writes so an older autosave cannot overwrite a newer snapshot.
   let sidecarQueue: Promise<void> = Promise.resolve();
@@ -1720,7 +1722,7 @@ renderHealOverlay();
       sidecarStatus.textContent = t('neg.sidecarSaved');
     }).catch((err: unknown) => {
       sidecarError = err;
-      sidecarStatus.textContent = `Innstillinger: lagring feilet (${String(err)})`;
+      sidecarStatus.textContent = t('neg.sidecar.saveErr', { err: String(err) });
       throw err;
     });
     sidecarQueue = job;
@@ -1729,7 +1731,7 @@ renderHealOverlay();
   async function flushNegativeSidecarBeforeNavigate(): Promise<boolean> {
     window.clearTimeout(sidecarTimer);
     if (!raw || !source || !sidecarEnabled || applyingStored) {
-      sidecarStatus.textContent = 'Innstillinger: kan ikke lagre – bildebytte stoppet';
+      sidecarStatus.textContent = t('neg.sidecar.cantSaveStop');
       return false;
     }
     try {
@@ -1783,7 +1785,7 @@ renderHealOverlay();
           qCtx.restore();
           quickDone = true;
           const quickMs = Math.round(performance.now() - t0);
-          status.textContent = `Viser kamerabilde (${quickMs} ms) – dekoder ${raw.fileName} …`;
+          status.textContent = t('neg.status.showingCam', { ms: quickMs, name: raw.fileName });
         } finally {
           bmp.close();
         }
@@ -1883,7 +1885,7 @@ renderHealOverlay();
             const totalMs = Math.round(performance.now() - t0);
             status.textContent = `${status.textContent} (${totalMs} ms)`;
           }
-      } catch (err) { status.textContent = `Kunne ikke dekode RAW: ${String(err)}`; }
+      } catch (err) { status.textContent = t('neg.status.rawDecodeErr', { err: String(err) }); }
     })();
   }
   input.addEventListener('change', async () => {
@@ -1894,14 +1896,14 @@ renderHealOverlay();
       const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
       canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) throw new Error('Canvas er ikke tilgjengelig');
+      if (!ctx) throw new Error(t('neg.err.noCanvas'));
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
       source = ctx.getImageData(0, 0, canvas.width, canvas.height);
         rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
     updateDropHint();
       base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
       exportButton.disabled = false; negHistory.reset(snapshot()); render();
-    } catch (err) { status.textContent = `Kunne ikke lese bildet: ${String(err)}`; }
+    } catch (err) { status.textContent = t('neg.status.readImgErr', { err: String(err) }); }
   });
     // UI3-NEGATIVE-DROP: empty state and drag/drop reuse existing file input handler.
   const dropHint = document.createElement('button');
@@ -1928,7 +1930,7 @@ renderHealOverlay();
     cropWrap.classList.remove('kr-negative-dragging');
     const files = event.dataTransfer?.files;
     if (!files || files.length !== 1 || !['image/jpeg', 'image/png', 'image/webp'].includes(files[0].type)) {
-      status.textContent = 'Velg én JPEG-, PNG- eller WebP-fil.';
+      status.textContent = t('neg.status.pickOneImg');
       return;
     }
     const transfer = new DataTransfer();
@@ -1979,7 +1981,7 @@ canvas.addEventListener('click', ev => {
     const x = Math.max(0, Math.min(source.width - 1, Math.floor((ev.clientX - r.left) * source.width / r.width)));
     const y = Math.max(0, Math.min(source.height - 1, Math.floor((ev.clientY - r.top) * source.height / r.height)));
     base = sampleBase(source.data, source.width, source.height, x, y);
-    baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (manuell)`;
+    baseText.textContent = t('neg.base.manual', { base: base.join(' / ') });
     endMeasure();
     render();
     return;
@@ -1993,13 +1995,13 @@ canvas.addEventListener('click', ev => {
     const y = Math.max(0, Math.min(source.height - 1, Math.floor(original.y + source.height / 2)));
     if (healPanel.isActive() && !measuringBase) {
       const count = healPanel.addSpotAt(x / source.width, y / source.height);
-      status.textContent = `Flekk fjernet (${count} totalt).`;
+      status.textContent = t('neg.status.spotRemoved', { n: count });
       return;
     }
     // Sample from ORIGINAL, not the already-converted canvas.
     base = sampleBase(source.data, source.width, source.height, x, y);
-    baseText.textContent = `Filmbase RGB: ${base.join(' / ')}`;
-      if (measuringBase) { endMeasure(); status.textContent = 'Filmbase m\u00e5lt.'; } // NEGATIVLAB8H-BASE
+    baseText.textContent = t('neg.base.plain', { base: base.join(' / ') });
+      if (measuringBase) { endMeasure(); status.textContent = t('neg.measureDone'); } // NEGATIVLAB8H-BASE
       render();
   });
   // NEGATIVLAB5-RESET-BALANCE: reset only in-memory adjustments, never original pixels.
@@ -2099,7 +2101,7 @@ canvas.addEventListener('click', ev => {
     const proposed = [0,1,2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
     if (!(await ask(t('neg.v6Ask', { base: proposed.join(' / '), top: top.join(' / '), bottom: bottom.join(' / ') }), { title: t('neg.v6Title'), kind: 'info' }))) return;
     base = proposed;
-    baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (Auto V6)`;
+    baseText.textContent = t('neg.base.autoV6', { base: base.join(' / ') });
     showOriginalNegative = false;
     negativeViewButton.textContent = t('neg.viewOrig');
     schedule();
@@ -2158,13 +2160,13 @@ canvas.addEventListener('click', ev => {
         !best || (p.x-x)**2+(p.y-y)**2 < (best.x-x)**2+(best.y-y)**2 ? p : best, null);
       if (!nearest) return;
       chosen = nearest.rgb;
-      info.textContent = `Punkt (${nearest.x}, ${nearest.y}): RGB ${chosen.join(' / ')}, variasjon ${nearest.spread}. Manuell referanse for testbildet: 144 / 87 / 71.`;
+      info.textContent = t('neg.diag.pointInfo', { x: nearest.x, y: nearest.y, rgb: chosen.join(' / '), spread: nearest.spread });
     });
     const use = document.createElement('button'); use.type = 'button'; use.textContent = 'Bruk valgt punkt';
     use.addEventListener('click', () => {
       if (!chosen) { info.textContent = t('neg.diagPickFirst'); return; }
       base = [...chosen] as RGB;
-      baseText.textContent = `Filmbase RGB: ${base.join(' / ')} (V4 valgt punkt)`;
+      baseText.textContent = t('neg.base.v4Point', { base: base.join(' / ') });
       modal.close(); modal.remove(); schedule();
     });
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk uten endring';
@@ -2203,7 +2205,7 @@ negativeViewButton.addEventListener('click', () => {
   });
   negativeResetButton.addEventListener('click', async () => {
     if (!source) return;
-    if (!(await ask('Nullstill alle justeringer og vis originalnegativ? Du kan angre nullstillingen.', { title: 'Nullstill til negativ', kind: 'warning' }))) return;
+    if (!(await ask(t('neg.resetToNegAsk'), { title: t('neg.resetToNegTitle'), kind: 'warning' }))) return;
     beforeReset = snapshot();
     beforeExcludeTop = excludeTopBox.checked;
     beforeUi = uiState();
@@ -2233,7 +2235,7 @@ negativeViewButton.addEventListener('click', () => {
     const avg = sums.map(v => Math.round(v / count)) as RGB;
     if (!(await ask(t('neg.avgAsk', { rgb: avg.join(' / ') }), { title: t('neg.average'), kind: 'warning' }))) return;
     base = avg.map(v => Math.max(8, v)) as RGB;
-    baseText.textContent = `RGB gjennomsnitt: ${base.join(' / ')} (test, ikke filmbase)`;
+    baseText.textContent = t('neg.base.avgTest', { base: base.join(' / ') });
     showOriginalNegative = false;
     negativeViewButton.textContent = t('neg.viewOrig');
     schedule();
@@ -2355,12 +2357,12 @@ negativeViewButton.addEventListener('click', () => {
       const srcC = document.createElement('canvas');
       srcC.width = width; srcC.height = height;
       const srcCtx = srcC.getContext('2d');
-      if (!srcCtx) throw new Error('Canvas utilgjengelig');
+      if (!srcCtx) throw new Error(t('neg.err.noCanvas'));
       srcCtx.putImageData(healed, 0, 0);
 
       const geoC = document.createElement('canvas');
       const geoCtx = geoC.getContext('2d');
-      if (!geoCtx) throw new Error('Canvas utilgjengelig');
+      if (!geoCtx) throw new Error(t('neg.err.noCanvas'));
       drawGeometry(geoCtx, srcC, geometry);
 
       let outC = geoC;
@@ -2420,8 +2422,8 @@ saveCopy.addEventListener('click', async () => {
         headers: { 'x-file-id': String(raw.fileId) },
       });
       window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path } }));
-      status.textContent = `Kopi lagret (${width} × ${height}): ${path}. Biblioteket oppdateres automatisk.`;
-    } catch (err) { status.textContent = `Kunne ikke lagre kopi: ${String(err)}`; }
+      status.textContent = t('neg.status.copySaved', { w: width, h: height, path });
+    } catch (err) { status.textContent = t('neg.status.copySaveErr', { err: String(err) }); }
     finally { saveCopy.disabled = false; }
   });
   openInEditorBtn.addEventListener('click', async () => {
