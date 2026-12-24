@@ -30,8 +30,32 @@
   background: var(--accent, #c9a26b);
 }
 .hsl-dot:focus-visible { outline: 2px solid var(--accent, #c9a26b); outline-offset: 2px; }
-.hsl-mode-all {
+.hsl-pick-btn {
   margin-left: auto;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--panel-border, #2a2a2a);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted, #8a8a8a);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.hsl-pick-btn:hover { color: var(--text, #d8d8d8); border-color: var(--accent, #c9a26b); }
+.hsl-pick-btn.active,
+.hsl-pick-btn[aria-pressed="true"] {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.22));
+  border-color: var(--accent, #c9a26b);
+  color: #f3d7ab;
+}
+.hsl-mode-all {
+  margin-left: 2px;
   padding: 1px 7px;
   border: 1px solid var(--panel-border, #2a2a2a);
   border-radius: 999px;

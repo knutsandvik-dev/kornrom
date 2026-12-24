@@ -48,7 +48,7 @@ import {
 import { Viewport } from "./viewport";
 import { Histogram } from "./histogram";
 import { LocalTool } from "./localTool";
-import { mountHslTabs } from "./hsl";
+import { mountHslTabs, type HslColorId, type HslTabsHandle } from "./hsl";
 import "./hsl.css";
 import { CurveEditor } from "./curveEditor";
 import { CompareSplit } from "./compare";
@@ -153,6 +153,8 @@ export class Editor {
   private compare!: CompareSplit;
   /** Trinn 15: angre / gjør om. */
   private wbPicking = false;
+  private hslPicking = false;
+  private hslTabs: HslTabsHandle | null = null;
   private virtualCopies!: VirtualCopiesBar;
   private primarySettings: DevelopSettings = cloneDefaults();
   private readonly history = new EditHistory<DevelopSettings>(() => this.settings, cloneSettings);
@@ -346,7 +348,7 @@ export class Editor {
       this.zoomPillFitBtn = fitBtn;
       this.zoomPill100Btn = z100Btn;
     }
-    mountHslTabs(this.panel.hslSlot);
+    this.hslTabs = mountHslTabs(this.panel.hslSlot, () => this.setHslPicking(!this.hslPicking));
     this.virtualCopies = new VirtualCopiesBar({
       currentJson: () => toSidecar(this.settings),
       onSelect: (copy) => {
@@ -625,9 +627,9 @@ export class Editor {
 
   /** Tastatursnarveier – kalles fra main.ts mens redigeringsvisningen er aktiv. */
   handleKey(ev: KeyboardEvent): void {
-    const t = ev.target;
-    if (t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
-    if (t instanceof HTMLInputElement && t.type !== "range" && t.type !== "checkbox") return;
+    const target = ev.target;
+    if (target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) return;
+    if (target instanceof HTMLInputElement && target.type !== "range" && target.type !== "checkbox") return;
       // UI4-GEOMETRY: handle modifiers before the existing single-key shortcuts.
       if (ev.ctrlKey || ev.metaKey) {
         if (this._active && !this.editsLocked && !this.grainTest && !document.querySelector("dialog[open]")) {
@@ -637,13 +639,18 @@ export class Editor {
       }
 
     if (this.spotHeal?.handleKey(ev)) return;
-    const onSlider = t instanceof HTMLInputElement && t.type === "range";
+    const onSlider = target instanceof HTMLInputElement && target.type === "range";
     switch (ev.key) {
       case "Escape":
         ev.preventDefault();
         if (this.wbPicking) {
           this.setWbPicking(false);
           this.cb.onStatus("Hvitbalanse-pipette avbrutt.");
+          return;
+        }
+        if (this.hslPicking) {
+          this.setHslPicking(false);
+          this.cb.onStatus(t("hsl.pickCancel"));
           return;
         }
         if (this.local.stopPainting()) return;
@@ -1626,6 +1633,7 @@ export class Editor {
   private setWbPicking(on: boolean): void {
     if (this.wbPicking === on) return;
     if (on && (this.editsLocked || !this.preview || this.grainTest)) return;
+    if (on && this.hslPicking) this.setHslPicking(false);
     this.wbPicking = on;
     this.panel.setWbPickActive(on);
     this.el.canvas.style.cursor = on ? "crosshair" : "";
@@ -1633,6 +1641,55 @@ export class Editor {
       if (this.crop.active) this.crop.exit();
       this.cb.onStatus(t("ed.wbPickActive"));
     }
+  }
+
+  private setHslPicking(on: boolean): void {
+    if (this.hslPicking === on) return;
+    if (on && (this.editsLocked || !this.preview || this.grainTest)) return;
+    if (on && this.wbPicking) this.setWbPicking(false);
+    this.hslPicking = on;
+    this.hslTabs?.setPickActive(on);
+    this.el.canvas.style.cursor = on ? "crosshair" : "";
+    if (on) {
+      if (this.crop.active) this.crop.exit();
+      this.cb.onStatus(t("hsl.pickActive"));
+    }
+  }
+
+  private sampleHslAt(ev: PointerEvent): void {
+    const lin = this.sampleLinearRgbAt(ev);
+    this.setHslPicking(false);
+    if (!lin) {
+      this.cb.onStatus(t("ed.wbPickBad"), true);
+      return;
+    }
+    const toSrgb = (v: number): number => {
+      const c = Math.max(0, Math.min(1, v));
+      return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    };
+    const r = Math.round(toSrgb(lin[0]) * 255);
+    const g = Math.round(toSrgb(lin[1]) * 255);
+    const b = Math.round(toSrgb(lin[2]) * 255);
+    const hex = `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`.toUpperCase();
+    const rn = r / 255, gn = g / 255, bn = b / 255;
+    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn), d = max - min;
+    let hue = 0;
+    if (d > 1e-4) {
+      if (max === rn) hue = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+      else if (max === gn) hue = ((bn - rn) / d + 2) * 60;
+      else hue = ((rn - gn) / d + 4) * 60;
+    }
+    let colorId: HslColorId = "Red";
+    if (hue >= 15 && hue < 45) colorId = "Orange";
+    else if (hue >= 45 && hue < 75) colorId = "Yellow";
+    else if (hue >= 75 && hue < 155) colorId = "Green";
+    else if (hue >= 155 && hue < 205) colorId = "Aqua";
+    else if (hue >= 205 && hue < 255) colorId = "Blue";
+    else if (hue >= 255 && hue < 295) colorId = "Purple";
+    else if (hue >= 295 && hue < 345) colorId = "Magenta";
+    this.hslTabs?.selectColor(colorId);
+    void navigator.clipboard?.writeText(hex).catch(() => {});
+    this.cb.onStatus(t("hsl.pickResult", { color: t(`hsl.color.${colorId}`), hex, r, g, b }));
   }
 
   private applyAutoTone(): void {
@@ -1716,6 +1773,12 @@ export class Editor {
       ev.preventDefault();
       ev.stopPropagation();
       this.sampleWbAt(ev);
+      return;
+    }
+    if (this.hslPicking) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.sampleHslAt(ev);
       return;
     }
     this.el.canvas.setPointerCapture(ev.pointerId);

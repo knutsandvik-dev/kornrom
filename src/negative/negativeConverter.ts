@@ -383,6 +383,21 @@ updateDensityControls();
   });
   const geometry: Geometry = { quarterTurns: 0, mirrorX: false, mirrorY: false, straighten: 0 };
   const rgbInputs = [...rgbGroup.querySelectorAll<HTMLInputElement>('input[type=range]')];
+  let grayPicking = false;
+  const grayPickBtn = document.createElement('button');
+  grayPickBtn.type = 'button';
+  grayPickBtn.textContent = `⌖ ${t('neg.grayPick')}`;
+  grayPickBtn.title = t('neg.grayPickTip');
+  grayPickBtn.setAttribute('aria-pressed', 'false');
+  const setGrayPicking = (on: boolean): void => {
+    grayPicking = on;
+    grayPickBtn.setAttribute('aria-pressed', String(on));
+    grayPickBtn.classList.toggle('active', on);
+    canvas.style.cursor = on ? 'crosshair' : '';
+    if (on) status.textContent = t('neg.grayPickActive');
+  };
+  grayPickBtn.addEventListener('click', () => setGrayPicking(!grayPicking));
+  rgbGroup.append(grayPickBtn);
   const geomControls = document.createElement('div'); geomControls.className = 'kr-negative-geometry';
   const geoButton = (text: string, action: () => void) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
@@ -1922,6 +1937,42 @@ renderHealOverlay();
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 canvas.addEventListener('click', ev => {
+  if (grayPicking && source) {
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const cx = Math.max(0, Math.min(canvas.width - 1, Math.floor((ev.clientX - r.left) * canvas.width / r.width)));
+    const cy = Math.max(0, Math.min(canvas.height - 1, Math.floor((ev.clientY - r.top) * canvas.height / r.height)));
+    const ctx2d = canvas.getContext('2d');
+    if (ctx2d) {
+      const x0 = Math.max(0, cx - 2), y0 = Math.max(0, cy - 2);
+      const pw = Math.min(5, canvas.width - x0), ph = Math.min(5, canvas.height - y0);
+      const imgData = ctx2d.getImageData(x0, y0, pw, ph).data;
+      let sr = 0, sg = 0, sb = 0, cnt = 0;
+      for (let i = 0; i < imgData.length; i += 4) {
+        sr += imgData[i]; sg += imgData[i + 1]; sb += imgData[i + 2]; cnt++;
+      }
+      if (cnt > 0) {
+        const rr = Math.round(sr / cnt), gg = Math.round(sg / cnt), bb = Math.round(sb / cnt);
+        const avg = (rr + gg + bb) / 3;
+        const sampled = [rr, gg, bb];
+        for (let i = 0; i < 3; i++) {
+          const delta = ((avg - sampled[i]) / 255) * 1.4;
+          rgbShifts[i] = Math.max(-1, Math.min(1, rgbShifts[i] + delta));
+          if (rgbInputs[i]) {
+            rgbInputs[i].value = String(Math.round(rgbShifts[i] * 100));
+            const out = rgbInputs[i].nextElementSibling;
+            if (out) out.textContent = rgbInputs[i].value;
+          }
+        }
+        const hex = `#${rr.toString(16).padStart(2, '0')}${gg.toString(16).padStart(2, '0')}${bb.toString(16).padStart(2, '0')}`.toUpperCase();
+        void navigator.clipboard?.writeText(hex).catch(() => {});
+        status.textContent = t('neg.grayPickDone', { hex, r: rr, g: gg, b: bb });
+      }
+    }
+    setGrayPicking(false);
+    render();
+    return;
+  }
   if (showOriginalNegative && source && measuringBase) {
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;

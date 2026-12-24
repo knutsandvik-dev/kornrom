@@ -72,8 +72,8 @@ function ensureGroup(toolbar: HTMLElement, rule: Rule, before: Element): HTMLEle
 }
 
 function sectionFor(text: string): "selection" | "negative" | "tools" {
-  if (/sammenlign|gjennomsyn|gjennomgang|serie|beste|merk|plukk|flagg|compare|review|pick best/i.test(text)) return "selection";
-  if (/negativ|filmbase|smart analyse|smart analyze|filmrull|film roll|negative/i.test(text)) return "negative";
+  if (/sammenlign|gjennomsyn|gjennomgang|serie|beste|merk|plukk|flagg|compare|review|pick best|buohtastahte|čađačájehus|buoremus|válljen/i.test(text)) return "selection";
+  if (/negativ|filmbase|smart analyse|smart analyze|filmrull|film roll|negative|negatiiv|filbmabás|filbmarull|jierpmálaš/i.test(text)) return "negative";
   return "tools";
 }
 

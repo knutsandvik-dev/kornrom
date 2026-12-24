@@ -59,10 +59,15 @@ const TAB_KEY = "kornrom.hslTab.v1";
 const COLOR_KEY = "kornrom.hslColor.v1";
 const MODE_KEY = "kornrom.hslView.v1";
 
+export interface HslTabsHandle {
+  selectColor(id: HslColorId): void;
+  setPickActive(active: boolean): void;
+}
+
 /** Kompakt fargeprikk-velger over HSL-gliderne (3 glidere for én farge, eller klassisk Alle-visning). */
-export function mountHslTabs(slot: HTMLElement): void {
+export function mountHslTabs(slot: HTMLElement, onPickToggle?: () => void): HslTabsHandle | null {
   const section = slot.closest(".develop-group");
-  if (!section) return;
+  if (!section) return null;
   section.classList.add("hsl-compact-group");
   slot.className = "hsl-controls";
 
@@ -103,11 +108,23 @@ export function mountHslTabs(slot: HTMLElement): void {
     return { b, def: c };
   });
 
+  const pickBtn = document.createElement("button");
+  pickBtn.type = "button";
+  pickBtn.className = "hsl-pick-btn";
+  pickBtn.textContent = "⌖";
+  pickBtn.title = t("hsl.pickTip");
+  pickBtn.setAttribute("aria-label", t("hsl.pickBtn"));
+  pickBtn.setAttribute("aria-pressed", "false");
+  if (onPickToggle) {
+    pickBtn.addEventListener("click", () => onPickToggle());
+    dotBar.append(pickBtn);
+  }
+
   const allBtn = document.createElement("button");
   allBtn.type = "button";
   allBtn.className = "hsl-mode-all";
   allBtn.textContent = t("hsl.all");
-  allBtn.title = "Bytt mellom kompakt én-farge-visning og alle 8 glidere";
+  allBtn.title = t("hsl.allTip");
   allBtn.addEventListener("click", () => {
     viewMode = viewMode === "single" ? "all" : "single";
     try { localStorage.setItem(MODE_KEY, viewMode); } catch { /* optional */ }
@@ -192,4 +209,19 @@ export function mountHslTabs(slot: HTMLElement): void {
   section.addEventListener("input", () => updateChangedDots());
   slot.replaceChildren(dotBar, colorName, tabBar);
   show();
+  return {
+    selectColor(id: HslColorId): void {
+      currentColor = id;
+      viewMode = "single";
+      try {
+        localStorage.setItem(COLOR_KEY, currentColor);
+        localStorage.setItem(MODE_KEY, viewMode);
+      } catch { /* optional */ }
+      show();
+    },
+    setPickActive(active: boolean): void {
+      pickBtn.setAttribute("aria-pressed", String(active));
+      pickBtn.classList.toggle("active", active);
+    },
+  };
 }
