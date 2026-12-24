@@ -23,7 +23,8 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes("node_modules")) return "vendor";
-          if (id.includes("/src/negative/") || id.includes("/src/library/") || id.includes("/src/import/")) return "catalog";
+          if (id.includes("/src/i18n")) return "i18n";
+          if (id.includes("/src/negative/") || id.includes("/src/library/") || id.includes("/src/import/") || id.includes("/src/layout/")) return "catalog";
           return undefined;
         },
       },

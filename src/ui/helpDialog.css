@@ -1,9 +1,10 @@
 dialog.kr-help-dlg {
-  width: min(820px, 94vw);
-  max-height: min(84vh, 720px);
+  width: min(920px, 95vw);
+  height: min(86vh, 760px);
+  max-height: min(86vh, 760px);
   padding: 0;
   border: 1px solid #35312a;
-  border-radius: 12px;
+  border-radius: 14px;
   background: #171614;
   color: #ece6dc;
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
@@ -183,7 +184,120 @@ dialog.kr-help-dlg::backdrop {
   border-color: #c9a26b;
 }
 
+.kr-help-contact-link {
+  color: #e6c696;
+  text-decoration: none;
+  border-bottom: 1px dotted rgba(201, 162, 107, 0.6);
+}
+.kr-help-contact-link:hover { color: #f8e7c8; border-bottom-style: solid; }
+
+.kr-help-feedback {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 9px;
+  background: #141311;
+  border: 1px solid #2e2a23;
+}
+.kr-help-fb-row {
+  display: grid;
+  grid-template-columns: 155px 1fr;
+  gap: 8px;
+}
+.kr-help-feedback select,
+.kr-help-feedback input[type="text"],
+.kr-help-feedback textarea {
+  background: #1f1e1b;
+  color: #ece6dc;
+  border: 1px solid #35312a;
+  border-radius: 6px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 12.5px;
+}
+.kr-help-feedback textarea { min-height: 76px; resize: vertical; }
+.kr-help-fb-subj {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #c9a26b;
+  background: rgba(201, 162, 107, 0.08);
+  border: 1px solid rgba(201, 162, 107, 0.22);
+  border-radius: 6px;
+  padding: 5px 8px;
+  word-break: break-word;
+}
+.kr-help-btn.primary {
+  background: #c9a26b;
+  border-color: #c9a26b;
+  color: #171512;
+  font-weight: 600;
+}
+.kr-help-btn.primary:hover { background: #d8b47f; border-color: #d8b47f; }
+
+.kr-help-cards {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.kr-help-card {
+  padding: 10px 13px;
+  border-radius: 8px;
+  background: #1d1c19;
+  border: 1px solid #2c2924;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.kr-help-card strong {
+  color: #e6c696;
+  font-weight: 650;
+}
+.kr-help-fb-status {
+  margin: 0;
+  font-size: 12px;
+  color: #8ad3a4;
+  min-height: 16px;
+}
+.kr-help-fb-status.is-err { color: #ee8c7a; }
+.kr-help-tab-sep {
+  height: 1px;
+  background: #2b2823;
+  margin: 6px 6px;
+}
+
+/* Global subtle contextual ? button placed inside modules & dialogs */
+button.kr-help-ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c9a26b;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+button.kr-help-ctx-btn:hover {
+  background: rgba(201, 162, 107, 0.16);
+  border-color: #c9a26b;
+  color: #f6e3be;
+}
+button.kr-help-ctx-btn:focus-visible {
+  outline: 2px solid #c9a26b;
+  outline-offset: 2px;
+}
+
 @media (max-width: 640px) {
+  .kr-help-fb-row { grid-template-columns: 1fr; }
   .kr-help-layout {
     grid-template-columns: 1fr;
   }

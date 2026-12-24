@@ -218,6 +218,13 @@ async fn stop_scan_of(state: &LibraryState, root_id: i64) {
 }
 
 pub(crate) fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
+    let canonical = simplify(std::fs::canonicalize(path)?);
+    if !canonical.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Ikke en mappe",
+        ));
+    }
     let program = if cfg!(target_os = "windows") {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -225,8 +232,51 @@ pub(crate) fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
     } else {
         "xdg-open"
     };
-    let mut child = std::process::Command::new(program).arg(path).spawn()?;
+    let mut child = std::process::Command::new(program).arg(&canonical).spawn()?;
     // Unngå «zombie»-prosesser: vent på at hjelpeprogrammet avslutter, i bakgrunnen.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn validate_feedback_mailto(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.len() > 4096 {
+        return Err("E-postlenken er for lang.".into());
+    }
+    if trimmed.chars().any(|c| c == '\0' || c == '\r' || c == '\n') {
+        return Err("Ugyldige tegn i e-postlenken.".into());
+    }
+    if !trimmed.starts_with("mailto:knut@sandvik.bz") {
+        return Err("Ugyldig mottaker for tilbakemelding.".into());
+    }
+    let after = &trimmed["mailto:knut@sandvik.bz".len()..];
+    if !after.is_empty() && !after.starts_with('?') {
+        return Err("Ugyldig mottaker for tilbakemelding.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_feedback_mailto(url: String) -> CmdResult<()> {
+    validate_feedback_mailto(&url)?;
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(&url);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(&url);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Kunne ikke åpne e-postklienten: {e}"))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -301,5 +351,15 @@ mod tests {
         assert!(validate_root(base.to_str().expect("utf8"), &[]).is_ok());
         assert!(validate_root("/finnes/ikke/kornrom", &[]).is_err());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validates_feedback_mailto_strictly() {
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz").is_ok());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=Test&body=Hei").is_ok());
+        assert!(super::validate_feedback_mailto("mailto:other@example.com").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz.evil.com").is_err());
+        assert!(super::validate_feedback_mailto("https://example.com").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a\nb").is_err());
     }
 }

@@ -72,7 +72,7 @@ function ensureGroup(toolbar: HTMLElement, rule: Rule, before: Element): HTMLEle
 }
 
 function sectionFor(text: string): "selection" | "negative" | "tools" {
-  if (/sammenlign|gjennomsyn|gjennomgang|serie|beste|merk|plukk|flagg|compare|review|pick best|buohtastahte|čađačájehus|buoremus|válljen/i.test(text)) return "selection";
+  if (/sammenlign|gjennomsyn|gjennomgang|serie|beste|merk|plukk|flagg|lysbilde|slideshow|compare|review|pick best|buohtastahte|čađačájehus|buoremus|válljen|govvačájáhus/i.test(text)) return "selection";
   if (/negativ|filmbase|smart analyse|smart analyze|filmrull|film roll|negative|negatiiv|filbmabás|filbmarull|jierpmálaš/i.test(text)) return "negative";
   return "tools";
 }
@@ -118,7 +118,7 @@ function processToolbar(toolbar: HTMLElement): void {
       child.classList.add("kr-tb-primary");
       continue;
     }
-    if (/^(gjennomgang|sammenlign|review|compare|čađačájehus|buohtastahte)/i.test(text)) {
+    if (/^(gjennomgang|sammenlign|lysbilde|slideshow|review|compare|čađačájehus|buohtastahte|govvačájáhus)/i.test(text)) {
       continue;
     }
 

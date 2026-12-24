@@ -81,6 +81,7 @@ export class CropTool {
   /** Låst sideforhold (bredde/høyde) eller null = fritt. */
   private ratio: number | null = null;
   private drag: Drag | null = null;
+  private layoutRaf = 0;
   private guide: CompositionGuide = loadCompositionGuide();
   private guideOrient = loadGuideOrientation();
   private pinOverlay = false;
@@ -271,6 +272,7 @@ turnRow.append(ccw, cw, this.flipBtn);
 
   exit(): void {
     if (!this._active) return;
+    if (this.layoutRaf) { window.cancelAnimationFrame(this.layoutRaf); this.layoutRaf = 0; }
     this._active = false;
     this.cancelDrag();
     this.overlay.hidden = true;
@@ -280,6 +282,7 @@ turnRow.append(ccw, cw, this.flipBtn);
 
   /** Nytt bilde / lukking: ut av modus uten å varsle editoren, og glem låst sideforhold. */
   reset(): void {
+    if (this.layoutRaf) { window.cancelAnimationFrame(this.layoutRaf); this.layoutRaf = 0; }
     this._active = false;
     this.cancelDrag();
     this.overlay.hidden = true;
@@ -516,7 +519,12 @@ turnRow.append(ccw, cw, this.flipBtn);
         : this.resized(d.start, d.handle, p, f);
     const next = constrainRect(d.start, cand, f.w, f.h, s.angle);
     this.host.update(rectToCrop(next, f.w, f.h));
-    this.layout();
+    if (!this.layoutRaf) {
+      this.layoutRaf = window.requestAnimationFrame(() => {
+        this.layoutRaf = 0;
+        this.layout();
+      });
+    }
   }
 
   private onUp(ev: PointerEvent): void {
@@ -534,6 +542,7 @@ turnRow.append(ccw, cw, this.flipBtn);
   }
 
   private cancelDrag(): void {
+    if (this.layoutRaf) { window.cancelAnimationFrame(this.layoutRaf); this.layoutRaf = 0; }
     const d = this.drag;
     if (d && this.overlay.hasPointerCapture(d.id)) this.overlay.releasePointerCapture(d.id);
     this.drag = null;

@@ -26,7 +26,7 @@ pub const MAGIC: &[u8; 4] = b"KRP1";
 /// Flagg: kilden er en RAW-fil.
 pub const FLAG_RAW: u32 = 1;
 /// Antall ferdige forhåndsvisninger som holdes i minnet (rask veksling mellom bilder).
-const CACHE_ENTRIES: usize = 4;
+const CACHE_ENTRIES: usize = 8;
 
 pub fn clamp_size(requested: Option<u32>) -> u32 {
     requested.unwrap_or(DEFAULT_PREVIEW_SIZE).clamp(MIN_PREVIEW_SIZE, MAX_PREVIEW_SIZE)
@@ -208,12 +208,12 @@ mod tests {
     fn cache_keeps_latest() {
         let cache = PreviewCache::default();
         let key = |id| PreviewKey { file_id: id, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
-        for id in 0..6 {
+        for id in 0..(CACHE_ENTRIES as i64 + 2) {
             cache.put(key(id), Arc::new(vec![id as u8]));
         }
         assert!(cache.get(&key(0)).is_none(), "eldste skal være kastet ut");
-        assert_eq!(cache.get(&key(5)).as_deref(), Some(&vec![5u8]));
-        let changed = PreviewKey { mtime: 2, ..key(5) };
+        assert_eq!(cache.get(&key(CACHE_ENTRIES as i64 + 1)).as_deref(), Some(&vec![(CACHE_ENTRIES + 1) as u8]));
+        let changed = PreviewKey { mtime: 2, ..key(CACHE_ENTRIES as i64 + 1) };
         assert!(cache.get(&changed).is_none(), "endret fil skal ikke treffe cache");
     }
 }

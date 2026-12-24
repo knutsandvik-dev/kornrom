@@ -21,6 +21,7 @@ pub mod photo_import;
 pub mod ui23_metadata;
 pub mod presets;
 pub mod raw;
+pub mod print_pdf;
 pub mod second_screen;
 pub mod thumbs;
 pub mod timeutil;
@@ -99,6 +100,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            print_pdf::export_print_layout_pdf,
+            library::commands::open_feedback_mailto,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

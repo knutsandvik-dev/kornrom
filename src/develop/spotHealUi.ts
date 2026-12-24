@@ -25,6 +25,7 @@ export interface SpotHealHost {
   locked(): boolean;
   canvas(): HTMLCanvasElement;
   update(next: SpotHeal[]): void;
+  preview?(next: SpotHeal[]): void;
   status(text: string, isError?: boolean): void;
   onActivate?: () => void;
 }
@@ -44,6 +45,8 @@ export class SpotHealTool {
   private draggingSourceIdx: number | null = null;
   private draggingTargetIdx: number | null = null;
   private selectedIdx: number | null = null;
+  private dragPendingSpots: SpotHeal[] | null = null;
+  private dragRaf = 0;
   private readonly root: HTMLDivElement;
   private readonly overlay: HTMLDivElement;
   private readonly linksSvg: SVGSVGElement;
@@ -251,6 +254,11 @@ export class SpotHealTool {
       this.host.status(t("heal.openFirst"), true);
       return;
     }
+    if (this.dragRaf) {
+      window.cancelAnimationFrame(this.dragRaf);
+      this.dragRaf = 0;
+    }
+    this.dragPendingSpots = null;
     this._active = on;
     this.dragStart = null;
     this.dragCurrent = null;
@@ -270,6 +278,11 @@ export class SpotHealTool {
   }
 
   reset(): void {
+    if (this.dragRaf) {
+      window.cancelAnimationFrame(this.dragRaf);
+      this.dragRaf = 0;
+    }
+    this.dragPendingSpots = null;
     this._active = false;
     this.dragStart = null;
     this.dragCurrent = null;
@@ -355,6 +368,29 @@ export class SpotHealTool {
       x: Math.round((sx / src.w) * 1e4) / 1e4,
       y: Math.round((sy / src.h) * 1e4) / 1e4,
     };
+  }
+
+  private flushDragPreview(list: SpotHeal[]): void {
+    this.dragPendingSpots = list;
+    if (this.dragRaf) return;
+    this.dragRaf = window.requestAnimationFrame(() => {
+      this.dragRaf = 0;
+      const pending = this.dragPendingSpots;
+      this.dragPendingSpots = null;
+      if (!pending) return;
+      if (this.host.preview) this.host.preview(pending);
+      else this.host.update(pending);
+    });
+  }
+
+  private commitDragPreview(fallback: SpotHeal[]): void {
+    if (this.dragRaf) {
+      window.cancelAnimationFrame(this.dragRaf);
+      this.dragRaf = 0;
+    }
+    const finalList = this.dragPendingSpots ?? fallback;
+    this.dragPendingSpots = null;
+    this.host.update(finalList);
   }
 
   private eraseAt(pt: { x: number; y: number }): void {
@@ -597,15 +633,17 @@ export class SpotHealTool {
           }
           this.selectedIdx = idx;
           this.draggingTargetIdx = idx;
+          this.markersLayer.querySelectorAll(".is-selected").forEach((el) => el.classList.remove("is-selected"));
+          btn.classList.add("is-selected");
           btn.setPointerCapture(ev.pointerId);
-          this.layout();
         });
         btn.addEventListener("pointermove", (ev) => {
           if (this.draggingTargetIdx !== idx) return;
           ev.stopPropagation();
           const np = this.clientToNormalized(ev.clientX, ev.clientY);
           if (!np) return;
-          const list = this.host.spots().slice();
+          const baseList = this.dragPendingSpots ?? this.host.spots();
+          const list = baseList.slice();
           const cur = list[idx];
           if (!cur) return;
           const dx = np.x - cur.x;
@@ -620,12 +658,34 @@ export class SpotHealTool {
             moved.sy = Math.min(1, Math.max(0, cur.sy + dy));
           }
           list[idx] = moved;
-          this.host.update(list);
+          const pNew1 = toScreen(moved.x, moved.y);
+          if (moved.x2 !== undefined && moved.y2 !== undefined) {
+            const pNew2 = toScreen(moved.x2, moved.y2);
+            btn.style.left = `${(pNew1.x + pNew2.x) / 2}px`;
+            btn.style.top = `${(pNew1.y + pNew2.y) / 2}px`;
+          } else {
+            btn.style.left = `${pNew1.x}px`;
+            btn.style.top = `${pNew1.y}px`;
+          }
+          if (moved.sx !== undefined && moved.sy !== undefined) {
+            const psNew = toScreen(moved.sx, moved.sy);
+            const sBtn = this.markersLayer.querySelector<HTMLElement>(`.is-source[data-spot-idx="${idx}"]`);
+            if (sBtn) { sBtn.style.left = `${psNew.x}px`; sBtn.style.top = `${psNew.y}px`; }
+            const linkEl = this.linksSvg.querySelector<SVGLineElement>(`line[data-spot-idx="${idx}"]`);
+            if (linkEl) {
+              linkEl.setAttribute("x1", String(pNew1.x));
+              linkEl.setAttribute("y1", String(pNew1.y));
+              linkEl.setAttribute("x2", String(psNew.x));
+              linkEl.setAttribute("y2", String(psNew.y));
+            }
+          }
+          this.flushDragPreview(list);
         });
         const endTgtDrag = (ev: PointerEvent) => {
           if (this.draggingTargetIdx !== idx) return;
           this.draggingTargetIdx = null;
           if (btn.hasPointerCapture(ev.pointerId)) btn.releasePointerCapture(ev.pointerId);
+          this.commitDragPreview(this.host.spots().slice());
           this.sync();
         };
         btn.addEventListener("pointerup", endTgtDrag);
@@ -641,10 +701,12 @@ export class SpotHealTool {
           line.setAttribute("x2", String(ps.x));
           line.setAttribute("y2", String(ps.y));
           line.setAttribute("class", `kr-spot-heal-link mode-${mode}`);
+          line.dataset.spotIdx = String(idx);
           linkEls.push(line);
 
           const srcBtn = document.createElement("button");
           srcBtn.type = "button";
+          srcBtn.dataset.spotIdx = String(idx);
           srcBtn.className = `kr-spot-heal-marker is-source mode-${mode}`;
           srcBtn.style.left = `${ps.x}px`;
           srcBtn.style.top = `${ps.y}px`;
@@ -664,16 +726,26 @@ export class SpotHealTool {
             ev.stopPropagation();
             const np = this.clientToNormalized(ev.clientX, ev.clientY);
             if (!np) return;
-            const list = this.host.spots().slice();
+            const baseList = this.dragPendingSpots ?? this.host.spots();
+            const list = baseList.slice();
             const cur = list[idx];
             if (!cur) return;
             list[idx] = { ...cur, sx: np.x, sy: np.y };
-            this.host.update(list);
+            const psNew = toScreen(np.x, np.y);
+            srcBtn.style.left = `${psNew.x}px`;
+            srcBtn.style.top = `${psNew.y}px`;
+            const linkEl = this.linksSvg.querySelector<SVGLineElement>(`line[data-spot-idx="${idx}"]`);
+            if (linkEl) {
+              linkEl.setAttribute("x2", String(psNew.x));
+              linkEl.setAttribute("y2", String(psNew.y));
+            }
+            this.flushDragPreview(list);
           });
           const endSrcDrag = (ev: PointerEvent) => {
             if (this.draggingSourceIdx !== idx) return;
             this.draggingSourceIdx = null;
             if (srcBtn.hasPointerCapture(ev.pointerId)) srcBtn.releasePointerCapture(ev.pointerId);
+            this.commitDragPreview(this.host.spots().slice());
             this.sync();
           };
           srcBtn.addEventListener("pointerup", endSrcDrag);

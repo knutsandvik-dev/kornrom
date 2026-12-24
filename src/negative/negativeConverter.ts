@@ -2137,7 +2137,10 @@ renderHealOverlay();
     const hex = `#${rr.toString(16).padStart(2, '0')}${gg.toString(16).padStart(2, '0')}${bb.toString(16).padStart(2, '0')}`.toUpperCase();
     return { r: rr, g: gg, b: bb, hex };
   };
+  let loupeRaf = 0;
+  let loupeEvent: { x: number; y: number } | null = null;
   canvas.addEventListener('pointerleave', () => {
+    if (loupeRaf) { window.cancelAnimationFrame(loupeRaf); loupeRaf = 0; }
     pickLoupe.hidden = true;
     negHealCursor.hidden = true;
   });
@@ -2156,14 +2159,22 @@ renderHealOverlay();
   canvas.addEventListener('pointermove', (ev) => {
     if ((grayPicking || colorPicking || measuringBase) && source) {
       negHealCursor.hidden = true;
-      const sample = readCanvasRgb(ev.clientX, ev.clientY);
-      const wrapRect = cropWrap.getBoundingClientRect();
-      if (sample && wrapRect.width > 0) {
-        pickLoupe.hidden = false;
-        pickLoupe.style.left = `${ev.clientX - wrapRect.left}px`;
-        pickLoupe.style.top = `${ev.clientY - wrapRect.top}px`;
-        loupeDot.style.background = sample.hex;
-        loupeText.textContent = `${sample.hex} · ${sample.r},${sample.g},${sample.b}`;
+      loupeEvent = { x: ev.clientX, y: ev.clientY };
+      if (!loupeRaf) {
+        loupeRaf = window.requestAnimationFrame(() => {
+          loupeRaf = 0;
+          const pt = loupeEvent;
+          if (!pt || !(grayPicking || colorPicking || measuringBase)) return;
+          const sample = readCanvasRgb(pt.x, pt.y);
+          const wrapRect = cropWrap.getBoundingClientRect();
+          if (sample && wrapRect.width > 0) {
+            pickLoupe.hidden = false;
+            pickLoupe.style.left = `${pt.x - wrapRect.left}px`;
+            pickLoupe.style.top = `${pt.y - wrapRect.top}px`;
+            loupeDot.style.background = sample.hex;
+            loupeText.textContent = `${sample.hex} · ${sample.r},${sample.g},${sample.b}`;
+          }
+        });
       }
       return;
     }
@@ -2719,6 +2730,8 @@ saveCopy.addEventListener('click', async () => {
     }
   });
   dialog.addEventListener('close', () => {
+    if (loupeRaf) { window.cancelAnimationFrame(loupeRaf); loupeRaf = 0; }
+    window.clearTimeout(job);
     document.body.classList.remove('kr-negative-mode');
     window.dispatchEvent(new CustomEvent('kornrom:negative-closed'));
     dialog.remove();

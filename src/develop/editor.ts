@@ -441,6 +441,11 @@ export class Editor {
         this.settings.spotHeals = next;
         this.commit(true);
       },
+      preview: (next) => {
+        this.hoverSettings = null;
+        this.settings.spotHeals = next;
+        this.requestRender();
+      },
       status: (text, isError) => this.cb.onStatus(text, isError),
       onActivate: () => {
         if (this.wbPicking) this.setWbPicking(false);

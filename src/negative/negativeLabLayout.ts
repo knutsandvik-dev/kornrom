@@ -1,6 +1,7 @@
 /** v4.6A: Non-destructive, compact grouping of existing negative editor controls. */
 import './negativeLabLayout.css';
 import { t } from '../i18n';
+import { createHelpBadge } from '../ui/helpDialog';
 
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   presets?: HTMLElement;
@@ -9,39 +10,32 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   advanced?: HTMLElement[];
 }): void {
   dialog.classList.add('kr-negative-lab');
-  const key = 'kornrom.negativeLab.open.v2';
+  const key = 'kornrom.negativeLab.open.v3';
   let saved: Record<string, boolean> = {};
   try { saved = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, boolean>; } catch { /* defaults */ }
 
-  // Enkel 3-stegs oversikt øverst i Negativlab.
+  // Klikkbar, guidet steglinje som matcher rekkefølgen i sidepanelet 1:1.
   const steps = document.createElement('div');
   steps.className = 'kr-neg-steps';
   steps.setAttribute('aria-label', t('nlab.stepsAria'));
-  const labels = [t('nlab.step1'), t('nlab.step2'), t('nlab.step3')];
-  labels.forEach((label, idx) => {
-    const item = document.createElement('span');
-    item.className = 'kr-neg-step';
-    const num = document.createElement('span');
-    num.className = 'kr-neg-step-num';
-    num.textContent = String(idx + 1);
-    item.append(num, document.createTextNode(label));
-    steps.append(item);
-    if (idx < labels.length - 1) {
-      const arrow = document.createElement('span');
-      arrow.className = 'kr-neg-step-arrow';
-      arrow.setAttribute('aria-hidden', 'true');
-      arrow.textContent = '→';
-      steps.append(arrow);
-    }
-  });
-  sections.image.parentElement?.insertBefore(steps, sections.image);
 
   const sidebar = document.createElement('aside'); sidebar.className = 'kr-negative-lab-tools';
   sidebar.setAttribute('aria-label', t('nlab.toolsAria'));
+  const groupMap = new Map<string, HTMLDetailsElement>();
+  const stepBtns: Array<{ id: string; btn: HTMLButtonElement }> = [];
+
+  const setActiveStep = (id: string): void => {
+    for (const s of stepBtns) {
+      if (s.id === id) s.btn.setAttribute('aria-current', 'step');
+      else s.btn.removeAttribute('aria-current');
+    }
+  };
+
   const group = (id: string, title: string, open: boolean, nodes: HTMLElement[]) => {
     const details = document.createElement('details');
     details.open = typeof saved[id] === 'boolean' ? saved[id] : open;
     details.className = 'kr-negative-lab-group';
+    details.dataset.stepGroup = id;
     const summary = document.createElement('summary'); summary.textContent = title;
     details.append(summary, ...nodes);
     let ready = false;
@@ -50,17 +44,38 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
       if (!ready) return;
       saved[id] = details.open;
       try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* optional persistence */ }
+      if (details.open) setActiveStep(id);
     });
     sidebar.append(details);
+    groupMap.set(id, details);
+    return details;
   };
-  if (sections.presets) {
-    group('presets', t('nlab.group.presets'), true, [sections.presets]);
-  }
-  group('color', t('nlab.group.color'), true, [sections.controls, sections.rgb]);
-  group('geometry', t('nlab.group.geometry'), true, [sections.geometry]);
-  group('crop', t('nlab.group.crop'), true, [sections.crop]);
+
+  // Inline steg 1-snarveier øverst i sidepanelet (delegerer direkte til eksisterende knapper i bunnlinjen).
+  const step1Quick = document.createElement('div');
+  step1Quick.className = 'kr-neg-step1-quick';
+  const proxySampleBtn = document.createElement('button');
+  proxySampleBtn.type = 'button';
+  proxySampleBtn.className = 'is-primary';
+  proxySampleBtn.textContent = t('neg.measureBase');
+  const proxySmartBtn = document.createElement('button');
+  proxySmartBtn.type = 'button';
+  proxySmartBtn.textContent = t('neg.smartConvert');
+  step1Quick.append(proxySampleBtn, proxySmartBtn);
+
+  // 1. Filmbase & filmtype (alltid øverst — der brukeren starter!)
+  const step1Nodes = sections.presets ? [step1Quick, sections.presets] : [step1Quick];
+  group('base', `1. ${t('nlab.group.presets')}`, true, step1Nodes);
+
+  // 2. Rotasjon, speiling og beskjæring (fjern filmkant og rett opp FØR fargejustering!)
+  group('crop', `2. ${t('nlab.step2')} · ${t('nlab.group.geometry')}`, true, [sections.geometry, sections.crop]);
+
+  // 3. Lys og farge (lukket ved oppstart for rolig første inntrykk)
+  group('color', `3. ${t('nlab.group.color')}`, false, [sections.controls, sections.rgb]);
+
+  // 4. Støv og flekkfjerning
   if (sections.heal) {
-    group('heal', t('nlab.group.heal'), false, [sections.heal]);
+    group('heal', `4. ${t('nlab.group.heal')}`, false, [sections.heal]);
   }
   if (sections.history) {
     group('history', t('nlab.group.history'), false, [sections.history]);
@@ -71,6 +86,45 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     advBox.append(...sections.advanced);
     group('advanced', t('nlab.group.advanced'), false, [advBox]);
   }
+
+  // Bygg klikkbar steglinje øverst
+  const stepDefs: Array<{ id: string; label: string }> = [
+    { id: 'base', label: t('nlab.step1') },
+    { id: 'crop', label: t('nlab.step2') },
+    { id: 'color', label: t('nlab.step3') },
+  ];
+  if (sections.heal) stepDefs.push({ id: 'heal', label: t('nlab.group.heal') });
+  stepDefs.forEach((def, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kr-neg-step';
+    if (idx === 0) btn.setAttribute('aria-current', 'step');
+    const num = document.createElement('span');
+    num.className = 'kr-neg-step-num';
+    num.textContent = String(idx + 1);
+    btn.append(num, document.createTextNode(def.label));
+    btn.addEventListener('click', () => {
+      const target = groupMap.get(def.id);
+      if (target) {
+        target.open = true;
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        setActiveStep(def.id);
+      }
+    });
+    steps.append(btn);
+    stepBtns.push({ id: def.id, btn });
+    if (idx < stepDefs.length - 1) {
+      const arrow = document.createElement('span');
+      arrow.className = 'kr-neg-step-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '→';
+      steps.append(arrow);
+    }
+  });
+  const negHelpBtn = createHelpBadge('negative');
+  negHelpBtn.style.marginLeft = 'auto';
+  steps.append(negHelpBtn);
+  sections.image.parentElement?.insertBefore(steps, sections.image);
   const main = document.createElement('div'); main.className = 'kr-negative-lab-main';
   const work = document.createElement('div'); work.className = 'kr-negative-lab-work';
   sections.image.parentElement?.insertBefore(main, sections.image);
@@ -185,14 +239,47 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     if (!sections.actions.contains(leftGroup)) sections.actions.append(leftGroup, rightGroup);
   };
 
+  // Synkroniser inline steg 1-snarveier med de ekte knappene i bunnlinjen.
+  const findActionBtn = (keys: Array<Parameters<typeof t>[0]>, fallbacks: string[]): HTMLButtonElement | null => {
+    const btns = Array.from(leftGroup.querySelectorAll<HTMLButtonElement>('button'));
+    for (const b of btns) {
+      const txt = (b.textContent ?? '').trim().toLowerCase();
+      if (keys.some((k) => txt.startsWith(t(k).trim().toLowerCase())) || fallbacks.some((f) => txt.startsWith(f))) {
+        return b;
+      }
+    }
+    return null;
+  };
+  let boundSample: HTMLButtonElement | null = null;
+  let boundSmart: HTMLButtonElement | null = null;
+  const syncStep1Proxies = (): void => {
+    boundSample = findActionBtn(['neg.measureBase', 'neg.measureCancel'], ['mål filmbase', 'avbryt måling', 'sample film base', 'cancel sampling']);
+    boundSmart = findActionBtn(['neg.smartConvert'], ['smart konvertering', 'smart convert']);
+    proxySampleBtn.hidden = !boundSample;
+    proxySmartBtn.hidden = !boundSmart;
+    if (boundSample) {
+      proxySampleBtn.textContent = boundSample.textContent || t('neg.measureBase');
+      proxySampleBtn.disabled = boundSample.disabled;
+    }
+    if (boundSmart) {
+      proxySmartBtn.textContent = boundSmart.textContent || t('neg.smartConvert');
+      proxySmartBtn.disabled = boundSmart.disabled;
+    }
+    step1Quick.hidden = proxySampleBtn.hidden && proxySmartBtn.hidden;
+  };
+  proxySampleBtn.addEventListener('click', () => { boundSample?.click(); queueMicrotask(syncStep1Proxies); });
+  proxySmartBtn.addEventListener('click', () => { boundSmart?.click(); queueMicrotask(syncStep1Proxies); });
+
   arrangeActions();
+  syncStep1Proxies();
   // Fanger opp knapper som legges til rett etter installNegativeLabLayout (f.eks. filmrull-filmbase / standardvisning).
   const mo = new MutationObserver(() => {
     const hasLoose = Array.from(sections.actions.children).some(
       (n) => n !== leftGroup && n !== rightGroup,
     );
     if (hasLoose) arrangeActions();
+    syncStep1Proxies();
   });
-  mo.observe(sections.actions, { childList: true });
+  mo.observe(sections.actions, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
   dialog.addEventListener('close', () => mo.disconnect(), { once: true });
 }

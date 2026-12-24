@@ -5,6 +5,8 @@
   "windows": ["main", "secondary"],
   "permissions": [
     "core:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-ask"

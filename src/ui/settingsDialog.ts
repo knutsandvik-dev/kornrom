@@ -20,6 +20,7 @@ import {
 } from "../api";
 import { persistCatalogSetting } from "../util/catalogSettings";
 import { applyHtmlTranslations, getLocale, setLocale, t, type Locale } from "../i18n";
+import { createHelpBadge } from "./helpDialog";
 import "./settingsDialog.css";
 
 const EDITOR_MODE_KEY = "kornrom.ui31.mode.v1";
@@ -69,7 +70,11 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const shortcut = document.createElement("span");
   shortcut.className = "kr-settings-shortcut";
   shortcut.textContent = "Ctrl+,";
-  head.append(h2, shortcut);
+  const helpBadge = createHelpBadge(() => (activeTab === "lightroom" ? "lightroom" : "safety"));
+  const headRight = document.createElement("div");
+  headRight.style.cssText = "display:flex;align-items:center;gap:8px;margin-left:auto;";
+  headRight.append(shortcut, helpBadge);
+  head.append(h2, headRight);
 
   const tabBar = document.createElement("div");
   tabBar.className = "kr-settings-tabs";

@@ -5,7 +5,7 @@ import { t, type I18nKey } from "../i18n";
 export const ONBOARDING_DISMISSED_KEY = "kornrom.onboarding.dismissed.v1";
 
 interface ModuleDef {
-  id: "library" | "develop" | "negative" | "second";
+  id: "library" | "develop" | "negative" | "layout" | "second";
   btnKey: I18nKey;
   titleKey: I18nKey;
   subKey: I18nKey;
@@ -37,6 +37,14 @@ const MODULES: ModuleDef[] = [
     subKey: "tour.s4.sub",
     bullets: ["tour.s4.b1", "tour.s4.b2", "tour.s4.b3"],
     targetId: "mode-negative",
+  },
+  {
+    id: "layout",
+    btnKey: "mode.layout",
+    titleKey: "tour.lay.title",
+    subKey: "tour.lay.sub",
+    bullets: ["tour.lay.b1", "tour.lay.b2", "tour.lay.b3"],
+    targetId: "mode-layout",
   },
   {
     id: "second",

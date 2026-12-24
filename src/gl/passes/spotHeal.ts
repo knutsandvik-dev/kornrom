@@ -80,8 +80,11 @@ vec3 pass_spotHeal(vec3 c) {
     float h = baLen2 > 1e-4 ? clamp(dot(gSrcPx - a, ba) / baLen2, 0.0, 1.0) : 0.0;
     vec2 centerPx = a + ba * h;
     float radPx = max(1.5, srcMeta.z * longSide);
-    float dist = length(gSrcPx - centerPx);
-    if (dist < radPx) {
+    vec2 diff = gSrcPx - centerPx;
+    float distSq = dot(diff, diff);
+    float radSq = radPx * radPx;
+    if (distSq < radSq) {
+      float dist = sqrt(distSq);
       float mVal = srcMeta.w;
       float modeCode = floor(mVal / 65536.0);
       float rem = mVal - modeCode * 65536.0;

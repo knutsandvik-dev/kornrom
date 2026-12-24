@@ -1,7 +1,7 @@
-// Searchable, bilingual (nb/en) in-app user guide for Skimre.
+// Rich, searchable Help, About & Sortable Feedback module for Skimre.
 import "./helpDialog.css";
-import { api, openBackupFolder, openDataFolder } from "../api";
-import { t, type I18nKey } from "../i18n";
+import { api, openBackupFolder, openDataFolder, openFeedbackMailto } from "../api";
+import { t, getLocale, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
 
@@ -10,26 +10,85 @@ interface HelpSection {
   labelKey: I18nKey;
   bodyKey: I18nKey;
   tipKey?: I18nKey;
-  isAbout?: boolean;
+  kind?: "normal" | "about" | "feedback";
+  sepBefore?: boolean;
 }
 
 const SECTIONS: HelpSection[] = [
   { id: "start", labelKey: "help.tab.start", bodyKey: "help.start.body", tipKey: "help.start.tip" },
   { id: "library", labelKey: "help.tab.library", bodyKey: "help.library.body" },
+  { id: "lightroom", labelKey: "help.tab.lightroom", bodyKey: "help.lightroom.body", tipKey: "help.lightroom.tip" },
   { id: "develop", labelKey: "help.tab.develop", bodyKey: "help.develop.body" },
   { id: "negative", labelKey: "help.tab.negative", bodyKey: "help.negative.body" },
+  { id: "layout", labelKey: "help.tab.layout", bodyKey: "help.layout.body" },
   { id: "export", labelKey: "help.tab.export", bodyKey: "help.export.body" },
   { id: "safety", labelKey: "help.tab.safety", bodyKey: "help.safety.body" },
-  { id: "about", labelKey: "help.tab.about", bodyKey: "help.about.moreBody", isAbout: true },
+  { id: "about", labelKey: "help.tab.about", bodyKey: "help.about.moreBody", kind: "about", sepBefore: true },
+  { id: "feedback", labelKey: "help.fb.btn", bodyKey: "help.fb.intro", kind: "feedback" },
+];
+
+const FEEDBACK_EMAIL = "knut@sandvik.bz";
+const FEEDBACK_CATS: Array<{ code: string; labelKey: I18nKey }> = [
+  { code: "Bug", labelKey: "help.fb.catBug" },
+  { code: "Feature", labelKey: "help.fb.catFeature" },
+  { code: "Layout", labelKey: "help.fb.catLayout" },
+  { code: "Negative", labelKey: "help.fb.catNegative" },
+  { code: "Translation", labelKey: "help.fb.catI18n" },
+  { code: "Other", labelKey: "help.fb.catOther" },
 ];
 
 let activeDialog: HTMLDialogElement | null = null;
 
+/** Turns multi-line help text (with optional `• Title: body` bullets) into crisp darkroom cards. */
+function renderFormattedBody(text: string): HTMLElement {
+  const frag = document.createElement("div");
+  const lines = text.split("\n");
+  let cards: HTMLElement | null = null;
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      cards = null;
+      continue;
+    }
+    if (line.startsWith("• ")) {
+      if (!cards) {
+        cards = document.createElement("div");
+        cards.className = "kr-help-cards";
+        frag.append(cards);
+      }
+      const card = document.createElement("div");
+      card.className = "kr-help-card";
+      const content = line.slice(2);
+      const colonIdx = content.indexOf(":");
+      if (colonIdx > 0 && colonIdx < 36) {
+        const strong = document.createElement("strong");
+        strong.textContent = content.slice(0, colonIdx + 1);
+        card.append(strong, document.createTextNode(content.slice(colonIdx + 1)));
+      } else {
+        card.textContent = content;
+      }
+      cards.append(card);
+    } else {
+      cards = null;
+      const p = document.createElement("p");
+      p.textContent = line;
+      frag.append(p);
+    }
+  }
+  return frag;
+}
+
 export function openHelpDialog(initialSection = "start"): void {
-  if (activeDialog?.open) return;
+  if (activeDialog?.open) {
+    activeDialog.close();
+  }
 
   let currentId = initialSection;
   let query = "";
+  let appVer = "0.3.0-beta.26";
+  let appOs = "linux";
+  let appLibraw = "";
 
   const dlg = document.createElement("dialog");
   dlg.className = "kr-help-dlg";
@@ -65,7 +124,27 @@ export function openHelpDialog(initialSection = "start"): void {
   shortcutBtn.className = "kr-help-btn";
   shortcutBtn.textContent = t("help.openShortcuts");
   shortcutBtn.addEventListener("click", () => openShortcutHelp());
-  searchRow.append(search, tourBtn, shortcutBtn);
+  const aboutJumpBtn = document.createElement("button");
+  aboutJumpBtn.type = "button";
+  aboutJumpBtn.className = "kr-help-btn";
+  aboutJumpBtn.textContent = t("help.tab.about");
+  aboutJumpBtn.addEventListener("click", () => {
+    currentId = "about";
+    query = "";
+    search.value = "";
+    render();
+  });
+  const fbJumpBtn = document.createElement("button");
+  fbJumpBtn.type = "button";
+  fbJumpBtn.className = "kr-help-btn primary";
+  fbJumpBtn.textContent = t("help.fb.btn");
+  fbJumpBtn.addEventListener("click", () => {
+    currentId = "feedback";
+    query = "";
+    search.value = "";
+    render();
+  });
+  searchRow.append(search, tourBtn, shortcutBtn, aboutJumpBtn, fbJumpBtn);
 
   const layout = document.createElement("div");
   layout.className = "kr-help-layout";
@@ -76,6 +155,11 @@ export function openHelpDialog(initialSection = "start"): void {
   content.className = "kr-help-content";
 
   const tabButtons = SECTIONS.map((sec) => {
+    if (sec.sepBefore) {
+      const sep = document.createElement("div");
+      sep.className = "kr-help-tab-sep";
+      nav.append(sep);
+    }
     const b = document.createElement("button");
     b.type = "button";
     b.className = "kr-help-tab";
@@ -91,6 +175,120 @@ export function openHelpDialog(initialSection = "start"): void {
     return { id: sec.id, el: b };
   });
 
+  const openMail = (url: string, statusEl?: HTMLElement): void => {
+    void openFeedbackMailto(url)
+      .then(() => {
+        if (statusEl) {
+          statusEl.classList.remove("is-err");
+          statusEl.textContent = `Åpner e-postklienten til ${FEEDBACK_EMAIL}…`;
+        }
+      })
+      .catch((err) => {
+        if (statusEl) {
+          statusEl.classList.add("is-err");
+          statusEl.textContent = `${String(err)} — bruk «${t("help.fb.copy")}».`;
+        }
+      });
+  };
+
+  const renderFeedback = (): HTMLElement => {
+    const sec = document.createElement("section");
+    sec.className = "kr-help-section";
+    const h = document.createElement("h3");
+    h.textContent = t("help.fb.title");
+    const intro = document.createElement("p");
+    intro.textContent = t("help.fb.intro");
+
+    const fbBox = document.createElement("div");
+    fbBox.className = "kr-help-feedback";
+
+    const fbRow = document.createElement("div");
+    fbRow.className = "kr-help-fb-row";
+    const catSel = document.createElement("select");
+    for (const c of FEEDBACK_CATS) catSel.append(new Option(t(c.labelKey), c.code));
+    const subjIn = document.createElement("input");
+    subjIn.type = "text";
+    subjIn.placeholder = t("help.fb.subjectPh");
+    fbRow.append(catSel, subjIn);
+
+    const msgIn = document.createElement("textarea");
+    msgIn.placeholder = t("help.fb.bodyPh");
+
+    const subjPreview = document.createElement("div");
+    subjPreview.className = "kr-help-fb-subj";
+
+    const statusLine = document.createElement("p");
+    statusLine.className = "kr-help-fb-status";
+
+    const buildMailParts = (): { subject: string; body: string } => {
+      const cat = catSel.value || "Other";
+      const summary = subjIn.value.trim() || t("help.fb.defaultSummary");
+      const subject = `[Skimre v${appVer}][${cat}][${appOs}] ${summary}`;
+      const diag = [
+        "---",
+        `App: Skimre v${appVer}`,
+        `OS: ${appOs}`,
+        appLibraw ? `LibRaw: ${appLibraw}` : "",
+        `Language: ${getLocale()}`,
+        `Category: ${cat}`,
+      ].filter(Boolean).join("\n");
+      const body = `${msgIn.value.trim()}\n\n${diag}`;
+      return { subject, body };
+    };
+
+    const syncPreview = (): void => {
+      const { subject } = buildMailParts();
+      subjPreview.textContent = `${t("help.fb.subjectLbl")} ${subject}`;
+    };
+    catSel.addEventListener("change", syncPreview);
+    subjIn.addEventListener("input", syncPreview);
+    syncPreview();
+
+    const fbBtns = document.createElement("div");
+    fbBtns.className = "kr-help-about-btns";
+    const sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "kr-help-btn primary";
+    sendBtn.textContent = t("help.fb.send");
+    sendBtn.addEventListener("click", () => {
+      const { subject, body } = buildMailParts();
+      const url = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      openMail(url, statusLine);
+    });
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "kr-help-btn";
+    copyBtn.textContent = t("help.fb.copy");
+    copyBtn.addEventListener("click", () => {
+      const { subject, body } = buildMailParts();
+      const txt = `To: ${FEEDBACK_EMAIL}\nSubject: ${subject}\n\n${body}`;
+      void navigator.clipboard?.writeText(txt).then(() => {
+        copyBtn.textContent = t("help.fb.copied");
+        statusLine.classList.remove("is-err");
+        statusLine.textContent = `${t("help.fb.copied")} (${FEEDBACK_EMAIL})`;
+        window.setTimeout(() => { copyBtn.textContent = t("help.fb.copy"); }, 1800);
+      }).catch(() => {});
+    });
+    fbBtns.append(sendBtn, copyBtn);
+
+    const toLine = document.createElement("p");
+    toLine.className = "kr-help-about-ver";
+    toLine.append(document.createTextNode(`${t("help.about.authorLine")} `));
+    const link = document.createElement("a");
+    link.className = "kr-help-contact-link";
+    link.href = `mailto:${FEEDBACK_EMAIL}`;
+    link.textContent = FEEDBACK_EMAIL;
+    link.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      openMail(`mailto:${FEEDBACK_EMAIL}`, statusLine);
+    });
+    toLine.append(link);
+
+    fbBox.append(fbRow, msgIn, subjPreview, fbBtns, statusLine);
+    sec.append(h, intro, fbBox, toLine);
+    return sec;
+  };
+
   const renderAbout = (): HTMLElement => {
     const wrap = document.createElement("div");
     wrap.className = "kr-help-about";
@@ -105,10 +303,7 @@ export function openHelpDialog(initialSection = "start"): void {
     tag.textContent = t("help.about.tagline");
     const ver = document.createElement("div");
     ver.className = "kr-help-about-ver";
-    ver.textContent = "Skimre";
-    void api.appInfo().then((info) => {
-      ver.textContent = `Skimre v${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw}`;
-    }).catch(() => { /* ignore */ });
+    ver.textContent = `Skimre v${appVer} · ${appOs}${appLibraw ? ` · LibRaw ${appLibraw}` : ""}`;
     hero.append(logo, tag, ver);
 
     const addBlock = (titleKey: I18nKey, bodyKey: I18nKey, extra?: HTMLElement): void => {
@@ -116,12 +311,27 @@ export function openHelpDialog(initialSection = "start"): void {
       sec.className = "kr-help-section";
       const h = document.createElement("h3");
       h.textContent = t(titleKey);
-      const p = document.createElement("p");
-      p.textContent = t(bodyKey);
-      sec.append(h, p);
+      sec.append(h, renderFormattedBody(t(bodyKey)));
       if (extra) sec.append(extra);
       wrap.append(sec);
     };
+
+    const contactRow = document.createElement("div");
+    contactRow.className = "kr-help-about-btns";
+    const mailLink = document.createElement("button");
+    mailLink.type = "button";
+    mailLink.className = "kr-help-btn";
+    mailLink.textContent = `✉ ${FEEDBACK_EMAIL}`;
+    mailLink.addEventListener("click", () => openMail(`mailto:${FEEDBACK_EMAIL}`));
+    const goFb = document.createElement("button");
+    goFb.type = "button";
+    goFb.className = "kr-help-btn primary";
+    goFb.textContent = t("help.fb.title");
+    goFb.addEventListener("click", () => {
+      currentId = "feedback";
+      render();
+    });
+    contactRow.append(mailLink, goFb);
 
     const btnRow = document.createElement("div");
     btnRow.className = "kr-help-about-btns";
@@ -138,21 +348,21 @@ export function openHelpDialog(initialSection = "start"): void {
     btnRow.append(dataBtn, backupBtn);
 
     wrap.append(hero);
-    addBlock("help.about.whereTitle", "help.about.whereBody", btnRow);
-    addBlock("help.about.moreTitle", "help.about.moreBody");
+    addBlock("help.about.moreTitle", "help.about.moreBody", contactRow);
+    addBlock("help.about.techTitle", "help.about.techBody");
     addBlock("help.about.licenseTitle", "help.about.licenseBody");
+    addBlock("help.about.whereTitle", "help.about.whereBody", btnRow);
     return wrap;
   };
 
   const renderSection = (sec: HelpSection): HTMLElement => {
-    if (sec.isAbout) return renderAbout();
+    if (sec.kind === "about") return renderAbout();
+    if (sec.kind === "feedback") return renderFeedback();
     const box = document.createElement("section");
     box.className = "kr-help-section";
     const h = document.createElement("h3");
     h.textContent = t(sec.labelKey);
-    const p = document.createElement("p");
-    p.textContent = t(sec.bodyKey);
-    box.append(h, p);
+    box.append(h, renderFormattedBody(t(sec.bodyKey)));
     if (sec.tipKey) {
       const tip = document.createElement("p");
       tip.className = "kr-help-tip";
@@ -170,12 +380,15 @@ export function openHelpDialog(initialSection = "start"): void {
     if (!q) {
       const sec = SECTIONS.find((s) => s.id === currentId) ?? SECTIONS[0]!;
       content.replaceChildren(renderSection(sec));
+      content.scrollTop = 0;
       return;
     }
     const matches = SECTIONS.filter((s) => {
-      const extra = s.isAbout
-        ? `${t("help.about.whereTitle")} ${t("help.about.whereBody")} ${t("help.about.moreTitle")} ${t("help.about.licenseTitle")} ${t("help.about.licenseBody")}`
-        : "";
+      const extra = s.kind === "about"
+        ? `${t("help.about.whereTitle")} ${t("help.about.whereBody")} ${t("help.about.moreTitle")} ${t("help.about.techTitle")} ${t("help.about.techBody")} ${t("help.about.licenseTitle")} ${t("help.about.licenseBody")} ${FEEDBACK_EMAIL} Knut Sandvik`
+        : s.kind === "feedback"
+          ? `${t("help.fb.title")} ${FEEDBACK_EMAIL} epost mail`
+          : "";
       const text = `${t(s.labelKey)} ${t(s.bodyKey)} ${s.tipKey ? t(s.tipKey) : ""} ${extra}`.toLowerCase();
       return text.includes(q);
     });
@@ -187,6 +400,13 @@ export function openHelpDialog(initialSection = "start"): void {
     }
     content.replaceChildren(...matches.map(renderSection));
   };
+
+  void api.appInfo().then((info) => {
+    appVer = info.version;
+    appOs = `${info.os}-${info.arch}`;
+    appLibraw = info.libraw;
+    if (activeDialog === dlg && (currentId === "about" || currentId === "feedback")) render();
+  }).catch(() => {});
 
   search.addEventListener("input", () => {
     query = search.value;
@@ -230,4 +450,22 @@ export function initHelpButton(): void {
   };
   mount();
   queueMicrotask(mount);
+}
+
+/** Creates a sleek contextual `?` button that jumps straight to a specific Help section. */
+export function createHelpBadge(section: string | (() => string), titleText?: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "kr-help-ctx-btn";
+  b.dataset.krTb = "1";
+  b.textContent = "?";
+  const tip = titleText ?? t("help.ctxTip");
+  b.title = tip;
+  b.setAttribute("aria-label", tip);
+  b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const sec = typeof section === "function" ? section() : section;
+    openHelpDialog(sec);
+  });
+  return b;
 }

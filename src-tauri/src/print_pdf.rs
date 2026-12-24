@@ -1,0 +1,1101 @@
+//! Print-ready multi-page PDF 1.4 engine for Skimre's Blog, Print Layout & Zine module.
+//! Zero external dependencies (MPL-2.0 clean). Supports:
+//!   - Multi-page documents (cover, inner pages, back cover)
+//!   - Imposition / folding schemes:
+//!       * single      — 1 logical page per PDF page
+//!       * half_fold   — 2-up landscape sheets (paired covers/spreads) with fold line
+//!       * booklet     — Saddle-stitch 2-up printer's imposition (padded to multiple of 4)
+//!       * trifold     — 3-panel brochure / letterfold (outer [4,5,0], inner [1,2,3])
+//!       * mini_zine_8 — Classic 1-sheet 8-page folded mini-zine (4x2, top row rotated 180° + cut slit)
+//!   - Exact millimeter geometry with MediaBox, BleedBox, and TrimBox
+//!   - DeviceRGB (sRGB) and DeviceCMYK (UCR/GCR RGB->CMYK conversion)
+//!   - Vector crop marks, registration targets, fold/cut guides, and CMYK color control bar
+//!   - Image slots (cover/contain) loaded safely via catalog file_id (deduplicated XObjects)
+//!   - Wrapped title, subtitle, and body text (WinAnsi encoding for æøåÆØÅ)
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{ColorType, DynamicImage};
+use serde::Deserialize;
+use tauri::State;
+
+use crate::decode::{self, DecodeHints};
+use crate::library::{db, LibraryState};
+
+const MM_TO_PT: f32 = 72.0 / 25.4;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintSlotInput {
+    pub file_id: i64,
+    pub x_mm: f32,
+    pub y_mm: f32,
+    pub w_mm: f32,
+    pub h_mm: f32,
+    pub fit: String, // "cover" | "contain"
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintPageInput {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub text_x_mm: f32,
+    #[serde(default)]
+    pub text_y_mm: f32,
+    #[serde(default)]
+    pub text_w_mm: f32,
+    #[serde(default)]
+    pub slots: Vec<PrintSlotInput>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintLayoutRequest {
+    pub output_path: String,
+    pub page_w_mm: f32,
+    pub page_h_mm: f32,
+    pub bleed_mm: f32,
+    pub crop_marks: bool,
+    pub color_bar: bool,
+    #[serde(default = "default_true")]
+    pub fold_guides: bool,
+    pub color_mode: String, // "rgb" | "cmyk"
+    #[serde(default = "default_imposition")]
+    pub imposition: String, // "single" | "half_fold" | "booklet" | "trifold" | "mini_zine_8"
+    pub paper_hex: String,  // e.g. "#FFFFFF" or "#F7F4EE"
+    #[serde(default = "default_font_family")]
+    pub font_family: String, // "sans" | "serif" | "mono"
+    #[serde(default)]
+    pub grayscale: bool,
+    #[serde(default = "default_text_hex")]
+    pub text_color_hex: String,
+    #[serde(default)]
+    pub accent_hex: String,
+    #[serde(default)]
+    pub pages: Vec<PrintPageInput>,
+    // Legacy single-page fallback fields (used only if `pages` is empty)
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub text_x_mm: f32,
+    #[serde(default)]
+    pub text_y_mm: f32,
+    #[serde(default)]
+    pub text_w_mm: f32,
+    #[serde(default)]
+    pub slots: Vec<PrintSlotInput>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_imposition() -> String {
+    "single".to_string()
+}
+
+fn default_font_family() -> String {
+    "sans".to_string()
+}
+
+fn default_text_hex() -> String {
+    "#18181C".to_string()
+}
+
+fn effective_pages(req: &PrintLayoutRequest) -> Vec<PrintPageInput> {
+    if !req.pages.is_empty() {
+        return req.pages.clone();
+    }
+    vec![PrintPageInput {
+        label: "Side 1".into(),
+        title: req.title.clone(),
+        subtitle: req.subtitle.clone(),
+        body: req.body.clone(),
+        text_x_mm: req.text_x_mm,
+        text_y_mm: req.text_y_mm,
+        text_w_mm: req.text_w_mm,
+        slots: req.slots.clone(),
+    }]
+}
+
+fn mm(v: f32) -> f32 {
+    v * MM_TO_PT
+}
+
+fn parse_hex(hex: &str) -> (f32, f32, f32) {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 {
+        return (1.0, 1.0, 1.0);
+    }
+    let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(255) as f32 / 255.0;
+    let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(255) as f32 / 255.0;
+    let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(255) as f32 / 255.0;
+    (r, g, b)
+}
+
+/// UCR/GCR RGB (0..1) -> CMYK (0..1) conversion suitable for offset print proofs.
+pub fn rgb_to_cmyk(r: f32, g: f32, b: f32) -> (f32, f32, f32, f32) {
+    let k = 1.0 - r.max(g).max(b);
+    if k >= 0.999 {
+        return (0.0, 0.0, 0.0, 1.0);
+    }
+    let inv = 1.0 / (1.0 - k);
+    let c = ((1.0 - r - k) * inv).clamp(0.0, 1.0);
+    let m = ((1.0 - g - k) * inv).clamp(0.0, 1.0);
+    let y = ((1.0 - b - k) * inv).clamp(0.0, 1.0);
+    (c, m, y, k.clamp(0.0, 1.0))
+}
+
+fn pdf_escape(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        let b = match ch {
+            '(' => { out.extend_from_slice(b"\\("); continue; }
+            ')' => { out.extend_from_slice(b"\\)"); continue; }
+            '\\' => { out.extend_from_slice(b"\\\\"); continue; }
+            '\n' | '\r' => b' ',
+            c if (c as u32) < 256 => c as u8,
+            '–' | '—' => 0x96,
+            '•' | '·' => 0xB7,
+            '«' => 0xAB,
+            '»' => 0xBB,
+            '…' => 0x85,
+            'č' | 'ć' => b'c',
+            'Č' | 'Ć' => b'C',
+            'š' => b's',
+            'Š' => b'S',
+            'ž' => b'z',
+            'Ž' => b'Z',
+            'đ' => b'd',
+            'Đ' => b'D',
+            'á' => 0xE1,
+            'Á' => 0xC1,
+            'ŋ' => b'n',
+            'Ŋ' => b'N',
+            'ŧ' => b't',
+            'Ŧ' => b'T',
+            _ => b'?',
+        };
+        out.push(b);
+    }
+    out
+}
+
+fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let trimmed = para.trim();
+        if trimmed.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut cur = String::new();
+        for word in trimmed.split_whitespace() {
+            if cur.is_empty() {
+                cur.push_str(word);
+            } else if cur.chars().count() + 1 + word.chars().count() <= max_chars {
+                cur.push(' ');
+                cur.push_str(word);
+            } else {
+                lines.push(cur);
+                cur = word.to_string();
+            }
+        }
+        if !cur.is_empty() {
+            lines.push(cur);
+        }
+    }
+    lines
+}
+
+fn push_color(ops: &mut Vec<u8>, hex: &str, cmyk: bool, stroke: bool) {
+    let (r, g, b) = parse_hex(hex);
+    if cmyk {
+        let (c, m, y, k) = rgb_to_cmyk(r, g, b);
+        let op = if stroke { "K" } else { "k" };
+        let _ = write!(ops, "{c:.3} {m:.3} {y:.3} {k:.3} {op} ");
+    } else {
+        let op = if stroke { "RG" } else { "rg" };
+        let _ = write!(ops, "{r:.3} {g:.3} {b:.3} {op} ");
+    }
+}
+
+fn push_text(ops: &mut Vec<u8>, font: &str, size_pt: f32, x_pt: f32, y_pt: f32, text: &str, color_hex: &str, cmyk: bool) {
+    if text.trim().is_empty() {
+        return;
+    }
+    push_color(ops, color_hex, cmyk, false);
+    let _ = write!(ops, "BT /{font} {size_pt:.1} Tf 1 0 0 1 {x_pt:.2} {y_pt:.2} Tm (");
+    ops.extend_from_slice(&pdf_escape(text));
+    let _ = writeln!(ops, ") Tj ET");
+}
+
+struct EncodedImage {
+    w: u32,
+    h: u32,
+    data: Vec<u8>,
+    cmyk: bool,
+}
+
+fn linear_to_srgb(v: f32) -> f32 {
+    let x = v.clamp(0.0, 1.0);
+    if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }
+}
+
+fn encode_slot_image(
+    img: &decode::LinearImage,
+    target_w_px: u32,
+    target_h_px: u32,
+    fit: &str,
+    cmyk: bool,
+    grayscale: bool,
+    max_dim_override: u32,
+) -> Result<EncodedImage, String> {
+    let mut rgb8 = Vec::with_capacity((img.width * img.height * 3) as usize);
+    for chunk in img.data.chunks_exact(3) {
+        let mut r = linear_to_srgb(chunk[0]);
+        let mut g = linear_to_srgb(chunk[1]);
+        let mut b = linear_to_srgb(chunk[2]);
+        if grayscale {
+            let l = (0.299 * r + 0.587 * g + 0.114 * b).clamp(0.0, 1.0);
+            // Gentle analog punch for B&W zine contrast
+            let p = ((l - 0.5) * 1.08 + 0.5).clamp(0.0, 1.0);
+            r = p; g = p; b = p;
+        }
+        rgb8.push((r * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+        rgb8.push((g * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+        rgb8.push((b * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+    }
+    let buf = image::RgbImage::from_raw(img.width, img.height, rgb8)
+        .ok_or_else(|| "Ugyldig bildedimensjon".to_string())?;
+    let dyn_img = DynamicImage::ImageRgb8(buf);
+
+    let max_dim = if cmyk { max_dim_override.min(820) } else { max_dim_override.min(2000) };
+    let scale_down = (max_dim as f32 / target_w_px.max(target_h_px).max(1) as f32).min(1.0);
+    let tw = ((target_w_px as f32 * scale_down).round() as u32).max(1);
+    let th = ((target_h_px as f32 * scale_down).round() as u32).max(1);
+
+    let prepared = if fit == "cover" {
+        dyn_img.resize_to_fill(tw, th, FilterType::Lanczos3)
+    } else {
+        dyn_img.resize(tw, th, FilterType::Lanczos3)
+    };
+    let final_rgb = prepared.to_rgb8();
+    let (w, h) = (final_rgb.width(), final_rgb.height());
+
+    if cmyk {
+        let mut cmyk_bytes = Vec::with_capacity((w * h * 4) as usize);
+        for px in final_rgb.pixels() {
+            let (c, m, y, k) = rgb_to_cmyk(
+                px[0] as f32 / 255.0,
+                px[1] as f32 / 255.0,
+                px[2] as f32 / 255.0,
+            );
+            cmyk_bytes.push((c * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+            cmyk_bytes.push((m * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+            cmyk_bytes.push((y * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+            cmyk_bytes.push((k * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+        }
+        Ok(EncodedImage { w, h, data: cmyk_bytes, cmyk: true })
+    } else {
+        let mut jpeg = Vec::new();
+        let mut enc = JpegEncoder::new_with_quality(&mut jpeg, 90);
+        enc.encode(&final_rgb, w, h, ColorType::Rgb8.into())
+            .map_err(|e| format!("JPEG-koding feilet: {e}"))?;
+        Ok(EncodedImage { w, h, data: jpeg, cmyk: false })
+    }
+}
+
+/// Renders one logical page in local coordinates [0..page_w_pt, 0..page_h_pt].
+#[allow(clippy::too_many_arguments)]
+fn draw_logical_page(
+    ops: &mut Vec<u8>,
+    page: &PrintPageInput,
+    page_w_pt: f32,
+    page_h_pt: f32,
+    cmyk: bool,
+    text_hex: &str,
+    accent_hex: &str,
+    img_map: &HashMap<(usize, usize), (usize, u32, u32)>,
+    page_idx: usize,
+    used_xobjs: &mut Vec<usize>,
+) {
+    // Clip to logical page rect so full-bleed photos stay tidy inside panel borders
+    let _ = writeln!(ops, "q 0 0 {page_w_pt:.2} {page_h_pt:.2} re W n");
+
+    for (slot_idx, slot) in page.slots.iter().enumerate() {
+        let Some(&(im_id, iw, ih)) = img_map.get(&(page_idx, slot_idx)) else { continue };
+        let sx = mm(slot.x_mm);
+        let sw = mm(slot.w_mm.max(1.0));
+        let sh = mm(slot.h_mm.max(1.0));
+        let sy = page_h_pt - mm(slot.y_mm) - sh;
+
+        let (dw, dh, dx, dy) = if slot.fit == "contain" {
+            let ratio = iw as f32 / ih.max(1) as f32;
+            let box_r = sw / sh;
+            if ratio > box_r {
+                let h = sw / ratio;
+                (sw, h, sx, sy + (sh - h) * 0.5)
+            } else {
+                let w = sh * ratio;
+                (w, sh, sx + (sw - w) * 0.5, sy)
+            }
+        } else {
+            (sw, sh, sx, sy)
+        };
+        let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{im_id} Do Q");
+        if !used_xobjs.contains(&im_id) {
+            used_xobjs.push(im_id);
+        }
+    }
+
+    // Typography (title, subtitle, body) + optional accent rule
+    let tx = mm(page.text_x_mm);
+    let mut cursor_y = page_h_pt - mm(page.text_y_mm) - 18.0;
+    if !accent_hex.trim().is_empty() && (!page.title.trim().is_empty() || !page.subtitle.trim().is_empty()) {
+        push_color(ops, accent_hex, cmyk, false);
+        let _ = writeln!(ops, "{tx:.2} {:.2} {:.2} 2.2 re f", cursor_y + 18.0, mm(18.0));
+    }
+    if !page.title.trim().is_empty() {
+        push_text(ops, "F2", 20.0, tx, cursor_y, &page.title, text_hex, cmyk);
+        cursor_y -= 18.0;
+    }
+    if !page.subtitle.trim().is_empty() {
+        push_text(ops, "F1", 11.5, tx, cursor_y, &page.subtitle, text_hex, cmyk);
+        cursor_y -= 16.0;
+    }
+    if !page.body.trim().is_empty() {
+        let chars_per_line = ((page.text_w_mm.max(30.0) / 1.9).round() as usize).clamp(22, 110);
+        for line in wrap_text(&page.body, chars_per_line) {
+            if cursor_y < mm(6.0) { break; }
+            if !line.is_empty() {
+                push_text(ops, "F1", 9.5, tx, cursor_y, &line, text_hex, cmyk);
+            }
+            cursor_y -= 13.0;
+        }
+    }
+
+    let _ = writeln!(ops, "Q");
+}
+
+struct SheetPlacement {
+    page_idx: Option<usize>, // None = blank padding panel
+    col: usize,
+    row: usize, // 0 = bottom row, higher = upper row (PDF coordinates)
+    rot180: bool,
+}
+
+struct ImposedSheet {
+    cols: usize,
+    rows: usize,
+    tag: String,
+    cut_slit_middle: bool,
+    placements: Vec<SheetPlacement>,
+}
+
+/// Computes physical print sheets for all imposition / folding modes.
+fn impose_sheets(page_count: usize, mode: &str) -> Vec<ImposedSheet> {
+    let n = page_count.max(1);
+    match mode {
+        "mini_zine_8" => {
+            // Classic 1-sheet 8-page folded mini-zine:
+            // Top row (upside-down, left→right): p5, p4, p3, p2
+            // Bottom row (upright, left→right):  p6, p7, p8 (back), p1 (front)
+            let p = |idx: usize| if idx < n { Some(idx) } else { None };
+            vec![ImposedSheet {
+                cols: 4,
+                rows: 2,
+                tag: "8-page mini-zine (cut red center slit, fold)".into(),
+                cut_slit_middle: true,
+                placements: vec![
+                    // Top row (PDF row=1, rotated 180°)
+                    SheetPlacement { page_idx: p(4), col: 0, row: 1, rot180: true },
+                    SheetPlacement { page_idx: p(3), col: 1, row: 1, rot180: true },
+                    SheetPlacement { page_idx: p(2), col: 2, row: 1, rot180: true },
+                    SheetPlacement { page_idx: p(1), col: 3, row: 1, rot180: true },
+                    // Bottom row (PDF row=0, upright)
+                    SheetPlacement { page_idx: p(5), col: 0, row: 0, rot180: false },
+                    SheetPlacement { page_idx: p(6), col: 1, row: 0, rot180: false },
+                    SheetPlacement { page_idx: p(7), col: 2, row: 0, rot180: false },
+                    SheetPlacement { page_idx: p(0), col: 3, row: 0, rot180: false },
+                ],
+            }]
+        }
+        "booklet" => {
+            // Saddle-stitch printer's imposition (padded up to multiple of 4)
+            let total = ((n + 3) / 4) * 4;
+            let p = |idx: usize| if idx < n { Some(idx) } else { None };
+            let mut sheets = Vec::new();
+            for s in 0..(total / 2) {
+                let (left, right) = if s % 2 == 0 {
+                    (total - 1 - s, s)
+                } else {
+                    (s, total - 1 - s)
+                };
+                let sheet_no = (s / 2) + 1;
+                let side = if s % 2 == 0 { "Front" } else { "Back" };
+                sheets.push(ImposedSheet {
+                    cols: 2,
+                    rows: 1,
+                    tag: format!("Booklet sheet {sheet_no} - {side}"),
+                    cut_slit_middle: false,
+                    placements: vec![
+                        SheetPlacement { page_idx: p(left), col: 0, row: 0, rot180: false },
+                        SheetPlacement { page_idx: p(right), col: 1, row: 0, rot180: false },
+                    ],
+                });
+            }
+            sheets
+        }
+        "half_fold" => {
+            let total = ((n + 1) / 2) * 2;
+            let p = |idx: usize| if idx < n { Some(idx) } else { None };
+            let mut sheets = Vec::new();
+            for s in 0..(total / 2) {
+                let left = s * 2;
+                let right = s * 2 + 1;
+                sheets.push(ImposedSheet {
+                    cols: 2,
+                    rows: 1,
+                    tag: format!("Half-fold spread {}", s + 1),
+                    cut_slit_middle: false,
+                    placements: vec![
+                        SheetPlacement { page_idx: p(left), col: 0, row: 0, rot180: false },
+                        SheetPlacement { page_idx: p(right), col: 1, row: 0, rot180: false },
+                    ],
+                });
+            }
+            sheets
+        }
+        "trifold" => {
+            let p = |idx: usize| if idx < n { Some(idx) } else { None };
+            let mut sheets = Vec::new();
+            if n <= 6 {
+                // Classic letterfold outer [4, 5/Back, 0/Front] and inner [1, 2, 3]
+                sheets.push(ImposedSheet {
+                    cols: 3,
+                    rows: 1,
+                    tag: "Trifold - Outer side (flap / back / front)".into(),
+                    cut_slit_middle: false,
+                    placements: vec![
+                        SheetPlacement { page_idx: p(4), col: 0, row: 0, rot180: false },
+                        SheetPlacement { page_idx: p(5), col: 1, row: 0, rot180: false },
+                        SheetPlacement { page_idx: p(0), col: 2, row: 0, rot180: false },
+                    ],
+                });
+                sheets.push(ImposedSheet {
+                    cols: 3,
+                    rows: 1,
+                    tag: "Trifold - Inner side".into(),
+                    cut_slit_middle: false,
+                    placements: vec![
+                        SheetPlacement { page_idx: p(1), col: 0, row: 0, rot180: false },
+                        SheetPlacement { page_idx: p(2), col: 1, row: 0, rot180: false },
+                        SheetPlacement { page_idx: p(3), col: 2, row: 0, rot180: false },
+                    ],
+                });
+            } else {
+                let groups = (n + 2) / 3;
+                for g in 0..groups {
+                    sheets.push(ImposedSheet {
+                        cols: 3,
+                        rows: 1,
+                        tag: format!("Trifold sheet {}", g + 1),
+                        cut_slit_middle: false,
+                        placements: vec![
+                            SheetPlacement { page_idx: p(g * 3), col: 0, row: 0, rot180: false },
+                            SheetPlacement { page_idx: p(g * 3 + 1), col: 1, row: 0, rot180: false },
+                            SheetPlacement { page_idx: p(g * 3 + 2), col: 2, row: 0, rot180: false },
+                        ],
+                    });
+                }
+            }
+            sheets
+        }
+        _ => (0..n)
+            .map(|i| ImposedSheet {
+                cols: 1,
+                rows: 1,
+                tag: format!("Page {} of {n}", i + 1),
+                cut_slit_middle: false,
+                placements: vec![SheetPlacement { page_idx: Some(i), col: 0, row: 0, rot180: false }],
+            })
+            .collect(),
+    }
+}
+
+fn sheet_dimensions_mm(req: &PrintLayoutRequest) -> (f32, f32) {
+    let pw = req.page_w_mm.clamp(50.0, 600.0);
+    let ph = req.page_h_mm.clamp(50.0, 600.0);
+    // For single mode use logical page size; for folded sheets ensure landscape orientation
+    match req.imposition.as_str() {
+        "mini_zine_8" | "booklet" | "half_fold" | "trifold" => (pw.max(ph), pw.min(ph)),
+        _ => (pw, ph),
+    }
+}
+
+fn draw_marks_and_slug(
+    ops: &mut Vec<u8>,
+    trim_x: f32,
+    trim_y: f32,
+    trim_w: f32,
+    trim_h: f32,
+    bleed_pt: f32,
+    bleed_mm: f32,
+    sheet_w_mm: f32,
+    sheet_h_mm: f32,
+    sheet: &ImposedSheet,
+    crop_marks: bool,
+    color_bar: bool,
+    fold_guides: bool,
+    cmyk: bool,
+) {
+    // Fold guides and cut slit inside the sheet
+    if fold_guides && (sheet.cols > 1 || sheet.rows > 1) {
+        let _ = writeln!(ops, "q [3 3] 0 d");
+        if cmyk {
+            let _ = writeln!(ops, "0.45 0.15 0 0 K 0.4 w");
+        } else {
+            let _ = writeln!(ops, "0.35 0.55 0.78 RG 0.4 w");
+        }
+        for c in 1..sheet.cols {
+            let fx = trim_x + (trim_w / sheet.cols as f32) * c as f32;
+            let _ = writeln!(ops, "{fx:.2} {trim_y:.2} m {fx:.2} {:.2} l S", trim_y + trim_h);
+        }
+        for r in 1..sheet.rows {
+            let fy = trim_y + (trim_h / sheet.rows as f32) * r as f32;
+            let _ = writeln!(ops, "{trim_x:.2} {fy:.2} m {:.2} {fy:.2} l S", trim_x + trim_w);
+        }
+        let _ = writeln!(ops, "Q");
+
+        if sheet.cut_slit_middle && sheet.cols == 4 && sheet.rows == 2 {
+            let cw = trim_w / 4.0;
+            let mid_y = trim_y + trim_h * 0.5;
+            let _ = writeln!(ops, "q [4 2] 0 d");
+            if cmyk {
+                let _ = writeln!(ops, "0 0.9 0.9 0 K 1.2 w");
+            } else {
+                let _ = writeln!(ops, "0.9 0.15 0.15 RG 1.2 w");
+            }
+            let _ = writeln!(ops, "{:.2} {mid_y:.2} m {:.2} {mid_y:.2} l S", trim_x + cw, trim_x + cw * 3.0);
+            let _ = writeln!(ops, "Q");
+            push_text(ops, "F2", 6.0, trim_x + trim_w * 0.5 - 16.0, mid_y + 3.0, "KLIPP / CUT", "#D92B2B", cmyk);
+        }
+    }
+
+    // Crop marks + registration targets
+    if crop_marks {
+        let off = bleed_pt + mm(1.5);
+        let len = mm(6.0);
+        if cmyk {
+            let _ = writeln!(ops, "1 1 1 1 K 0.35 w");
+        } else {
+            let _ = writeln!(ops, "0 0 0 RG 0.35 w");
+        }
+        let corners = [
+            (trim_x, trim_y, -1.0_f32, -1.0_f32),
+            (trim_x + trim_w, trim_y, 1.0, -1.0),
+            (trim_x, trim_y + trim_h, -1.0, 1.0),
+            (trim_x + trim_w, trim_y + trim_h, 1.0, 1.0),
+        ];
+        for (cx, cy, sx, sy) in corners {
+            let _ = writeln!(
+                ops,
+                "{:.2} {:.2} m {:.2} {:.2} l S {:.2} {:.2} m {:.2} {:.2} l S",
+                cx + sx * off, cy, cx + sx * (off + len), cy,
+                cx, cy + sy * off, cx, cy + sy * (off + len)
+            );
+        }
+        let mids = [
+            (trim_x + trim_w * 0.5, trim_y - bleed_pt - mm(4.5)),
+            (trim_x + trim_w * 0.5, trim_y + trim_h + bleed_pt + mm(4.5)),
+            (trim_x - bleed_pt - mm(4.5), trim_y + trim_h * 0.5),
+            (trim_x + trim_w + bleed_pt + mm(4.5), trim_y + trim_h * 0.5),
+        ];
+        let rr = mm(1.8);
+        for (mx, my) in mids {
+            let _ = writeln!(
+                ops,
+                "{:.2} {:.2} m {:.2} {:.2} l S {:.2} {:.2} m {:.2} {:.2} l S",
+                mx - rr * 1.6, my, mx + rr * 1.6, my,
+                mx, my - rr * 1.6, mx, my + rr * 1.6
+            );
+            let k = rr * 0.5523;
+            let _ = writeln!(
+                ops,
+                "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c S",
+                mx + rr, my,
+                mx + rr, my + k, mx + k, my + rr, mx, my + rr,
+                mx - k, my + rr, mx - rr, my + k, mx - rr, my,
+                mx - rr, my - k, mx - k, my - rr, mx, my - rr,
+                mx + k, my - rr, mx + rr, my - k, mx + rr, my
+            );
+        }
+    }
+
+    // CMYK print color control bar + slug line
+    if color_bar {
+        let patches: &[(f32, f32, f32, f32)] = &[
+            (1.0, 0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0),
+            (0.0, 0.0, 0.0, 0.5),
+            (0.0, 0.0, 0.0, 0.2),
+            (1.0, 1.0, 0.0, 0.0),
+            (1.0, 0.0, 1.0, 0.0),
+            (0.0, 1.0, 1.0, 0.0),
+        ];
+        let pw = mm(5.0);
+        let ph = mm(3.2);
+        let by = mm(2.2);
+        let mut bx = trim_x;
+        for &(c, m, y, k) in patches {
+            if cmyk {
+                let _ = writeln!(ops, "{c:.2} {m:.2} {y:.2} {k:.2} k {bx:.2} {by:.2} {pw:.2} {ph:.2} re f");
+            } else {
+                let r = (1.0 - c) * (1.0 - k);
+                let g = (1.0 - m) * (1.0 - k);
+                let b = (1.0 - y) * (1.0 - k);
+                let _ = writeln!(ops, "{r:.2} {g:.2} {b:.2} rg {bx:.2} {by:.2} {pw:.2} {ph:.2} re f");
+            }
+            bx += pw + mm(0.8);
+        }
+        let slug_txt = format!(
+            "Skimre Print  |  {}  |  {:.0}x{:.0} mm  |  Bleed {:.0} mm  |  {}",
+            sheet.tag,
+            sheet_w_mm,
+            sheet_h_mm,
+            bleed_mm,
+            if cmyk { "DeviceCMYK" } else { "DeviceRGB" }
+        );
+        push_text(ops, "F1", 6.2, bx + mm(4.0), by + mm(0.9), &slug_txt, "#18181C", cmyk);
+    }
+}
+
+fn build_print_pdf(
+    req: &PrintLayoutRequest,
+    pages: &[PrintPageInput],
+    images: Vec<EncodedImage>,
+    slot_to_img: HashMap<(usize, usize), usize>,
+) -> Vec<u8> {
+    let cmyk = req.color_mode == "cmyk";
+    let bleed = req.bleed_mm.clamp(0.0, 12.0);
+    let slug = if req.crop_marks || req.color_bar { 10.0_f32 } else { 0.0 };
+
+    let (sheet_w_mm, sheet_h_mm) = sheet_dimensions_mm(req);
+    let trim_x = mm(slug + bleed);
+    let trim_y = mm(slug + bleed);
+    let trim_w = mm(sheet_w_mm);
+    let trim_h = mm(sheet_h_mm);
+    let bleed_pt = mm(bleed);
+    let media_w = trim_w + 2.0 * mm(slug + bleed);
+    let media_h = trim_h + 2.0 * mm(slug + bleed);
+
+    let log_w_pt = mm(req.page_w_mm.clamp(50.0, 600.0));
+    let log_h_pt = mm(req.page_h_mm.clamp(50.0, 600.0));
+    let (pr, pg, pb) = parse_hex(&req.paper_hex);
+
+    let img_meta: HashMap<(usize, usize), (usize, u32, u32)> = slot_to_img
+        .into_iter()
+        .filter_map(|(k, id)| images.get(id).map(|im| (k, (id, im.w, im.h))))
+        .collect();
+
+    let sheets = impose_sheets(pages.len(), &req.imposition);
+
+    // Reserve fixed PDF object numbers:
+    // 1: Catalog
+    // 2: Pages
+    // 3: Helvetica
+    // 4: Helvetica-Bold
+    let (font_reg, font_bold) = match req.font_family.as_str() {
+        "serif" => ("Times-Roman", "Times-Bold"),
+        "mono" => ("Courier", "Courier-Bold"),
+        _ => ("Helvetica", "Helvetica-Bold"),
+    };
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objects.push(Vec::new()); // Pages placeholder
+    objects.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font_reg} /Encoding /WinAnsiEncoding >>").into_bytes()); // obj 3
+    objects.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font_bold} /Encoding /WinAnsiEncoding >>").into_bytes()); // obj 4
+
+    // Emit image XObjects once (shared across sheets/pages)
+    let mut img_obj_nums = Vec::with_capacity(images.len());
+    for img in &images {
+        let obj_num = objects.len() + 1;
+        img_obj_nums.push(obj_num);
+        let mut body = Vec::with_capacity(img.data.len() + 256);
+        let cs = if img.cmyk { "/DeviceCMYK" } else { "/DeviceRGB" };
+        let filter = if img.cmyk { "" } else { " /Filter /DCTDecode" };
+        let _ = writeln!(
+            body,
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {cs} /BitsPerComponent 8{filter} /Length {} >>\nstream",
+            img.w, img.h, img.data.len()
+        );
+        body.extend_from_slice(&img.data);
+        body.extend_from_slice(b"\nendstream");
+        objects.push(body);
+    }
+
+    // Emit each imposed sheet as a PDF /Page
+    let mut kid_refs = Vec::with_capacity(sheets.len());
+    for sheet in &sheets {
+        let mut ops = Vec::with_capacity(16 * 1024);
+
+        // Paper background covering full BleedBox
+        if cmyk {
+            let (pc, pm, py, pk) = rgb_to_cmyk(pr, pg, pb);
+            let _ = writeln!(ops, "{pc:.3} {pm:.3} {py:.3} {pk:.3} k");
+        } else {
+            let _ = writeln!(ops, "{pr:.3} {pg:.3} {pb:.3} rg");
+        }
+        let _ = writeln!(
+            ops,
+            "{:.2} {:.2} {:.2} {:.2} re f",
+            trim_x - bleed_pt,
+            trim_y - bleed_pt,
+            trim_w + 2.0 * bleed_pt,
+            trim_h + 2.0 * bleed_pt
+        );
+
+        let cw = trim_w / sheet.cols as f32;
+        let ch = trim_h / sheet.rows as f32;
+        let mut used_xobjs = Vec::new();
+
+        for pl in &sheet.placements {
+            let Some(pidx) = pl.page_idx else { continue };
+            let Some(page) = pages.get(pidx) else { continue };
+            let cx = trim_x + cw * pl.col as f32;
+            let cy = trim_y + ch * pl.row as f32;
+
+            let sc = (cw / log_w_pt).min(ch / log_h_pt);
+            let ox = (cw - log_w_pt * sc) * 0.5;
+            let oy = (ch - log_h_pt * sc) * 0.5;
+
+            if pl.rot180 {
+                let _ = writeln!(ops, "q -{sc:.5} 0 0 -{sc:.5} {:.2} {:.2} cm", cx + cw - ox, cy + ch - oy);
+            } else {
+                let _ = writeln!(ops, "q {sc:.5} 0 0 {sc:.5} {:.2} {:.2} cm", cx + ox, cy + oy);
+            }
+            draw_logical_page(&mut ops, page, log_w_pt, log_h_pt, cmyk, &req.text_color_hex, &req.accent_hex, &img_meta, pidx, &mut used_xobjs);
+            let _ = writeln!(ops, "Q");
+        }
+
+        draw_marks_and_slug(
+            &mut ops,
+            trim_x,
+            trim_y,
+            trim_w,
+            trim_h,
+            bleed_pt,
+            bleed,
+            sheet_w_mm,
+            sheet_h_mm,
+            sheet,
+            req.crop_marks,
+            req.color_bar,
+            req.fold_guides,
+            cmyk,
+        );
+
+        let content_obj_num = objects.len() + 1;
+        let mut content_body = Vec::with_capacity(ops.len() + 64);
+        let _ = writeln!(content_body, "<< /Length {} >>\nstream", ops.len());
+        content_body.extend_from_slice(&ops);
+        content_body.extend_from_slice(b"\nendstream");
+        objects.push(content_body);
+
+        let mut xobj_dict = String::new();
+        for im_id in used_xobjs {
+            if let Some(&obj_num) = img_obj_nums.get(im_id) {
+                let _ = write!(xobj_dict, " /Im{im_id} {obj_num} 0 R");
+            }
+        }
+        let page_obj_num = objects.len() + 1;
+        kid_refs.push(format!("{page_obj_num} 0 R"));
+        let page_dict = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {media_w:.2} {media_h:.2}] /BleedBox [{:.2} {:.2} {:.2} {:.2}] /TrimBox [{trim_x:.2} {trim_y:.2} {:.2} {:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject <<{xobj_dict} >> >> /Contents {content_obj_num} 0 R >>",
+            trim_x - bleed_pt, trim_y - bleed_pt, trim_x + trim_w + bleed_pt, trim_y + trim_h + bleed_pt,
+            trim_x + trim_w, trim_y + trim_h
+        );
+        objects.push(page_dict.into_bytes());
+    }
+
+    objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kid_refs.join(" "), kid_refs.len()).into_bytes();
+
+    // Serialize PDF with exact xref offsets
+    let mut pdf = Vec::with_capacity(128 * 1024);
+    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    let mut offsets = Vec::with_capacity(objects.len());
+    for (idx, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        let _ = writeln!(pdf, "{} 0 obj", idx + 1);
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_offset = pdf.len();
+    let _ = write!(pdf, "xref\n0 {}\n", objects.len() + 1);
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for off in &offsets {
+        let _ = writeln!(pdf, "{off:010} 00000 n ");
+    }
+    let _ = write!(
+        pdf,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+        objects.len() + 1
+    );
+    pdf
+}
+
+#[tauri::command]
+pub async fn export_print_layout_pdf(
+    state: State<'_, LibraryState>,
+    req: PrintLayoutRequest,
+) -> Result<String, String> {
+    let target = PathBuf::from(&req.output_path);
+    if target.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) != Some("pdf".into()) {
+        return Err("Filnavnet må slutte på .pdf".into());
+    }
+    let pages = effective_pages(&req);
+    if pages.len() > 64 {
+        return Err("Maks 64 sider per PDF.".into());
+    }
+    let total_slots: usize = pages.iter().map(|p| p.slots.len()).sum();
+    if total_slots > 128 {
+        return Err("Maks 128 bilderammer per PDF.".into());
+    }
+    let cmyk = req.color_mode == "cmyk";
+    let grayscale = req.grayscale;
+    let multi_sheet_cap = if req.imposition == "single" {
+        if pages.len() > 6 { 1400 } else { 2000 }
+    } else if req.imposition == "mini_zine_8" {
+        900
+    } else {
+        1300
+    };
+
+    // Look up all unique file paths safely via catalog IDs
+    let mut unique_ids = Vec::new();
+    for p in &pages {
+        for s in &p.slots {
+            if !unique_ids.contains(&s.file_id) {
+                unique_ids.push(s.file_id);
+            }
+        }
+    }
+    let locations: HashMap<i64, _> = {
+        let conn = state.lock_db();
+        unique_ids
+            .into_iter()
+            .filter_map(|id| db::file_location(&conn, id).ok().flatten().map(|loc| (id, loc)))
+            .collect()
+    };
+
+    let out_path = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let mut images = Vec::new();
+        let mut slot_to_img = HashMap::new();
+        let mut cache: HashMap<(i64, String, u32, u32), usize> = HashMap::new();
+        let mut decoded_cache: HashMap<i64, decode::LinearImage> = HashMap::new();
+
+        for (pidx, page) in pages.iter().enumerate() {
+            for (sidx, slot) in page.slots.iter().enumerate() {
+                let Some(loc) = locations.get(&slot.file_id) else { continue };
+                let dpi_px = |mm_val: f32| -> u32 {
+                    ((mm_val / 25.4) * 200.0).round().max(120.0).min(multi_sheet_cap as f32) as u32
+                };
+                let tw = dpi_px(slot.w_mm);
+                let th = dpi_px(slot.h_mm);
+                let key = (slot.file_id, slot.fit.clone(), tw / 16, th / 16);
+                let im_id = if let Some(&existing) = cache.get(&key) {
+                    existing
+                } else {
+                    if !decoded_cache.contains_key(&slot.file_id) {
+                        let dec = decode::decode(
+                            &loc.abs_path,
+                            loc.kind,
+                            &DecodeHints {
+                                target_long_side: Some(multi_sheet_cap),
+                                raw_highlight: 0,
+                                raw_white_balance: 0,
+                            },
+                        )
+                        .map_err(|e| format!("Kunne ikke dekode {}: {e}", loc.abs_path.display()))?;
+                        decoded_cache.insert(slot.file_id, dec);
+                    }
+                    let dec = decoded_cache.get(&slot.file_id).unwrap();
+                    let encoded = encode_slot_image(dec, tw, th, &slot.fit, cmyk, grayscale, multi_sheet_cap)?;
+                    let id = images.len();
+                    images.push(encoded);
+                    cache.insert(key, id);
+                    id
+                };
+                slot_to_img.insert((pidx, sidx), im_id);
+            }
+        }
+
+        let pdf = build_print_pdf(&req, &pages, images, slot_to_img);
+        let tmp = target.with_extension(format!("pdf.tmp-{}", std::process::id()));
+        std::fs::write(&tmp, &pdf).map_err(|e| format!("Kunne ikke skrive PDF: {e}"))?;
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Kunne ikke lagre PDF: {e}")
+        })?;
+        Ok(target.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("PDF-eksport avbrutt: {e}"))??;
+
+    Ok(out_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_page(label: &str, title: &str) -> PrintPageInput {
+        PrintPageInput {
+            label: label.into(),
+            title: title.into(),
+            subtitle: "Trykkeklar".into(),
+            body: "Brødtekst for test.".into(),
+            text_x_mm: 15.0,
+            text_y_mm: 180.0,
+            text_w_mm: 170.0,
+            slots: vec![],
+        }
+    }
+
+    #[test]
+    fn rgb_to_cmyk_primaries() {
+        assert_eq!(rgb_to_cmyk(0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0));
+        assert_eq!(rgb_to_cmyk(1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0));
+        let (c, m, y, k) = rgb_to_cmyk(0.0, 1.0, 1.0);
+        assert!((c - 1.0).abs() < 1e-4 && m < 1e-4 && y < 1e-4 && k < 1e-4);
+    }
+
+    #[test]
+    fn builds_valid_cmyk_print_pdf_with_boxes() {
+        let req = PrintLayoutRequest {
+            output_path: "test.pdf".into(),
+            page_w_mm: 210.0,
+            page_h_mm: 297.0,
+            bleed_mm: 3.0,
+            crop_marks: true,
+            color_bar: true,
+            fold_guides: true,
+            color_mode: "cmyk".into(),
+            imposition: "single".into(),
+            paper_hex: "#FFFFFF".into(),
+            font_family: "sans".into(),
+            grayscale: false,
+            text_color_hex: "#18181C".into(),
+            accent_hex: String::new(),
+            pages: vec![sample_page("Forside", "Testutstilling")],
+            title: String::new(),
+            subtitle: String::new(),
+            body: String::new(),
+            text_x_mm: 0.0,
+            text_y_mm: 0.0,
+            text_w_mm: 0.0,
+            slots: vec![],
+        };
+        let pages = effective_pages(&req);
+        let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.starts_with("%PDF-1.4"));
+        assert!(s.contains("/BleedBox"));
+        assert!(s.contains("/TrimBox"));
+        assert!(s.contains("DeviceCMYK"));
+        assert!(s.ends_with("%%EOF\n"));
+    }
+
+    #[test]
+    fn mini_zine_8_imposition_order_is_correct() {
+        let sheets = impose_sheets(8, "mini_zine_8");
+        assert_eq!(sheets.len(), 1);
+        let sh = &sheets[0];
+        assert!(sh.cut_slit_middle);
+        // Top row rotated 180°: 5,4,3,2 (0-indexed: 4,3,2,1)
+        assert_eq!(sh.placements[0].page_idx, Some(4));
+        assert!(sh.placements[0].rot180);
+        assert_eq!(sh.placements[3].page_idx, Some(1));
+        assert!(sh.placements[3].rot180);
+        // Bottom row upright: 6,7,8,1 (0-indexed: 5,6,7,0)
+        assert_eq!(sh.placements[4].page_idx, Some(5));
+        assert!(!sh.placements[4].rot180);
+        assert_eq!(sh.placements[6].page_idx, Some(7)); // Back cover
+        assert_eq!(sh.placements[7].page_idx, Some(0)); // Front cover
+    }
+
+    #[test]
+    fn booklet_saddle_stitch_imposition_pairs_correctly() {
+        let sheets = impose_sheets(8, "booklet");
+        assert_eq!(sheets.len(), 4);
+        assert_eq!(sheets[0].placements[0].page_idx, Some(7));
+        assert_eq!(sheets[0].placements[1].page_idx, Some(0));
+        assert_eq!(sheets[1].placements[0].page_idx, Some(1));
+        assert_eq!(sheets[1].placements[1].page_idx, Some(6));
+        assert_eq!(sheets[2].placements[0].page_idx, Some(5));
+        assert_eq!(sheets[2].placements[1].page_idx, Some(2));
+        assert_eq!(sheets[3].placements[0].page_idx, Some(3));
+        assert_eq!(sheets[3].placements[1].page_idx, Some(4));
+
+        // Build actual multi-sheet booklet PDF and verify page count = 4
+        let req = PrintLayoutRequest {
+            output_path: "zine.pdf".into(),
+            page_w_mm: 210.0,
+            page_h_mm: 297.0,
+            bleed_mm: 3.0,
+            crop_marks: true,
+            color_bar: true,
+            fold_guides: true,
+            color_mode: "rgb".into(),
+            imposition: "booklet".into(),
+            paper_hex: "#F7F3EA".into(),
+            font_family: "serif".into(),
+            grayscale: false,
+            text_color_hex: "#18181C".into(),
+            accent_hex: "#9C7A4C".into(),
+            pages: (0..8).map(|i| sample_page(&format!("S{}", i + 1), &format!("Side {}", i + 1))).collect(),
+            title: String::new(),
+            subtitle: String::new(),
+            body: String::new(),
+            text_x_mm: 0.0,
+            text_y_mm: 0.0,
+            text_w_mm: 0.0,
+            slots: vec![],
+        };
+        let pages = effective_pages(&req);
+        let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.contains("/Count 4"));
+    }
+
+    #[test]
+    fn trifold_imposition_has_outer_and_inner_sheets() {
+        let sheets = impose_sheets(6, "trifold");
+        assert_eq!(sheets.len(), 2);
+        assert_eq!(sheets[0].placements[0].page_idx, Some(4)); // Flap
+        assert_eq!(sheets[0].placements[1].page_idx, Some(5)); // Back
+        assert_eq!(sheets[0].placements[2].page_idx, Some(0)); // Front
+        assert_eq!(sheets[1].placements[0].page_idx, Some(1));
+        assert_eq!(sheets[1].placements[2].page_idx, Some(3));
+    }
+}

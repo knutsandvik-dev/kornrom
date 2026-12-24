@@ -1,0 +1,39 @@
+/* Focused fullscreen mode (F11): maximizes the photo area and hides side chrome */
+body.kr-fullscreen .topbar,
+body.kr-fullscreen .panel.left,
+body.kr-fullscreen .panel.right,
+body.kr-fullscreen .statusbar,
+body.kr-fullscreen #kr-filmstrip,
+body.kr-fullscreen .kr-filmstrip,
+body.kr-fullscreen .editor-toolbar,
+body.kr-fullscreen .toolbar {
+  display: none !important;
+}
+body.kr-fullscreen .app,
+body.kr-fullscreen .workspace {
+  grid-template-columns: 1fr !important;
+  grid-template-rows: 1fr !important;
+}
+body.kr-fullscreen .editor-stage,
+body.kr-fullscreen #library-view {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  background: #000 !important;
+}
+.kr-fs-badge {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 900;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(15, 15, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ddd;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 0.25s;
+}
+.kr-fs-badge:hover { opacity: 1; }
+.kr-fs-badge.is-idle { opacity: 0; pointer-events: none; }

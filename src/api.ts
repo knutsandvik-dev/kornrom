@@ -485,3 +485,52 @@ export interface MissingSummary {
 export function getMissingSummary(): Promise<MissingSummary> {
   return invoke<MissingSummary>("get_missing_summary");
 }
+
+export type PrintImposition = "single" | "half_fold" | "booklet" | "trifold" | "mini_zine_8";
+export type PrintFontFamily = "sans" | "serif" | "mono";
+
+export interface PrintSlotInput {
+  fileId: number;
+  xMm: number;
+  yMm: number;
+  wMm: number;
+  hMm: number;
+  fit: "cover" | "contain";
+}
+
+export interface PrintPageInput {
+  label: string;
+  title: string;
+  subtitle: string;
+  body: string;
+  textXMm: number;
+  textYMm: number;
+  textWMm: number;
+  slots: PrintSlotInput[];
+}
+
+export interface PrintLayoutRequest {
+  outputPath: string;
+  pageWMm: number;
+  pageHMm: number;
+  bleedMm: number;
+  cropMarks: boolean;
+  colorBar: boolean;
+  foldGuides: boolean;
+  colorMode: "rgb" | "cmyk";
+  imposition: PrintImposition;
+  paperHex: string;
+  fontFamily: PrintFontFamily;
+  grayscale: boolean;
+  textColorHex: string;
+  accentHex: string;
+  pages: PrintPageInput[];
+}
+
+export function exportPrintLayoutPdf(req: PrintLayoutRequest): Promise<string> {
+  return invoke<string>("export_print_layout_pdf", { req });
+}
+
+export function openFeedbackMailto(url: string): Promise<void> {
+  return invoke<void>("open_feedback_mailto", { url });
+}

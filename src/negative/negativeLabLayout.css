@@ -126,6 +126,34 @@
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-group label { min-width: 0; }
 #kr-negative-dialog.kr-negative-lab .kr-negative-controls { gap: 8px 12px; margin: 6px 0; }
 .kr-neg-presets { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.kr-neg-step1-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 4px; }
+.kr-neg-step1-quick button { flex: 1 1 auto; min-width: 0; padding: 6px 8px; font-size: 12px; }
+.kr-neg-step1-quick button.is-primary {
+  background: var(--accent-soft, rgba(201,162,107,0.16));
+  border-color: var(--accent-ring, rgba(201,162,107,0.5));
+  color: #f0d7ae;
+  font-weight: 600;
+}
+button.kr-neg-step {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: background var(--ease, 140ms ease), border-color var(--ease, 140ms ease), color var(--ease, 140ms ease);
+}
+button.kr-neg-step:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #dedede);
+}
+button.kr-neg-step[aria-current="step"] {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.14));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.42));
+  color: var(--accent, #c9a26b);
+  font-weight: 600;
+}
 .kr-neg-presets select { width: 100%; padding: 5px 8px; font-size: 12px; }
 .kr-neg-preset-desc { margin: 0; font-size: 11px; color: var(--muted, #9a9a9a); line-height: 1.35; }
 .kr-neg-preset-row { display: flex; flex-wrap: wrap; gap: 6px; }

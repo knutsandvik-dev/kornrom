@@ -152,7 +152,8 @@ export function applyHealSpots(image: ImageData, spots: readonly HealSpot[]): Im
   const w = image.width;
   const h = image.height;
   const long = Math.max(w, h);
-  const src = new Uint8ClampedArray(image.data);
+  const needsSrcSnapshot = spots.some((s) => (s.mode === 'clone' || s.mode === 'patch') && s.sx !== undefined && s.sy !== undefined);
+  const src = needsSrcSnapshot ? new Uint8ClampedArray(image.data) : image.data;
   const out = new Uint8ClampedArray(image.data);
 
   for (const spot of spots) {

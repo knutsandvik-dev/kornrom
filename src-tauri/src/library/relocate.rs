@@ -344,6 +344,14 @@ fn move_folder_inner(
             skipped.push(format!("{old_rel}: mangler på disk"));
             continue;
         }
+        // Verifiser at kilden ikke er en symlink som peker utenfor kildemappen.
+        match fs::canonicalize(&from_img) {
+            Ok(from_canon) if from_canon.starts_with(&src_canon) => {}
+            _ => {
+                skipped.push(format!("{old_rel}: peker utenfor kildemappen"));
+                continue;
+            }
+        }
         if to_img.exists() {
             skipped.push(format!("{old_rel}: målfil finnes allerede"));
             continue;

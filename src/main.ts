@@ -23,11 +23,14 @@ import { getRollFilmBase, pasteRollFilmBase } from './negative/negativeRollFilmB
 import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
 import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
+import { Slideshow } from "./library/slideshow";
+import { LayoutModule } from "./layout/layoutModule";
+import { installUiZoomGuard, toggleFullscreen } from "./ui/fullscreen";
 import { Filmstrip } from "./ui/filmstrip";
 import { initCompactWorkspace } from "./ui/compactWorkspace";
 import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
-import { initHelpButton, openHelpDialog } from "./ui/helpDialog";
-import { maybeOpenOnboardingTour } from "./ui/onboardingTour";
+import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
+import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 
 import { listen } from "@tauri-apps/api/event";
 
@@ -639,13 +642,17 @@ function setMode(mode: Mode): void {
   const lib = el<HTMLButtonElement>("mode-library");
   const dev = el<HTMLButtonElement>("mode-develop");
   const neg = document.getElementById("mode-negative") as HTMLButtonElement | null;
+  const lay = document.getElementById("mode-layout") as HTMLButtonElement | null;
   const negOpen = document.body.classList.contains("kr-negative-mode");
-  lib.classList.toggle("active", !develop && !negOpen);
-  dev.classList.toggle("active", develop && !negOpen);
-  neg?.classList.toggle("active", negOpen);
-  lib.setAttribute("aria-pressed", String(!develop && !negOpen));
-  dev.setAttribute("aria-pressed", String(develop && !negOpen));
-  neg?.setAttribute("aria-pressed", String(negOpen));
+  const layOpen = document.body.classList.contains("kr-layout-mode");
+  lib.classList.toggle("active", !develop && !negOpen && !layOpen);
+  dev.classList.toggle("active", develop && !negOpen && !layOpen);
+  neg?.classList.toggle("active", negOpen && !layOpen);
+  lay?.classList.toggle("active", layOpen);
+  lib.setAttribute("aria-pressed", String(!develop && !negOpen && !layOpen));
+  dev.setAttribute("aria-pressed", String(develop && !negOpen && !layOpen));
+  neg?.setAttribute("aria-pressed", String(negOpen && !layOpen));
+  lay?.setAttribute("aria-pressed", String(layOpen));
 
   if (!develop) {
 
@@ -1258,15 +1265,6 @@ el("library-view").querySelector(".toolbar")?.append(compareButton);
 
 const backupPanel = new BackupPanel();
 
-const backupButton = document.createElement("button");
-backupButton.type = "button";
-backupButton.className = "small";
-backupButton.textContent = t("main.backups");
-backupButton.title = t("main.backupsTip");
-backupButton.addEventListener("click", () => backupPanel.open());
-
-el("library-view").querySelector(".toolbar")?.append(backupButton);
-
 // UX-1: Diskret backup-statusprikk i bunnlinjen (klikkbar snarvei til Sikkerhetskopier).
 const statusBar = document.querySelector<HTMLElement>(".statusbar");
 if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
@@ -1783,7 +1781,17 @@ async function init(): Promise<void> {
   el("add-root").addEventListener("click", () => void addFolders());
 
 initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
-initSettingsDialog(setStatus);
+const settingsCtrl = initSettingsDialog(setStatus);
+// Contextual `?` help buttons in Bibliotek, Rediger, and Eksport dialog
+el("library-view").querySelector(".toolbar")?.append(createHelpBadge("library"));
+el("editor-view").querySelector(".editor-toolbar")?.append(createHelpBadge("develop"));
+const expTitleEl = document.getElementById("export-title");
+if (expTitleEl) {
+  expTitleEl.style.display = "flex";
+  expTitleEl.style.alignItems = "center";
+  expTitleEl.style.justifyContent = "space-between";
+  expTitleEl.append(createHelpBadge("export"));
+}
 applyHtmlTranslations();
 void getAppConfig().then((cfg) => { setLocale(cfg.language); applyHtmlTranslations(); }).catch(() => {});
 window.addEventListener("kornrom:lightroom-imported", () => { void refreshAll(false); });
@@ -1791,6 +1799,8 @@ window.addEventListener("kornrom:lightroom-presets-imported", () => { void edito
 void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());
+  document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog()));
+  document.getElementById("welcome-settings")?.addEventListener("click", () => settingsCtrl.open());
 
   el("scan-cancel").addEventListener("click", () => {
 
@@ -1820,20 +1830,26 @@ void syncCatalogSettings();
 
   const syncModeTabs = (): void => {
     const negOpen = document.body.classList.contains("kr-negative-mode");
+    const layOpen = document.body.classList.contains("kr-layout-mode");
     const develop = state.mode === "develop";
     const lib = el<HTMLButtonElement>("mode-library");
     const dev = el<HTMLButtonElement>("mode-develop");
     const neg = document.getElementById("mode-negative") as HTMLButtonElement | null;
-    lib.classList.toggle("active", !develop && !negOpen);
-    dev.classList.toggle("active", develop && !negOpen);
-    neg?.classList.toggle("active", negOpen);
-    lib.setAttribute("aria-pressed", String(!develop && !negOpen));
-    dev.setAttribute("aria-pressed", String(develop && !negOpen));
-    neg?.setAttribute("aria-pressed", String(negOpen));
+    const lay = document.getElementById("mode-layout") as HTMLButtonElement | null;
+    lib.classList.toggle("active", !develop && !negOpen && !layOpen);
+    dev.classList.toggle("active", develop && !negOpen && !layOpen);
+    neg?.classList.toggle("active", negOpen && !layOpen);
+    lay?.classList.toggle("active", layOpen);
+    lib.setAttribute("aria-pressed", String(!develop && !negOpen && !layOpen));
+    dev.setAttribute("aria-pressed", String(develop && !negOpen && !layOpen));
+    neg?.setAttribute("aria-pressed", String(negOpen && !layOpen));
+    lay?.setAttribute("aria-pressed", String(layOpen));
   };
 
   window.addEventListener("kornrom:negative-opened", syncModeTabs);
   window.addEventListener("kornrom:negative-closed", syncModeTabs);
+  window.addEventListener("kornrom:layout-opened", syncModeTabs);
+  window.addEventListener("kornrom:layout-closed", syncModeTabs);
 
   el("mode-library").addEventListener("click", () => {
     closeNegativeConverter();
@@ -2137,8 +2153,54 @@ reviewButton.textContent = t('main.review');
 reviewButton.title = t('main.reviewTip');
 reviewButton.addEventListener('click', () => reviewMode.open());
 el('library-view').querySelector('.toolbar')?.append(reviewButton);
+
+const slideshow = new Slideshow({
+  files: () => state.files,
+  selected: () => selectedFiles(),
+  status: (text, error) => setStatus(text, error),
+});
+const slideshowButton = document.createElement('button');
+slideshowButton.type = 'button';
+slideshowButton.className = 'small';
+slideshowButton.textContent = t('slide.btn');
+slideshowButton.title = t('slide.btnTip');
+slideshowButton.addEventListener('click', () => slideshow.open());
+el('library-view').querySelector('.toolbar')?.append(slideshowButton);
+
+const layoutModule = new LayoutModule({
+  files: () => state.files.length ? state.files : state.allFiles,
+  selected: () => selectedFiles(),
+  status: (text, error) => setStatus(text, error),
+});
+document.getElementById('mode-layout')?.addEventListener('click', () => {
+  closeNegativeConverter();
+  layoutModule.open();
+});
+
+// Global UI-zoom guard & F11 fullscreen mode
+installUiZoomGuard();
+const secondBtnForFs = document.getElementById('kr-second-screen-btn');
+if (secondBtnForFs) {
+  const fsBtn = document.createElement('button');
+  fsBtn.type = 'button';
+  fsBtn.id = 'kr-fullscreen-btn';
+  fsBtn.className = 'small';
+  fsBtn.textContent = '⛶';
+  fsBtn.title = t('fs.toggleTip');
+  fsBtn.setAttribute('aria-label', t('fs.toggleTip'));
+  fsBtn.addEventListener('click', () => { void toggleFullscreen(); });
+  secondBtnForFs.after(fsBtn);
+}
+
 document.addEventListener('keydown', ev => {
-  if (state.mode !== 'library' || reviewMode.active) return;
+  if (state.mode !== 'library' || reviewMode.active || slideshow.active) return;
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
+    const target = ev.target;
+    if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    ev.preventDefault();
+    slideshow.open();
+    return;
+  }
   if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.key.toLowerCase() !== 'r') return;
   ev.preventDefault(); reviewMode.open();
 });

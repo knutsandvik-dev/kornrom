@@ -47,14 +47,16 @@
 }
 
 #library-view .kr-tb-group[data-group="more"] .kr-tb-toggle {
-  min-height: 32px;
-  padding: 6px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 6px;
-  background: #292929;
+  min-height: 29px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
+  border-radius: var(--radius-sm, 6px);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12px;
   cursor: pointer;
 }
 
 #library-view .kr-tb-group[data-group="more"] .kr-tb-toggle:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-ring, rgba(201,162,107,0.42));
+  background: rgba(255, 255, 255, 0.06);
 }

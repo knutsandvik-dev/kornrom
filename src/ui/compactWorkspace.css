@@ -1,13 +1,13 @@
 /* Kornrom 31B-1. No changes to RAW, viewport or export logic. */
-.kr31b .topbar { min-height:46px; padding-block:4px; gap:12px; }
-.kr31b .topbar .logo { font-size:16px; font-weight:650; }
+.kr31b .topbar { min-height:46px; padding-block:4px; gap:14px; }
+.kr31b .topbar .logo { font-size:15px; font-weight:650; }
 .kr31b .topbar .modes { gap:4px; }
-.kr31b .topbar .mode { padding:7px 12px; border-radius:5px; }
+.kr31b .topbar .mode { padding:6px 12px; border-radius:var(--radius-sm, 6px); }
 .kr31b .panel.right { width:var(--kr31b-panel-width,320px); min-width:260px; max-width:480px; position:relative; }
 #kr31b-grip { position:absolute; z-index:20; top:0; bottom:0; left:-5px; width:10px; cursor:col-resize; touch-action:none; background:transparent; }
 #kr31b-grip:hover, #kr31b-grip.dragging { background:rgba(201,162,107,.25); }
 #kr31b-grip:focus-visible { outline:2px solid #c9a26b; }
-.kr31b-zoom { display:inline-flex; gap:4px; align-items:center; padding:3px 5px; border:1px solid #3a3a3a; border-radius:7px; background:#242424; }
+.kr31b-zoom { display:inline-flex; gap:4px; align-items:center; padding:3px 5px; border:1px solid var(--border-subtle, #3a3a3a); border-radius:7px; background:var(--surface-2, #242424); }
 .kr31b-zoom button { min-height:28px; padding:4px 8px; }
 @media(max-width:900px) { .kr31b .panel.right { width:min(38vw,var(--kr31b-panel-width,320px)); min-width:240px; } }
 
@@ -21,14 +21,10 @@
 #kr13-left-grip { position:absolute; z-index:20; right:-5px; top:0; bottom:0; width:10px; cursor:col-resize; touch-action:none; }
 #kr13-left-grip:hover, #kr13-left-grip.dragging { background:rgba(201,162,107,.25); }
 #kr13-left-grip:focus-visible { outline:2px solid var(--accent); }
-#kr13-panel-buttons { display:flex; align-items:center; gap:4px; margin-left:auto; }
-#kr13-panel-buttons button { min-width:32px; min-height:30px; background:var(--hover); border:1px solid var(--panel-border); border-radius:5px; cursor:pointer; }
-#kr13-panel-buttons button[aria-pressed="true"] { border-color:var(--accent); }
+#kr13-panel-buttons { display:flex; align-items:center; gap:2px; margin-left:auto; padding:2px; border-radius:var(--radius-sm, 6px); background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle, rgba(255,255,255,0.07)); }
+#kr13-panel-buttons button { min-height:28px; min-width:auto; padding:3px 9px; font-size:12px; color:var(--muted); background:transparent; border:1px solid transparent; border-radius:5px; cursor:pointer; transition:background var(--ease), color var(--ease), border-color var(--ease); white-space:nowrap; }
+#kr13-panel-buttons button:hover { background:rgba(255,255,255,0.06); color:var(--text); }
+#kr13-panel-buttons button[aria-pressed="true"] { background:var(--accent-soft, rgba(201,162,107,0.15)); color:var(--accent); border-color:transparent; }
 #kr13-panel-buttons button:focus-visible { outline:2px solid var(--accent); }
 @media(max-width:900px) { .kr31b .panel.right { width:100%; min-width:0; max-width:none; } }
-
-/* UI-20: consistent topbar control sizes and active states. */
-#kr13-panel-buttons { gap:5px; }
-#kr13-panel-buttons button { min-height:32px; min-width:54px; padding:4px 9px; font-size:12px; }
-#kr13-panel-buttons button[aria-pressed="true"] { background:#332b21; color:var(--accent); }
-@media(max-width:760px) { #kr13-panel-buttons button { min-width:42px; padding-inline:5px; font-size:11px; } }
+@media(max-width:760px) { #kr13-panel-buttons button { padding-inline:6px; font-size:11px; } }

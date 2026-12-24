@@ -37,13 +37,19 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, request: Request<Vec<u8>>, respond
         }
     };
 
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(allowed_origin)
+        .map(str::to_owned);
     let db_conn = Arc::clone(&state.db);
     let cache_dir = state.cache_dir.clone();
     state.interactive_pool.spawn(move || {
         // Trinn 13: redigert miniatyr hvis den finnes og er oppdatert.
         let edited_pending = match crate::edited_thumbs::lookup(&cache_dir, &location) {
             crate::edited_thumbs::Lookup::Found(bytes) => {
-                responder.respond(no_store(bytes));
+                responder.respond(no_store(bytes, origin.as_deref()));
                 return;
             }
             crate::edited_thumbs::Lookup::Stale => true,
@@ -57,7 +63,7 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, request: Request<Vec<u8>>, respond
                         eprintln!("Miniatyr: kunne ikke lagre metadata: {e}");
                     }
                 }
-                if edited_pending { no_store(result.jpeg) } else { jpeg(result.jpeg) }
+                if edited_pending { no_store(result.jpeg, origin.as_deref()) } else { jpeg(result.jpeg, origin.as_deref()) }
             }
             Err(e) if e.is_missing() => empty(StatusCode::NOT_FOUND),
             Err(e) => {
@@ -75,13 +81,25 @@ fn parse_id(path: &str) -> Option<i64> {
     path.trim_start_matches('/').split('/').next()?.parse().ok()
 }
 
-fn jpeg(body: Vec<u8>) -> Response<Vec<u8>> {
-    Response::builder()
+fn allowed_origin(origin: &str) -> Option<&str> {
+    match origin {
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost" => Some(origin),
+        #[cfg(debug_assertions)]
+        "http://localhost:1420" => Some(origin),
+        _ => None,
+    }
+}
+
+fn jpeg(body: Vec<u8>, origin: Option<&str>) -> Response<Vec<u8>> {
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "image/jpeg")
         // URL-en inneholder ?v=<mtime>, så innholdet for en gitt URL endres aldri.
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+    if let Some(o) = origin {
+        builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+    }
+    builder
         .body(body)
         .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -94,7 +112,7 @@ fn empty(status: StatusCode) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_id;
+    use super::{allowed_origin, parse_id};
 
     #[test]
     fn ids() {
@@ -103,15 +121,26 @@ mod tests {
         assert_eq!(parse_id("/abc"), None);
         assert_eq!(parse_id("/"), None);
     }
+
+    #[test]
+    fn cors_allowlist() {
+        assert_eq!(allowed_origin("tauri://localhost"), Some("tauri://localhost"));
+        assert_eq!(allowed_origin("http://tauri.localhost"), Some("http://tauri.localhost"));
+        assert_eq!(allowed_origin("https://tauri.localhost"), Some("https://tauri.localhost"));
+        assert_eq!(allowed_origin("https://evil.example"), None);
+    }
 }
 
 /// Redigerte bilder: miniatyren kan endres uten at URL-en endres – ikke la WebView bufre den.
-fn no_store(body: Vec<u8>) -> Response<Vec<u8>> {
-    Response::builder()
+fn no_store(body: Vec<u8>, origin: Option<&str>) -> Response<Vec<u8>> {
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "image/jpeg")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::CACHE_CONTROL, "no-store");
+    if let Some(o) = origin {
+        builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+    }
+    builder
         .body(body)
         .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
