@@ -38,6 +38,36 @@ pub struct PrintSlotInput {
     pub w_mm: f32,
     pub h_mm: f32,
     pub fit: String, // "cover" | "contain"
+    #[serde(default = "default_one")]
+    pub zoom: f32,
+    #[serde(default = "default_half")]
+    pub focal_x: f32,
+    #[serde(default = "default_half")]
+    pub focal_y: f32,
+    #[serde(default)]
+    pub rotate_deg: u16,
+    #[serde(default)]
+    pub caption: String,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_half() -> f32 {
+    0.5
+}
+
+fn default_dpi() -> u32 {
+    200
+}
+
+fn default_jpeg_quality() -> u8 {
+    90
+}
+
+fn default_page_num_pos() -> String {
+    "outer_bottom".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +116,24 @@ pub struct PrintLayoutRequest {
     pub accent_hex: String,
     #[serde(default)]
     pub style_kind: String, // "punk" | "bw" | "elegant" | "landscape" | "diary" | "coffee" | "noir" | "book" | "exhibition" | "magazine"
+    #[serde(default = "default_dpi")]
+    pub target_dpi: u32,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    #[serde(default)]
+    pub margin_mm: f32,
+    #[serde(default)]
+    pub gutter_mm: f32,
+    #[serde(default)]
+    pub page_numbers: bool,
+    #[serde(default = "default_page_num_pos")]
+    pub page_number_pos: String, // "outer_bottom" | "center_bottom" | "outer_top"
+    #[serde(default = "default_true")]
+    pub skip_cover_numbers: bool,
+    #[serde(default)]
+    pub running_header: String,
+    #[serde(default)]
+    pub running_footer: String,
     #[serde(default)]
     pub pages: Vec<PrintPageInput>,
     // Legacy single-page fallback fields (used only if `pages` is empty)
@@ -254,6 +302,36 @@ struct EncodedImage {
     h: u32,
     data: Vec<u8>,
     cmyk: bool,
+    flate: bool,
+}
+
+fn crop_for_cover_zoom(
+    img: &DynamicImage,
+    tw: u32,
+    th: u32,
+    zoom: f32,
+    focal_x: f32,
+    focal_y: f32,
+) -> DynamicImage {
+    let iw = img.width().max(1) as f32;
+    let ih = img.height().max(1) as f32;
+    let target_r = tw.max(1) as f32 / th.max(1) as f32;
+    let src_r = iw / ih;
+    let (base_w, base_h) = if src_r > target_r {
+        (ih * target_r, ih)
+    } else {
+        (iw, iw / target_r)
+    };
+    let z = if zoom.is_finite() { zoom.clamp(1.0, 3.0) } else { 1.0 };
+    let cw = (base_w / z).max(1.0).min(iw);
+    let ch = (base_h / z).max(1.0).min(ih);
+    let fx = if focal_x.is_finite() { focal_x.clamp(0.0, 1.0) } else { 0.5 };
+    let fy = if focal_y.is_finite() { focal_y.clamp(0.0, 1.0) } else { 0.5 };
+    let x0 = ((iw - cw) * fx).round().max(0.0).min((iw - cw).max(0.0)) as u32;
+    let y0 = ((ih - ch) * fy).round().max(0.0).min((ih - ch).max(0.0)) as u32;
+    let cw_u = (cw.round() as u32).max(1).min(img.width().saturating_sub(x0).max(1));
+    let ch_u = (ch.round() as u32).max(1).min(img.height().saturating_sub(y0).max(1));
+    img.crop_imm(x0, y0, cw_u, ch_u).resize_exact(tw.max(1), th.max(1), FilterType::Lanczos3)
 }
 
 fn srgb_lut() -> &'static [u8; 4096] {
@@ -275,13 +353,19 @@ fn linear_to_srgb_u8(v: f32, lut: &[u8; 4096]) -> u8 {
     lut[idx.min(4095)]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode_slot_image(
     img: &decode::LinearImage,
     target_w_px: u32,
     target_h_px: u32,
     fit: &str,
+    zoom: f32,
+    focal_x: f32,
+    focal_y: f32,
+    rotate_deg: u16,
     cmyk: bool,
     grayscale: bool,
+    jpeg_quality: u8,
     max_dim_override: u32,
 ) -> Result<EncodedImage, String> {
     use rayon::prelude::*;
@@ -305,15 +389,21 @@ fn encode_slot_image(
         .collect();
     let buf = image::RgbImage::from_raw(img.width, img.height, rgb8)
         .ok_or_else(|| "Ugyldig bildedimensjon".to_string())?;
-    let dyn_img = DynamicImage::ImageRgb8(buf);
+    let dyn_img = match rotate_deg % 360 {
+        90 => DynamicImage::ImageRgb8(buf).rotate90(),
+        180 => DynamicImage::ImageRgb8(buf).rotate180(),
+        270 => DynamicImage::ImageRgb8(buf).rotate270(),
+        _ => DynamicImage::ImageRgb8(buf),
+    };
 
-    let max_dim = if cmyk { max_dim_override.min(820) } else { max_dim_override.min(2000) };
+    // With FlateDecode compression, CMYK can safely render at much higher DPI without bloated files.
+    let max_dim = if cmyk { max_dim_override.min(1800) } else { max_dim_override.min(2800) };
     let scale_down = (max_dim as f32 / target_w_px.max(target_h_px).max(1) as f32).min(1.0);
     let tw = ((target_w_px as f32 * scale_down).round() as u32).max(1);
     let th = ((target_h_px as f32 * scale_down).round() as u32).max(1);
 
     let prepared = if fit == "cover" {
-        dyn_img.resize_to_fill(tw, th, FilterType::Lanczos3)
+        crop_for_cover_zoom(&dyn_img, tw, th, zoom, focal_x, focal_y)
     } else {
         dyn_img.resize(tw, th, FilterType::Lanczos3)
     };
@@ -333,13 +423,20 @@ fn encode_slot_image(
             cmyk_bytes.push((y * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
             cmyk_bytes.push((k * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
         }
-        Ok(EncodedImage { w, h, data: cmyk_bytes, cmyk: true })
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&cmyk_bytes)
+            .map_err(|e| format!("CMYK-komprimering feilet: {e}"))?;
+        let compressed = enc
+            .finish()
+            .map_err(|e| format!("CMYK-komprimering feilet: {e}"))?;
+        Ok(EncodedImage { w, h, data: compressed, cmyk: true, flate: true })
     } else {
         let mut jpeg = Vec::new();
-        let mut enc = JpegEncoder::new_with_quality(&mut jpeg, 90);
+        let q = jpeg_quality.clamp(70, 98);
+        let mut enc = JpegEncoder::new_with_quality(&mut jpeg, q);
         enc.encode(&final_rgb, w, h, ColorType::Rgb8.into())
             .map_err(|e| format!("JPEG-koding feilet: {e}"))?;
-        Ok(EncodedImage { w, h, data: jpeg, cmyk: false })
+        Ok(EncodedImage { w, h, data: jpeg, cmyk: false, flate: false })
     }
 }
 
@@ -520,6 +617,8 @@ fn draw_logical_page(
     text_hex: &str,
     accent_hex: &str,
     style_kind: &str,
+    req: &PrintLayoutRequest,
+    total_pages: usize,
     img_map: &HashMap<(usize, usize), (usize, u32, u32)>,
     page_idx: usize,
     used_xobjs: &mut Vec<usize>,
@@ -554,6 +653,16 @@ fn draw_logical_page(
         } else {
             let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{im_id} Do Q");
             draw_style_frame(ops, style_kind, dx, dy, dw, dh, slot_idx, cmyk);
+        }
+        if !slot.caption.trim().is_empty() && dy > mm(5.0) {
+            let max_chars = ((slot.w_mm / 1.4).round() as usize).clamp(16, 90);
+            let cap_line = wrap_text(slot.caption.trim(), max_chars)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            if !cap_line.is_empty() {
+                push_text(ops, "F1", 7.0, dx, dy - 9.5, &cap_line, text_hex, cmyk);
+            }
         }
         if !used_xobjs.contains(&im_id) {
             used_xobjs.push(im_id);
@@ -607,6 +716,39 @@ fn draw_logical_page(
                 push_text(ops, "F1", 9.5, tx, cursor_y, &line, text_hex, cmyk);
             }
             cursor_y -= 13.0;
+        }
+    }
+
+    // Running header / footer & automatic page numbers (skip covers when requested)
+    let is_cover_or_back = total_pages >= 2 && (page_idx == 0 || page_idx + 1 == total_pages);
+    let show_meta = !(req.skip_cover_numbers && is_cover_or_back);
+    let margin_edge = mm(req.margin_mm.clamp(6.0, 22.0));
+    if show_meta {
+        let is_left_page = page_idx % 2 == 1;
+        if !req.running_header.trim().is_empty() {
+            let hx = if is_left_page { margin_edge } else { (page_w_pt - margin_edge - (req.running_header.chars().count() as f32 * 3.8)).max(margin_edge) };
+            push_text(ops, "F1", 7.0, hx, page_h_pt - mm(7.5), req.running_header.trim(), text_hex, cmyk);
+        }
+        if !req.running_footer.trim().is_empty() {
+            let fx = if is_left_page { (page_w_pt - margin_edge - (req.running_footer.chars().count() as f32 * 3.8)).max(margin_edge) } else { margin_edge };
+            push_text(ops, "F1", 7.0, fx, mm(6.0), req.running_footer.trim(), text_hex, cmyk);
+        }
+        if req.page_numbers {
+            let num_s = format!("{}", page_idx + 1);
+            let nw = num_s.len() as f32 * 4.2;
+            let (nx, ny) = match req.page_number_pos.as_str() {
+                "center_bottom" => ((page_w_pt - nw) * 0.5, mm(6.0)),
+                "outer_top" => {
+                    let x = if is_left_page { margin_edge } else { page_w_pt - margin_edge - nw };
+                    (x, page_h_pt - mm(7.5))
+                }
+                _ => {
+                    // outer_bottom: mirrored so numbers always sit on the outside edge of a spread
+                    let x = if is_left_page { margin_edge } else { page_w_pt - margin_edge - nw };
+                    (x, mm(6.0))
+                }
+            };
+            push_text(ops, "F1", 8.0, nx, ny, &num_s, text_hex, cmyk);
         }
     }
 
@@ -961,7 +1103,13 @@ fn build_print_pdf(
         img_obj_nums.push(obj_num);
         let mut body = Vec::with_capacity(img.data.len() + 256);
         let cs = if img.cmyk { "/DeviceCMYK" } else { "/DeviceRGB" };
-        let filter = if img.cmyk { "" } else { " /Filter /DCTDecode" };
+        let filter = if img.flate {
+            " /Filter /FlateDecode"
+        } else if !img.cmyk {
+            " /Filter /DCTDecode"
+        } else {
+            ""
+        };
         let _ = writeln!(
             body,
             "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {cs} /BitsPerComponent 8{filter} /Length {} >>\nstream",
@@ -1012,7 +1160,7 @@ fn build_print_pdf(
             } else {
                 let _ = writeln!(ops, "q {sc:.5} 0 0 {sc:.5} {:.2} {:.2} cm", cx + ox, cy + oy);
             }
-            draw_logical_page(&mut ops, page, log_w_pt, log_h_pt, cmyk, &req.text_color_hex, &req.accent_hex, &req.style_kind, &img_meta, pidx, &mut used_xobjs);
+            draw_logical_page(&mut ops, page, log_w_pt, log_h_pt, cmyk, &req.text_color_hex, &req.accent_hex, &req.style_kind, req, pages.len(), &img_meta, pidx, &mut used_xobjs);
             let _ = writeln!(ops, "Q");
         }
 
@@ -1116,12 +1264,22 @@ pub async fn export_print_layout_pdf(
     }
     let cmyk = req.color_mode == "cmyk";
     let grayscale = req.grayscale;
+    let target_dpi = (req.target_dpi.clamp(120, 300)) as f32;
+    let jpeg_quality = req.jpeg_quality.clamp(70, 98);
     let multi_sheet_cap = if req.imposition == "single" {
-        if pages.len() > 6 { 1400 } else { 2000 }
+        if target_dpi >= 280.0 {
+            if pages.len() > 8 { 2200 } else { 2800 }
+        } else if pages.len() > 6 {
+            1600
+        } else {
+            2200
+        }
     } else if req.imposition == "mini_zine_8" {
-        900
+        1100
+    } else if target_dpi >= 280.0 {
+        1800
     } else {
-        1300
+        1400
     };
 
     // Look up all unique file paths safely via catalog IDs
@@ -1144,18 +1302,21 @@ pub async fn export_print_layout_pdf(
     let out_path = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let mut images = Vec::new();
         let mut slot_to_img = HashMap::new();
-        let mut cache: HashMap<(i64, String, u32, u32), usize> = HashMap::new();
+        let mut cache: HashMap<(i64, String, u32, u32, u16, u16, u16, u16), usize> = HashMap::new();
         let mut decoded_cache: HashMap<i64, decode::LinearImage> = HashMap::new();
 
         for (pidx, page) in pages.iter().enumerate() {
             for (sidx, slot) in page.slots.iter().enumerate() {
                 let Some(loc) = locations.get(&slot.file_id) else { continue };
                 let dpi_px = |mm_val: f32| -> u32 {
-                    ((mm_val / 25.4) * 200.0).round().max(120.0).min(multi_sheet_cap as f32) as u32
+                    ((mm_val / 25.4) * target_dpi).round().max(120.0).min(multi_sheet_cap as f32) as u32
                 };
                 let tw = dpi_px(slot.w_mm);
                 let th = dpi_px(slot.h_mm);
-                let key = (slot.file_id, slot.fit.clone(), tw / 16, th / 16);
+                let zk = (slot.zoom.clamp(1.0, 3.0) * 100.0).round() as u16;
+                let fxk = (slot.focal_x.clamp(0.0, 1.0) * 100.0).round() as u16;
+                let fyk = (slot.focal_y.clamp(0.0, 1.0) * 100.0).round() as u16;
+                let key = (slot.file_id, slot.fit.clone(), tw / 16, th / 16, zk, fxk, fyk, slot.rotate_deg % 360);
                 let im_id = if let Some(&existing) = cache.get(&key) {
                     existing
                 } else {
@@ -1173,7 +1334,20 @@ pub async fn export_print_layout_pdf(
                         decoded_cache.insert(slot.file_id, dec);
                     }
                     let dec = decoded_cache.get(&slot.file_id).unwrap();
-                    let encoded = encode_slot_image(dec, tw, th, &slot.fit, cmyk, grayscale, multi_sheet_cap)?;
+                    let encoded = encode_slot_image(
+                        dec,
+                        tw,
+                        th,
+                        &slot.fit,
+                        slot.zoom,
+                        slot.focal_x,
+                        slot.focal_y,
+                        slot.rotate_deg,
+                        cmyk,
+                        grayscale,
+                        jpeg_quality,
+                        multi_sheet_cap,
+                    )?;
                     let id = images.len();
                     images.push(encoded);
                     cache.insert(key, id);
@@ -1196,6 +1370,65 @@ pub async fn export_print_layout_pdf(
     .map_err(|e| format!("PDF-eksport avbrutt: {e}"))??;
 
     Ok(out_path)
+}
+
+const MAX_LAYOUT_PROJECT_BYTES: usize = 8 * 1024 * 1024;
+
+fn validate_project_json_path(raw: &str) -> Result<PathBuf, String> {
+    let target = PathBuf::from(raw);
+    if target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        != Some("json".into())
+    {
+        return Err("Prosjektfilen må slutte på .json".into());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err("Kan ikke bruke en symbolsk lenke som prosjektfil.".into());
+        }
+        if meta.is_dir() {
+            return Err("Målbanen er en mappe.".into());
+        }
+    }
+    Ok(target)
+}
+
+#[tauri::command]
+pub async fn save_layout_project(path: String, json: String) -> Result<String, String> {
+    if json.len() > MAX_LAYOUT_PROJECT_BYTES {
+        return Err("Prosjektfilen er for stor (maks 8 MB).".into());
+    }
+    let target = validate_project_json_path(&path)?;
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if !parent.is_dir() {
+        return Err("Lagringsmappen finnes ikke.".into());
+    }
+    let tmp = target.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Kunne ikke lagre prosjekt: {e}"))?;
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Kunne ikke lagre prosjekt: {e}")
+    })?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn load_layout_project(path: String) -> Result<String, String> {
+    let target = validate_project_json_path(&path)?;
+    let meta = std::fs::symlink_metadata(&target)
+        .map_err(|e| format!("Finner ikke prosjektfilen: {e}"))?;
+    if meta.file_type().is_symlink() || meta.is_dir() {
+        return Err("Ugyldig prosjektfil.".into());
+    }
+    if meta.len() as usize > MAX_LAYOUT_PROJECT_BYTES {
+        return Err("Prosjektfilen er for stor (maks 8 MB).".into());
+    }
+    std::fs::read_to_string(&target).map_err(|e| format!("Kunne ikke lese prosjektfil: {e}"))
 }
 
 #[cfg(test)]
@@ -1241,6 +1474,15 @@ mod tests {
             text_color_hex: "#18181C".into(),
             accent_hex: String::new(),
             style_kind: "punk".into(),
+            target_dpi: 200,
+            jpeg_quality: 90,
+            margin_mm: 10.0,
+            gutter_mm: 6.0,
+            page_numbers: true,
+            page_number_pos: "outer_bottom".into(),
+            skip_cover_numbers: true,
+            running_header: String::new(),
+            running_footer: String::new(),
             pages: vec![sample_page("Forside", "Testutstilling")],
             title: String::new(),
             subtitle: String::new(),
@@ -1308,6 +1550,15 @@ mod tests {
             text_color_hex: "#18181C".into(),
             accent_hex: "#9C7A4C".into(),
             style_kind: "elegant".into(),
+            target_dpi: 300,
+            jpeg_quality: 92,
+            margin_mm: 12.0,
+            gutter_mm: 8.0,
+            page_numbers: true,
+            page_number_pos: "outer_bottom".into(),
+            skip_cover_numbers: true,
+            running_header: "Skimre Test".into(),
+            running_footer: "2026".into(),
             pages: (0..8).map(|i| sample_page(&format!("S{}", i + 1), &format!("Side {}", i + 1))).collect(),
             title: String::new(),
             subtitle: String::new(),
@@ -1332,5 +1583,77 @@ mod tests {
         assert_eq!(sheets[0].placements[2].page_idx, Some(0)); // Front
         assert_eq!(sheets[1].placements[0].page_idx, Some(1));
         assert_eq!(sheets[1].placements[2].page_idx, Some(3));
+    }
+
+    #[test]
+    fn encodes_flatedecode_cmyk_and_zoom_crop() {
+        let img = decode::LinearImage {
+            width: 80,
+            height: 60,
+            data: vec![0.4f32; 80 * 60 * 3],
+        };
+        let enc = encode_slot_image(&img, 40, 40, "cover", 1.8, 0.25, 0.75, 90, true, false, 90, 400).unwrap();
+        assert!(enc.cmyk);
+        assert!(enc.flate);
+        assert_eq!((enc.w, enc.h), (40, 40));
+        // Compressed uniform CMYK stream must be tiny compared to raw 40*40*4 = 6400 bytes
+        assert!(enc.data.len() < 400);
+    }
+
+    #[test]
+    fn validates_project_json_extension() {
+        assert!(validate_project_json_path("/tmp/bok.skimre-layout.json").is_ok());
+        assert!(validate_project_json_path("/tmp/bok.txt").is_err());
+        assert!(validate_project_json_path("/tmp/bok").is_err());
+    }
+
+    #[test]
+    fn emits_running_header_footer_and_page_numbers_skipping_covers() {
+        let req = PrintLayoutRequest {
+            output_path: "book.pdf".into(),
+            page_w_mm: 210.0,
+            page_h_mm: 297.0,
+            bleed_mm: 3.0,
+            crop_marks: true,
+            color_bar: false,
+            fold_guides: false,
+            color_mode: "rgb".into(),
+            imposition: "single".into(),
+            paper_hex: "#FFFFFF".into(),
+            font_family: "serif".into(),
+            grayscale: false,
+            text_color_hex: "#18181C".into(),
+            accent_hex: String::new(),
+            style_kind: "book".into(),
+            target_dpi: 300,
+            jpeg_quality: 92,
+            margin_mm: 12.0,
+            gutter_mm: 8.0,
+            page_numbers: true,
+            page_number_pos: "outer_bottom".into(),
+            skip_cover_numbers: true,
+            running_header: "Nordlys".into(),
+            running_footer: "Knut Sandvik".into(),
+            pages: vec![
+                sample_page("Forside", "Cover"),
+                sample_page("Side 2", "Inner A"),
+                sample_page("Side 3", "Inner B"),
+                sample_page("Bakside", "Back"),
+            ],
+            title: String::new(),
+            subtitle: String::new(),
+            body: String::new(),
+            text_x_mm: 0.0,
+            text_y_mm: 0.0,
+            text_w_mm: 0.0,
+            slots: vec![],
+        };
+        let pages = effective_pages(&req);
+        let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.contains("(Nordlys) Tj"));
+        assert!(s.contains("(Knut Sandvik) Tj"));
+        assert!(s.contains("(2) Tj"));
+        assert!(s.contains("(3) Tj"));
     }
 }

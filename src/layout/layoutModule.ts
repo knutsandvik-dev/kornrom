@@ -1,12 +1,17 @@
-// Blog, Print Layout & Multi-page Zine Module — CMYK/RGB, bleed, crop/reg marks, fold imposition, cover/back, photo picker, PDF export.
-import { save } from "@tauri-apps/plugin-dialog";
+// Blog, Print Layout & Multi-page Zine Module — CMYK/RGB, bleed, crop/reg marks, fold imposition,
+// project save/load, undo/redo, per-slot framing/captions, pagination, running headers/footers,
+// drag-and-drop, custom paper sizes, binding gutter, whole-document preflight, and PDF export.
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   exportPrintLayoutPdf,
+  loadLayoutProject,
+  saveLayoutProject,
   thumbUrl,
   type FileEntry,
   type PrintFontFamily,
   type PrintImposition,
   type PrintPageInput,
+  type PrintPageNumPos,
   type PrintSlotInput,
   type PrintStyleKind,
 } from "../api";
@@ -28,15 +33,32 @@ const PAPERS: readonly PaperSize[] = [
   { id: "a4", label: "A4 (210×297 mm)", wMm: 210, hMm: 297 },
   { id: "a3", label: "A3 (297×420 mm)", wMm: 297, hMm: 420 },
   { id: "a3p", label: "A3+ (329×483 mm)", wMm: 329, hMm: 483 },
+  { id: "a2", label: "A2 (420×594 mm)", wMm: 420, hMm: 594 },
   { id: "a5", label: "A5 (148×210 mm)", wMm: 148, hMm: 210 },
+  { id: "a6", label: "A6 / Postkort (105×148 mm)", wMm: 105, hMm: 148 },
+  { id: "b5", label: "B5 (176×250 mm)", wMm: 176, hMm: 250 },
   { id: "letter", label: "Letter (216×279 mm)", wMm: 216, hMm: 279 },
   { id: "10x15", label: "10×15 cm", wMm: 100, hMm: 150 },
   { id: "13x18", label: "13×18 cm", wMm: 130, hMm: 180 },
+  { id: "15x15", label: "15×15 cm (kvadrat)", wMm: 150, hMm: 150 },
   { id: "20x30", label: "20×30 cm", wMm: 200, hMm: 300 },
+  { id: "21x21", label: "21×21 cm (kvadrat)", wMm: 210, hMm: 210 },
+  { id: "30x40", label: "30×40 cm", wMm: 300, hMm: 400 },
+  { id: "40x50", label: "40×50 cm", wMm: 400, hMm: 500 },
+  { id: "custom", label: "Egendefinert (mm)", wMm: 210, hMm: 297 },
 ] as const;
 
 interface SlotDef { x: number; y: number; w: number; h: number } // normalized 0..1 of trim page
 interface TextDef { x: number; y: number; w: number }
+
+interface SlotMeta {
+  fit?: "cover" | "contain";
+  zoom?: number;     // 1.0..3.0
+  focalX?: number;   // 0..1
+  focalY?: number;   // 0..1
+  rotateDeg?: number; // 0 | 90 | 180 | 270
+  caption?: string;
+}
 
 interface PageState {
   template: TemplateId;
@@ -44,6 +66,40 @@ interface PageState {
   subtitle: string;
   body: string;
   slotFiles: Array<number | null>;
+  slotMeta: SlotMeta[];
+}
+
+interface LayoutProjectFile {
+  version: 1;
+  activePresetId: string;
+  paperId: string;
+  customWMm: number;
+  customHMm: number;
+  landscape: boolean;
+  imposition: PrintImposition;
+  colorMode: "rgb" | "cmyk";
+  paperHex: string;
+  textColorHex: string;
+  accentHex: string;
+  fontFamily: PrintFontFamily;
+  styleKind: PrintStyleKind;
+  grayscale: boolean;
+  bleedMm: number;
+  marginMm: number;
+  gutterMm: number;
+  targetDpi: number;
+  jpegQuality: number;
+  cropMarks: boolean;
+  colorBar: boolean;
+  foldGuides: boolean;
+  showSafe: boolean;
+  fit: "cover" | "contain";
+  pageNumbers: boolean;
+  pageNumberPos: PrintPageNumPos;
+  skipCoverNumbers: boolean;
+  runningHeader: string;
+  runningFooter: string;
+  pages: PageState[];
 }
 
 interface Placement {
@@ -135,12 +191,10 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
         tag: t("lay.imp.mini8"),
         cutSlitMiddle: true,
         placements: [
-          // Top row (DOM row 0, rotated 180°): p5, p4, p3, p2
           { pageIdx: p(4), col: 0, row: 0, rot180: true },
           { pageIdx: p(3), col: 1, row: 0, rot180: true },
           { pageIdx: p(2), col: 2, row: 0, rot180: true },
           { pageIdx: p(1), col: 3, row: 0, rot180: true },
-          // Bottom row (DOM row 1, upright): p6, p7, p8 (back), p1 (front)
           { pageIdx: p(5), col: 0, row: 1, rot180: false },
           { pageIdx: p(6), col: 1, row: 1, rot180: false },
           { pageIdx: p(7), col: 2, row: 1, rot180: false },
@@ -253,14 +307,25 @@ export class LayoutModule {
   private readonly poolGrid = document.createElement("div");
   private readonly statusEl = document.createElement("p");
 
+  private readonly undoBtn = document.createElement("button");
+  private readonly redoBtn = document.createElement("button");
+
   private readonly impSel = document.createElement("select");
   private readonly paperSel = document.createElement("select");
+  private readonly customSizeRow = document.createElement("div");
+  private readonly customWIn = document.createElement("input");
+  private readonly customHIn = document.createElement("input");
   private readonly portBtn = document.createElement("button");
   private readonly landBtn = document.createElement("button");
   private readonly cmykBtn = document.createElement("button");
   private readonly rgbBtn = document.createElement("button");
   private readonly tintSel = document.createElement("select");
   private readonly bleedSel = document.createElement("select");
+  private readonly marginIn = document.createElement("input");
+  private readonly gutterIn = document.createElement("input");
+  private readonly dpiSel = document.createElement("select");
+  private readonly jpegQIn = document.createElement("input");
+  private readonly jpegQVal = document.createElement("span");
   private readonly coverBtn = document.createElement("button");
   private readonly containBtn = document.createElement("button");
   private readonly fontSel = document.createElement("select");
@@ -269,6 +334,26 @@ export class LayoutModule {
   private readonly titleIn = document.createElement("input");
   private readonly subIn = document.createElement("input");
   private readonly bodyIn = document.createElement("textarea");
+
+  // Pagination & running header/footer inputs
+  private readonly pageNumsCb = document.createElement("input");
+  private readonly numPosSel = document.createElement("select");
+  private readonly skipCoversCb = document.createElement("input");
+  private readonly headerIn = document.createElement("input");
+  private readonly footerIn = document.createElement("input");
+
+  // Per-slot inspector controls
+  private readonly slotInspector = document.createElement("div");
+  private readonly slotInspTitle = document.createElement("div");
+  private readonly slotFitSel = document.createElement("select");
+  private readonly slotZoomIn = document.createElement("input");
+  private readonly slotZoomVal = document.createElement("span");
+  private readonly slotFxIn = document.createElement("input");
+  private readonly slotFxVal = document.createElement("span");
+  private readonly slotFyIn = document.createElement("input");
+  private readonly slotFyVal = document.createElement("span");
+  private readonly slotCapIn = document.createElement("input");
+
   private readonly viewPageBtn = document.createElement("button");
   private readonly viewSheetBtn = document.createElement("button");
   private readonly viewFlipBtn = document.createElement("button");
@@ -276,6 +361,8 @@ export class LayoutModule {
 
   private activePresetId = "";
   private paper: PaperSize = PAPERS[0]!;
+  private customWMm = 210;
+  private customHMm = 297;
   private landscape = false;
   private imposition: PrintImposition = "single";
   private colorMode: "rgb" | "cmyk" = "cmyk";
@@ -286,11 +373,20 @@ export class LayoutModule {
   private styleKind: PrintStyleKind = "elegant";
   private grayscale = false;
   private bleedMm = 3;
+  private marginMm = 10;
+  private gutterMm = 4;
+  private targetDpi = 200;
+  private jpegQuality = 90;
   private cropMarks = true;
   private colorBar = true;
   private foldGuides = true;
   private showSafe = true;
   private fit: "cover" | "contain" = "cover";
+  private pageNumbers = true;
+  private pageNumberPos: PrintPageNumPos = "outer_bottom";
+  private skipCoverNumbers = true;
+  private runningHeader = "";
+  private runningFooter = "";
   private viewMode: "page" | "sheet" | "flip" = "page";
   private activeSpread = 0;
 
@@ -300,7 +396,11 @@ export class LayoutModule {
   private activePage = 0;
   private activeSlot = 0;
   private activeSheet = 0;
+  private draggedFileId: number | null = null;
   private exportBtn!: HTMLButtonElement;
+
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
 
   constructor(private readonly host: LayoutHost) {
     this.dialog.className = "kr-layout-dlg";
@@ -309,7 +409,7 @@ export class LayoutModule {
     const shell = document.createElement("div");
     shell.className = "kr-layout-shell";
 
-    // Header with view toggle (Page edit vs Fold/Sheet preview)
+    // Header: title + view switcher + project/undo + help + close
     const head = document.createElement("div");
     head.className = "kr-layout-head";
     const h2 = document.createElement("h2");
@@ -341,20 +441,45 @@ export class LayoutModule {
     });
     headMid.append(this.viewPageBtn, this.viewSheetBtn, this.viewFlipBtn);
 
+    const headTools = document.createElement("div");
+    headTools.className = "kr-lay-head-tools";
+    this.undoBtn.type = "button";
+    this.undoBtn.className = "kr-lay-btn";
+    this.undoBtn.textContent = "↶";
+    this.undoBtn.title = `${t("lay.undo")} (Ctrl+Z)`;
+    this.undoBtn.addEventListener("click", () => this.undo());
+
+    this.redoBtn.type = "button";
+    this.redoBtn.className = "kr-lay-btn";
+    this.redoBtn.textContent = "↷";
+    this.redoBtn.title = `${t("lay.redo")} (Ctrl+Shift+Z)`;
+    this.redoBtn.addEventListener("click", () => this.redo());
+
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button";
+    loadBtn.className = "kr-lay-btn";
+    loadBtn.textContent = t("lay.loadProj");
+    loadBtn.addEventListener("click", () => { void this.loadProject(); });
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "kr-lay-btn";
+    saveBtn.textContent = t("lay.saveProj");
+    saveBtn.addEventListener("click", () => { void this.saveProject(); });
+
     const closeTop = document.createElement("button");
     closeTop.type = "button";
     closeTop.className = "kr-lay-btn";
     closeTop.textContent = t("action.cancel");
     closeTop.addEventListener("click", () => this.close());
-    const headRight = document.createElement("div");
-    headRight.style.cssText = "display:flex;align-items:center;gap:8px;";
-    headRight.append(createHelpBadge("layout"), closeTop);
-    head.append(h2, headMid, headRight);
+
+    headTools.append(this.undoBtn, this.redoBtn, loadBtn, saveBtn, createHelpBadge("layout"), closeTop);
+    head.append(h2, headMid, headTools);
 
     const main = document.createElement("div");
     main.className = "kr-layout-main";
 
-    // LEFT SIDEBAR: Print & Folding controls + active page text
+    // LEFT SIDEBAR
     const side = document.createElement("aside");
     side.className = "kr-layout-side";
 
@@ -369,6 +494,7 @@ export class LayoutModule {
       new Option(t("lay.imp.half"), "half_fold"),
     );
     impSel.addEventListener("change", () => {
+      this.pushUndo();
       this.imposition = impSel.value as PrintImposition;
       this.activeSheet = 0;
       if (this.imposition !== "single") {
@@ -382,28 +508,48 @@ export class LayoutModule {
     const paperLbl = document.createElement("label");
     paperLbl.textContent = t("lay.paper");
     const paperSel = this.paperSel;
-    for (const p of PAPERS) paperSel.append(new Option(p.label, p.id));
+    for (const p of PAPERS) {
+      paperSel.append(new Option(p.id === "custom" ? t("lay.customSize") : p.label, p.id));
+    }
     paperSel.addEventListener("change", () => {
+      this.pushUndo();
       this.paper = PAPERS.find((p) => p.id === paperSel.value) ?? PAPERS[0]!;
       this.renderAll();
     });
     paperLbl.append(paperSel);
 
+    // Custom paper width/height inputs
+    this.customSizeRow.className = "kr-lay-pair";
+    const cwLbl = document.createElement("label");
+    cwLbl.textContent = t("lay.widthMm");
+    this.customWIn.type = "number";
+    this.customWIn.min = "50"; this.customWIn.max = "600"; this.customWIn.step = "1";
+    this.customWIn.addEventListener("change", () => {
+      this.pushUndo();
+      this.customWMm = Math.max(50, Math.min(600, Number(this.customWIn.value) || 210));
+      this.renderAll();
+    });
+    cwLbl.append(this.customWIn);
+    const chLbl = document.createElement("label");
+    chLbl.textContent = t("lay.heightMm");
+    this.customHIn.type = "number";
+    this.customHIn.min = "50"; this.customHIn.max = "600"; this.customHIn.step = "1";
+    this.customHIn.addEventListener("change", () => {
+      this.pushUndo();
+      this.customHMm = Math.max(50, Math.min(600, Number(this.customHIn.value) || 297));
+      this.renderAll();
+    });
+    chLbl.append(this.customHIn);
+    this.customSizeRow.append(cwLbl, chLbl);
+
     const oriRow = document.createElement("div");
     oriRow.className = "kr-layout-row";
-    const portBtn = this.portBtn;
-    const landBtn = this.landBtn;
-    portBtn.type = "button"; landBtn.type = "button";
-    portBtn.textContent = t("lay.portrait");
-    landBtn.textContent = t("lay.landscape");
-    const syncOri = () => {
-      portBtn.setAttribute("aria-pressed", String(!this.landscape));
-      landBtn.setAttribute("aria-pressed", String(this.landscape));
-    };
-    portBtn.addEventListener("click", () => { this.landscape = false; syncOri(); this.renderAll(); });
-    landBtn.addEventListener("click", () => { this.landscape = true; syncOri(); this.renderAll(); });
-    syncOri();
-    oriRow.append(portBtn, landBtn);
+    this.portBtn.type = "button"; this.landBtn.type = "button";
+    this.portBtn.textContent = t("lay.portrait");
+    this.landBtn.textContent = t("lay.landscape");
+    this.portBtn.addEventListener("click", () => { this.pushUndo(); this.landscape = false; this.renderAll(); });
+    this.landBtn.addEventListener("click", () => { this.pushUndo(); this.landscape = true; this.renderAll(); });
+    oriRow.append(this.portBtn, this.landBtn);
 
     const tplLbl = document.createElement("label");
     tplLbl.textContent = t("lay.template");
@@ -422,107 +568,128 @@ export class LayoutModule {
     this.tplSel.addEventListener("change", () => {
       const page = this.currentPage();
       if (!page) return;
+      this.pushUndo();
       const prev = page.slotFiles.filter((x): x is number => x != null);
+      const prevMeta = [...page.slotMeta];
       page.template = this.tplSel.value as TemplateId;
       const spec = templateSpec(page.template);
       page.slotFiles = spec.slots.map((_, i) => prev[i] ?? this.pool[i % Math.max(1, this.pool.length)]?.id ?? null);
+      page.slotMeta = spec.slots.map((_, i) => prevMeta[i] ? { ...prevMeta[i] } : {});
       this.activeSlot = 0;
       this.renderAll();
     });
     tplLbl.append(this.tplSel);
 
-    const csRow = document.createElement("div");
-    csRow.className = "kr-layout-row";
-    const cmykBtn = this.cmykBtn;
-    const rgbBtn = this.rgbBtn;
-    cmykBtn.type = "button"; rgbBtn.type = "button";
-    cmykBtn.textContent = t("lay.colorCmyk");
-    rgbBtn.textContent = t("lay.colorRgb");
-    const syncCs = () => {
-      cmykBtn.setAttribute("aria-pressed", String(this.colorMode === "cmyk"));
-      rgbBtn.setAttribute("aria-pressed", String(this.colorMode === "rgb"));
-    };
-    cmykBtn.addEventListener("click", () => { this.colorMode = "cmyk"; syncCs(); this.renderAll(); });
-    rgbBtn.addEventListener("click", () => { this.colorMode = "rgb"; syncCs(); this.renderAll(); });
-    syncCs();
-    csRow.append(cmykBtn, rgbBtn);
+    // Per-slot Inspector
+    this.slotInspector.className = "kr-lay-slot-inspector";
+    this.slotInspTitle.className = "kr-lay-sec-title";
 
-    const tintLbl = document.createElement("label");
-    tintLbl.textContent = t("lay.paperTint");
-    const tintSel = this.tintSel;
-    tintSel.append(
-      new Option(t("lay.tint.white"), "#FFFFFF"),
-      new Option(t("lay.tint.cotton"), "#F7F3EA"),
-      new Option(t("lay.tint.matte"), "#EFECE4"),
-      new Option(t("lay.tint.cream"), "#F4F1DE"),
-      new Option(t("lay.tint.noir"), "#141416"),
+    const sFitLbl = document.createElement("label");
+    sFitLbl.textContent = t("lay.slotFit");
+    this.slotFitSel.append(
+      new Option(t("lay.slotFitDefault"), ""),
+      new Option(t("lay.fitCover"), "cover"),
+      new Option(t("lay.fitContain"), "contain"),
     );
-    tintSel.addEventListener("change", () => {
-      this.paperHex = tintSel.value;
-      this.textColorHex = tintSel.value.toLowerCase() === "#141416" ? "#F0EFEA" : "#18181C";
+    this.slotFitSel.addEventListener("change", () => {
+      const meta = this.ensureActiveSlotMeta();
+      if (!meta) return;
+      this.pushUndo();
+      meta.fit = this.slotFitSel.value === "cover" || this.slotFitSel.value === "contain"
+        ? this.slotFitSel.value
+        : undefined;
+      this.renderPreview();
+    });
+    sFitLbl.append(this.slotFitSel);
+
+    const mkSlider = (
+      label: string,
+      input: HTMLInputElement,
+      valEl: HTMLSpanElement,
+      min: number,
+      max: number,
+      step: number,
+      onInput: () => void,
+    ) => {
+      const row = document.createElement("div");
+      row.className = "kr-lay-slider-row";
+      const sp = document.createElement("span");
+      sp.textContent = label;
+      input.type = "range";
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.addEventListener("input", onInput);
+      row.append(sp, input, valEl);
+      return row;
+    };
+
+    const zoomRow = mkSlider(t("lay.slotZoom"), this.slotZoomIn, this.slotZoomVal, 1, 3, 0.05, () => {
+      const meta = this.ensureActiveSlotMeta();
+      if (!meta) return;
+      meta.zoom = Number(this.slotZoomIn.value);
+      this.slotZoomVal.textContent = `${meta.zoom.toFixed(1)}×`;
+      this.renderPreview();
+    });
+    const fxRow = mkSlider(t("lay.slotFocalX"), this.slotFxIn, this.slotFxVal, 0, 100, 1, () => {
+      const meta = this.ensureActiveSlotMeta();
+      if (!meta) return;
+      meta.focalX = Number(this.slotFxIn.value) / 100;
+      this.slotFxVal.textContent = `${Math.round(meta.focalX * 100)}%`;
+      this.renderPreview();
+    });
+    const fyRow = mkSlider(t("lay.slotFocalY"), this.slotFyIn, this.slotFyVal, 0, 100, 1, () => {
+      const meta = this.ensureActiveSlotMeta();
+      if (!meta) return;
+      meta.focalY = Number(this.slotFyIn.value) / 100;
+      this.slotFyVal.textContent = `${Math.round(meta.focalY * 100)}%`;
+      this.renderPreview();
+    });
+
+    const slotBtns = document.createElement("div");
+    slotBtns.className = "kr-layout-row";
+    const rotBtn = document.createElement("button");
+    rotBtn.type = "button";
+    rotBtn.textContent = t("lay.slotRotate");
+    rotBtn.addEventListener("click", () => {
+      const meta = this.ensureActiveSlotMeta();
+      if (!meta) return;
+      this.pushUndo();
+      meta.rotateDeg = ((meta.rotateDeg ?? 0) + 90) % 360;
+      this.renderPreview();
+    });
+    const swapBtn = document.createElement("button");
+    swapBtn.type = "button";
+    swapBtn.textContent = t("lay.slotSwap");
+    swapBtn.addEventListener("click", () => this.swapActiveSlotNext());
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.textContent = t("lay.slotClear");
+    clearBtn.addEventListener("click", () => {
+      const p = this.currentPage();
+      if (!p || this.activeSlot >= p.slotFiles.length) return;
+      this.pushUndo();
+      p.slotFiles[this.activeSlot] = null;
+      p.slotMeta[this.activeSlot] = {};
       this.renderAll();
     });
-    tintLbl.append(tintSel);
+    slotBtns.append(rotBtn, swapBtn, clearBtn);
 
-    const fontLbl = document.createElement("label");
-    fontLbl.textContent = t("lay.font");
-    this.fontSel.append(
-      new Option(t("lay.font.sans"), "sans"),
-      new Option(t("lay.font.serif"), "serif"),
-      new Option(t("lay.font.mono"), "mono"),
-    );
-    this.fontSel.addEventListener("change", () => {
-      this.fontFamily = this.fontSel.value as PrintFontFamily;
-      this.renderAll();
+    const sCapLbl = document.createElement("label");
+    sCapLbl.textContent = t("lay.slotCaption");
+    this.slotCapIn.type = "text";
+    this.slotCapIn.placeholder = t("lay.slotCaptionPh");
+    this.slotCapIn.addEventListener("input", () => {
+      const meta = this.ensureActiveSlotMeta();
+      if (!meta) return;
+      meta.caption = this.slotCapIn.value;
+      this.renderPreview();
     });
-    fontLbl.append(this.fontSel);
+    sCapLbl.append(this.slotCapIn);
 
-    const bleedLbl = document.createElement("label");
-    bleedLbl.textContent = t("lay.bleed");
-    const bleedSel = this.bleedSel;
-    bleedSel.append(new Option("0 mm", "0"), new Option("3 mm", "3"), new Option("5 mm", "5"));
-    bleedSel.value = "3";
-    bleedSel.addEventListener("change", () => { this.bleedMm = Number(bleedSel.value); this.renderAll(); });
-    bleedLbl.append(bleedSel);
+    this.slotInspector.append(this.slotInspTitle, sFitLbl, zoomRow, fxRow, fyRow, sCapLbl, slotBtns);
 
-    const fitRow = document.createElement("div");
-    fitRow.className = "kr-layout-row";
-    const coverBtn = this.coverBtn;
-    const containBtn = this.containBtn;
-    coverBtn.type = "button"; containBtn.type = "button";
-    coverBtn.textContent = t("lay.fitCover");
-    containBtn.textContent = t("lay.fitContain");
-    const syncFit = () => {
-      coverBtn.setAttribute("aria-pressed", String(this.fit === "cover"));
-      containBtn.setAttribute("aria-pressed", String(this.fit === "contain"));
-    };
-    coverBtn.addEventListener("click", () => { this.fit = "cover"; syncFit(); this.renderAll(); });
-    containBtn.addEventListener("click", () => { this.fit = "contain"; syncFit(); this.renderAll(); });
-    syncFit();
-    fitRow.append(coverBtn, containBtn);
-
-    const bwLbl = document.createElement("label");
-    bwLbl.className = "kr-lay-check";
-    this.bwCb.type = "checkbox";
-    this.bwCb.checked = this.grayscale;
-    this.bwCb.addEventListener("change", () => { this.grayscale = this.bwCb.checked; this.renderAll(); });
-    bwLbl.append(this.bwCb, document.createTextNode(t("lay.bwMode")));
-
-    const mkCheck = (label: string, initial: boolean, onChange: (v: boolean) => void) => {
-      const l = document.createElement("label");
-      l.className = "kr-lay-check";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = initial;
-      cb.addEventListener("change", () => { onChange(cb.checked); this.renderAll(); });
-      l.append(cb, document.createTextNode(label));
-      return l;
-    };
-    const marksCb = mkCheck(t("lay.cropMarks"), this.cropMarks, (v) => { this.cropMarks = v; });
-    const barCb = mkCheck(t("lay.colorBar"), this.colorBar, (v) => { this.colorBar = v; });
-    const foldCb = mkCheck(t("lay.foldGuides"), this.foldGuides, (v) => { this.foldGuides = v; });
-    const safeCb = mkCheck(t("lay.safeZone"), this.showSafe, (v) => { this.showSafe = v; });
-
+    // Page text controls
     const txtHead = document.createElement("div");
     txtHead.className = "kr-lay-sec-title";
     txtHead.textContent = t("lay.pageText");
@@ -556,8 +723,125 @@ export class LayoutModule {
     });
     bodyLbl.append(this.bodyIn);
 
-    this.foldNote.className = "kr-layout-fold-note";
-    this.preflight.className = "kr-layout-preflight";
+    // Advanced print options
+    const csRow = document.createElement("div");
+    csRow.className = "kr-layout-row";
+    this.cmykBtn.type = "button"; this.rgbBtn.type = "button";
+    this.cmykBtn.textContent = t("lay.colorCmyk");
+    this.rgbBtn.textContent = t("lay.colorRgb");
+    this.cmykBtn.addEventListener("click", () => { this.pushUndo(); this.colorMode = "cmyk"; this.renderAll(); });
+    this.rgbBtn.addEventListener("click", () => { this.pushUndo(); this.colorMode = "rgb"; this.renderAll(); });
+    csRow.append(this.cmykBtn, this.rgbBtn);
+
+    const tintLbl = document.createElement("label");
+    tintLbl.textContent = t("lay.paperTint");
+    this.tintSel.append(
+      new Option(t("lay.tint.white"), "#FFFFFF"),
+      new Option(t("lay.tint.cotton"), "#F7F3EA"),
+      new Option(t("lay.tint.matte"), "#EFECE4"),
+      new Option(t("lay.tint.cream"), "#F4F1DE"),
+      new Option(t("lay.tint.noir"), "#141416"),
+    );
+    this.tintSel.addEventListener("change", () => {
+      this.pushUndo();
+      this.paperHex = this.tintSel.value;
+      this.textColorHex = this.tintSel.value.toLowerCase() === "#141416" ? "#F0EFEA" : "#18181C";
+      this.renderAll();
+    });
+    tintLbl.append(this.tintSel);
+
+    const fontLbl = document.createElement("label");
+    fontLbl.textContent = t("lay.font");
+    this.fontSel.append(
+      new Option(t("lay.font.sans"), "sans"),
+      new Option(t("lay.font.serif"), "serif"),
+      new Option(t("lay.font.mono"), "mono"),
+    );
+    this.fontSel.addEventListener("change", () => {
+      this.pushUndo();
+      this.fontFamily = this.fontSel.value as PrintFontFamily;
+      this.renderAll();
+    });
+    fontLbl.append(this.fontSel);
+
+    const bleedLbl = document.createElement("label");
+    bleedLbl.textContent = t("lay.bleed");
+    this.bleedSel.append(new Option("0 mm", "0"), new Option("3 mm", "3"), new Option("5 mm", "5"), new Option("8 mm", "8"));
+    this.bleedSel.value = "3";
+    this.bleedSel.addEventListener("change", () => { this.pushUndo(); this.bleedMm = Number(this.bleedSel.value); this.renderAll(); });
+    bleedLbl.append(this.bleedSel);
+
+    const mgRow = document.createElement("div");
+    mgRow.className = "kr-lay-pair";
+    const mLbl = document.createElement("label");
+    mLbl.textContent = t("lay.marginMm");
+    this.marginIn.type = "number"; this.marginIn.min = "0"; this.marginIn.max = "40"; this.marginIn.step = "1";
+    this.marginIn.addEventListener("change", () => {
+      this.pushUndo();
+      this.marginMm = Math.max(0, Math.min(40, Number(this.marginIn.value) || 0));
+      this.renderPreview();
+    });
+    mLbl.append(this.marginIn);
+    const gLbl = document.createElement("label");
+    gLbl.textContent = t("lay.gutterMm");
+    this.gutterIn.type = "number"; this.gutterIn.min = "0"; this.gutterIn.max = "30"; this.gutterIn.step = "1";
+    this.gutterIn.addEventListener("change", () => {
+      this.pushUndo();
+      this.gutterMm = Math.max(0, Math.min(30, Number(this.gutterIn.value) || 0));
+      this.renderPreview();
+    });
+    gLbl.append(this.gutterIn);
+    mgRow.append(mLbl, gLbl);
+
+    const dpiLbl = document.createElement("label");
+    dpiLbl.textContent = t("lay.dpi");
+    this.dpiSel.append(
+      new Option(t("lay.dpi150"), "150"),
+      new Option(t("lay.dpi200"), "200"),
+      new Option(t("lay.dpi300"), "300"),
+    );
+    this.dpiSel.value = "200";
+    this.dpiSel.addEventListener("change", () => {
+      this.targetDpi = Number(this.dpiSel.value) || 200;
+      this.renderPreview();
+    });
+    dpiLbl.append(this.dpiSel);
+
+    const jqRow = mkSlider(t("lay.jpegQ"), this.jpegQIn, this.jpegQVal, 70, 98, 1, () => {
+      this.jpegQuality = Number(this.jpegQIn.value) || 90;
+      this.jpegQVal.textContent = `${this.jpegQuality}`;
+    });
+
+    const fitRow = document.createElement("div");
+    fitRow.className = "kr-layout-row";
+    this.coverBtn.type = "button"; this.containBtn.type = "button";
+    this.coverBtn.textContent = t("lay.fitCover");
+    this.containBtn.textContent = t("lay.fitContain");
+    this.coverBtn.addEventListener("click", () => { this.pushUndo(); this.fit = "cover"; this.renderAll(); });
+    this.containBtn.addEventListener("click", () => { this.pushUndo(); this.fit = "contain"; this.renderAll(); });
+    fitRow.append(this.coverBtn, this.containBtn);
+
+    const bwLbl = document.createElement("label");
+    bwLbl.className = "kr-lay-check";
+    this.bwCb.type = "checkbox";
+    this.bwCb.checked = this.grayscale;
+    this.bwCb.addEventListener("change", () => { this.pushUndo(); this.grayscale = this.bwCb.checked; this.renderAll(); });
+    bwLbl.append(this.bwCb, document.createTextNode(t("lay.bwMode")));
+
+    const mkCheck = (label: string, initial: boolean, onChange: (v: boolean) => void) => {
+      const l = document.createElement("label");
+      l.className = "kr-lay-check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = initial;
+      cb.addEventListener("change", () => { onChange(cb.checked); this.renderAll(); });
+      l.append(cb, document.createTextNode(label));
+      return l;
+    };
+    const marksCb = mkCheck(t("lay.cropMarks"), this.cropMarks, (v) => { this.cropMarks = v; });
+    const barCb = mkCheck(t("lay.colorBar"), this.colorBar, (v) => { this.colorBar = v; });
+    const foldCb = mkCheck(t("lay.foldGuides"), this.foldGuides, (v) => { this.foldGuides = v; });
+    const safeCb = mkCheck(t("lay.safeZone"), this.showSafe, (v) => { this.showSafe = v; });
 
     const advDetails = document.createElement("details");
     advDetails.className = "kr-lay-adv";
@@ -565,12 +849,67 @@ export class LayoutModule {
     advSum.textContent = t("lay.advancedPrint");
     const advBody = document.createElement("div");
     advBody.className = "kr-lay-adv-body";
-    advBody.append(csRow, tintLbl, fontLbl, bleedLbl, fitRow, bwLbl, marksCb, barCb, foldCb, safeCb);
+    advBody.append(csRow, tintLbl, fontLbl, bleedLbl, mgRow, dpiLbl, jqRow, fitRow, bwLbl, marksCb, barCb, foldCb, safeCb);
     advDetails.append(advSum, advBody);
 
+    // Pagination & Running Header/Footer collapsible section
+    const pagDetails = document.createElement("details");
+    pagDetails.className = "kr-lay-adv";
+    const pagSum = document.createElement("summary");
+    pagSum.textContent = t("lay.pagination");
+    const pagBody = document.createElement("div");
+    pagBody.className = "kr-lay-adv-body";
+
+    const pnLbl = document.createElement("label");
+    pnLbl.className = "kr-lay-check";
+    this.pageNumsCb.type = "checkbox";
+    this.pageNumsCb.addEventListener("change", () => { this.pageNumbers = this.pageNumsCb.checked; this.renderPreview(); });
+    pnLbl.append(this.pageNumsCb, document.createTextNode(t("lay.pageNums")));
+
+    const npLbl = document.createElement("label");
+    npLbl.textContent = t("lay.numPos");
+    this.numPosSel.append(
+      new Option(t("lay.numOuterBottom"), "outer_bottom"),
+      new Option(t("lay.numCenterBottom"), "center_bottom"),
+      new Option(t("lay.numOuterTop"), "outer_top"),
+    );
+    this.numPosSel.addEventListener("change", () => {
+      this.pageNumberPos = this.numPosSel.value as PrintPageNumPos;
+      this.renderPreview();
+    });
+    npLbl.append(this.numPosSel);
+
+    const scLbl = document.createElement("label");
+    scLbl.className = "kr-lay-check";
+    this.skipCoversCb.type = "checkbox";
+    this.skipCoversCb.addEventListener("change", () => { this.skipCoverNumbers = this.skipCoversCb.checked; this.renderPreview(); });
+    scLbl.append(this.skipCoversCb, document.createTextNode(t("lay.skipCovers")));
+
+    const rhLbl = document.createElement("label");
+    rhLbl.textContent = t("lay.runningHeader");
+    this.headerIn.type = "text";
+    this.headerIn.placeholder = t("lay.runningHeaderPh");
+    this.headerIn.addEventListener("input", () => { this.runningHeader = this.headerIn.value; this.renderPreview(); });
+    rhLbl.append(this.headerIn);
+
+    const rfLbl = document.createElement("label");
+    rfLbl.textContent = t("lay.runningFooter");
+    this.footerIn.type = "text";
+    this.footerIn.placeholder = t("lay.runningFooterPh");
+    this.footerIn.addEventListener("input", () => { this.runningFooter = this.footerIn.value; this.renderPreview(); });
+    rfLbl.append(this.footerIn);
+
+    pagBody.append(pnLbl, npLbl, scLbl, rhLbl, rfLbl);
+    pagDetails.append(pagSum, pagBody);
+
+    this.foldNote.className = "kr-layout-fold-note";
+    this.preflight.className = "kr-layout-preflight";
+
     side.append(
-      impLbl, paperLbl, oriRow, tplLbl,
+      impLbl, paperLbl, this.customSizeRow, oriRow, tplLbl,
+      this.slotInspector,
       txtHead, titleLbl, subLbl, bodyLbl,
+      pagDetails,
       advDetails,
       this.foldNote, this.preflight,
     );
@@ -593,6 +932,7 @@ export class LayoutModule {
 
     const pagesActs = document.createElement("div");
     pagesActs.className = "kr-layout-row";
+    pagesActs.style.flexWrap = "wrap";
     const addPageBtn = document.createElement("button");
     addPageBtn.type = "button";
     addPageBtn.textContent = t("lay.addPage");
@@ -603,10 +943,16 @@ export class LayoutModule {
     dupPageBtn.textContent = t("lay.dupPage");
     dupPageBtn.addEventListener("click", () => this.duplicateActivePage());
 
+    const colBtn = document.createElement("button");
+    colBtn.type = "button";
+    colBtn.textContent = t("lay.addColophon");
+    colBtn.addEventListener("click", () => this.addColophonPage());
+
     const zineBtn = document.createElement("button");
     zineBtn.type = "button";
     zineBtn.textContent = t("lay.newZine8");
     zineBtn.addEventListener("click", () => {
+      this.pushUndo();
       this.buildZinePreset(8);
       this.imposition = "mini_zine_8";
       impSel.value = "mini_zine_8";
@@ -615,7 +961,7 @@ export class LayoutModule {
       this.syncViewBtns();
       this.renderAll();
     });
-    pagesActs.append(addPageBtn, dupPageBtn, zineBtn);
+    pagesActs.append(addPageBtn, dupPageBtn, colBtn, zineBtn);
 
     this.pagesList.className = "kr-lay-pages";
 
@@ -627,12 +973,16 @@ export class LayoutModule {
     autoFillBtn.className = "kr-lay-btn";
     autoFillBtn.style.cssText = "padding:3px 7px;font-size:10px;";
     autoFillBtn.textContent = t("lay.autoFill");
-    autoFillBtn.addEventListener("click", () => this.autoFillPages());
+    autoFillBtn.addEventListener("click", () => { this.pushUndo(); this.autoFillPages(); });
     poolHead.append(autoFillBtn);
+
+    const poolHint = document.createElement("div");
+    poolHint.style.cssText = "font-size:10px;color:#8f8fa0;margin:-4px 0 4px;";
+    poolHint.textContent = t("lay.poolDragHint");
 
     this.poolGrid.className = "kr-lay-pool";
 
-    right.append(pagesHead, pagesActs, this.pagesList, poolHead, this.poolGrid);
+    right.append(pagesHead, pagesActs, this.pagesList, poolHead, poolHint, this.poolGrid);
 
     main.append(side, this.stage, right);
 
@@ -664,6 +1014,17 @@ export class LayoutModule {
     this.dialog.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") { ev.preventDefault(); this.close(); return; }
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        if (ev.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
+        ev.preventDefault();
+        this.redo();
+        return;
+      }
       if (this.viewMode === "flip") {
         if (ev.key === "ArrowRight" || ev.key === " ") { ev.preventDefault(); this.stepSpread(1); }
         else if (ev.key === "ArrowLeft") { ev.preventDefault(); this.stepSpread(-1); }
@@ -687,7 +1048,7 @@ export class LayoutModule {
       return;
     }
     if (!this.pages.length) {
-      this.applyPreset(PUBLICATION_PRESETS[2]!, false); // start cleanly on Zine Elegant or preset
+      this.applyPreset(PUBLICATION_PRESETS[2]!, false);
     }
     this.activePage = Math.min(this.activePage, this.pages.length - 1);
     this.activeSlot = 0;
@@ -703,8 +1064,191 @@ export class LayoutModule {
     if (this.dialog.open) this.dialog.close();
   }
 
+  private snapshotProject(): LayoutProjectFile {
+    return {
+      version: 1,
+      activePresetId: this.activePresetId,
+      paperId: this.paper.id,
+      customWMm: this.customWMm,
+      customHMm: this.customHMm,
+      landscape: this.landscape,
+      imposition: this.imposition,
+      colorMode: this.colorMode,
+      paperHex: this.paperHex,
+      textColorHex: this.textColorHex,
+      accentHex: this.accentHex,
+      fontFamily: this.fontFamily,
+      styleKind: this.styleKind,
+      grayscale: this.grayscale,
+      bleedMm: this.bleedMm,
+      marginMm: this.marginMm,
+      gutterMm: this.gutterMm,
+      targetDpi: this.targetDpi,
+      jpegQuality: this.jpegQuality,
+      cropMarks: this.cropMarks,
+      colorBar: this.colorBar,
+      foldGuides: this.foldGuides,
+      showSafe: this.showSafe,
+      fit: this.fit,
+      pageNumbers: this.pageNumbers,
+      pageNumberPos: this.pageNumberPos,
+      skipCoverNumbers: this.skipCoverNumbers,
+      runningHeader: this.runningHeader,
+      runningFooter: this.runningFooter,
+      pages: this.pages.map((p) => ({
+        template: p.template,
+        title: p.title,
+        subtitle: p.subtitle,
+        body: p.body,
+        slotFiles: [...p.slotFiles],
+        slotMeta: p.slotMeta.map((m) => ({ ...m })),
+      })),
+    };
+  }
+
+  private restoreProject(data: Partial<LayoutProjectFile>): void {
+    if (data.activePresetId !== undefined) this.activePresetId = data.activePresetId;
+    if (typeof data.customWMm === "number") this.customWMm = Math.max(50, Math.min(600, data.customWMm));
+    if (typeof data.customHMm === "number") this.customHMm = Math.max(50, Math.min(600, data.customHMm));
+    if (data.paperId) this.paper = PAPERS.find((p) => p.id === data.paperId) ?? PAPERS[0]!;
+    if (typeof data.landscape === "boolean") this.landscape = data.landscape;
+    if (data.imposition) this.imposition = data.imposition;
+    if (data.colorMode === "rgb" || data.colorMode === "cmyk") this.colorMode = data.colorMode;
+    if (data.paperHex) this.paperHex = data.paperHex;
+    if (data.textColorHex) this.textColorHex = data.textColorHex;
+    if (typeof data.accentHex === "string") this.accentHex = data.accentHex;
+    if (data.fontFamily) this.fontFamily = data.fontFamily;
+    if (data.styleKind) this.styleKind = data.styleKind;
+    if (typeof data.grayscale === "boolean") this.grayscale = data.grayscale;
+    if (typeof data.bleedMm === "number") this.bleedMm = Math.max(0, Math.min(12, data.bleedMm));
+    if (typeof data.marginMm === "number") this.marginMm = Math.max(0, Math.min(40, data.marginMm));
+    if (typeof data.gutterMm === "number") this.gutterMm = Math.max(0, Math.min(30, data.gutterMm));
+    if (typeof data.targetDpi === "number") this.targetDpi = [150, 200, 300].includes(data.targetDpi) ? data.targetDpi : 200;
+    if (typeof data.jpegQuality === "number") this.jpegQuality = Math.max(70, Math.min(98, data.jpegQuality));
+    if (typeof data.cropMarks === "boolean") this.cropMarks = data.cropMarks;
+    if (typeof data.colorBar === "boolean") this.colorBar = data.colorBar;
+    if (typeof data.foldGuides === "boolean") this.foldGuides = data.foldGuides;
+    if (typeof data.showSafe === "boolean") this.showSafe = data.showSafe;
+    if (data.fit === "cover" || data.fit === "contain") this.fit = data.fit;
+    if (typeof data.pageNumbers === "boolean") this.pageNumbers = data.pageNumbers;
+    if (data.pageNumberPos) this.pageNumberPos = data.pageNumberPos;
+    if (typeof data.skipCoverNumbers === "boolean") this.skipCoverNumbers = data.skipCoverNumbers;
+    if (typeof data.runningHeader === "string") this.runningHeader = data.runningHeader;
+    if (typeof data.runningFooter === "string") this.runningFooter = data.runningFooter;
+    if (Array.isArray(data.pages) && data.pages.length > 0) {
+      this.pages = data.pages.map((p) => {
+        const spec = templateSpec(p.template);
+        return {
+          template: p.template,
+          title: p.title ?? "",
+          subtitle: p.subtitle ?? "",
+          body: p.body ?? "",
+          slotFiles: spec.slots.map((_, i) => p.slotFiles?.[i] ?? null),
+          slotMeta: spec.slots.map((_, i) => ({ ...(p.slotMeta?.[i] ?? {}) })),
+        };
+      });
+      this.activePage = Math.max(0, Math.min(this.activePage, this.pages.length - 1));
+      this.activeSlot = 0;
+    }
+  }
+
+  private pushUndo(): void {
+    const snap = JSON.stringify(this.snapshotProject());
+    if (this.undoStack[this.undoStack.length - 1] === snap) return;
+    this.undoStack.push(snap);
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.syncUndoBtns();
+  }
+
+  private undo(): void {
+    const prev = this.undoStack.pop();
+    if (!prev) return;
+    this.redoStack.push(JSON.stringify(this.snapshotProject()));
+    this.restoreProject(JSON.parse(prev) as LayoutProjectFile);
+    this.syncUndoBtns();
+    this.renderAll();
+  }
+
+  private redo(): void {
+    const next = this.redoStack.pop();
+    if (!next) return;
+    this.undoStack.push(JSON.stringify(this.snapshotProject()));
+    this.restoreProject(JSON.parse(next) as LayoutProjectFile);
+    this.syncUndoBtns();
+    this.renderAll();
+  }
+
+  private syncUndoBtns(): void {
+    this.undoBtn.disabled = this.undoStack.length === 0;
+    this.redoBtn.disabled = this.redoStack.length === 0;
+  }
+
+  private async saveProject(): Promise<void> {
+    const out = await saveDialog({
+      title: t("lay.saveProj"),
+      defaultPath: `skimre-${this.activePresetId || "layout"}.skimre-layout.json`,
+      filters: [{ name: "Skimre Layout (.json)", extensions: ["json"] }],
+    });
+    if (!out) return;
+    try {
+      const saved = await saveLayoutProject(out, JSON.stringify(this.snapshotProject(), null, 2));
+      this.statusEl.textContent = t("lay.projSaved", { path: saved });
+      this.host.status(t("lay.projSaved", { path: saved }));
+    } catch (err) {
+      this.statusEl.textContent = t("lay.projErr", { err: String(err) });
+      this.host.status(t("lay.projErr", { err: String(err) }), true);
+    }
+  }
+
+  private async loadProject(): Promise<void> {
+    const sel = await openDialog({
+      title: t("lay.loadProj"),
+      multiple: false,
+      filters: [{ name: "Skimre Layout (.json)", extensions: ["json"] }],
+    });
+    if (!sel || typeof sel !== "string") return;
+    try {
+      const raw = await loadLayoutProject(sel);
+      const parsed = JSON.parse(raw) as LayoutProjectFile;
+      if (parsed.version !== 1 || !Array.isArray(parsed.pages)) {
+        throw new Error("Ukjent prosjektformat");
+      }
+      this.pushUndo();
+      this.restoreProject(parsed);
+      const name = sel.split(/[\\/]/).pop() ?? sel;
+      this.statusEl.textContent = t("lay.projLoaded", { name });
+      this.renderAll();
+    } catch (err) {
+      this.statusEl.textContent = t("lay.projErr", { err: String(err) });
+      this.host.status(t("lay.projErr", { err: String(err) }), true);
+    }
+  }
+
   private currentPage(): PageState | undefined {
     return this.pages[this.activePage];
+  }
+
+  private ensureActiveSlotMeta(): SlotMeta | null {
+    const p = this.currentPage();
+    if (!p) return null;
+    const spec = templateSpec(p.template);
+    if (!spec.slots.length) return null;
+    const idx = Math.min(this.activeSlot, spec.slots.length - 1);
+    while (p.slotMeta.length < spec.slots.length) p.slotMeta.push({});
+    return p.slotMeta[idx]!;
+  }
+
+  private swapActiveSlotNext(): void {
+    const p = this.currentPage();
+    if (!p || p.slotFiles.length < 2) return;
+    this.pushUndo();
+    const a = Math.min(this.activeSlot, p.slotFiles.length - 1);
+    const b = (a + 1) % p.slotFiles.length;
+    [p.slotFiles[a], p.slotFiles[b]] = [p.slotFiles[b]!, p.slotFiles[a]!];
+    [p.slotMeta[a], p.slotMeta[b]] = [p.slotMeta[b] ?? {}, p.slotMeta[a] ?? {}];
+    this.activeSlot = b;
+    this.renderAll();
   }
 
   private pageLabel(idx: number): string {
@@ -716,7 +1260,8 @@ export class LayoutModule {
   private makePage(template: TemplateId, cursor: number, title = "", subtitle = "", body = ""): PageState {
     const spec = templateSpec(template);
     const slotFiles = spec.slots.map((_, i) => this.pool[(cursor + i) % this.pool.length]?.id ?? null);
-    return { template, title, subtitle, body, slotFiles };
+    const slotMeta = spec.slots.map(() => ({}));
+    return { template, title, subtitle, body, slotFiles, slotMeta };
   }
 
   private buildZinePreset(count: number): void {
@@ -741,8 +1286,38 @@ export class LayoutModule {
   }
 
   private addInnerPage(): void {
+    this.pushUndo();
     const insertAt = Math.max(1, this.pages.length - 1);
     const pg = this.makePage("art", this.pages.length);
+    this.pages.splice(insertAt, 0, pg);
+    this.activePage = insertAt;
+    this.activeSlot = 0;
+    this.renderAll();
+  }
+
+  private addColophonPage(): void {
+    this.pushUndo();
+    const sz = this.pageSizeMm();
+    const today = new Date().toISOString().slice(0, 10);
+    const body = t("lay.colophonBody", {
+      w: Math.round(sz.w),
+      h: Math.round(sz.h),
+      paper: this.paper.id === "custom" ? t("lay.customSize") : this.paper.label,
+      cs: this.colorMode.toUpperCase(),
+      dpi: this.targetDpi,
+      font: this.fontFamily,
+      bleed: this.bleedMm,
+      date: today,
+    });
+    const pg: PageState = {
+      template: "text",
+      title: t("lay.defaultBackTitle"),
+      subtitle: this.runningHeader || "Skimre Print",
+      body,
+      slotFiles: [],
+      slotMeta: [],
+    };
+    const insertAt = Math.max(1, this.pages.length - 1);
     this.pages.splice(insertAt, 0, pg);
     this.activePage = insertAt;
     this.activeSlot = 0;
@@ -752,12 +1327,14 @@ export class LayoutModule {
   private duplicateActivePage(): void {
     const p = this.currentPage();
     if (!p) return;
+    this.pushUndo();
     const copy: PageState = {
       template: p.template,
       title: p.title,
       subtitle: p.subtitle,
       body: p.body,
       slotFiles: [...p.slotFiles],
+      slotMeta: p.slotMeta.map((m) => ({ ...m })),
     };
     this.pages.splice(this.activePage + 1, 0, copy);
     this.activePage += 1;
@@ -767,6 +1344,7 @@ export class LayoutModule {
   private movePage(idx: number, delta: number): void {
     const next = idx + delta;
     if (next < 0 || next >= this.pages.length) return;
+    this.pushUndo();
     const [item] = this.pages.splice(idx, 1);
     this.pages.splice(next, 0, item!);
     this.activePage = next;
@@ -775,6 +1353,7 @@ export class LayoutModule {
 
   private removePage(idx: number): void {
     if (this.pages.length <= 1) return;
+    this.pushUndo();
     this.pages.splice(idx, 1);
     this.activePage = Math.max(0, Math.min(this.activePage, this.pages.length - 1));
     this.renderAll();
@@ -785,6 +1364,7 @@ export class LayoutModule {
     for (const p of this.pages) {
       const spec = templateSpec(p.template);
       p.slotFiles = spec.slots.map((_, i) => this.pool[(cursor + i) % this.pool.length]?.id ?? null);
+      while (p.slotMeta.length < spec.slots.length) p.slotMeta.push({});
       cursor += spec.slots.length;
     }
     this.renderAll();
@@ -799,11 +1379,11 @@ export class LayoutModule {
   private buildBookSpreads(): Array<[number | null, number | null]> {
     const n = this.pages.length;
     if (n <= 1) return [[null, 0]];
-    const spreads: Array<[number | null, number | null]> = [[null, 0]]; // Solo front cover
+    const spreads: Array<[number | null, number | null]> = [[null, 0]];
     let i = 1;
     while (i < n) {
       if (i === n - 1) {
-        spreads.push([i, null]); // Solo back cover
+        spreads.push([i, null]);
         break;
       }
       spreads.push([i, i + 1]);
@@ -822,6 +1402,7 @@ export class LayoutModule {
   }
 
   private applyPreset(preset: PublicationPreset, keepView = true): void {
+    if (keepView) this.pushUndo();
     this.activePresetId = preset.id;
     this.paper = PAPERS.find((p) => p.id === preset.paperId) ?? PAPERS[0]!;
     this.landscape = preset.landscape;
@@ -882,34 +1463,70 @@ export class LayoutModule {
   }
 
   private syncEditorInputs(): void {
+    this.syncUndoBtns();
     this.impSel.value = this.imposition;
     this.paperSel.value = this.paper.id;
+    this.customSizeRow.hidden = this.paper.id !== "custom";
+    this.customWIn.value = String(this.customWMm);
+    this.customHIn.value = String(this.customHMm);
     this.portBtn.setAttribute("aria-pressed", String(!this.landscape));
     this.landBtn.setAttribute("aria-pressed", String(this.landscape));
     this.cmykBtn.setAttribute("aria-pressed", String(this.colorMode === "cmyk"));
     this.rgbBtn.setAttribute("aria-pressed", String(this.colorMode === "rgb"));
-    // Add custom paperHex option if preset uses a unique paper tint
     if (!Array.from(this.tintSel.options).some((o) => o.value.toLowerCase() === this.paperHex.toLowerCase())) {
       this.tintSel.append(new Option(this.paperHex, this.paperHex));
     }
     this.tintSel.value = Array.from(this.tintSel.options).find((o) => o.value.toLowerCase() === this.paperHex.toLowerCase())?.value ?? this.paperHex;
     this.fontSel.value = this.fontFamily;
     this.bleedSel.value = String(this.bleedMm);
+    this.marginIn.value = String(this.marginMm);
+    this.gutterIn.value = String(this.gutterMm);
+    this.dpiSel.value = String(this.targetDpi);
+    this.jpegQIn.value = String(this.jpegQuality);
+    this.jpegQVal.textContent = String(this.jpegQuality);
     this.coverBtn.setAttribute("aria-pressed", String(this.fit === "cover"));
     this.containBtn.setAttribute("aria-pressed", String(this.fit === "contain"));
     this.bwCb.checked = this.grayscale;
+    this.pageNumsCb.checked = this.pageNumbers;
+    this.numPosSel.value = this.pageNumberPos;
+    this.skipCoversCb.checked = this.skipCoverNumbers;
+    this.headerIn.value = this.runningHeader;
+    this.footerIn.value = this.runningFooter;
+
     const p = this.currentPage();
     if (!p) return;
     this.tplSel.value = p.template;
     this.titleIn.value = p.title;
     this.subIn.value = p.subtitle;
     this.bodyIn.value = p.body;
+
+    // Sync active slot inspector
+    const spec = templateSpec(p.template);
+    if (!spec.slots.length) {
+      this.slotInspector.hidden = true;
+    } else {
+      this.slotInspector.hidden = false;
+      const idx = Math.min(this.activeSlot, spec.slots.length - 1);
+      const m = p.slotMeta[idx] ?? {};
+      const zoom = m.zoom ?? 1;
+      const fx = m.focalX ?? 0.5;
+      const fy = m.focalY ?? 0.5;
+      this.slotInspTitle.textContent = t("lay.slotInspector", { n: idx + 1 });
+      this.slotFitSel.value = m.fit ?? "";
+      this.slotZoomIn.value = String(zoom);
+      this.slotZoomVal.textContent = `${zoom.toFixed(1)}×`;
+      this.slotFxIn.value = String(Math.round(fx * 100));
+      this.slotFxVal.textContent = `${Math.round(fx * 100)}%`;
+      this.slotFyIn.value = String(Math.round(fy * 100));
+      this.slotFyVal.textContent = `${Math.round(fy * 100)}%`;
+      this.slotCapIn.value = m.caption ?? "";
+    }
   }
 
   private pageSizeMm(): { w: number; h: number } {
-    return this.landscape
-      ? { w: this.paper.hMm, h: this.paper.wMm }
-      : { w: this.paper.wMm, h: this.paper.hMm };
+    const baseW = this.paper.id === "custom" ? this.customWMm : this.paper.wMm;
+    const baseH = this.paper.id === "custom" ? this.customHMm : this.paper.hMm;
+    return this.landscape ? { w: baseH, h: baseW } : { w: baseW, h: baseH };
   }
 
   private sheetSizeMm(): { w: number; h: number } {
@@ -993,12 +1610,14 @@ export class LayoutModule {
     const nodes: HTMLElement[] = visible.map((file) => {
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.draggable = true;
       const count = usedCount.get(file.id) ?? 0;
       btn.className = `kr-lay-pool-item${count > 0 ? " is-used" : ""}`;
       btn.title = `${file.fileName} — ${t("lay.poolTip")}`;
       const img = document.createElement("img");
       img.src = thumbUrl(file);
       img.loading = "lazy";
+      img.draggable = false;
       img.alt = file.fileName;
       btn.append(img);
       if (count > 0) {
@@ -1007,11 +1626,18 @@ export class LayoutModule {
         badge.textContent = String(count);
         btn.append(badge);
       }
+      btn.addEventListener("dragstart", (ev) => {
+        this.draggedFileId = file.id;
+        ev.dataTransfer?.setData("text/plain", String(file.id));
+        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy";
+      });
+      btn.addEventListener("dragend", () => { this.draggedFileId = null; });
       btn.addEventListener("click", () => {
         const p = this.currentPage();
         if (!p) return;
         const spec = templateSpec(p.template);
         if (!spec.slots.length) return;
+        this.pushUndo();
         const slotIdx = Math.min(this.activeSlot, spec.slots.length - 1);
         p.slotFiles[slotIdx] = file.id;
         this.activeSlot = (slotIdx + 1) % spec.slots.length;
@@ -1034,7 +1660,7 @@ export class LayoutModule {
     this.poolGrid.replaceChildren(...nodes);
   }
 
-  private buildPageContentEl(page: PageState, interactiveSlots: boolean): HTMLElement {
+  private buildPageContentEl(page: PageState, pageIdx: number, interactiveSlots: boolean): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = `kr-lay-page kr-style-${this.styleKind}`;
     wrap.style.cssText = `position:relative;width:100%;height:100%;background-color:${this.paperHex};overflow:hidden;`;
@@ -1042,6 +1668,8 @@ export class LayoutModule {
 
     spec.slots.forEach((slot, idx) => {
       const box = document.createElement("div");
+      const meta = page.slotMeta[idx] ?? {};
+      const slotFit = meta.fit ?? this.fit;
       const isSelected = interactiveSlots && idx === this.activeSlot;
       box.className = `kr-lay-slot kr-slot-idx-${idx % 4}${this.colorMode === "cmyk" ? " is-cmyk" : ""}${this.grayscale ? " is-bw" : ""}${isSelected ? " is-selected" : ""}`;
       box.style.left = `${slot.x * 100}%`;
@@ -1055,15 +1683,33 @@ export class LayoutModule {
       if (file) {
         const img = document.createElement("img");
         img.src = thumbUrl(file);
-        img.style.objectFit = this.fit;
+        img.style.objectFit = slotFit;
+        const fx = Math.round((meta.focalX ?? 0.5) * 100);
+        const fy = Math.round((meta.focalY ?? 0.5) * 100);
+        img.style.objectPosition = `${fx}% ${fy}%`;
+        const zoom = meta.zoom ?? 1;
+        const rot = meta.rotateDeg ?? 0;
+        if (zoom !== 1 || rot !== 0) {
+          img.style.transform = `scale(${zoom}) rotate(${rot}deg)`;
+          img.style.transformOrigin = `${fx}% ${fy}%`;
+        }
         img.alt = file.fileName;
         box.append(img);
+      }
+
+      if (meta.caption?.trim()) {
+        const cap = document.createElement("div");
+        cap.className = "kr-lay-slot-caption";
+        cap.style.color = this.textColorHex;
+        cap.textContent = meta.caption.trim();
+        box.append(cap);
       }
 
       if (interactiveSlots) {
         box.addEventListener("click", (ev) => {
           ev.stopPropagation();
           if (this.activeSlot === idx && this.pool.length) {
+            this.pushUndo();
             const curIdx = this.pool.findIndex((f) => f.id === page.slotFiles[idx]);
             page.slotFiles[idx] = this.pool[(curIdx + 1) % this.pool.length]!.id;
           } else {
@@ -1071,14 +1717,48 @@ export class LayoutModule {
           }
           this.renderAll();
         });
+        box.addEventListener("dragover", (ev) => {
+          ev.preventDefault();
+          box.classList.add("is-drop-target");
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+        });
+        box.addEventListener("dragleave", () => {
+          box.classList.remove("is-drop-target");
+        });
+        box.addEventListener("drop", (ev) => {
+          ev.preventDefault();
+          box.classList.remove("is-drop-target");
+          const raw = ev.dataTransfer?.getData("text/plain");
+          const id = raw ? Number(raw) : this.draggedFileId;
+          if (id != null && Number.isFinite(id) && this.pool.some((f) => f.id === id)) {
+            this.pushUndo();
+            page.slotFiles[idx] = id;
+            this.activeSlot = idx;
+            this.renderAll();
+          }
+        });
       }
       wrap.append(box);
     });
 
     if (interactiveSlots && this.showSafe) {
+      const sz = this.pageSizeMm();
       const safe = document.createElement("div");
       safe.className = "kr-lay-safe";
+      const mPctX = Math.min(25, (this.marginMm / sz.w) * 100);
+      const mPctY = Math.min(25, (this.marginMm / sz.h) * 100);
+      if (this.marginMm > 0) {
+        safe.style.inset = `${mPctY}% ${mPctX}%`;
+      }
       wrap.append(safe);
+
+      if (this.gutterMm > 0 && this.pages.length >= 2) {
+        const isLeftPage = pageIdx % 2 === 1;
+        const gut = document.createElement("div");
+        gut.className = `kr-lay-gutter-guide ${isLeftPage ? "is-right" : "is-left"}`;
+        gut.style.width = `${Math.min(22, (this.gutterMm / sz.w) * 100)}%`;
+        wrap.append(gut);
+      }
     }
 
     if (spec.text && (page.title || page.subtitle || page.body)) {
@@ -1103,7 +1783,159 @@ export class LayoutModule {
       if (page.body) { const p = document.createElement("p"); p.textContent = page.body; txt.append(p); }
       wrap.append(txt);
     }
+
+    // Running header / footer & automatic page numbers
+    const isCoverOrBack = this.pages.length >= 2 && (pageIdx === 0 || pageIdx + 1 === this.pages.length);
+    const showMeta = !(this.skipCoverNumbers && isCoverOrBack);
+    if (showMeta) {
+      const isLeftPage = pageIdx % 2 === 1;
+      const edgePct = `${Math.max(3, Math.min(12, (this.marginMm / this.pageSizeMm().w) * 100))}%`;
+      if (this.runningHeader.trim()) {
+        const rh = document.createElement("span");
+        rh.className = "kr-lay-running is-header";
+        rh.style.color = this.textColorHex;
+        if (isLeftPage) rh.style.left = edgePct;
+        else rh.style.right = edgePct;
+        rh.textContent = this.runningHeader.trim();
+        wrap.append(rh);
+      }
+      if (this.runningFooter.trim()) {
+        const rf = document.createElement("span");
+        rf.className = "kr-lay-running is-footer";
+        rf.style.color = this.textColorHex;
+        if (isLeftPage) rf.style.right = edgePct;
+        else rf.style.left = edgePct;
+        rf.textContent = this.runningFooter.trim();
+        wrap.append(rf);
+      }
+      if (this.pageNumbers) {
+        const pn = document.createElement("span");
+        pn.className = `kr-lay-running is-pnum ${this.pageNumberPos === "outer_top" ? "is-header" : "is-footer"}`;
+        pn.style.color = this.textColorHex;
+        if (this.pageNumberPos === "center_bottom") {
+          pn.style.left = "50%";
+          pn.style.transform = "translateX(-50%)";
+        } else if (isLeftPage) {
+          pn.style.left = edgePct;
+        } else {
+          pn.style.right = edgePct;
+        }
+        pn.textContent = String(pageIdx + 1);
+        wrap.append(pn);
+      }
+    }
+
     return wrap;
+  }
+
+  private renderPreflight(sheetsCount: number): void {
+    const pfLines: HTMLElement[] = [];
+    const pfHead = document.createElement("strong");
+    pfHead.textContent = `${t("lay.preflight")} · ${this.colorMode.toUpperCase()} · ${this.targetDpi} DPI · ${t("lay.sheetsSummary", { p: this.pages.length, s: sheetsCount })}`;
+    pfLines.push(pfHead);
+
+    let emptySlots = 0;
+    let lowestDpi = Infinity;
+    let lowestPage = 0;
+    const sz = this.pageSizeMm();
+    const minOk = Math.round(this.targetDpi * 0.9);
+    const minWarn = Math.round(this.targetDpi * 0.65);
+
+    this.pages.forEach((pg, pidx) => {
+      const spec = templateSpec(pg.template);
+      spec.slots.forEach((slot, sidx) => {
+        const fid = pg.slotFiles[sidx];
+        const file = this.pool.find((f) => f.id === fid);
+        if (!file) {
+          emptySlots++;
+          return;
+        }
+        if (file.width && file.height) {
+          const z = pg.slotMeta[sidx]?.zoom ?? 1;
+          const dpi = Math.round(
+            Math.min(
+              file.width / z / ((slot.w * sz.w) / 25.4),
+              file.height / z / ((slot.h * sz.h) / 25.4),
+            ),
+          );
+          if (dpi < lowestDpi) {
+            lowestDpi = dpi;
+            lowestPage = pidx;
+          }
+        }
+      });
+    });
+
+    if (this.imposition === "booklet" && this.pages.length % 4 !== 0) {
+      const pad = 4 - (this.pages.length % 4);
+      const s = document.createElement("span");
+      s.className = "kr-layout-pf-warn";
+      s.textContent = t("lay.pfPadding", { n: pad });
+      pfLines.push(s);
+    }
+
+    if (this.colorMode === "cmyk" && this.bleedMm === 0) {
+      const s = document.createElement("span");
+      s.className = "kr-layout-pf-warn";
+      s.textContent = t("lay.pfBleedWarn");
+      pfLines.push(s);
+    }
+
+    if (emptySlots > 0) {
+      const s = document.createElement("span");
+      s.className = "kr-layout-pf-warn";
+      s.textContent = t("lay.pfEmptySlots", { n: emptySlots });
+      pfLines.push(s);
+    }
+
+    if (Number.isFinite(lowestDpi)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `kr-lay-pf-link ${lowestDpi >= minOk ? "kr-layout-pf-ok" : lowestDpi >= minWarn ? "kr-layout-pf-warn" : "kr-layout-pf-bad"}`;
+      btn.textContent = t("lay.pfLowDpi", { dpi: lowestDpi, p: lowestPage + 1 });
+      btn.addEventListener("click", () => {
+        this.activePage = lowestPage;
+        this.activeSlot = 0;
+        this.viewMode = "page";
+        this.syncViewBtns();
+        this.renderAll();
+      });
+      pfLines.push(btn);
+    }
+
+    if (emptySlots === 0 && Number.isFinite(lowestDpi) && lowestDpi >= minOk && !(this.colorMode === "cmyk" && this.bleedMm === 0)) {
+      const ok = document.createElement("span");
+      ok.className = "kr-layout-pf-ok";
+      ok.textContent = t("lay.pfAllOk", { dpi: this.targetDpi });
+      pfLines.push(ok);
+    }
+
+    // Active page slot list
+    const activePg = this.currentPage();
+    if (activePg) {
+      const spec = templateSpec(activePg.template);
+      spec.slots.forEach((slot, idx) => {
+        const file = this.pool.find((f) => f.id === activePg.slotFiles[idx]);
+        if (!file) return;
+        const line = document.createElement("span");
+        if (file.width && file.height) {
+          const z = activePg.slotMeta[idx]?.zoom ?? 1;
+          const dpi = Math.round(
+            Math.min(
+              file.width / z / ((slot.w * sz.w) / 25.4),
+              file.height / z / ((slot.h * sz.h) / 25.4),
+            ),
+          );
+          line.className = dpi >= minOk ? "kr-layout-pf-ok" : dpi >= minWarn ? "kr-layout-pf-warn" : "kr-layout-pf-bad";
+          line.textContent = `#${idx + 1} ${file.fileName}: ~${dpi} DPI`;
+        } else {
+          line.className = "kr-layout-pf-ok";
+          line.textContent = `#${idx + 1} ${file.fileName}: OK`;
+        }
+        pfLines.push(line);
+      });
+    }
+    this.preflight.replaceChildren(...pfLines);
   }
 
   private renderPreview(): void {
@@ -1113,7 +1945,6 @@ export class LayoutModule {
     const isSheet = this.viewMode === "sheet" && this.imposition !== "single";
     const sheetObj = sheets[this.activeSheet]!;
 
-    // Fold instruction hint
     const noteKey =
       this.imposition === "mini_zine_8" ? "lay.note.mini8"
       : this.imposition === "booklet" ? "lay.note.booklet"
@@ -1121,6 +1952,7 @@ export class LayoutModule {
       : this.imposition === "half_fold" ? "lay.note.half"
       : "lay.note.single";
     this.foldNote.textContent = t(noteKey);
+    this.renderPreflight(sheets.length);
 
     if (isFlip) {
       const spreads = this.buildBookSpreads();
@@ -1157,12 +1989,7 @@ export class LayoutModule {
         box.style.height = `${ph}px`;
         box.style.background = this.paperHex;
         const pg = this.pages[idx];
-        if (pg) box.append(this.buildPageContentEl(pg, false));
-        const pnum = document.createElement("span");
-        pnum.className = "kr-lay-reader-pnum";
-        pnum.style.color = this.textColorHex;
-        pnum.textContent = String(idx + 1);
-        box.append(pnum);
+        if (pg) box.append(this.buildPageContentEl(pg, idx, false));
         box.addEventListener("click", () => this.stepSpread(side === "left" ? -1 : 1));
         return box;
       };
@@ -1188,7 +2015,6 @@ export class LayoutModule {
     this.sheet.hidden = false;
     this.readerWrap.hidden = true;
 
-    // Sheet navigation bar
     if (isSheet) {
       const prev = document.createElement("button");
       prev.type = "button"; prev.textContent = "‹"; prev.disabled = this.activeSheet === 0;
@@ -1258,7 +2084,7 @@ export class LayoutModule {
         const tag = document.createElement("span");
         tag.className = "kr-lay-panel-tag";
         if (pl.pageIdx != null && this.pages[pl.pageIdx]) {
-          inner.append(this.buildPageContentEl(this.pages[pl.pageIdx]!, false));
+          inner.append(this.buildPageContentEl(this.pages[pl.pageIdx]!, pl.pageIdx, false));
           tag.textContent = `${pl.pageIdx + 1} · ${this.pageLabel(pl.pageIdx)}${pl.rot180 ? " ↻" : ""}`;
           cell.addEventListener("click", () => {
             this.activePage = pl.pageIdx!;
@@ -1274,10 +2100,10 @@ export class LayoutModule {
       }
     } else {
       const page = this.currentPage();
-      if (page) trimEl.append(this.buildPageContentEl(page, true));
+      if (page) trimEl.append(this.buildPageContentEl(page, this.activePage, true));
     }
 
-    // SVG print marks (crop marks, reg targets, CMYK color bar, fold & cut guides)
+    // SVG print marks
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("class", "kr-lay-marks");
@@ -1347,38 +2173,13 @@ export class LayoutModule {
       }
     }
 
-    // Preflight summary for active page + total sheet count
-    const pfLines: HTMLElement[] = [];
-    const pfHead = document.createElement("strong");
-    pfHead.textContent = `${t("lay.preflight")} · ${this.colorMode.toUpperCase()} · ${t("lay.sheetsSummary", { p: this.pages.length, s: sheets.length })}`;
-    pfLines.push(pfHead);
-    const activePg = this.currentPage();
-    if (activePg) {
-      const spec = templateSpec(activePg.template);
-      const sz = this.pageSizeMm();
-      spec.slots.forEach((slot, idx) => {
-        const file = this.pool.find((f) => f.id === activePg.slotFiles[idx]);
-        if (!file) return;
-        const line = document.createElement("span");
-        if (file.width && file.height) {
-          const dpi = Math.round(Math.min(file.width / ((slot.w * sz.w) / 25.4), file.height / ((slot.h * sz.h) / 25.4)));
-          line.className = dpi >= 250 ? "kr-layout-pf-ok" : dpi >= 150 ? "kr-layout-pf-warn" : "kr-layout-pf-bad";
-          line.textContent = `#${idx + 1} ${file.fileName}: ~${dpi} DPI`;
-        } else {
-          line.className = "kr-layout-pf-ok";
-          line.textContent = `#${idx + 1} ${file.fileName}: OK`;
-        }
-        pfLines.push(line);
-      });
-    }
-    this.preflight.replaceChildren(...pfLines);
     this.sheet.replaceChildren(bleedEl, trimEl, svg);
   }
 
   private async exportPdf(): Promise<void> {
-    const out = await save({
+    const out = await saveDialog({
       title: t("lay.exportPdf"),
-      defaultPath: `skimre-zine-${this.imposition}-${this.paper.id}-${this.colorMode}.pdf`,
+      defaultPath: `skimre-${this.imposition}-${this.paper.id}-${this.colorMode}-${this.targetDpi}dpi.pdf`,
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
     if (!out) return;
@@ -1388,13 +2189,19 @@ export class LayoutModule {
       const slots: PrintSlotInput[] = spec.slots.flatMap((s, idx) => {
         const fid = p.slotFiles[idx];
         if (fid == null) return [];
+        const meta = p.slotMeta[idx] ?? {};
         return [{
           fileId: fid,
           xMm: s.x * pageW,
           yMm: s.y * pageH,
           wMm: s.w * pageW,
           hMm: s.h * pageH,
-          fit: this.fit,
+          fit: meta.fit ?? this.fit,
+          zoom: meta.zoom ?? 1,
+          focalX: meta.focalX ?? 0.5,
+          focalY: meta.focalY ?? 0.5,
+          rotateDeg: meta.rotateDeg ?? 0,
+          caption: meta.caption ?? "",
         }];
       });
       return {
@@ -1428,6 +2235,15 @@ export class LayoutModule {
         grayscale: this.grayscale,
         textColorHex: this.textColorHex,
         accentHex: this.accentHex,
+        targetDpi: this.targetDpi,
+        jpegQuality: this.jpegQuality,
+        marginMm: this.marginMm,
+        gutterMm: this.gutterMm,
+        pageNumbers: this.pageNumbers,
+        pageNumberPos: this.pageNumberPos,
+        skipCoverNumbers: this.skipCoverNumbers,
+        runningHeader: this.runningHeader,
+        runningFooter: this.runningFooter,
         pages,
       });
       this.statusEl.textContent = t("lay.exported", { path: saved });

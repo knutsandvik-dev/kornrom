@@ -507,6 +507,11 @@ export interface PrintSlotInput {
   wMm: number;
   hMm: number;
   fit: "cover" | "contain";
+  zoom?: number;
+  focalX?: number;
+  focalY?: number;
+  rotateDeg?: number;
+  caption?: string;
 }
 
 export interface PrintPageInput {
@@ -519,6 +524,8 @@ export interface PrintPageInput {
   textWMm: number;
   slots: PrintSlotInput[];
 }
+
+export type PrintPageNumPos = "outer_bottom" | "center_bottom" | "outer_top";
 
 export interface PrintLayoutRequest {
   outputPath: string;
@@ -536,11 +543,28 @@ export interface PrintLayoutRequest {
   textColorHex: string;
   accentHex: string;
   styleKind?: PrintStyleKind;
+  targetDpi?: number;
+  jpegQuality?: number;
+  marginMm?: number;
+  gutterMm?: number;
+  pageNumbers?: boolean;
+  pageNumberPos?: PrintPageNumPos;
+  skipCoverNumbers?: boolean;
+  runningHeader?: string;
+  runningFooter?: string;
   pages: PrintPageInput[];
 }
 
 export function exportPrintLayoutPdf(req: PrintLayoutRequest): Promise<string> {
   return invoke<string>("export_print_layout_pdf", { req });
+}
+
+export function saveLayoutProject(path: string, json: string): Promise<string> {
+  return invoke<string>("save_layout_project", { path, json });
+}
+
+export function loadLayoutProject(path: string): Promise<string> {
+  return invoke<string>("load_layout_project", { path });
 }
 
 export function openFeedbackMailto(url: string): Promise<void> {

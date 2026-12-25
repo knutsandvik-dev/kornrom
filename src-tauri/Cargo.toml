@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.28"
+version = "0.3.0-beta.29"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
@@ -39,6 +39,8 @@ notify-debouncer-mini = "0.6"
 half = "2"
 # Trinn 7: 16-bit TIFF-eksport
 tiff = "0.9"
+# Komprimering av CMYK-strømmer (FlateDecode) i trykk-PDF
+flate2 = "1"
 # AVIF encoding; avoid assembly dependency on Windows.
 ravif = { version = "=0.13.0", default-features = false, features = ["threading"] }
 

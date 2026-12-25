@@ -843,3 +843,119 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   font-weight: 700;
   margin-bottom: 4px;
 }
+
+/* Header project/undo actions */
+.kr-lay-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.kr-lay-head-tools .kr-lay-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+/* Custom size & numeric rows */
+.kr-lay-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.kr-lay-slot-inspector {
+  border: 1px solid #34343e;
+  border-radius: 6px;
+  padding: 8px 9px;
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kr-lay-slot-inspector .kr-lay-sec-title {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kr-lay-slider-row {
+  display: grid;
+  grid-template-columns: 62px 1fr 38px;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #c2c2cf;
+}
+.kr-lay-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent, #c9a26b);
+}
+.kr-lay-slider-row span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #9e9eb0;
+}
+
+/* Drag-and-drop highlight on target photo slot */
+.kr-lay-slot.is-drop-target {
+  outline: 2.5px dashed #4fa3e0 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(79, 163, 224, 0.28) !important;
+}
+
+/* Per-slot caption in preview */
+.kr-lay-slot-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  font-size: 8.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+/* Running header / footer & automatic page numbers in preview */
+.kr-lay-running {
+  position: absolute;
+  font-size: 7.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+  pointer-events: none;
+  z-index: 8;
+  white-space: nowrap;
+}
+.kr-lay-running.is-header { top: 2.2%; }
+.kr-lay-running.is-footer { bottom: 2.1%; }
+.kr-lay-running.is-pnum { font-weight: 600; opacity: 0.85; }
+
+/* Inner binding gutter indicator in safe zone */
+.kr-lay-gutter-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(79, 163, 224, 0.14) 0 4px,
+    rgba(79, 163, 224, 0.03) 4px 8px
+  );
+  border-color: rgba(79, 163, 224, 0.55);
+  border-style: dashed;
+  border-width: 0;
+  pointer-events: none;
+  z-index: 7;
+}
+.kr-lay-gutter-guide.is-left { left: 0; border-right-width: 1px; }
+.kr-lay-gutter-guide.is-right { right: 0; border-left-width: 1px; }
+
+/* Clickable preflight items */
+.kr-lay-pf-link {
+  cursor: pointer;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 1px 0;
+  font: inherit;
+  font-size: 11px;
+}
+.kr-lay-pf-link:hover { text-decoration: underline; }

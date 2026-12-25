@@ -2302,10 +2302,11 @@ dependencies = [
 
 [[package]]
 name = "lumora"
-version = "0.3.0-beta.28"
+version = "0.3.0-beta.29"
 dependencies = [
  "anyhow",
  "cc",
+ "flate2",
  "gtk",
  "half",
  "image",
