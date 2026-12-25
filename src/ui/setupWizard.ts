@@ -2,6 +2,7 @@
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { api, getAppConfig, saveAppConfig, type AppConfigView, type RootInfo } from "../api";
 import { applyHtmlTranslations, getLocale, setLocale, t, type Locale } from "../i18n";
+import { openHelpDialog } from "./helpDialog";
 import "./setupWizard.css";
 
 const SETUP_DONE_KEY = "kornrom.setupDone.v1";
@@ -313,7 +314,21 @@ export function openSetupWizard(onDone?: () => void): void {
         `${t("settings.roots.label")}: ${roots.length}`,
         `${t("settings.backupDir.label")}: ${backupDir ?? loaded?.defaultBackupDir ?? "—"}`,
       ].join("\n");
-      nodes.push(intro, summary);
+      const fbNote = document.createElement("p");
+      fbNote.className = "welcome-feedback";
+      const fbSpan = document.createElement("span");
+      fbSpan.textContent = t("welcome.feedbackNote");
+      const fbBtn = document.createElement("button");
+      fbBtn.type = "button";
+      fbBtn.className = "link";
+      fbBtn.textContent = t("welcome.feedbackBtn");
+      fbBtn.addEventListener("click", () => {
+        markSetupWizardDone();
+        dlg.close();
+        openHelpDialog("feedback");
+      });
+      fbNote.append(fbSpan, fbBtn);
+      nodes.push(intro, summary, fbNote);
     }
 
     if (errText) {

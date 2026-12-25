@@ -1855,6 +1855,7 @@ void syncCatalogSettings();
   el("welcome-add").addEventListener("click", () => void addFolders());
   document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog()));
   document.getElementById("welcome-settings")?.addEventListener("click", () => settingsCtrl.open());
+  document.getElementById("welcome-feedback")?.addEventListener("click", () => openHelpDialog("feedback"));
 
   el("scan-cancel").addEventListener("click", () => {
 
