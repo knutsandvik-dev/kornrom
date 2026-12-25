@@ -64,7 +64,7 @@ jobs:
             args: ""
           - name: Windows
             platform: windows-latest
-            args: ""
+            args: "--bundles nsis"
           - name: macOS Apple Silicon
             platform: macos-latest
             args: "--target aarch64-apple-darwin"
@@ -124,7 +124,7 @@ jobs:
           releaseBody: |
             Installasjonsfiler for Skimre v__VERSION__.
 
-            - **Windows:** `.msi` eller `-setup.exe`. Appen er ikke signert, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
+            - **Windows:** `-setup.exe` (NSIS). Appen er ikke signert, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
             - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert – høyreklikk → «Åpne» første gang.
             - **Linux:** `.deb` (Ubuntu/Pop!_OS), `.rpm` (Fedora) eller `.AppImage`.
 
