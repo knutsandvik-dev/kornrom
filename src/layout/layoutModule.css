@@ -732,6 +732,67 @@ dialog.kr-layout-dlg button.kr-lay-btn {
     linear-gradient(90deg, transparent 8%, rgba(201, 133, 116, 0.55) 8% 8.3%, transparent 8.3%),
     repeating-linear-gradient(180deg, transparent 0 18px, rgba(168, 149, 120, 0.28) 18px 19px);
 }
+.kr-style-diary .kr-lay-slot.has-tight-frame {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.kr-style-diary .kr-lay-slot.has-tight-frame::before {
+  display: none;
+}
+.kr-lay-slot.has-tight-frame {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible !important;
+}
+.kr-lay-slot.has-tight-frame::before,
+.kr-lay-slot.has-tight-frame::after {
+  display: none !important;
+}
+.kr-lay-photo-frame {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(45, 34, 20, 0.24);
+}
+.kr-lay-photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.kr-style-diary .kr-lay-photo-frame::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 34px;
+  height: 10px;
+  margin-left: -17px;
+  background: rgba(216, 191, 163, 0.85);
+  border: 1px dashed rgba(130, 102, 72, 0.25);
+  transform: rotate(-4deg);
+  pointer-events: none;
+  z-index: 6;
+}
+.kr-lay-page.has-custom-bg::before,
+.kr-lay-page.has-custom-bg::after {
+  display: none;
+}
 .kr-style-diary .kr-lay-slot {
   background: #ffffff;
   padding: 5px 5px 18px;

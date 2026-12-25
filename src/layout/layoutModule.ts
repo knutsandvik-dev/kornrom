@@ -66,6 +66,64 @@ interface SlotMeta {
   caption?: string;
   borderMm?: number;
   borderHex?: string;
+  framePadMm?: number;
+  frameHex?: string;
+}
+
+type BgPattern = "auto" | "none" | "lines" | "grid" | "dots" | "linen" | "stripes" | "topo";
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return `rgba(120, 110, 96, ${alpha.toFixed(2)})`;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha.toFixed(2)})`;
+}
+
+function buildCustomBgStyle(
+  pattern: BgPattern,
+  colorHex: string,
+  opacityPct: number,
+  scale: number,
+): { image: string; size: string } {
+  const a = clamp(opacityPct / 100, 0, 1);
+  const c = hexToRgba(colorHex, a);
+  const cSoft = hexToRgba(colorHex, a * 0.5);
+  const px = (base: number) => Math.max(4, Math.round(base * scale));
+  switch (pattern) {
+    case "lines":
+      return {
+        image: `repeating-linear-gradient(180deg, transparent 0 ${px(18) - 1}px, ${c} ${px(18) - 1}px ${px(18)}px)`,
+        size: `100% ${px(18)}px`,
+      };
+    case "grid":
+      return {
+        image: `linear-gradient(${c} 1px, transparent 1px), linear-gradient(90deg, ${c} 1px, transparent 1px)`,
+        size: `${px(18)}px ${px(18)}px`,
+      };
+    case "dots":
+      return {
+        image: `radial-gradient(${c} ${Math.max(0.8, 1.1 * scale).toFixed(1)}px, transparent ${Math.max(1.2, 1.5 * scale).toFixed(1)}px)`,
+        size: `${px(12)}px ${px(12)}px`,
+      };
+    case "linen":
+      return {
+        image: `repeating-linear-gradient(0deg, ${cSoft} 0 1px, transparent 1px ${px(4)}px), repeating-linear-gradient(90deg, ${cSoft} 0 1px, transparent 1px ${px(4)}px)`,
+        size: `${px(4)}px ${px(4)}px`,
+      };
+    case "stripes":
+      return {
+        image: `repeating-linear-gradient(-45deg, transparent 0 ${px(16)}px, ${cSoft} ${px(16)}px ${px(18)}px)`,
+        size: `100% 100%`,
+      };
+    case "topo":
+      return {
+        image: `radial-gradient(ellipse 140% ${Math.round(24 * scale)}% at 25% 100%, transparent 62%, ${c} 63%, transparent 64%), radial-gradient(ellipse 120% ${Math.round(28 * scale)}% at 78% 100%, transparent 68%, ${cSoft} 69%, transparent 70%)`,
+        size: `100% 100%`,
+      };
+    default:
+      return { image: "none", size: "auto" };
+  }
 }
 
 interface ExtraTextBlock {
@@ -124,6 +182,10 @@ interface LayoutProjectFile {
   skipCoverNumbers: boolean;
   runningHeader: string;
   runningFooter: string;
+  bgPattern?: BgPattern;
+  bgPatternOpacity?: number;
+  bgPatternScale?: number;
+  bgPatternHex?: string;
   pages: PageState[];
 }
 
@@ -427,7 +489,16 @@ export class LayoutModule {
   private readonly slotFyVal = document.createElement("span");
   private readonly slotBorderIn = document.createElement("input");
   private readonly slotBorderColIn = document.createElement("input");
+  private readonly slotFramePadIn = document.createElement("input");
+  private readonly slotFrameColIn = document.createElement("input");
   private readonly slotCapIn = document.createElement("input");
+
+  private readonly bgPatternSel = document.createElement("select");
+  private readonly bgOpacityIn = document.createElement("input");
+  private readonly bgOpacityVal = document.createElement("span");
+  private readonly bgScaleIn = document.createElement("input");
+  private readonly bgScaleVal = document.createElement("span");
+  private readonly bgPatternColIn = document.createElement("input");
 
   private readonly textInspector = document.createElement("div");
   private readonly extTextIn = document.createElement("textarea");
@@ -472,6 +543,10 @@ export class LayoutModule {
   private skipCoverNumbers = true;
   private runningHeader = "";
   private runningFooter = "";
+  private bgPattern: BgPattern = "auto";
+  private bgPatternOpacity = 40;
+  private bgPatternScale = 1.0;
+  private bgPatternHex = "#8f7e68";
   private viewMode: "page" | "sheet" | "flip" = "page";
   private activeTool: ToolId = "select";
   private activeSpread = 0;
@@ -883,6 +958,21 @@ export class LayoutModule {
       m.focalY = Number(this.slotFyIn.value) / 100; this.slotFyVal.textContent = `${Math.round(m.focalY * 100)}%`;
       this.renderPreview();
     });
+    const framePadRow = document.createElement("div"); framePadRow.className = "kr-lay-bg-row";
+    const fpLbl = document.createElement("span"); fpLbl.textContent = t("lay.framePadMm");
+    this.slotFramePadIn.type = "number"; this.slotFramePadIn.min = "0"; this.slotFramePadIn.max = "25"; this.slotFramePadIn.step = "0.5";
+    this.slotFramePadIn.style.width = "54px";
+    this.slotFramePadIn.addEventListener("change", () => {
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      this.pushUndo(); m.framePadMm = clamp(Number(this.slotFramePadIn.value) || 0, 0, 25);
+      this.renderPreview();
+    });
+    this.slotFrameColIn.type = "color";
+    this.slotFrameColIn.addEventListener("input", () => {
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      m.frameHex = this.slotFrameColIn.value; this.renderPreview();
+    });
+    framePadRow.append(fpLbl, this.slotFramePadIn, this.slotFrameColIn);
     const borderRow = document.createElement("div"); borderRow.className = "kr-lay-bg-row";
     const bdLbl = document.createElement("span"); bdLbl.textContent = t("lay.borderMm");
     this.slotBorderIn.type = "number"; this.slotBorderIn.min = "0"; this.slotBorderIn.max = "8"; this.slotBorderIn.step = "0.5";
@@ -924,7 +1014,7 @@ export class LayoutModule {
     quickLbl.textContent = t("lay.quickPhotos");
     this.quickPoolStrip.className = "kr-lay-quick-pool";
     quickPoolWrap.append(quickLbl, this.quickPoolStrip);
-    this.slotInspector.append(this.slotInspTitle, slotMm, sFitLbl, zoomRow, fxRow, fyRow, borderRow, sCapLbl, slotBtns, quickPoolWrap);
+    this.slotInspector.append(this.slotInspTitle, slotMm, sFitLbl, zoomRow, fxRow, fyRow, framePadRow, borderRow, sCapLbl, slotBtns, quickPoolWrap);
 
     // Extra freeform text inspector
     this.textInspector.className = "kr-lay-slot-inspector";
@@ -1113,6 +1203,62 @@ export class LayoutModule {
     fmtBody.append(impLbl, paperLbl, this.customSizeRow, oriRow, tplLbl, pageBgRow, resetTplBtn);
     fmtDetails.append(fmtSum, fmtBody);
 
+    // Background & pattern parameters section
+    const bgDetails = document.createElement("details"); bgDetails.className = "kr-lay-adv";
+    const bgSum = document.createElement("summary"); bgSum.textContent = t("lay.bgSection");
+    const bgBody = document.createElement("div"); bgBody.className = "kr-lay-adv-body";
+    const bpLbl = document.createElement("label"); bpLbl.textContent = t("lay.bgPattern");
+    for (const [val, key] of [
+      ["auto", "lay.bgPat.auto"],
+      ["none", "lay.bgPat.none"],
+      ["lines", "lay.bgPat.lines"],
+      ["grid", "lay.bgPat.grid"],
+      ["dots", "lay.bgPat.dots"],
+      ["linen", "lay.bgPat.linen"],
+      ["stripes", "lay.bgPat.stripes"],
+      ["topo", "lay.bgPat.topo"],
+    ] as const) this.bgPatternSel.append(new Option(t(key), val));
+    this.bgPatternSel.addEventListener("change", () => {
+      this.pushUndo();
+      this.bgPattern = this.bgPatternSel.value as BgPattern;
+      this.renderPreview();
+    });
+    bpLbl.append(this.bgPatternSel);
+    const bpOpRow = mkSlider(t("lay.bgOpacity"), this.bgOpacityIn, this.bgOpacityVal, 5, 100, 1, () => {
+      this.bgPatternOpacity = Number(this.bgOpacityIn.value) || 40;
+      this.bgOpacityVal.textContent = `${this.bgPatternOpacity}%`;
+      this.renderPreview();
+    });
+    const bpScRow = mkSlider(t("lay.bgScale"), this.bgScaleIn, this.bgScaleVal, 0.5, 2.5, 0.1, () => {
+      this.bgPatternScale = Number(this.bgScaleIn.value) || 1;
+      this.bgScaleVal.textContent = `${this.bgPatternScale.toFixed(1)}×`;
+      this.renderPreview();
+    });
+    const bpColRow = document.createElement("div"); bpColRow.className = "kr-lay-bg-row";
+    const bpColLbl = document.createElement("span"); bpColLbl.textContent = t("lay.bgColor");
+    this.bgPatternColIn.type = "color";
+    this.bgPatternColIn.addEventListener("input", () => {
+      this.bgPatternHex = this.bgPatternColIn.value;
+      if (this.bgPattern === "auto") {
+        this.bgPattern = "lines";
+        this.bgPatternSel.value = "lines";
+      }
+      this.renderPreview();
+    });
+    const bpResetBtn = mkMiniBtn(t("lay.bgReset"), () => {
+      this.pushUndo();
+      this.bgPattern = "auto";
+      this.bgPatternOpacity = 40;
+      this.bgPatternScale = 1.0;
+      this.bgPatternHex = "#8f7e68";
+      this.syncEditorInputs();
+      this.renderPreview();
+    });
+    bpResetBtn.className = "kr-lay-btn"; bpResetBtn.style.cssText = "padding:3px 7px;font-size:10px;";
+    bpColRow.append(bpColLbl, this.bgPatternColIn, bpResetBtn);
+    bgBody.append(bpLbl, bpOpRow, bpScRow, bpColRow);
+    bgDetails.append(bgSum, bgBody);
+
     // Pagination & Print sections
     const pagDetails = document.createElement("details"); pagDetails.className = "kr-lay-adv";
     const pagSum = document.createElement("summary"); pagSum.textContent = t("lay.pagination");
@@ -1219,7 +1365,7 @@ export class LayoutModule {
 
     this.foldNote.className = "kr-layout-fold-note";
     this.preflight.className = "kr-layout-preflight";
-    pane.append(this.slotInspector, this.textInspector, txtDetails, fmtDetails, pagDetails, advDetails, this.foldNote, this.preflight);
+    pane.append(this.slotInspector, this.textInspector, txtDetails, fmtDetails, bgDetails, pagDetails, advDetails, this.foldNote, this.preflight);
     return pane;
   }
 
@@ -1669,7 +1815,9 @@ export class LayoutModule {
       foldGuides: this.foldGuides, showSafe: this.showSafe, fit: this.fit,
       pageNumbers: this.pageNumbers, pageNumberPos: this.pageNumberPos,
       skipCoverNumbers: this.skipCoverNumbers, runningHeader: this.runningHeader,
-      runningFooter: this.runningFooter,
+      runningFooter: this.runningFooter, bgPattern: this.bgPattern,
+      bgPatternOpacity: this.bgPatternOpacity, bgPatternScale: this.bgPatternScale,
+      bgPatternHex: this.bgPatternHex,
       pages: this.pages.map((p) => ({
         template: p.template, title: p.title, subtitle: p.subtitle, body: p.body,
         slotFiles: [...p.slotFiles], slotMeta: p.slotMeta.map((m) => ({ ...m })),
@@ -1710,6 +1858,10 @@ export class LayoutModule {
     if (typeof data.skipCoverNumbers === "boolean") this.skipCoverNumbers = data.skipCoverNumbers;
     if (typeof data.runningHeader === "string") this.runningHeader = data.runningHeader;
     if (typeof data.runningFooter === "string") this.runningFooter = data.runningFooter;
+    if (data.bgPattern) this.bgPattern = data.bgPattern;
+    if (typeof data.bgPatternOpacity === "number") this.bgPatternOpacity = clamp(data.bgPatternOpacity, 5, 100);
+    if (typeof data.bgPatternScale === "number") this.bgPatternScale = clamp(data.bgPatternScale, 0.5, 2.5);
+    if (typeof data.bgPatternHex === "string") this.bgPatternHex = data.bgPatternHex;
     if (Array.isArray(data.pages) && data.pages.length > 0) {
       this.pages = data.pages.map((p) => {
         const count = p.customSlots?.length ?? templateSpec(p.template).slots.length;
@@ -1965,6 +2117,10 @@ export class LayoutModule {
     this.pageNumsCb.checked = this.pageNumbers; this.numPosSel.value = this.pageNumberPos;
     this.skipCoversCb.checked = this.skipCoverNumbers;
     this.headerIn.value = this.runningHeader; this.footerIn.value = this.runningFooter;
+    this.bgPatternSel.value = this.bgPattern;
+    this.bgOpacityIn.value = String(this.bgPatternOpacity); this.bgOpacityVal.textContent = `${this.bgPatternOpacity}%`;
+    this.bgScaleIn.value = String(this.bgPatternScale); this.bgScaleVal.textContent = `${this.bgPatternScale.toFixed(1)}×`;
+    this.bgPatternColIn.value = this.bgPatternHex;
     const p = this.currentPage(); if (!p) return;
     this.tplSel.value = p.template; this.pageBgIn.value = p.paperHex ?? this.paperHex;
     this.titleIn.value = p.title; this.subIn.value = p.subtitle; this.bodyIn.value = p.body;
@@ -1989,6 +2145,9 @@ export class LayoutModule {
       this.slotFyIn.value = String(Math.round(fy * 100)); this.slotFyVal.textContent = `${Math.round(fy * 100)}%`;
       this.slotBorderIn.value = String(m.borderMm ?? 0);
       this.slotBorderColIn.value = m.borderHex ?? this.textColorHex;
+      const defaultPad = this.styleKind === "diary" || this.styleKind === "coffee" || this.styleKind === "elegant" ? 5 : 0;
+      this.slotFramePadIn.value = String(m.framePadMm ?? defaultPad);
+      this.slotFrameColIn.value = m.frameHex ?? "#ffffff";
       this.slotCapIn.value = m.caption ?? "";
     }
     const tb = this.currentExtraText();
@@ -2378,8 +2537,15 @@ export class LayoutModule {
   private buildPageContentEl(page: PageState, pageIdx: number, interactiveSlots: boolean): HTMLElement {
     const bgHex = page.paperHex ?? this.paperHex;
     const wrap = document.createElement("div");
-    wrap.className = `kr-lay-page kr-style-${this.styleKind}${interactiveSlots ? ` tool-${this.activeTool}` : ""}`;
+    const hasCustomBg = this.bgPattern !== "auto";
+    wrap.className = `kr-lay-page kr-style-${this.styleKind}${hasCustomBg ? " has-custom-bg" : ""}${interactiveSlots ? ` tool-${this.activeTool}` : ""}`;
     wrap.style.cssText = `position:relative;width:100%;height:100%;background-color:${bgHex};overflow:hidden;`;
+    if (hasCustomBg) {
+      const st = buildCustomBgStyle(this.bgPattern, this.bgPatternHex, this.bgPatternOpacity, this.bgPatternScale);
+      wrap.style.backgroundImage = st.image;
+      wrap.style.backgroundSize = st.size;
+      wrap.style.backgroundRepeat = this.bgPattern === "stripes" || this.bgPattern === "topo" ? "no-repeat" : "repeat";
+    }
 
     // Click empty sheet when using Text (T) or Frame (F) tool to place directly where clicked!
     if (interactiveSlots) {
@@ -2409,22 +2575,27 @@ export class LayoutModule {
       const meta = page.slotMeta[idx] ?? {};
       const slotFit = meta.fit ?? this.fit;
       const isSelected = interactiveSlots && this.selectionKind === "slot" && idx === this.activeSlot;
+      const fid = page.slotFiles[idx];
+      const file = this.pool.find((f) => f.id === fid);
+      const szMm = this.pageSizeMm();
+      const defaultPadMm = this.styleKind === "diary" || this.styleKind === "coffee" || this.styleKind === "elegant" ? 5 : 0;
+      const framePadMm = meta.framePadMm ?? defaultPadMm;
+      const useTightFrame = Boolean(file) && (framePadMm > 0 || slotFit === "contain");
       box.className =
         `kr-lay-slot kr-slot-idx-${idx % 4}` +
+        `${useTightFrame ? " has-tight-frame" : ""}` +
         `${this.colorMode === "cmyk" ? " is-cmyk" : ""}` +
         `${this.grayscale ? " is-bw" : ""}` +
         `${interactiveSlots ? " is-interactive" : ""}` +
         `${isSelected ? " is-selected" : ""}`;
       box.style.left = `${slot.x * 100}%`; box.style.top = `${slot.y * 100}%`;
       box.style.width = `${slot.w * 100}%`; box.style.height = `${slot.h * 100}%`;
-      if ((meta.borderMm ?? 0) > 0) {
+      if (!useTightFrame && (meta.borderMm ?? 0) > 0) {
         box.style.border = `${Math.max(1, meta.borderMm! * 1.4)}px solid ${meta.borderHex ?? this.textColorHex}`;
       }
-      const fid = page.slotFiles[idx];
-      const file = this.pool.find((f) => f.id === fid);
       if (file) {
         const img = document.createElement("img");
-        img.src = thumbUrl(file); img.draggable = false; img.style.objectFit = slotFit;
+        img.src = thumbUrl(file); img.draggable = false; img.style.objectFit = useTightFrame ? "cover" : slotFit;
         const fx = Math.round((meta.focalX ?? 0.5) * 100);
         const fy = Math.round((meta.focalY ?? 0.5) * 100);
         img.style.objectPosition = `${fx}% ${fy}%`;
@@ -2433,7 +2604,43 @@ export class LayoutModule {
           img.style.transform = `scale(${zoom}) rotate(${rot}deg)`;
           img.style.transformOrigin = `${fx}% ${fy}%`;
         }
-        img.alt = file.fileName; box.append(img);
+        img.alt = file.fileName;
+
+        if (useTightFrame) {
+          const frame = document.createElement("div");
+          frame.className = "kr-lay-photo-frame";
+          frame.style.backgroundColor = meta.frameHex ?? "#ffffff";
+          if ((meta.borderMm ?? 0) > 0) {
+            frame.style.border = `${Math.max(1, meta.borderMm! * 1.4)}px solid ${meta.borderHex ?? this.textColorHex}`;
+          }
+          const slotWmm = Math.max(1, slot.w * szMm.w);
+          const slotHmm = Math.max(1, slot.h * szMm.h);
+          const applyTightSize = (natW: number, natH: number) => {
+            const availW = Math.max(4, slotWmm - framePadMm * 2);
+            const availH = Math.max(4, slotHmm - framePadMm * 2);
+            let iw = availW;
+            let ih = availH;
+            if (slotFit === "contain" && natW > 0 && natH > 0) {
+              const s = Math.min(availW / natW, availH / natH);
+              iw = natW * s;
+              ih = natH * s;
+            }
+            const fw = iw + framePadMm * 2;
+            const fh = ih + framePadMm * 2;
+            frame.style.width = `${(fw / slotWmm) * 100}%`;
+            frame.style.height = `${(fh / slotHmm) * 100}%`;
+            // CSS % padding resolves against containing block (slot) width
+            frame.style.padding = `${(framePadMm / Math.max(1, slotWmm)) * 100}%`;
+          };
+          applyTightSize(file.width || 0, file.height || 0);
+          if (!(file.width && file.height)) {
+            img.addEventListener("load", () => applyTightSize(img.naturalWidth, img.naturalHeight));
+          }
+          frame.append(img);
+          box.append(frame);
+        } else {
+          box.append(img);
+        }
       }
       if (meta.caption?.trim()) {
         const cap = document.createElement("div"); cap.className = "kr-lay-slot-caption";
