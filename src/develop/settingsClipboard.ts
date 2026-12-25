@@ -48,10 +48,10 @@ export const COPY_GROUPS: readonly CopyGroup[] = [
   {
     id: "detail",
     get label() { return t("clip.group.detail"); },
-    keys: ["sharpAmount", "sharpRadius", "sharpMasking", "noiseLuma", "noiseColor"],
+    keys: ["sharpAmount", "sharpRadius", "sharpMasking", "noiseLuma", "noiseColor", "noiseDetail"],
     defaultOn: true,
   },
-  { id: "lens", get label() { return t("clip.group.lens"); }, keys: ["lensDistortion", "lensVignette", "lensCA"], defaultOn: true },
+  { id: "lens", get label() { return t("clip.group.lens"); }, keys: ["lensDistortion", "lensVignette", "lensVignetteMid", "lensCA", "lensDefringe", "lensAutoCrop"], defaultOn: true },
   { id: "grain", get label() { return t("clip.group.grain"); }, keys: ["grainAmount", "grainSize", "grainRoughness", "grainColor"], defaultOn: true },
   { id: "local", get label() { return t("clip.group.local"); }, keys: ["masks"], defaultOn: false },
   {

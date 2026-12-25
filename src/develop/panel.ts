@@ -39,6 +39,10 @@ export interface PanelHandlers {
   onPresetDelete(preset: Preset): void;
   onWbPickToggle?(): void;
   onAutoTone?(): void;
+  onAutoLens?(): void;
+  onLensPreset?(distortion: number, vignette: number, vignetteMid: number, ca: number, defringe: number): void;
+  onAutoNoise?(): void;
+  onNoisePreset?(luma: number, color: number, detail: number): void;
 }
 
 interface SliderParts {
@@ -204,6 +208,47 @@ export class DevelopPanel {
         s.append(this.wbPickButton);
       } else if (group.title === t("dev.group.tone")) {
         s.append(this.autoToneButton);
+      } else if (group.title === t("dev.group.lens")) {
+        const autoLensBtn = button(t("panel.lens.auto"), "small kr-wb-pick-btn");
+        autoLensBtn.title = t("panel.lens.autoTip");
+        autoLensBtn.addEventListener("click", () => this.h.onAutoLens?.());
+        this.controls.push(autoLensBtn);
+        const lensChips = document.createElement("div");
+        lensChips.className = "kr-quick-chips";
+        const presets: Array<[string, number, number, number, number, number]> = [
+          ["24mm", 16, 32, 48, 14, 12],
+          ["35mm", 8, 22, 50, 10, 8],
+          ["50mm", 2, 16, 52, 6, 5],
+          ["85mm", -4, 14, 55, 8, 10],
+          [t("panel.lens.reset"), 0, 0, 50, 0, 0],
+        ];
+        for (const [label, d, v, mid, ca, df] of presets) {
+          const b = button(label, "kr-quick-chip");
+          b.addEventListener("click", () => this.h.onLensPreset?.(d, v, mid, ca, df));
+          lensChips.append(b);
+          this.controls.push(b);
+        }
+        s.append(autoLensBtn, lensChips);
+      } else if (group.title === t("dev.group.detail")) {
+        const autoNoiseBtn = button(t("panel.noise.auto"), "small kr-wb-pick-btn");
+        autoNoiseBtn.title = t("panel.noise.autoTip");
+        autoNoiseBtn.addEventListener("click", () => this.h.onAutoNoise?.());
+        this.controls.push(autoNoiseBtn);
+        const noiseChips = document.createElement("div");
+        noiseChips.className = "kr-quick-chips";
+        const presets: Array<[string, number, number, number]> = [
+          [t("panel.noise.low"), 12, 22, 60],
+          [t("panel.noise.mid"), 28, 42, 54],
+          [t("panel.noise.high"), 52, 66, 46],
+          [t("panel.noise.reset"), 0, 0, 50],
+        ];
+        for (const [label, l, c, det] of presets) {
+          const b = button(label, "kr-quick-chip");
+          b.addEventListener("click", () => this.h.onNoisePreset?.(l, c, det));
+          noiseChips.append(b);
+          this.controls.push(b);
+        }
+        s.append(autoNoiseBtn, noiseChips);
       }
       if (group.extra === "curve") {
         const row = document.createElement("div");

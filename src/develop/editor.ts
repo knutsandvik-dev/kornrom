@@ -14,6 +14,7 @@ import { loadFilmTable } from "../filmsim/filmTable";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
 import { lensCorrectionPass } from "../gl/passes/lensCorrection";
+import { suggestLensFromExif, suggestNoiseFromIso } from "./autoLensNoise";
 import { persistCatalogSetting } from "../util/catalogSettings";
 import { detailPass } from "../gl/passes/detail";
 import { spotHealPass } from "../gl/passes/spotHeal";
@@ -227,6 +228,27 @@ export class Editor {
       onPresetDelete: (preset) => void this.deletePreset(preset),
       onWbPickToggle: () => this.setWbPicking(!this.wbPicking),
       onAutoTone: () => this.applyAutoTone(),
+      onAutoLens: () => { void this.applyAutoLens(); },
+      onLensPreset: (d, v, mid, ca, df) => {
+        if (this.editsLocked) return;
+        this.hoverSettings = null;
+        this.settings.lensDistortion = d;
+        this.settings.lensVignette = v;
+        this.settings.lensVignetteMid = mid;
+        this.settings.lensCA = ca;
+        this.settings.lensDefringe = df;
+        if (d !== 0) this.settings.lensAutoCrop = 1;
+        this.commit(true);
+      },
+      onAutoNoise: () => { void this.applyAutoNoise(); },
+      onNoisePreset: (l, c, det) => {
+        if (this.editsLocked) return;
+        this.hoverSettings = null;
+        this.settings.noiseLuma = l;
+        this.settings.noiseColor = c;
+        this.settings.noiseDetail = det;
+        this.commit(true);
+      },
     });
     void this.loadLibraries();
 
@@ -1782,6 +1804,48 @@ export class Editor {
     this.commit(true);
     const fmtEv = `${res.exposure >= 0 ? "+" : "−"}${Math.abs(res.exposure).toFixed(2).replace(".", ",")} EV`;
     this.cb.onStatus(`Auto: Eksponering ${fmtEv}, Hvit ${res.whites}, Svart ${res.blacks} (Ctrl+Z angrer)`);
+  }
+
+  private async applyAutoLens(): Promise<void> {
+    if (this.editsLocked || !this.file) return;
+    let focalLength: string | null = null;
+    let aperture: string | null = null;
+    try {
+      const meta = await api.getPhotoInfo(this.file.id);
+      focalLength = meta.focalLength;
+      aperture = meta.aperture;
+    } catch {
+      // Fall back to balanced default suggestion if metadata isn't available.
+    }
+    const res = suggestLensFromExif({ focalLength, aperture });
+    this.hoverSettings = null;
+    this.settings.lensDistortion = res.lensDistortion;
+    this.settings.lensVignette = res.lensVignette;
+    this.settings.lensVignetteMid = res.lensVignetteMid;
+    this.settings.lensCA = res.lensCA;
+    this.settings.lensDefringe = res.lensDefringe;
+    this.settings.lensAutoCrop = res.lensAutoCrop;
+    this.commit(true);
+    const info = [res.focalMm ? `${Math.round(res.focalMm)}mm` : "", res.apertureF ? `f/${res.apertureF}` : ""].filter(Boolean).join(" ");
+    this.cb.onStatus(`${t("panel.lens.auto")}${info ? ` (${info})` : ""}: fortegning ${res.lensDistortion}, vignett ${res.lensVignette}, CA ${res.lensCA}`);
+  }
+
+  private async applyAutoNoise(): Promise<void> {
+    if (this.editsLocked || !this.file) return;
+    let isoRaw: string | null = null;
+    try {
+      const meta = await api.getPhotoInfo(this.file.id);
+      isoRaw = meta.iso;
+    } catch {
+      // Fall back gracefully when ISO isn't available.
+    }
+    const res = suggestNoiseFromIso(isoRaw);
+    this.hoverSettings = null;
+    this.settings.noiseLuma = res.noiseLuma;
+    this.settings.noiseColor = res.noiseColor;
+    this.settings.noiseDetail = res.noiseDetail;
+    this.commit(true);
+    this.cb.onStatus(`${t("panel.noise.auto")}${res.iso ? ` (ISO ${res.iso})` : ""}: lys ${res.noiseLuma}, farge ${res.noiseColor}, detalj ${res.noiseDetail}`);
   }
 
   private sampleLinearRgbAt(ev: PointerEvent): [number, number, number] | null {

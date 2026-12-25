@@ -1,13 +1,10 @@
-// a0. Detalj (trinn 21): støyreduksjon og skarphet, helt først i pipelinen (lineært lys, før WB).
+// a0. Detalj (trinn 21+): kantbevarende lysstyrke- og fargestøyreduksjon + skarphet.
 //
 // Støyreduksjon
-//   lysstyrke: kantbevarende utjevning (bilateral i log-rom) over to ringer naboer
-//   farge:     fargen (c / luminans) midles over naboene – fjerner fargeflekker uten å gjøre bildet uskarpt
+//   lysstyrke: bilateral utjevning i log-rom styrt av uNrDetail (detaljbevarelse)
+//   farge:     kantbevarende bilateral chroma-midling (unngår fargeblødning over skarpe kanter)
 // Skarphet (uskarp maske på luminans, i stopp)
 //   detalj = log2(L) − snitt(log2(L nabo)) → forsterkes; «Maske» demper flate områder (himmel, hud)
-//
-// Alt måles i forhåndsvisningens piksler og skaleres med pixelScale ved eksport/miniatyrer,
-// så resultatet blir likt i full oppløsning. Naboene hentes rett fra kildeteksturen.
 import type { PixelPass } from "../pass";
 
 export const detailPass: PixelPass = {
@@ -19,6 +16,7 @@ uniform float uSharpR;     // radius i kildepiksler
 uniform float uSharpMask;  // 0 – 1
 uniform float uNrLuma;     // 0 – 1
 uniform float uNrColor;    // 0 – 1
+uniform float uNrDetail;   // 0 – 1 (høyere = strammere kantbevarelse)
 uniform float uNrR;        // radius i kildepiksler
 
 const vec2 KR_DIRS[8] = vec2[8](
@@ -26,7 +24,7 @@ const vec2 KR_DIRS[8] = vec2[8](
   vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071));
 
 vec3 kr_det_src(vec2 p) {
-  return max(texture(uImage, p / uTexSize).rgb, 0.0);
+  return max(texture(uImage, clamp(p / uTexSize, 0.0, 1.0)).rgb, 0.0);
 }
 
 float kr_det_l(vec3 c) {
@@ -41,23 +39,31 @@ vec3 pass_detail(vec3 c) {
 
   if (uNrLuma > 0.0 || uNrColor > 0.0) {
     float logC = log2(lc);
-    float sigma = 0.08 + 0.7 * uNrLuma;          // toleranse i stopp – høyere = mer utjevning
+    // Detail preservation tightens sigma so fine texture stays crisp while flat zones smooth cleanly.
+    float detailScale = mix(1.45, 0.42, uNrDetail);
+    float sigmaL = (0.08 + 0.72 * uNrLuma) * detailScale;
+    float sigmaC = (0.28 + 0.95 * uNrColor) * mix(1.25, 0.58, uNrDetail);
+    float inv2L = 0.5 / max(sigmaL * sigmaL, 1.0e-4);
+    float inv2C = 0.5 / max(sigmaC * sigmaC, 1.0e-4);
+
     float sumW = 1.0;
     float sumL = logC;
     vec3 sumChroma = c / lc;
     float sumWc = 1.0;
     for (int k = 1; k <= 2; k++) {
       float ring = float(k);
-      float rw = k == 1 ? 1.0 : 0.6;
+      float rw = k == 1 ? 1.0 : 0.62;
       for (int i = 0; i < 8; i++) {
         vec3 s = kr_det_src(p + KR_DIRS[i] * uNrR * ring);
         float ls = kr_det_l(s);
         float d = log2(ls) - logC;
-        float w = rw * exp(-0.5 * d * d / (sigma * sigma));
-        sumW += w;
-        sumL += w * log2(ls);
-        sumChroma += rw * (s / ls);
-        sumWc += rw;
+        float d2 = d * d;
+        float wl = rw * exp(-d2 * inv2L);
+        float wc = rw * exp(-d2 * inv2C);
+        sumW += wl;
+        sumL += wl * log2(ls);
+        sumChroma += wc * (s / ls);
+        sumWc += wc;
       }
     }
     float lNew = mix(lc, exp2(sumL / sumW), uNrLuma);
@@ -88,6 +94,7 @@ vec3 pass_detail(vec3 c) {
     gl.uniform1f(loc("uSharpMask"), s.sharpMasking / 100);
     gl.uniform1f(loc("uNrLuma"), s.noiseLuma / 100);
     gl.uniform1f(loc("uNrColor"), s.noiseColor / 100);
+    gl.uniform1f(loc("uNrDetail"), (s.noiseDetail ?? 50) / 100);
     gl.uniform1f(loc("uNrR"), Math.max(0.75, (1 + Math.max(s.noiseLuma, s.noiseColor) / 50) * scale));
   },
 };

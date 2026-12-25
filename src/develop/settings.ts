@@ -69,14 +69,19 @@ export interface DevelopSettings extends HslSettings {
   rawWhiteBalance: number;
   lensDistortion: number;
   lensVignette: number;
+  lensVignetteMid: number;
   lensCA: number;
+  lensDefringe: number;
+  /** 1 = auto-skaler bort svarte hjørner ved radial fortegning, 0 = av. */
+  lensAutoCrop: number;
   /** Trinn 21: skarphet (0–150), radius i px (0,5–3), maske (0–100). */
   sharpAmount: number;
   sharpRadius: number;
   sharpMasking: number;
-  /** Støyreduksjon: lysstyrke og farge (0–100). */
+  /** Støyreduksjon: lysstyrke, farge og detaljbevarelse (0–100). */
   noiseLuma: number;
   noiseColor: number;
+  noiseDetail: number;
 }
 
 export type SettingKey = keyof DevelopSettings;
@@ -127,12 +132,16 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   rawWhiteBalance: 0,
   lensDistortion: 0,
   lensVignette: 0,
+  lensVignetteMid: 50,
   lensCA: 0,
+  lensDefringe: 0,
+  lensAutoCrop: 1,
   sharpAmount: 0,
   sharpRadius: 1,
   sharpMasking: 0,
   noiseLuma: 0,
   noiseColor: 0,
+  noiseDetail: 50,
 });
 
 /**
@@ -229,7 +238,10 @@ export const SLIDER_GROUPS: SliderGroup[] = [
   { title: t("dev.group.lens"), sliders: [
     { key: "lensDistortion", label: t("slider.lensDistortion"), min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
     { key: "lensVignette", label: t("slider.lensVignette"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensVignetteMid", label: t("slider.lensVignetteMid"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
     { key: "lensCA", label: t("slider.lensCA"), min: -100, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensDefringe", label: t("slider.lensDefringe"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+    { key: "lensAutoCrop", label: t("slider.lensAutoCrop"), min: 0, max: 1, step: 1, format: (v) => (v >= 0.5 ? t("common.on") : t("common.off")) },
   ] },
   {
     title: t("dev.group.detail"),
@@ -239,6 +251,7 @@ export const SLIDER_GROUPS: SliderGroup[] = [
       { key: "sharpMasking", label: t("slider.sharpMasking"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
       { key: "noiseLuma", label: t("slider.noiseLuma"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
       { key: "noiseColor", label: t("slider.noiseColor"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
+      { key: "noiseDetail", label: t("slider.noiseDetail"), min: 0, max: 100, step: 1, format: (v) => plain(v, 0) },
     ],
   },
   {

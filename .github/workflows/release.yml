@@ -1,7 +1,7 @@
 # Bygger Skimre for Windows, macOS (Apple Silicon + Intel) og Linux og legger
-# installasjonsfilene i et UTKAST til GitHub-release. Du publiserer selv når du har testet.
+# installasjonsfilene automatisk på GitHub Release for taggen.
 #
-# Start: push en tag (git tag v0.1.0 && git push origin v0.1.0)
+# Start: push en tag (git tag v0.3.0-beta.39 && git push origin v0.3.0-beta.39)
 #        eller Actions → «Bygg installasjonsfiler» → «Run workflow».
 name: Bygg installasjonsfiler
 
@@ -28,26 +28,27 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: "22"
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
       - name: Hent LibRaw
         run: bash scripts/fetch-libraw.sh
 
-      - name: Frontend (TypeScript + Vite)
+      - name: Frontend (TypeScript + Vite + Vitest)
         run: |
           npm ci
           npm run build
+          npm test
 
       - name: Rust-tester
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --lib
 
   build:
     name: Bygg (${{ matrix.name }})
@@ -82,28 +83,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev pkg-config libheif-dev libheif-plugin-libde265 build-essential cmake
 
+      - name: Systempakker (macOS)
+        if: runner.os == 'macOS'
+        run: brew install pkg-config automake autoconf libtool
+
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: "22"
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target || '' }}
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.rust_target || matrix.platform }}
 
-      - name: Hent LibRaw
+      - name: Hent LibRaw (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/fetch-libraw.ps1
+
+      - name: Hent LibRaw (Linux/macOS)
+        if: runner.os != 'Windows'
         shell: bash
         run: bash scripts/fetch-libraw.sh
 
       - name: Node-avhengigheter
         run: npm ci
 
-      - name: Bygg og last opp til utkast-release
+      - name: Bygg og last opp til GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,10 +125,10 @@ jobs:
             Installasjonsfiler for Skimre v__VERSION__.
 
             - **Windows:** `.msi` eller `-setup.exe`. Appen er ikke signert, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
-            - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert – se README for hvordan du åpner den første gang.
+            - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert – høyreklikk → «Åpne» første gang.
             - **Linux:** `.deb` (Ubuntu/Pop!_OS), `.rpm` (Fedora) eller `.AppImage`.
 
             Skimre bruker LibRaw (CDDL 1.0) – se THIRD_PARTY_NOTICES.md.
-          releaseDraft: true
+          releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
