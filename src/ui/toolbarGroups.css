@@ -27,13 +27,7 @@
   background: transparent;
 }
 .kr-tb-menu > button:hover:not(:disabled),
-.kr-tb-menu > button:focus-visible { background: var(--hover, #333); outline: none; }
-.kr-tb-primary {
-  background: var(--accent, #c9a26b);
-  border-color: var(--accent, #c9a26b);
-  color: #1a1a1a;
-  font-weight: 600;
-}
+.kr-tb-menu > button:focus-visible { background: var(--hover, #333); outline: 2px solid var(--accent-ring, rgba(201, 162, 107, 0.42)); outline-offset: -2px; }
 .kr-status-backup { margin-left: auto; } /* UI2-FIX */
 /* UI2-FIX: sterkere regler enn appens egen knappestil */
 #library-view .toolbar button.kr-tb-primary:not(:disabled) { background: var(--accent, #c9a26b); border-color: var(--accent, #c9a26b); color: #1a1a1a; font-weight: 600; }

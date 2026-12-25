@@ -24,8 +24,9 @@
 }
 .ctx-item:hover:not(:disabled),
 .ctx-item:focus-visible {
-  background: #3a3126;
-  outline: none;
+  background: var(--surface-accent-tint, #3a3126);
+  outline: 2px solid var(--accent-ring, rgba(201, 162, 107, 0.42));
+  outline-offset: -2px;
 }
 .ctx-item:disabled { color: var(--muted, #8a8a8a); cursor: default; opacity: 0.6; }
 .ctx-item.danger { color: var(--error, #e07a6a); }

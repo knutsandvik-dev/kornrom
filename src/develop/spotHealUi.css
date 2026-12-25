@@ -119,9 +119,12 @@
 }
 .kr-spot-heal-marker.is-source:active { cursor: grabbing; }
 .kr-spot-heal-marker.is-stroke { border-radius: 999px; }
-.kr-spot-heal-marker:hover {
+.kr-spot-heal-marker:hover:not(.is-selected) {
   border-color: #e07a6a;
   background: rgba(224, 122, 106, 0.22);
+}
+.kr-spot-heal-marker:active {
+  transform: translate(-50%, -50%);
 }
 .kr-spot-heal-marker.is-source:hover {
   border-color: #fff;

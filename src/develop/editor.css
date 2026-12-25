@@ -1,17 +1,3 @@
-/* ---------- Modusfaner ---------- */
-button.mode {
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 4px 2px;
-  font: inherit;
-  color: var(--muted);
-  cursor: pointer;
-}
-button.mode:hover:not(:disabled) { color: var(--text); }
-button.mode.active { color: var(--text); border-bottom-color: var(--accent); }
-button.mode:disabled { opacity: 0.4; cursor: default; }
-
 /* ---------- Redigeringsvisning ---------- */
 .editor-view { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 .editor-toolbar { flex-wrap: nowrap; gap: 12px; }
@@ -215,11 +201,12 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
   border-color: var(--accent); outline: 2px solid rgba(201,162,107,.22);
 }
 .kr17-reset {
+  display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px;
-  background: transparent; color: var(--accent); cursor: pointer;
+  background: transparent; color: var(--accent); font-size: 12px; line-height: 1; cursor: pointer;
 }
 .kr17-reset:hover { background: var(--hover); }
-.kr17-reset:focus-visible { outline: 2px solid var(--accent); }
+.kr17-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .develop-group.kr17-group-changed > h3::after { content: " •"; color: var(--accent); }
 
 /* UI-20: compact editor toolbar and single, editable value per slider. */
@@ -227,8 +214,8 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
 .editor-toolbar button.small { min-height:32px; padding:5px 8px; text-align:center; white-space:nowrap; }
 .editor-toolbar .title { flex:1 1 0; min-width:0; }
 #editor-back { flex:none; }
-#editor-export { background:#493923; border-color:var(--accent); color:#f0d1a2; font-weight:650; }
-#editor-export:hover { background:#59462b; }
+#editor-export { background: var(--surface-accent-tint, #3a3126); border-color:var(--accent); color:var(--accent-text, #f0d7ae); font-weight:600; }
+#editor-export:hover:not(:disabled) { background:#59462b; }
 .editor-toolbar .zoom-controls { gap:4px; }
 .editor-toolbar .zoom-label { min-width:70px; }
 .slider-row:has(.kr17-value) > output { display:none !important; }
@@ -236,4 +223,4 @@ button.mode:disabled { opacity: 0.4; cursor: default; }
 .slider-row:not(:has(.kr17-value)) > output { font-size:12px; font-variant-numeric:tabular-nums; text-align:right; color:var(--muted); }
 .slider-row { row-gap:4px; margin-bottom:12px; }
 .slider-row .kr17-value { font-variant-numeric:tabular-nums; }
-@media(max-width:1000px) { .editor-toolbar { gap:4px; overflow-x:auto; } .editor-toolbar button.small { padding-inline:6px; } }
+@media(max-width:1280px) { .editor-toolbar { gap:4px; overflow-x:auto; } .editor-toolbar button.small { padding-inline:6px; } }

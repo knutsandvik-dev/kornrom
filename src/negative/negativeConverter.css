@@ -2,10 +2,7 @@
 #kr-negative-dialog::backdrop { background:rgba(0,0,0,.8); }
 #kr-negative-dialog h2 { margin:0 0 8px; font-size:18px; }
 #kr-negative-dialog p { font-size:13px; color:#bbb; }
-#kr-negative-dialog canvas { display:block; max-width:100%; max-height:55vh; width:auto; height:auto; margin:12px auto; cursor:crosshair; background:#111; }
-#kr-negative-dialog canvas.kr-pipette-cursor {
-  cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAA10lEQVR4nO2UMQ6CQBREB2NlN9tY2nocT+AVuJMn8AqcQlo7aZaERNpv9cnusqjAQsUkhITAm53Z/QCb1pCICElZDK5KZqIgiWi2CUlpilxICsmYh2eyGwt/3q8AAL0bY3rvWWu7lNmUBK7B6XLroCpjDOq6zkYncFeo4DCJCx8t7fzxenddN0Xu7Un4zd8JSIq1FmXVAgDKqo0mmWQQwgHgfDz0NnjI5Cdca9ErPIpa1SLwydrgg1JYeN6TwAH/Z5YC/nUOZo19KHfcU1ayV7g+SLbitfQBO+8r7Ki9pugAAAAASUVORK5CYII=") 2 22, crosshair !important;
-}
+#kr-negative-dialog canvas { display:block; max-width:100%; max-height:55vh; width:auto; height:auto; margin:12px auto; cursor:crosshair; background:var(--surface-0, #111); }
 .kr-neg-heal-cursor {
   position: absolute;
   border-radius: 50%;
@@ -20,23 +17,19 @@
 .kr-neg-heal-cursor.mode-erase { border-color: #e07a6a; background: rgba(224, 122, 106, 0.16); }
 .kr-negative-controls { display:flex; flex-wrap:wrap; gap:18px; margin:12px 0; }
 .kr-negative-controls label { display:flex; align-items:center; gap:8px; font-size:12px; }
-.kr-negative-controls input { accent-color:#d7a85c; }
+.kr-negative-controls input { accent-color:var(--accent, #c9a26b); }
 .kr-negative-controls output { min-width:34px; }
 .kr-negative-actions { display:flex; flex-wrap:wrap; gap:8px; }
-.kr-negative-actions button { background:#333; color:#eee; border:1px solid #555; border-radius:5px; padding:7px 12px; cursor:pointer; }
-.kr-negative-actions button:disabled { opacity:.4; cursor:not-allowed; }
-#kr-negative-dialog :focus-visible { outline:2px solid #d7a85c; }
+#kr-negative-dialog :focus-visible { outline:2px solid var(--accent, #c9a26b); outline-offset:2px; }
 
 /* UI3-NEGATIVE-DROP */
 .kr-negative-drop-hint { display:block; width:100%; min-height:160px; padding:24px; border:2px dashed #aa8959; border-radius:8px; background:#272522; color:#f0ece5; font:inherit; cursor:pointer; }
 .kr-negative-drop-hint[hidden] { display:none; }
-.kr-negative-drop-hint:focus-visible, .kr-negative-dragging { outline:3px solid #e9bb76; outline-offset:2px; }
+.kr-negative-drop-hint:focus-visible, .kr-negative-dragging { outline:2px solid var(--accent, #c9a26b); outline-offset:2px; }
 /* UI3B-BUTTON-FEEDBACK: consistent pointer and keyboard feedback */
-#kr-negative-dialog button:not(:disabled) { cursor:pointer; transition:background-color .12s, border-color .12s, transform .08s, box-shadow .12s; }
-#kr-negative-dialog button:not(:disabled):hover { filter:brightness(1.18); }
-#kr-negative-dialog button:not(:disabled):active { transform:translateY(1px) scale(.98); filter:brightness(.88); }
-#kr-negative-dialog button:focus-visible { outline:2px solid #f2c16f; outline-offset:3px; }
-#kr-negative-dialog button:disabled { cursor:not-allowed; opacity:.55; }
+#kr-negative-dialog button:not(:disabled) { cursor:pointer; transition:background-color .12s, border-color .12s, box-shadow .12s; }
+#kr-negative-dialog button:focus-visible { outline:2px solid var(--accent, #c9a26b); outline-offset:2px; }
+#kr-negative-dialog button:disabled { cursor:not-allowed; opacity:.45; }
 @media (prefers-reduced-motion:reduce) { #kr-negative-dialog button { transition:none; } }
 /* NEGATIVLAB8H-CROP: four corner handles and four draggable edges */
 .kr-visual-crop-selection .kr-crop-h { position: absolute; box-sizing: border-box; touch-action: none; right: auto; bottom: auto; z-index: 2; }

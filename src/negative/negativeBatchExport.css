@@ -1,7 +1,7 @@
-.kr-neg-batch { width:min(540px, 95vw); max-height:85vh; overflow:auto; border:1px solid #555; border-radius:10px; background:#242424; color:#eee; padding:20px; }
+.kr-neg-batch { width:min(540px, 95vw); max-height:85vh; overflow:auto; border:1px solid var(--border-strong, #555); border-radius:var(--radius-lg, 12px); background:var(--surface-2, #1e1e1e); color:var(--text, #dedede); padding:20px; }
 .kr-neg-batch::backdrop { background:rgba(0,0,0,.65); }
-.kr-neg-batch h2 { margin:0 0 12px; font-size:19px; }
+.kr-neg-batch h2 { margin:0 0 12px; font-size:18px; }
 .kr-neg-batch p { font-size:13px; line-height:1.5; }
-.kr-neg-batch select { display:block; width:100%; padding:8px; background:#333; color:#eee; margin:12px 0; }
-.kr-neg-batch button { padding:8px 12px; margin:4px; cursor:pointer; }
+.kr-neg-batch select { display:block; width:100%; margin:12px 0; }
+.kr-neg-batch button { min-height:30px; padding:6px 12px; margin:0 6px 0 0; cursor:pointer; }
 .kr-neg-batch-output { max-height:200px; overflow:auto; overflow-wrap:anywhere; }

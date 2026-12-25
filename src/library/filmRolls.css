@@ -96,11 +96,17 @@
   cursor: pointer;
   font-size: 12px;
 }
-.kr-roll-actions button.is-primary {
-  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
-  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
-  color: #f0d7ae;
+.kr-roll-actions button.is-primary,
+.kr-roll-banner-actions button.is-primary {
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  color: var(--on-accent, #161616);
   font-weight: 600;
+}
+.kr-roll-actions button.is-primary:hover:not(:disabled),
+.kr-roll-banner-actions button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover, #d8b47f);
+  border-color: var(--accent-hover, #d8b47f);
 }
 @media (max-width: 520px) {
   .kr-roll-grid { grid-template-columns: 1fr; }
@@ -128,9 +134,3 @@
 .kr-roll-banner-meta { color: var(--text, #e8e6e2); font-variant-numeric: tabular-nums; }
 .kr-roll-banner-notes { color: var(--muted, #9a9a9a); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 68ch; }
 .kr-roll-banner-actions { display: flex; gap: 6px; flex: 0 0 auto; }
-.kr-roll-banner-actions button.is-primary {
-  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
-  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
-  color: #f0d7ae;
-  font-weight: 600;
-}

@@ -13,6 +13,11 @@
   --border-strong: rgba(255, 255, 255, 0.14);
   --accent-soft: rgba(201, 162, 107, 0.15);
   --accent-ring: rgba(201, 162, 107, 0.42);
+  --accent-text: #f0d7ae;
+  --on-accent: #161616;
+  --surface-accent-tint: #3a3126;
+  --control-h: 28px;
+  --control-h-md: 32px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -71,21 +76,7 @@
   color: var(--accent);
   font-weight: 600;
 }
-#kr-settings-open {
-  min-height: 30px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background var(--ease), color var(--ease);
-}
-#kr-settings-open:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
+.mode:disabled { opacity: 0.4; cursor: default; }
 
 /* Luftigere, roligere velkomstskjerm med 3 tydelige steg */
 .welcome {
@@ -216,8 +207,9 @@ button.small {
   transition: background var(--ease), border-color var(--ease), color var(--ease);
 }
 
-/* Konsistent mørkt tema på alle dialoger (erstatter systemhvite Canvas-vinduer) */
-dialog {
+/* Konsistent mørkt tema på alle dialoger (erstatter systemhvite Canvas-vinduer).
+ * :where() holder spesifisiteten på (0,0,0) så komponentknapper, faner og CTA-er aldri overstyres. */
+:where(dialog) {
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border-strong);
@@ -228,27 +220,42 @@ dialog::backdrop {
   background: rgba(8, 8, 8, 0.68);
   backdrop-filter: blur(4px);
 }
-dialog button {
+:where(dialog button) {
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface-3);
   color: var(--text);
   cursor: pointer;
-  transition: background var(--ease), border-color var(--ease);
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
 }
-dialog button:hover:not(:disabled) {
+:where(dialog button:hover:not(:disabled)) {
   background: var(--surface-4);
   border-color: var(--accent-ring);
 }
-dialog input[type="text"],
-dialog input[type="search"],
-dialog select {
+:where(dialog input[type="text"], dialog input[type="search"], dialog select) {
   background-color: var(--surface-1);
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
 }
+/* Felles primærhandlingsstil for dialoger og verktøylinjer */
+button.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
+}
+/* Felles base for mørke bekreftelses- og innskrivingsdialoger (darkDialogs.ts) */
+.kr-neg-preset-dialog { width: min(360px, 90vw); padding: 18px; }
+.kr-neg-preset-dialog h3 { margin: 0 0 10px; font-size: 15px; }
+.kr-neg-preset-dialog input[type="text"] { width: 100%; box-sizing: border-box; padding: 7px 10px; margin-bottom: 12px; font-size: 13px; }
+.kr-neg-preset-dialog .kr-neg-preset-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
 /* Grupperte seksjoner i bibliotekets «Mer»-meny */
 .kr-tb-section {

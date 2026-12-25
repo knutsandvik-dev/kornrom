@@ -51,7 +51,9 @@ dialog.kr-help-dlg::backdrop {
 .kr-help-search {
   flex: 1 1 200px;
   min-width: 160px;
-  padding: 7px 10px;
+  min-height: 32px;
+  box-sizing: border-box;
+  padding: 6px 10px;
   border-radius: 7px;
   border: 1px solid #35312a;
   background: #201f1c;
@@ -165,22 +167,31 @@ dialog.kr-help-dlg::backdrop {
 .kr-help-about-btns {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 8px;
 }
 
-.kr-help-btn {
-  padding: 6px 11px;
+dialog.kr-help-dlg button.kr-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 6px 12px;
+  min-height: 32px;
+  box-sizing: border-box;
   border-radius: 6px;
   border: 1px solid #35312a;
   background: #23211d;
   color: #ece6dc;
   font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.kr-help-btn:hover {
+dialog.kr-help-dlg button.kr-help-btn:hover {
   border-color: #c9a26b;
 }
 
@@ -227,13 +238,20 @@ dialog.kr-help-dlg::backdrop {
   padding: 5px 8px;
   word-break: break-word;
 }
-.kr-help-btn.primary {
-  background: #c9a26b;
-  border-color: #c9a26b;
-  color: #171512;
+dialog.kr-help-dlg button.kr-help-btn.primary {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.2;
+  background: #c9a26b;
+  border: 1px solid #c9a26b;
+  color: #171512;
 }
-.kr-help-btn.primary:hover { background: #d8b47f; border-color: #d8b47f; }
+dialog.kr-help-dlg button.kr-help-btn.primary:hover {
+  background: #d8b47f;
+  border-color: #d8b47f;
+}
 
 .kr-help-cards {
   display: grid;

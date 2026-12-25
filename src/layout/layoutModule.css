@@ -75,9 +75,10 @@
 }
 .kr-layout-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
   background: var(--surface-2, #1e1e1e);
@@ -1066,6 +1067,10 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   resize: vertical;
   outline: none;
 }
+.kr-lay-inline-edit:focus-visible {
+  outline: 2px solid var(--accent, #c9a26b);
+  outline-offset: 1px;
+}
 
 /* Visual grid overlay */
 .kr-lay-grid-overlay {
@@ -1179,20 +1184,21 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   border-color: rgba(255, 255, 255, 0.14);
   color: #fff;
 }
-.kr-lay-rbtn:disabled { opacity: 0.32; cursor: default; }
+.kr-lay-rbtn:disabled { opacity: 0.35; cursor: not-allowed; }
 .kr-lay-rbtn[aria-pressed="true"] {
-  background: rgba(201, 162, 107, 0.18);
-  border-color: rgba(201, 162, 107, 0.65);
-  color: #f0cf95;
+  background: var(--accent-soft, rgba(201, 162, 107, 0.18));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.65));
+  color: var(--accent-text, #f0d7ae);
 }
 .kr-lay-rbtn svg { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.9; }
 .kr-lay-rbtn.is-primary {
-  background: #c9a26b;
-  color: #141416;
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  color: var(--on-accent, #161616);
   font-weight: 600;
   padding: 0 12px;
 }
-.kr-lay-rbtn.is-primary:hover { background: #dab47e; color: #0e0e10; border-color: transparent; }
+.kr-lay-rbtn.is-primary:hover:not(:disabled) { background: var(--accent-hover, #d8b47e); color: var(--on-accent, #161616); border-color: var(--accent-hover, #d8b47e); }
 .kr-lay-rbtn.is-danger:hover:not(:disabled) {
   background: rgba(217, 68, 68, 0.2);
   border-color: rgba(217, 68, 68, 0.5);
@@ -1418,7 +1424,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   flex-direction: column;
   gap: 9px;
 }
-.kr-lay-tab-pane[hidden] { display: none !important; }
+.kr-lay-tab-pane[hidden] { display: none; }
 .kr-lay-pages { max-height: none; flex: 1; }
 
 /* Compact live coordinate readout in footer */
@@ -1439,4 +1445,8 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   .kr-lay-ribbon { gap: 5px; padding: 5px 10px; }
   .kr-lay-rbtn { padding: 0 6px; font-size: 10.5px; }
   .kr-lay-presets { padding: 5px 10px; }
+}
+@media (max-width: 960px) {
+  .kr-layout-main { grid-template-columns: 38px 1fr 228px; }
+  .kr-lay-rgroup:last-child { margin-left: 0; }
 }

@@ -21,14 +21,15 @@
   font-size: 11px;
   pointer-events: none;
 }
-/* Med plassholder: liten lasteindikator i hjørnet i stedet for mørk overlegg. */
+/* Med plassholder: liten lasteindikator over proofing-pillen så de ikke overlapper. */
 .editor-stage.has-placeholder .editor-overlay:not(.error) {
-  inset: auto 12px 12px auto;
+  inset: auto 12px 46px auto;
+  z-index: 5;
   flex-direction: row;
   gap: 8px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(22, 22, 22, 0.72);
+  background: rgba(22, 22, 22, 0.78);
   font-size: 12px;
 }
 .editor-stage.has-placeholder .editor-overlay:not(.error) .spinner {

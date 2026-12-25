@@ -125,8 +125,8 @@
 .backup-dialog::backdrop { background: rgba(8, 8, 8, 0.68); backdrop-filter: blur(4px); }
 .backup-dialog h3 { margin-top: 0; font-size: 16px; }
 .backup-actions-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.backup-action.is-primary { background: var(--accent-soft); border-color: var(--accent-ring); color: #f0d7ae; font-weight: 600; }
-.backup-action.is-primary:hover:not(:disabled) { background: rgba(201, 162, 107, 0.28); border-color: var(--accent); }
+.backup-action.is-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.backup-action.is-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 .backup-action.is-restore { border-color: var(--accent-ring); }
 .backup-action.is-danger { border-color: rgba(224, 122, 106, 0.42); color: #f0b8af; }
 .backup-action.is-danger:hover:not(:disabled) { border-color: #e07a6a; background: rgba(224, 122, 106, 0.14); }

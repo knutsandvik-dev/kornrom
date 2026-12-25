@@ -82,6 +82,8 @@
   backdrop-filter: blur(8px);
   transition: opacity 0.35s ease;
   flex-wrap: nowrap;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
 }
 .kr-ss-bar button,
 .kr-ss-bar select {
@@ -94,7 +96,8 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.kr-ss-bar button:hover,
+.kr-ss-bar select { padding-right: 28px; }
+.kr-ss-bar button:hover:not(:disabled),
 .kr-ss-bar select:hover { background: rgba(255, 255, 255, 0.18); }
 .kr-ss-bar button[aria-pressed="true"] {
   background: var(--accent, #c9a26b);
@@ -117,3 +120,6 @@
   pointer-events: none;
 }
 .kr-slideshow.is-idle { cursor: none; }
+@media (prefers-reduced-motion: reduce) {
+  .kr-ss-bar, .kr-ss-progress { transition: none; }
+}

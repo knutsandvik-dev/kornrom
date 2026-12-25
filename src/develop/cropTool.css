@@ -99,12 +99,12 @@
 .crop-hint {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: 46px;
   transform: translateX(-50%);
   padding: 4px 10px;
   border-radius: 4px;
-  background: rgba(22, 22, 22, 0.8);
-  color: var(--text, #d8d8d8);
+  background: rgba(22, 22, 22, 0.82);
+  color: var(--text, #dedede);
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;

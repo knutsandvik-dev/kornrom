@@ -31,6 +31,10 @@
   font-size: 14px;
   outline: none;
 }
+.kr-cmd-input:focus-visible {
+  border-bottom-color: var(--accent, #c9a26b);
+  box-shadow: inset 0 -1px 0 var(--accent, #c9a26b);
+}
 .kr-cmd-list {
   display: flex;
   flex-direction: column;

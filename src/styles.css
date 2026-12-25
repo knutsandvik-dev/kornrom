@@ -77,30 +77,42 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .muted { color: var(--muted); }
 
 button { font: inherit; color: inherit; }
-button:focus-visible, select:focus-visible, input:focus-visible, .grid:focus-visible {
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, .grid:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 button.primary {
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--accent);
+  color: #161616;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.welcome button.primary {
   margin-top: 18px;
   padding: 12px 22px;
   font-size: 15px;
-  border: none;
-  border-radius: 6px;
-  background: var(--accent);
-  color: #1a1a1a;
-  cursor: pointer;
 }
-button.primary:hover { background: var(--accent-hover); }
 button.small {
-  padding: 6px 10px;
-  border: 1px solid var(--panel-border);
-  border-radius: 5px;
-  background: #262626;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-3, #262626);
   cursor: pointer;
-  text-align: left;
+  text-align: center;
+  line-height: 1.2;
 }
-button.small:hover { border-color: var(--accent); }
+button.small:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-4, #303030); }
 button.link {
   border: none;
   background: none;
@@ -109,6 +121,7 @@ button.link {
   cursor: pointer;
   font-size: 12px;
 }
+button.link:hover:not(:disabled) { color: var(--accent-hover); text-decoration: underline; }
 
 /* ---------- Mappetre ---------- */
 .tree { flex: 1; overflow: auto; padding-bottom: 8px; min-height: 0; }
@@ -247,9 +260,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
   border-radius: 4px;
   overflow: hidden;
 }
-.cell img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.cell img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; transition: opacity 0.15s; }
 .cell.loading img { opacity: 0; }
-.cell img { transition: opacity 0.15s; }
 .cell.failed img { display: none; }
 .cell.failed .thumb::after { content: "Kan ikke vise"; color: var(--muted); font-size: 11px; }
 .cell .name {
@@ -267,12 +279,15 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .cell.selected .name { color: var(--text); }
 .cell .badge {
   position: absolute;
-  top: 11px;
-  right: 11px;
+  bottom: 28px;
+  right: 10px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 4;
 }
 
 /* ---------- Info ---------- */
@@ -303,10 +318,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .panel.right textarea,
 .panel.right button { max-width: 100%; min-width: 0; }
 .panel.right input[type="text"], .panel.right input:not([type]) { width: 100%; }
-/* UI4-GEOMETRY: consistent pointer, focus and pressed feedback. */
-button:not(:disabled):active { transform: translateY(1px); filter: brightness(.88); }
-button:not(:disabled):hover { filter: brightness(1.12); }
-button:disabled { cursor: not-allowed; }
+/* UI4-GEOMETRY: consistent disabled state without washing out custom hover/overlay transforms. */
+button:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) { button { transition: none !important; } }
 /* UI-11: presets og LUT-er i venstre panel (Rediger) */
 .develop-left { flex: 0 1 auto; max-height: 55%; overflow: auto; padding: 8px 14px 12px; border-top: 1px solid var(--panel-border); }

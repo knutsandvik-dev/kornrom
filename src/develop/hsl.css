@@ -1,10 +1,10 @@
 /* Ultra-kompakt HSL-fargemikser: ~105 px totalt i én-farge-modus */
 .hsl-controls { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
-.hsl-dot-bar { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+.hsl-dot-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; row-gap: 6px; }
 .hsl-dot {
   position: relative;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   flex: none;
   border-radius: 50%;

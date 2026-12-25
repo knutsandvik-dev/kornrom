@@ -9,7 +9,6 @@
 #kr31b-grip:focus-visible { outline:2px solid #c9a26b; }
 .kr31b-zoom { display:inline-flex; gap:4px; align-items:center; padding:3px 5px; border:1px solid var(--border-subtle, #3a3a3a); border-radius:7px; background:var(--surface-2, #242424); }
 .kr31b-zoom button { min-height:28px; padding:4px 8px; }
-@media(max-width:900px) { .kr31b .panel.right { width:min(38vw,var(--kr31b-panel-width,320px)); min-width:240px; } }
 
 /* UI-13 workspace: grid tracks match real inspector width. */
 .kr31b #app { grid-template-columns: var(--kr13-left-width,260px) minmax(0,1fr) var(--kr31b-panel-width,320px); }

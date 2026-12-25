@@ -1,4 +1,8 @@
 * { box-sizing: border-box; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #c9a26b; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .kr-ss-root, .kr-ss-bar, .kr-ss-img { transition: none; }
+}
 
 html,
 body.kr-ss-body {

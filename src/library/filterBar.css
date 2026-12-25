@@ -33,11 +33,16 @@
 .filter-search input.active { border-color: var(--accent, #c9a26b); }
 .filter-search input.warn { border-color: var(--error, #e07a6a); }
 .filter-help-btn {
-  width: 24px;
-  border: 1px solid var(--panel-border, #2a2a2a);
-  border-radius: 4px;
-  background: #262626;
-  color: var(--muted, #8a8a8a);
+  width: var(--control-h, 28px);
+  min-height: var(--control-h, 28px);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong, #383838);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-3, #262626);
+  color: var(--muted, #969696);
   font: inherit;
   cursor: pointer;
 }
@@ -67,16 +72,14 @@
 
 
 /* UI-25D: Kompakte bibliotekfiltre */
-.filter-row[hidden] {
-  display: none !important;
-}
-
 .kr25-filter-toggle {
-  padding: 7px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 6px;
-  background: #292929;
+  min-height: var(--control-h, 28px);
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong, rgba(255,255,255,0.14));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-3, #262626);
   color: var(--text);
+  font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
 }

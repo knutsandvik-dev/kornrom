@@ -14,8 +14,10 @@ body.kr-fullscreen .editor-toolbar,
 body.kr-fullscreen .toolbar {
   display: none !important;
 }
-body.kr-fullscreen .app,
-body.kr-fullscreen .workspace {
+body.kr-fullscreen #app,
+body.kr-fullscreen .kr31b #app,
+body.kr-fullscreen .kr31b #app.kr13-hide-left,
+body.kr-fullscreen .kr31b #app.kr13-hide-right {
   grid-template-columns: 1fr !important;
   grid-template-rows: 1fr !important;
 }

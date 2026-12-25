@@ -16,22 +16,26 @@
 .kr22-dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
 .kr22-dialog h2 { margin: 0 0 4px; color: var(--accent); font-size: 18px; }
 .kr22-dialog button {
-  margin: 0 6px 0 0;
+  margin: 0;
   padding: 6px 12px;
   border: 1px solid var(--border-strong, var(--panel-border));
   background: var(--surface-3, var(--hover));
   color: var(--text);
-  border-radius: 6px;
+  border-radius: var(--radius-sm, 6px);
   cursor: pointer;
   font-size: 12px;
 }
 .kr22-dialog button.is-primary {
-  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
-  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
-  color: #f0d7ae;
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  color: var(--on-accent, #161616);
   font-weight: 600;
 }
-.kr22-dialog button:disabled { opacity: 0.45; cursor: default; }
+.kr22-dialog button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover, #d8b47f);
+  border-color: var(--accent-hover, #d8b47f);
+}
+.kr22-dialog button:disabled { opacity: 0.45; cursor: not-allowed; }
 .kr22-dialog button:focus-visible,
 .kr22-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .kr22-path {

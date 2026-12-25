@@ -12,16 +12,6 @@
 .kr-negative-lab :focus-visible { outline:2px solid #e9bb76; outline-offset:2px; }
 @media(max-width:780px){.kr-negative-lab .kr-negative-lab-work,.kr-negative-lab .kr-negative-lab-tools{display:block;width:100%;margin-left:0}.kr-negative-lab .kr-negative-lab-work{min-height:0}}
 
-/* UI1B: lagringsstatus på egen rad, slik at knappene og "Lukk" holder seg på én linje */
-.kr-negative-lab-actions > output {
-  order: 10;
-  flex-basis: 100%;
-  font-size: 12px;
-  color: #9b9a97;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* UI1B: samme trekkspillpil som i redigeringspanelet */
 .kr-negative-lab-group > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; }
 .kr-negative-lab-group > summary::-webkit-details-marker { display: none; }
@@ -129,10 +119,14 @@
 .kr-neg-step1-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 4px; }
 .kr-neg-step1-quick button { flex: 1 1 auto; min-width: 0; padding: 6px 8px; font-size: 12px; }
 .kr-neg-step1-quick button.is-primary {
-  background: var(--accent-soft, rgba(201,162,107,0.16));
-  border-color: var(--accent-ring, rgba(201,162,107,0.5));
-  color: #f0d7ae;
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  color: var(--on-accent, #161616);
   font-weight: 600;
+}
+.kr-neg-step1-quick button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover, #d8b47f);
+  border-color: var(--accent-hover, #d8b47f);
 }
 button.kr-neg-step {
   appearance: none;
@@ -144,7 +138,14 @@ button.kr-neg-step {
   font-size: 12px;
   transition: background var(--ease, 140ms ease), border-color var(--ease, 140ms ease), color var(--ease, 140ms ease);
 }
-button.kr-neg-step:hover {
+.kr-neg-dropper-row button[aria-pressed="true"],
+.kr-neg-dropper-row button.active {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.5));
+  color: var(--accent-text, #f0d7ae);
+  font-weight: 600;
+}
+button.kr-neg-step:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.06);
   color: var(--text, #dedede);
 }
@@ -161,10 +162,16 @@ button.kr-neg-step[aria-current="step"] {
 .kr-neg-preset-row button.is-primary,
 .kr-neg-heal button.is-primary,
 #kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions button.is-primary {
-  background: var(--accent-soft, rgba(201,162,107,0.16));
-  border-color: var(--accent-ring, rgba(201,162,107,0.5));
-  color: #f0d7ae;
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  color: var(--on-accent, #161616);
   font-weight: 600;
+}
+.kr-neg-preset-row button.is-primary:hover:not(:disabled),
+.kr-neg-heal button.is-primary:hover:not(:disabled),
+#kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover, #d8b47f);
+  border-color: var(--accent-hover, #d8b47f);
 }
 .kr-neg-heal { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
 .kr-neg-heal-info { font-size: 11px; color: var(--muted, #9a9a9a); font-variant-numeric: tabular-nums; }
@@ -288,7 +295,7 @@ button.kr-neg-step[aria-current="step"] {
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-main { grid-template-columns: minmax(235px, 260px) minmax(0, 1fr); gap: 8px 10px; }
 }
 @media (max-width: 780px) {
-  #kr-negative-dialog.kr-negative-lab { display: block; height: auto; overflow-y: auto; }
+  #kr-negative-dialog.kr-negative-lab { display: block; height: calc(100vh - 44px); overflow-y: auto; }
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-main { display: block; overflow: visible; }
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-tools { width: 100%; height: auto; max-height: 42vh; margin: 0 0 10px; }
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-work { height: min(48vh, 440px); min-height: 200px; }

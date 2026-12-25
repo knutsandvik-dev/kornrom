@@ -13,4 +13,4 @@
 .kr31-body > .develop-group { margin:0; padding:10px 4px; border:0; background:transparent; }
 .kr31-body > .develop-group + .develop-group { border-top:1px solid var(--border-subtle); }
 .kr31-body > .develop-group > h3 { font-size:11px; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
-@media(max-width:900px) { .kr31-body { padding:3px 5px; } }
+@media(max-width:900px) { .kr31-body { padding:6px 8px; } }
