@@ -91,8 +91,13 @@ function rebuildMenuSections(menu: HTMLElement): void {
     tools: [],
   };
   for (const btn of buttons) {
-    const label = (btn.textContent ?? "").trim();
-    buckets[sectionFor(label)].push(btn);
+    const explicit = btn.dataset.tbGroup;
+    if (explicit === "selection" || explicit === "negative" || explicit === "tools") {
+      buckets[explicit].push(btn);
+    } else {
+      const label = (btn.textContent ?? "").trim();
+      buckets[sectionFor(label)].push(btn);
+    }
   }
   const nodes: HTMLElement[] = [];
   for (const sec of SECTION_META) {
@@ -113,12 +118,20 @@ function processToolbar(toolbar: HTMLElement): void {
     const text = (child.textContent ?? "").trim();
     child.dataset.krTb = "1";
 
-    // UI-25E / UX-1: Eksport er hovedhandling; Gjennomgang og Sammenlign ligger synlig på verktøylinjen.
-    if (/^(eksporter|export|sádde olggos)/i.test(text) && !/negativ|konverter|convert|negatiiv/i.test(text)) {
+    const explicitGroup = child.dataset.tbGroup;
+    if (explicitGroup === "primary") {
       child.classList.add("kr-tb-primary");
       continue;
     }
-    if (/^(gjennomgang|sammenlign|lysbilde|slideshow|review|compare|čađačájehus|buohtastahte|govvačájáhus)/i.test(text)) {
+    if (explicitGroup === "visible") {
+      continue;
+    }
+    // UI-25E / UX-1: Eksport er hovedhandling; Gjennomgang og Sammenlign ligger synlig på verktøylinjen.
+    if (!explicitGroup && /^(eksporter|export|sádde olggos)/i.test(text) && !/negativ|konverter|convert|negatiiv/i.test(text)) {
+      child.classList.add("kr-tb-primary");
+      continue;
+    }
+    if (!explicitGroup && /^(gjennomgang|sammenlign|lysbilde|slideshow|review|compare|čađačájehus|buohtastahte|govvačájáhus)/i.test(text)) {
       continue;
     }
 

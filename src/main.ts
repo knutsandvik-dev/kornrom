@@ -31,6 +31,7 @@ import { initCompactWorkspace } from "./ui/compactWorkspace";
 import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
 import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
+import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
 
@@ -1808,7 +1809,33 @@ initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
 const settingsCtrl = initSettingsDialog(setStatus);
 // Contextual `?` help buttons in Bibliotek, Rediger, and Eksport dialog
 el("library-view").querySelector(".toolbar")?.append(createHelpBadge("library"));
-el("editor-view").querySelector(".editor-toolbar")?.append(createHelpBadge("develop"));
+// Subtle workflow bridge buttons in Rediger toolbar (→ Negativ / → Layout)
+const edToolbar = el("editor-view").querySelector(".editor-toolbar");
+const edNegBtn = document.createElement("button");
+edNegBtn.type = "button";
+edNegBtn.className = "kr-editor-flow-btn";
+edNegBtn.textContent = `→ ${t("mode.negative")}`;
+edNegBtn.addEventListener("click", () => { document.getElementById("mode-negative")?.click(); });
+const edLayBtn = document.createElement("button");
+edLayBtn.type = "button";
+edLayBtn.className = "kr-editor-flow-btn";
+edLayBtn.textContent = `→ ${t("mode.layout")}`;
+edLayBtn.addEventListener("click", () => { document.getElementById("mode-layout")?.click(); });
+edToolbar?.append(edNegBtn, edLayBtn, createHelpBadge("develop"));
+
+// Global Ctrl+K Command Palette
+initCommandPalette(() => [
+  { id: "lib", label: t("cmd.goLibrary"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-library")?.click() },
+  { id: "dev", label: t("cmd.goDevelop"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-develop")?.click() },
+  { id: "neg", label: t("cmd.goNegative"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-negative")?.click() },
+  { id: "lay", label: t("cmd.goLayout"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-layout")?.click() },
+  { id: "exp", label: t("cmd.goExport"), category: t("cmd.cat.action"), run: () => document.getElementById("editor-export")?.click() },
+  { id: "ss", label: t("cmd.goSlideshow"), category: t("cmd.cat.action"), run: () => slideshowButton.click() },
+  { id: "fs", label: t("cmd.goFullscreen"), category: t("cmd.cat.action"), run: () => { void toggleFullscreen(); } },
+  { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
+  { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
+  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog()) },
+]);
 const expTitleEl = document.getElementById("export-title");
 if (expTitleEl) {
   expTitleEl.style.display = "flex";

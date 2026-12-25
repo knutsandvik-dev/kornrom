@@ -75,19 +75,20 @@
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(20, 20, 24, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  border-radius: var(--radius-md, 10px);
+  background: rgba(22, 22, 24, 0.88);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
   transition: opacity 0.35s ease;
   flex-wrap: nowrap;
 }
 .kr-ss-bar button,
 .kr-ss-bar select {
   background: rgba(255, 255, 255, 0.08);
-  color: #eee;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 6px;
+  color: var(--text, #eee);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  border-radius: var(--radius-sm, 6px);
   padding: 5px 9px;
   font-size: 12px;
   cursor: pointer;

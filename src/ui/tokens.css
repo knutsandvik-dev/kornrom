@@ -1,4 +1,4 @@
-/* LUMORA Design System – «Stille mørkerom»
+/* SKIMRE Design System – «Stille mørkerom»
  * Felles tokens, overflater, typografi, dialoger og mikrointeraksjoner.
  * Endrer ingen WebGL-, RAW- eller fargepipelinelogikk.
  */
@@ -577,11 +577,27 @@ output,
   color: var(--text);
   user-select: none;
 }
-/* Skjul dupliserte zoom-knapper i topplinjen når skjermen er smal så ingenting klippes */
-@media (max-width: 1280px) {
-  .editor-toolbar .zoom-controls {
-    display: none;
-  }
+/* Skjul dupliserte zoom-knapper i topplinjen — vi bruker den renere .kr-zoom-pill nede på bildet */
+.editor-toolbar .zoom-controls {
+  display: none;
+}
+
+/* Felles diskrete modus-snarveier i Rediger-verktøylinjen (→ Negativ / → Layout) */
+.kr-editor-flow-btn {
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
+}
+.kr-editor-flow-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--accent);
 }
 
 /* UX-1: Diskret backup-statusprikk i bunnlinjen */

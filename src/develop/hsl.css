@@ -97,52 +97,52 @@
 .hsl-tab:focus-visible { outline: 2px solid var(--accent, #c9a26b); outline-offset: -2px; }
 .slider-row[hidden] { display: none !important; }
 
-/* Enlinje-layout for HSL-glidere så alle 3 kanalene tar ~72 px totalt */
-.develop-group.hsl-compact-group {
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
+/* Enlinje-layout for HSL-glidere — høy spesifisitet uten !important */
+#develop-panel .develop-group.hsl-compact-group {
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
-.develop-group.hsl-compact-group > h3 {
-  margin-bottom: 5px !important;
+#develop-panel .develop-group.hsl-compact-group > h3 {
+  margin-bottom: 5px;
 }
-.develop-group.hsl-compact-group .slider-row:not([hidden]) {
-  display: grid !important;
-  grid-template-columns: 62px minmax(0, 1fr) 38px 18px !important;
-  align-items: center !important;
-  gap: 5px !important;
-  margin-bottom: 4px !important;
-  min-height: 22px !important;
+#develop-panel .develop-group.hsl-compact-group .slider-row:not([hidden]) {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) 38px 18px;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  min-height: 22px;
 }
-.develop-group.hsl-compact-group .slider-row > label {
-  grid-column: 1 !important;
-  grid-row: 1 !important;
-  font-size: 11px !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  margin: 0 !important;
+#develop-panel .develop-group.hsl-compact-group .slider-row > label {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
 }
-.develop-group.hsl-compact-group .slider-row > input[type="range"] {
-  grid-column: 2 !important;
-  grid-row: 1 !important;
-  width: 100% !important;
-  margin: 0 !important;
+#develop-panel .develop-group.hsl-compact-group .slider-row > input[type="range"] {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  margin: 0;
 }
-.develop-group.hsl-compact-group .slider-row > .kr17-value {
-  grid-column: 3 !important;
-  grid-row: 1 !important;
-  width: 38px !important;
-  padding: 1px 4px !important;
-  font-size: 11px !important;
-  text-align: right !important;
+#develop-panel .develop-group.hsl-compact-group .slider-row > .kr17-value {
+  grid-column: 3;
+  grid-row: 1;
+  width: 38px;
+  padding: 1px 4px;
+  font-size: 11px;
+  text-align: right;
 }
-.develop-group.hsl-compact-group .slider-row > .kr17-reset {
-  grid-column: 4 !important;
-  grid-row: 1 !important;
-  width: 18px !important;
-  height: 18px !important;
-  font-size: 11px !important;
+#develop-panel .develop-group.hsl-compact-group .slider-row > .kr17-reset {
+  grid-column: 4;
+  grid-row: 1;
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
 }
-.develop-group.hsl-compact-group .slider-row > output {
-  display: none !important;
+#develop-panel .develop-group.hsl-compact-group .slider-row > output {
+  display: none;
 }

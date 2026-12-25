@@ -24,10 +24,23 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   const groupMap = new Map<string, HTMLDetailsElement>();
   const stepBtns: Array<{ id: string; btn: HTMLButtonElement }> = [];
 
+  const visited = new Set<string>(['base']);
   const setActiveStep = (id: string): void => {
-    for (const s of stepBtns) {
-      if (s.id === id) s.btn.setAttribute('aria-current', 'step');
-      else s.btn.removeAttribute('aria-current');
+    visited.add(id);
+    const activeIdx = stepBtns.findIndex((x) => x.id === id);
+    for (let i = 0; i < stepBtns.length; i++) {
+      const s = stepBtns[i]!;
+      const numEl = s.btn.querySelector('.kr-neg-step-num');
+      if (s.id === id) {
+        s.btn.setAttribute('aria-current', 'step');
+        s.btn.classList.remove('is-done');
+        if (numEl) numEl.textContent = String(i + 1);
+      } else {
+        s.btn.removeAttribute('aria-current');
+        const done = activeIdx > i && visited.has(s.id);
+        s.btn.classList.toggle('is-done', done);
+        if (numEl) numEl.textContent = done ? '✓' : String(i + 1);
+      }
     }
   };
 
@@ -260,10 +273,12 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     if (boundSample) {
       proxySampleBtn.textContent = boundSample.textContent || t('neg.measureBase');
       proxySampleBtn.disabled = boundSample.disabled;
+      boundSample.hidden = true; // unngå duplisert knapp i bunnlinjen
     }
     if (boundSmart) {
       proxySmartBtn.textContent = boundSmart.textContent || t('neg.smartConvert');
       proxySmartBtn.disabled = boundSmart.disabled;
+      boundSmart.hidden = true; // unngå duplisert knapp i bunnlinjen
     }
     step1Quick.hidden = proxySampleBtn.hidden && proxySmartBtn.hidden;
   };

@@ -75,8 +75,11 @@ export function applyWorkflowLayout(container: HTMLElement): void {
   wrapper.append(other);
 
   for (const section of sections) {
+    const explicit = section.dataset.wfGroup as GroupId | 'other' | undefined;
     const title = section.querySelector('h3')?.textContent?.trim() ?? '';
-    const id = routeWorkflowSection(title);
+    const id = explicit && (explicit === 'other' || bins.has(explicit))
+      ? explicit
+      : routeWorkflowSection(title);
     if (id !== 'other') bins.get(id)!.append(section);
     else otherBody.append(section);
   }

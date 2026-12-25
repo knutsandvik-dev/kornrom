@@ -290,3 +290,10 @@ button.kr-neg-step[aria-current="step"] {
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-work { height: min(48vh, 440px); min-height: 200px; }
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-actions { position: static; }
 }
+/* Tydelig progresjons-hake på fullførte steg */
+.kr-neg-step.is-done .kr-neg-step-num {
+  background: rgba(95, 179, 106, 0.2);
+  border-color: rgba(95, 179, 106, 0.55);
+  color: #7ad38c;
+}
+.kr-neg-step.is-done { color: #b8ccb8; }
