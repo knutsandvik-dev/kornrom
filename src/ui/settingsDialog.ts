@@ -7,6 +7,8 @@ import {
   importLightroomLrcat,
   importLightroomPresets,
   importLightroomXmp,
+  lensfunStatus,
+  lensfunUpdateDb,
   openBackupFolder,
   openDataFolder,
   runCatalogQuickCheck,
@@ -418,7 +420,50 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   });
   rootsField.append(rootsLabel, rootsHint, rootsBtns, rootsListEl);
 
-  pathsPane.append(rootsField, importPicker.wrap, subfolderField, exportPicker.wrap, relocField);
+  // --- Lensfun objektivdatabase ---
+  const lfField = document.createElement("div");
+  lfField.className = "kr-settings-field";
+  const lfLabel = document.createElement("div");
+  lfLabel.className = "kr-settings-label";
+  lfLabel.textContent = t("settings.lensfun.label");
+  const lfHint = document.createElement("p");
+  lfHint.className = "kr-settings-hint";
+  lfHint.textContent = t("settings.lensfun.hint");
+  const lfRow = document.createElement("div");
+  lfRow.className = "kr-settings-path-row";
+  const lfStatusEl = document.createElement("div");
+  lfStatusEl.className = "kr-settings-path";
+  lfStatusEl.textContent = "…";
+  const lfUpdateBtn = btn(t("settings.lensfun.update"), "small");
+  const loadLensfunStatus = async (): Promise<void> => {
+    try {
+      const st = await lensfunStatus();
+      lfStatusEl.textContent = st.builtinOnly
+        ? t("settings.lensfun.builtin", { n: st.lensCount })
+        : t("settings.lensfun.full", { n: st.lensCount, files: st.downloadedFiles });
+      lfStatusEl.title = st.dbDir;
+    } catch (err) {
+      lfStatusEl.textContent = String(err);
+    }
+  };
+  lfUpdateBtn.addEventListener("click", async () => {
+    lfUpdateBtn.disabled = true;
+    lfUpdateBtn.textContent = t("settings.lensfun.updating");
+    try {
+      const st = await lensfunUpdateDb();
+      lfStatusEl.textContent = t("settings.lensfun.updated", { n: st.lensCount, files: st.downloadedFiles });
+      setStatus(lfStatusEl.textContent);
+    } catch (err) {
+      setStatus(String(err), true);
+    } finally {
+      lfUpdateBtn.disabled = false;
+      lfUpdateBtn.textContent = t("settings.lensfun.update");
+    }
+  });
+  lfRow.append(lfStatusEl, lfUpdateBtn);
+  lfField.append(lfLabel, lfHint, lfRow);
+
+  pathsPane.append(rootsField, lfField, importPicker.wrap, subfolderField, exportPicker.wrap, relocField);
 
   // --- Pane 2: Sikkerhetskopi og data ---
   const backupPane = document.createElement("div");
@@ -978,6 +1023,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       backupDir = loaded.backupDir;
       autoBackupKeep = loaded.autoBackupKeep;
       await loadRootsList();
+      void loadLensfunStatus();
       syncUi();
       setStatus("");
       saveBtn.disabled = false;

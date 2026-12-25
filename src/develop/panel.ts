@@ -1,5 +1,6 @@
 import { installLutAdmin, readHiddenLuts } from "./lutAdmin";
 import { t } from "../i18n";
+import { lensfunSearchLenses, type LensfunListItem } from "../api";
 import { FilmLooksPanel } from "./filmLooksPanel";
 import type { PassStages } from "../gl/pass";
 import type { PreviewImage } from "./previewData";
@@ -40,6 +41,8 @@ export interface PanelHandlers {
   onWbPickToggle?(): void;
   onAutoTone?(): void;
   onAutoLens?(): void;
+  onLensProfileSelect?(lensId: string): void;
+  onLensProfileClear?(): void;
   onLensPreset?(distortion: number, vignette: number, vignetteMid: number, ca: number, defringe: number): void;
   onAutoNoise?(): void;
   onNoisePreset?(luma: number, color: number, detail: number): void;
@@ -65,6 +68,8 @@ export class DevelopPanel {
   private readonly presetSaveButton: HTMLButtonElement;
   private readonly wbPickButton: HTMLButtonElement;
   private readonly autoToneButton: HTMLButtonElement;
+  private readonly lensProfileEl: HTMLSpanElement = document.createElement("span");
+  private readonly lensProfileClearBtn: HTMLButtonElement = button("×", "kr17-reset");
   private readonly lutSelect: HTMLSelectElement;
   private readonly filmSelect: HTMLSelectElement;
   private readonly filmLooks: FilmLooksPanel;
@@ -209,10 +214,25 @@ export class DevelopPanel {
       } else if (group.title === t("dev.group.tone")) {
         s.append(this.autoToneButton);
       } else if (group.title === t("dev.group.lens")) {
+        const lfRow = document.createElement("div");
+        lfRow.className = "kr-quick-chips";
         const autoLensBtn = button(t("panel.lens.auto"), "small kr-wb-pick-btn");
         autoLensBtn.title = t("panel.lens.autoTip");
         autoLensBtn.addEventListener("click", () => this.h.onAutoLens?.());
-        this.controls.push(autoLensBtn);
+        const pickLensBtn = button(t("panel.lens.pick"), "small");
+        pickLensBtn.addEventListener("click", () => this.openLensPicker());
+        this.controls.push(autoLensBtn, pickLensBtn);
+        lfRow.append(autoLensBtn, pickLensBtn);
+
+        const activeRow = document.createElement("div");
+        activeRow.style.cssText = "display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);";
+        this.lensProfileEl.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        this.lensProfileEl.textContent = t("panel.lens.none");
+        this.lensProfileClearBtn.title = t("panel.lens.clear");
+        this.lensProfileClearBtn.hidden = true;
+        this.lensProfileClearBtn.addEventListener("click", () => this.h.onLensProfileClear?.());
+        activeRow.append(this.lensProfileEl, this.lensProfileClearBtn);
+
         const lensChips = document.createElement("div");
         lensChips.className = "kr-quick-chips";
         const presets: Array<[string, number, number, number, number, number]> = [
@@ -228,7 +248,7 @@ export class DevelopPanel {
           lensChips.append(b);
           this.controls.push(b);
         }
-        s.append(autoLensBtn, lensChips);
+        s.append(lfRow, activeRow, lensChips);
       } else if (group.title === t("dev.group.detail")) {
         const autoNoiseBtn = button(t("panel.noise.auto"), "small kr-wb-pick-btn");
         autoNoiseBtn.title = t("panel.noise.autoTip");
@@ -385,6 +405,72 @@ export class DevelopPanel {
     this.curveSync?.(settings.curve);
     this.renderLuts();
     this.markActivePreset();
+    if (settings.lensProfile) {
+      this.lensProfileEl.textContent = `${settings.lensProfile.id} · ${Math.round(settings.lensProfile.focalMm)}mm`;
+      this.lensProfileEl.title = settings.lensProfile.id;
+      this.lensProfileEl.style.color = "var(--accent-text, #f0d7ae)";
+      this.lensProfileClearBtn.hidden = false;
+    } else {
+      this.lensProfileEl.textContent = t("panel.lens.none");
+      this.lensProfileEl.title = "";
+      this.lensProfileEl.style.color = "var(--muted)";
+      this.lensProfileClearBtn.hidden = true;
+    }
+  }
+
+  private openLensPicker(): void {
+    const dlg = document.createElement("dialog");
+    dlg.className = "kr-setup-dlg";
+    dlg.setAttribute("aria-label", t("panel.lens.pick"));
+    const head = document.createElement("div");
+    head.className = "kr-setup-head";
+    const h2 = document.createElement("h2");
+    h2.textContent = t("settings.lensfun.label");
+    const closeB = button(t("help.close"), "small");
+    closeB.addEventListener("click", () => dlg.close());
+    head.append(h2, closeB);
+    const body = document.createElement("div");
+    body.className = "kr-setup-body";
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = t("panel.lens.searchPh");
+    search.style.cssText = "width:100%;box-sizing:border-box;padding:7px 10px;";
+    const list = document.createElement("div");
+    list.className = "kr-setup-roots";
+    list.style.cssText = "max-height:320px;overflow-y:auto;";
+    const renderItems = (items: LensfunListItem[]): void => {
+      list.replaceChildren(
+        ...items.map((item) => {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "small";
+          row.style.cssText = "justify-content:space-between;text-align:left;width:100%;";
+          const tags = [
+            item.hasDistortion ? "D" : "",
+            item.hasTca ? "CA" : "",
+            item.hasVignetting ? "V" : "",
+          ].filter(Boolean).join("·");
+          row.textContent = tags ? `${item.id}  [${tags}]` : item.id;
+          row.addEventListener("click", () => {
+            this.h.onLensProfileSelect?.(item.id);
+            dlg.close();
+          });
+          return row;
+        }),
+      );
+    };
+    const load = (q: string): void => {
+      void lensfunSearchLenses(q).then(renderItems).catch(() => {});
+    };
+    search.addEventListener("input", () => load(search.value));
+    dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+    dlg.addEventListener("close", () => dlg.remove(), { once: true });
+    body.append(search, list);
+    dlg.append(head, body);
+    document.body.append(dlg);
+    dlg.showModal();
+    load("");
+    search.focus();
   }
 
   private sourceIsRaw = false;

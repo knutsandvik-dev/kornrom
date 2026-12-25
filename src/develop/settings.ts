@@ -74,6 +74,8 @@ export interface DevelopSettings extends HslSettings {
   lensDefringe: number;
   /** 1 = auto-skaler bort svarte hjørner ved radial fortegning, 0 = av. */
   lensAutoCrop: number;
+  /** Eksakt Lensfun-profil (ptlens / poly3 / pa) hvis valgt eller auto-matchet. */
+  lensProfile: LensProfileData | null;
   /** Trinn 21: skarphet (0–150), radius i px (0,5–3), maske (0–100). */
   sharpAmount: number;
   sharpRadius: number;
@@ -82,6 +84,21 @@ export interface DevelopSettings extends HslSettings {
   noiseLuma: number;
   noiseColor: number;
   noiseDetail: number;
+}
+
+export interface LensProfileData {
+  id: string;
+  focalMm: number;
+  a: number;
+  b: number;
+  c: number;
+  tcaVr: number;
+  tcaBr: number;
+  tcaVb: number;
+  tcaBb: number;
+  vigK1: number;
+  vigK2: number;
+  vigK3: number;
 }
 
 export type SettingKey = keyof DevelopSettings;
@@ -136,6 +153,7 @@ export const DEFAULT_SETTINGS: Readonly<DevelopSettings> = Object.freeze({
   lensCA: 0,
   lensDefringe: 0,
   lensAutoCrop: 1,
+  lensProfile: null,
   sharpAmount: 0,
   sharpRadius: 1,
   sharpMasking: 0,
@@ -312,6 +330,7 @@ export function cloneSettings(s: Readonly<DevelopSettings>): DevelopSettings {
     curve: s.curve.map((p): CurvePoint => [p[0], p[1]]),
     masks: cloneMasks(s.masks),
     spotHeals: cloneSpotHeals(s.spotHeals),
+    lensProfile: s.lensProfile ? { ...s.lensProfile } : null,
   };
 }
 
@@ -425,6 +444,26 @@ export function fromSidecar(json: string): DevelopSettings {
   if (["portra160", "portra400", "portra800", "gold200", "ektar100", "kodachrome64", "pro400h", "velvia100", "provia100f"].includes(String(src.filmStock))) result.filmStock = String(src.filmStock);
   result.masks = sanitizeMasks(src.masks);
   result.spotHeals = sanitizeSpotHeals(src.spotHeals);
+  if (src.lensProfile && typeof src.lensProfile === "object") {
+    const lp = src.lensProfile as Record<string, unknown>;
+    const num = (k: string, def: number) => (typeof lp[k] === "number" && Number.isFinite(lp[k] as number) ? (lp[k] as number) : def);
+    if (typeof lp.id === "string" && lp.id.trim().length > 0 && lp.id.length <= 200) {
+      result.lensProfile = {
+        id: lp.id.trim(),
+        focalMm: Math.max(1, Math.min(2000, num("focalMm", 50))),
+        a: Math.max(-0.5, Math.min(0.5, num("a", 0))),
+        b: Math.max(-0.5, Math.min(0.5, num("b", 0))),
+        c: Math.max(-0.5, Math.min(0.5, num("c", 0))),
+        tcaVr: Math.max(0.95, Math.min(1.05, num("tcaVr", 1))),
+        tcaBr: Math.max(-0.02, Math.min(0.02, num("tcaBr", 0))),
+        tcaVb: Math.max(0.95, Math.min(1.05, num("tcaVb", 1))),
+        tcaBb: Math.max(-0.02, Math.min(0.02, num("tcaBb", 0))),
+        vigK1: Math.max(-3, Math.min(3, num("vigK1", 0))),
+        vigK2: Math.max(-3, Math.min(3, num("vigK2", 0))),
+        vigK3: Math.max(-3, Math.min(3, num("vigK3", 0))),
+      };
+    }
+  }
   sanitizeGeometry(result);
   return result;
 }

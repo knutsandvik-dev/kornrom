@@ -24,6 +24,46 @@ export interface UpdateCheckResult {
   prerelease: boolean;
 }
 
+export interface LensfunMatch {
+  id: string;
+  maker: string;
+  model: string;
+  focalMm: number;
+  cropFactor: number;
+  a: number;
+  b: number;
+  c: number;
+  tcaVr: number;
+  tcaBr: number;
+  tcaVb: number;
+  tcaBb: number;
+  vigK1: number;
+  vigK2: number;
+  vigK3: number;
+  hasDistortion: boolean;
+  hasTca: boolean;
+  hasVignetting: boolean;
+  score: number;
+  source: string;
+}
+
+export interface LensfunListItem {
+  id: string;
+  maker: string;
+  model: string;
+  cropFactor: number;
+  hasDistortion: boolean;
+  hasTca: boolean;
+  hasVignetting: boolean;
+}
+
+export interface LensfunStatus {
+  dbDir: string;
+  downloadedFiles: number;
+  lensCount: number;
+  builtinOnly: boolean;
+}
+
 export interface RootInfo {
   id: number;
   path: string;
@@ -613,4 +653,24 @@ export function checkForUpdates(): Promise<UpdateCheckResult> {
 
 export function openReleaseUrl(url: string): Promise<void> {
   return invoke<void>("open_release_url", { url });
+}
+
+export function lensfunStatus(): Promise<LensfunStatus> {
+  return invoke<LensfunStatus>("lensfun_status");
+}
+
+export function lensfunUpdateDb(): Promise<LensfunStatus> {
+  return invoke<LensfunStatus>("lensfun_update_db");
+}
+
+export function lensfunMatchLens(
+  lens: string,
+  focalMm: number | null,
+  apertureF: number | null,
+): Promise<LensfunMatch | null> {
+  return invoke<LensfunMatch | null>("lensfun_match_lens", { lens, focalMm, apertureF });
+}
+
+export function lensfunSearchLenses(query: string): Promise<LensfunListItem[]> {
+  return invoke<LensfunListItem[]>("lensfun_search_lenses", { query });
 }

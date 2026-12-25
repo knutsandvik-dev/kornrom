@@ -26,6 +26,7 @@ pub mod second_screen;
 pub mod thumbs;
 pub mod timeutil;
 pub mod update_check;
+pub mod lensfun;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -163,6 +164,10 @@ pub fn run() {
             library::commands::open_feedback_github_issue,
             update_check::check_for_updates,
             update_check::open_release_url,
+            lensfun::lensfun_status,
+            lensfun::lensfun_update_db,
+            lensfun::lensfun_match_lens,
+            lensfun::lensfun_search_lenses,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

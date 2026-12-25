@@ -3,7 +3,8 @@ import "./editor.css";
 
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 
-import { api, thumbUrl, type FileEntry } from "../api";
+import { api, lensfunMatchLens, thumbUrl, type FileEntry } from "../api";
+import { parseApertureF, parseFocalMm, suggestLensFromExif, suggestNoiseFromIso } from "./autoLensNoise";
 import { getLocale, t } from "../i18n";
 import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
@@ -14,7 +15,6 @@ import { loadFilmTable } from "../filmsim/filmTable";
 import { exposurePass } from "../gl/passes/exposure";
 import { curvePass } from "../gl/passes/curve";
 import { lensCorrectionPass } from "../gl/passes/lensCorrection";
-import { suggestLensFromExif, suggestNoiseFromIso } from "./autoLensNoise";
 import { persistCatalogSetting } from "../util/catalogSettings";
 import { detailPass } from "../gl/passes/detail";
 import { spotHealPass } from "../gl/passes/spotHeal";
@@ -229,9 +229,17 @@ export class Editor {
       onWbPickToggle: () => this.setWbPicking(!this.wbPicking),
       onAutoTone: () => this.applyAutoTone(),
       onAutoLens: () => { void this.applyAutoLens(); },
+      onLensProfileSelect: (lensId) => { void this.applyLensProfileById(lensId); },
+      onLensProfileClear: () => {
+        if (this.editsLocked) return;
+        this.hoverSettings = null;
+        this.settings.lensProfile = null;
+        this.commit(true);
+      },
       onLensPreset: (d, v, mid, ca, df) => {
         if (this.editsLocked) return;
         this.hoverSettings = null;
+        this.settings.lensProfile = null;
         this.settings.lensDistortion = d;
         this.settings.lensVignette = v;
         this.settings.lensVignetteMid = mid;
@@ -1806,19 +1814,89 @@ export class Editor {
     this.cb.onStatus(`Auto: Eksponering ${fmtEv}, Hvit ${res.whites}, Svart ${res.blacks} (Ctrl+Z angrer)`);
   }
 
+  private async applyLensProfileById(lensId: string): Promise<void> {
+    if (this.editsLocked || !this.file) return;
+    let focalMm: number | null = null;
+    let apertureF: number | null = null;
+    try {
+      const meta = await api.getPhotoInfo(this.file.id);
+      focalMm = parseFocalMm(meta.focalLength);
+      apertureF = parseApertureF(meta.aperture);
+    } catch {
+      // Optional EXIF focal length / aperture
+    }
+    try {
+      const m = await lensfunMatchLens(lensId, focalMm, apertureF);
+      if (!m) return;
+      this.hoverSettings = null;
+      this.settings.lensProfile = {
+        id: m.id,
+        focalMm: m.focalMm,
+        a: m.a,
+        b: m.b,
+        c: m.c,
+        tcaVr: m.tcaVr,
+        tcaBr: m.tcaBr,
+        tcaVb: m.tcaVb,
+        tcaBb: m.tcaBb,
+        vigK1: m.vigK1,
+        vigK2: m.vigK2,
+        vigK3: m.vigK3,
+      };
+      this.settings.lensAutoCrop = 1;
+      this.commit(true);
+      this.cb.onStatus(`Lensfun: ${m.id} (${Math.round(m.focalMm)}mm)`);
+    } catch (err) {
+      this.cb.onStatus(String(err), true);
+    }
+  }
+
   private async applyAutoLens(): Promise<void> {
     if (this.editsLocked || !this.file) return;
+    let lensName = "";
     let focalLength: string | null = null;
     let aperture: string | null = null;
     try {
       const meta = await api.getPhotoInfo(this.file.id);
+      lensName = meta.lens ?? "";
       focalLength = meta.focalLength;
       aperture = meta.aperture;
     } catch {
       // Fall back to balanced default suggestion if metadata isn't available.
     }
+    const focalMm = parseFocalMm(focalLength);
+    const apertureF = parseApertureF(aperture);
+    if (lensName) {
+      try {
+        const m = await lensfunMatchLens(lensName, focalMm, apertureF);
+        if (m) {
+          this.hoverSettings = null;
+          this.settings.lensProfile = {
+            id: m.id,
+            focalMm: m.focalMm,
+            a: m.a,
+            b: m.b,
+            c: m.c,
+            tcaVr: m.tcaVr,
+            tcaBr: m.tcaBr,
+            tcaVb: m.tcaVb,
+            tcaBb: m.tcaBb,
+            vigK1: m.vigK1,
+            vigK2: m.vigK2,
+            vigK3: m.vigK3,
+          };
+          this.settings.lensAutoCrop = 1;
+          this.commit(true);
+          this.cb.onStatus(`Lensfun: ${m.id} (${Math.round(m.focalMm)}mm, ${m.source})`);
+          return;
+        }
+      } catch {
+        // Fall through to heuristic suggestion
+      }
+    }
     const res = suggestLensFromExif({ focalLength, aperture });
     this.hoverSettings = null;
+    this.settings.lensProfile = null;
     this.settings.lensDistortion = res.lensDistortion;
     this.settings.lensVignette = res.lensVignette;
     this.settings.lensVignetteMid = res.lensVignetteMid;
