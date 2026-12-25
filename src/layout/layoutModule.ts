@@ -18,6 +18,7 @@ import {
 } from "../api";
 import { t } from "../i18n";
 import { createHelpBadge } from "../ui/helpDialog";
+import { darkConfirm } from "../ui/darkDialogs";
 import { PUBLICATION_PRESETS, type PageTemplateId, type PublicationPreset } from "./layoutPresets";
 import "./layoutModule.css";
 
@@ -362,10 +363,18 @@ export class LayoutModule {
   private readonly tabBtns = new Map<RightTab, HTMLButtonElement>();
   private readonly tabPanes = new Map<RightTab, HTMLElement>();
 
-  // View toggle
+  // View toggle & shell controls
   private readonly viewPageBtn = document.createElement("button");
   private readonly viewSheetBtn = document.createElement("button");
   private readonly viewFlipBtn = document.createElement("button");
+  private readonly presetsToggleBtn = document.createElement("button");
+  private readonly pfPillBtn = document.createElement("button");
+  private presetsOpen = false;
+  private dragPageIdx: number | null = null;
+  private readonly quickPoolStrip = document.createElement("div");
+  private readonly txtDetailsEl = document.createElement("details");
+  private readonly fmtDetailsEl = document.createElement("details");
+  private readonly advDetailsEl = document.createElement("details");
 
   // Inspector inputs
   private readonly impSel = document.createElement("select");
@@ -516,13 +525,23 @@ export class LayoutModule {
       headMid.append(btn);
     }
 
+    this.presetsToggleBtn.type = "button";
+    this.presetsToggleBtn.className = "kr-lay-btn";
+    this.presetsToggleBtn.textContent = t("lay.presetsToggle");
+    this.presetsToggleBtn.setAttribute("aria-pressed", "false");
+    this.presetsToggleBtn.addEventListener("click", () => {
+      this.presetsOpen = !this.presetsOpen;
+      this.presetsBar.hidden = !this.presetsOpen;
+      this.presetsToggleBtn.setAttribute("aria-pressed", String(this.presetsOpen));
+    });
+
     const closeTop = document.createElement("button");
     closeTop.type = "button"; closeTop.className = "kr-lay-btn";
-    closeTop.textContent = t("action.cancel");
+    closeTop.textContent = t("lay.close");
     closeTop.addEventListener("click", () => this.close());
     const headRight = document.createElement("div");
     headRight.style.cssText = "display:flex;align-items:center;gap:8px;";
-    headRight.append(createHelpBadge("layout"), closeTop);
+    headRight.append(this.presetsToggleBtn, createHelpBadge("layout"), closeTop);
     head.append(h2, headMid, headRight);
 
     // 2. COMMAND RIBBON (grouped horizontal button bar)
@@ -585,13 +604,23 @@ export class LayoutModule {
     const zFit = mkRBtn([], t("lay.zoomFit"), () => this.setZoom(1.0));
     const gZoom = mkGroup(zOut, this.zoomValEl, zIn, zFit);
 
+    this.pfPillBtn.type = "button";
+    this.pfPillBtn.className = "kr-lay-pf-pill is-ok";
+    this.pfPillBtn.textContent = t("lay.pfPillOk");
+    this.pfPillBtn.addEventListener("click", () => {
+      this.setRightTab("props");
+      this.preflight.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+
     const gExport = mkGroup(
+      this.pfPillBtn,
       mkRBtn(ICONS.pdf, t("lay.exportPdf"), () => { void this.exportPdf(); }, "is-primary", this.exportBtn),
     );
     ribbon.append(gProj, gInsert, gArrange, gZoom, gExport);
 
-    // 3. PRESETS BAR
+    // 3. PRESETS BAR (collapsed by default for +70px more room for the sheet)
     this.presetsBar.className = "kr-lay-presets";
+    this.presetsBar.hidden = !this.presetsOpen;
     this.presetsBar.setAttribute("aria-label", t("lay.presets"));
 
     // 4. MAIN 3-COLUMN DTP WORKSPACE: Toolbox | Rulers+Canvas | Tabbed Inspector
@@ -888,7 +917,14 @@ export class LayoutModule {
         this.pushUndo(); p.slotFiles[this.activeSlot] = null; p.slotMeta[this.activeSlot] = {}; this.renderAll();
       }),
     );
-    this.slotInspector.append(this.slotInspTitle, slotMm, sFitLbl, zoomRow, fxRow, fyRow, borderRow, sCapLbl, slotBtns);
+    const quickPoolWrap = document.createElement("div");
+    quickPoolWrap.className = "kr-lay-quick-pool-wrap";
+    const quickLbl = document.createElement("div");
+    quickLbl.className = "kr-lay-sec-title";
+    quickLbl.textContent = t("lay.quickPhotos");
+    this.quickPoolStrip.className = "kr-lay-quick-pool";
+    quickPoolWrap.append(quickLbl, this.quickPoolStrip);
+    this.slotInspector.append(this.slotInspTitle, slotMm, sFitLbl, zoomRow, fxRow, fyRow, borderRow, sCapLbl, slotBtns, quickPoolWrap);
 
     // Extra freeform text inspector
     this.textInspector.className = "kr-lay-slot-inspector";
@@ -906,7 +942,7 @@ export class LayoutModule {
       this.pushUndo(); tb.fontSizePt = clamp(Number(this.extSizeIn.value) || 12, 6, 96); this.renderPreview();
     });
     eszLbl.append(this.extSizeIn);
-    const ealLbl = document.createElement("label"); ealLbl.textContent = t("lay.alignLeft");
+    const ealLbl = document.createElement("label"); ealLbl.textContent = t("lay.alignLabel");
     this.extAlignSel.append(
       new Option(t("lay.alignLeft"), "left"),
       new Option(t("lay.alignCenter"), "center"),
@@ -934,7 +970,7 @@ export class LayoutModule {
     const delExtBtn = mkMiniBtn(t("lay.deleteText"), () => this.deleteActiveExtraText());
     delExtBtn.className = "kr-lay-btn"; delExtBtn.style.cssText = "padding:3px 7px;font-size:10px;";
     extOptRow.append(boldLbl, this.extColorIn, delExtBtn);
-    const extMm = document.createElement("div"); extMm.className = "kr-lay-mm4";
+    const extMm = document.createElement("div"); extMm.className = "kr-lay-mm3";
     const commitExtMm = () => {
       const tb = this.currentExtraText(); if (!tb) return;
       const sz = this.pageSizeMm();
@@ -947,8 +983,8 @@ export class LayoutModule {
     extMm.append(mkMm("X mm", this.extXIn, commitExtMm), mkMm("Y mm", this.extYIn, commitExtMm), mkMm("B mm", this.extWIn, commitExtMm));
     this.textInspector.append(extHead, this.extTextIn, extStyleRow, extOptRow, extMm);
 
-    // Main text section
-    const txtDetails = document.createElement("details"); txtDetails.className = "kr-lay-adv"; txtDetails.open = true;
+    // Main text section (contextual: expands when main text is selected)
+    const txtDetails = this.txtDetailsEl; txtDetails.className = "kr-lay-adv"; txtDetails.open = false;
     const txtSum = document.createElement("summary"); txtSum.textContent = t("lay.pageText");
     const txtBody = document.createElement("div"); txtBody.className = "kr-lay-adv-body";
     const maLbl = document.createElement("label"); maLbl.textContent = t("lay.mainTextPos");
@@ -990,7 +1026,7 @@ export class LayoutModule {
     txtDetails.append(txtSum, txtBody);
 
     // Page & Format section
-    const fmtDetails = document.createElement("details"); fmtDetails.className = "kr-lay-adv"; fmtDetails.open = true;
+    const fmtDetails = this.fmtDetailsEl; fmtDetails.className = "kr-lay-adv"; fmtDetails.open = true;
     const fmtSum = document.createElement("summary"); fmtSum.textContent = t("lay.propSection.page");
     const fmtBody = document.createElement("div"); fmtBody.className = "kr-lay-adv-body";
 
@@ -1069,7 +1105,7 @@ export class LayoutModule {
     bgReset.className = "kr-lay-btn"; bgReset.style.cssText = "padding:3px 7px;font-size:10px;";
     pageBgRow.append(bgLbl, this.pageBgIn, bgReset);
 
-    const resetTplBtn = mkMiniBtn(t("lay.resetTpl"), () => this.resetPageToTemplate());
+    const resetTplBtn = mkMiniBtn(t("lay.resetTpl"), () => { void this.resetPageToTemplate(); });
     resetTplBtn.className = "kr-lay-btn";
     fmtBody.append(impLbl, paperLbl, this.customSizeRow, oriRow, tplLbl, pageBgRow, resetTplBtn);
     fmtDetails.append(fmtSum, fmtBody);
@@ -1105,7 +1141,7 @@ export class LayoutModule {
     pagBody.append(pnLbl, npLbl, scLbl, rhLbl, rfLbl);
     pagDetails.append(pagSum, pagBody);
 
-    const advDetails = document.createElement("details"); advDetails.className = "kr-lay-adv";
+    const advDetails = this.advDetailsEl; advDetails.className = "kr-lay-adv";
     const advSum = document.createElement("summary"); advSum.textContent = t("lay.propSection.print");
     const advBody = document.createElement("div"); advBody.className = "kr-lay-adv-body";
     const csRow = document.createElement("div"); csRow.className = "kr-layout-row";
@@ -1212,7 +1248,7 @@ export class LayoutModule {
     const top = document.createElement("div");
     top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;";
     const hint = document.createElement("span");
-    hint.style.cssText = "font-size:10.5px;color:#9399a8;";
+    hint.style.cssText = "font-size:10.5px;color:var(--muted);";
     hint.textContent = t("lay.poolDragHint");
     const autoFillBtn = document.createElement("button");
     autoFillBtn.type = "button"; autoFillBtn.className = "kr-lay-btn";
@@ -1408,8 +1444,14 @@ export class LayoutModule {
     this.renderAll();
   }
 
-  private resetPageToTemplate(): void {
+  private async resetPageToTemplate(): Promise<void> {
     const p = this.currentPage(); if (!p) return;
+    const ok = await darkConfirm(
+      t("lay.resetConfirmTitle"),
+      t("lay.resetConfirmBody"),
+      { confirmLabel: t("lay.resetTpl"), cancelLabel: t("lay.close"), danger: true },
+    );
+    if (!ok) return;
     this.pushUndo();
     delete p.customSlots; delete p.textBox; delete p.textAlign; delete p.textFontScale;
     const spec = templateSpec(p.template);
@@ -1943,6 +1985,43 @@ export class LayoutModule {
       this.extXIn.value = String(Math.round(tb.x * sz.w)); this.extYIn.value = String(Math.round(tb.y * sz.h));
       this.extWIn.value = String(Math.round(tb.w * sz.w));
     }
+    if (this.selectionKind === "mainText") {
+      this.txtDetailsEl.open = true;
+    } else if (this.selectionKind === "extraText" && tb) {
+      this.txtDetailsEl.open = false;
+      this.fmtDetailsEl.open = false;
+    }
+    this.renderQuickPool();
+  }
+
+  private renderQuickPool(): void {
+    const page = this.currentPage();
+    const activeId = page?.slotFiles[this.activeSlot] ?? null;
+    const quick = this.pool.slice(0, 18);
+    this.quickPoolStrip.replaceChildren(
+      ...quick.map((file) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `kr-lay-qthumb${file.id === activeId ? " is-active" : ""}`;
+        b.title = file.fileName;
+        const img = document.createElement("img");
+        img.src = thumbUrl(file);
+        img.loading = "lazy";
+        img.alt = "";
+        b.append(img);
+        b.addEventListener("click", () => {
+          const pg = this.currentPage();
+          if (!pg) return;
+          const slots = this.effectiveSlots(pg);
+          if (!slots.length) return;
+          this.pushUndo();
+          const idx = Math.min(this.activeSlot, slots.length - 1);
+          pg.slotFiles[idx] = file.id;
+          this.renderAll();
+        });
+        return b;
+      }),
+    );
   }
   private pageSizeMm(): { w: number; h: number } {
     const baseW = this.paper.id === "custom" ? this.customWMm : this.paper.wMm;
@@ -1961,6 +2040,35 @@ export class LayoutModule {
     this.pages.forEach((p, idx) => {
       const card = document.createElement("div");
       card.className = `kr-lay-page-item${idx === this.activePage ? " is-active" : ""}`;
+      card.draggable = true;
+      card.title = t("lay.dragPageTip");
+      card.addEventListener("dragstart", (ev) => {
+        this.dragPageIdx = idx;
+        ev.dataTransfer?.setData("text/plain", String(idx));
+        card.classList.add("is-dragging");
+      });
+      card.addEventListener("dragend", () => {
+        this.dragPageIdx = null;
+        card.classList.remove("is-dragging");
+      });
+      card.addEventListener("dragover", (ev) => {
+        if (this.dragPageIdx === null || this.dragPageIdx === idx) return;
+        ev.preventDefault();
+        card.classList.add("is-drag-over");
+      });
+      card.addEventListener("dragleave", () => card.classList.remove("is-drag-over"));
+      card.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        card.classList.remove("is-drag-over");
+        const from = this.dragPageIdx;
+        this.dragPageIdx = null;
+        if (from === null || from === idx) return;
+        this.pushUndo();
+        const [item] = this.pages.splice(from, 1);
+        this.pages.splice(idx, 0, item!);
+        this.activePage = idx;
+        this.renderAll();
+      });
       card.addEventListener("click", () => {
         this.activePage = idx; this.activeSlot = 0;
         this.editingInlineExtraIdx = null; this.editingInlineMain = false;
@@ -2214,7 +2322,8 @@ export class LayoutModule {
       if (!isEditing) {
         const pill = document.createElement("button");
         pill.type = "button";
-        pill.className = "kr-lay-edit-pill";
+        const topPct = parseFloat(el.style.top) || 0;
+        pill.className = `kr-lay-edit-pill${topPct < 7 ? " is-below" : ""}`;
         pill.textContent = `✎ ${t("lay.editInline")}`;
         pill.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -2492,6 +2601,23 @@ export class LayoutModule {
       ok.textContent = t("lay.pfAllOk", { dpi: this.targetDpi }); pfLines.push(ok);
     }
     this.preflight.replaceChildren(...pfLines);
+
+    // Sync live preflight status pill right beside "Eksporter PDF" in the ribbon
+    let warnCount = 0;
+    if (this.imposition === "booklet" && this.pages.length % 4 !== 0) warnCount++;
+    if (this.colorMode === "cmyk" && this.bleedMm === 0) warnCount++;
+    if (emptySlots > 0) warnCount++;
+    if (Number.isFinite(lowestDpi) && lowestDpi < minWarn) {
+      this.pfPillBtn.className = "kr-lay-pf-pill is-bad";
+      this.pfPillBtn.textContent = `● ${t("lay.pfPillBad")} (${lowestDpi})`;
+    } else if (warnCount > 0 || (Number.isFinite(lowestDpi) && lowestDpi < minOk)) {
+      if (Number.isFinite(lowestDpi) && lowestDpi < minOk) warnCount++;
+      this.pfPillBtn.className = "kr-lay-pf-pill is-warn";
+      this.pfPillBtn.textContent = `▲ ${t("lay.pfPillWarn", { n: warnCount })}`;
+    } else {
+      this.pfPillBtn.className = "kr-lay-pf-pill is-ok";
+      this.pfPillBtn.textContent = `● ${t("lay.pfPillOk")}`;
+    }
   }
 
   private renderPreview(): void {

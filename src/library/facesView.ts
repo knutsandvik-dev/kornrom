@@ -57,7 +57,10 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** Positions an <img> inside a square container so the padded face box fills the frame cleanly. */
+/**
+ * Positions an <img> inside a square container so the padded face box fills the frame gently.
+ * Caps zoom at 3x on 512px thumbnails so small/noisy boxes never blow up into blurry pixels.
+ */
 function applyFaceCrop(
   img: HTMLImageElement,
   reg: { x: number; y: number; w: number; h: number },
@@ -65,18 +68,17 @@ function applyFaceCrop(
   const nw = img.naturalWidth;
   const nh = img.naturalHeight;
   if (!nw || !nh) return;
-  const pad = 1.9;
+  const pad = 2.6;
   const faceWpx = Math.max(24, reg.w * nw * pad);
   const faceHpx = Math.max(24, reg.h * nh * pad);
-  const boxPx = Math.max(faceWpx, faceHpx);
-  // Percentage of square container width/height:
+  const minBoxPx = Math.max(nw, nh) / 3.0;
+  const boxPx = Math.max(faceWpx, faceHpx, minBoxPx);
   const scaleW = (nw / boxPx) * 100;
   const scaleH = (nh / boxPx) * 100;
   const cxPx = reg.x * nw;
   const cyPx = reg.y * nh;
   let left = (0.5 - cxPx / boxPx) * 100;
   let top = (0.5 - cyPx / boxPx) * 100;
-  // Clamp so the image edge never leaves blank gaps when smaller than container
   if (scaleW >= 100) left = Math.min(0, Math.max(100 - scaleW, left));
   else left = (100 - scaleW) / 2;
   if (scaleH >= 100) top = Math.min(0, Math.max(100 - scaleH, top));
@@ -679,8 +681,9 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         }
       });
 
-      const wrap = el("div", `kr-faces-card-img-wrap${useFaceCrop ? " is-crop" : ""}`);
-      if (useFaceCrop) {
+      const cropThis = useFaceCrop && (reg.w >= 0.08 || reg.h >= 0.08);
+      const wrap = el("div", `kr-faces-card-img-wrap${cropThis ? " is-crop" : ""}`);
+      if (cropThis) {
         const img = el("img", "kr-faces-crop-img");
         img.src = thumbUrlById(reg.fileId);
         img.alt = reg.fileName;
