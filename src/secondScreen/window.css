@@ -147,6 +147,8 @@ body.kr-ss-body {
 .kr-ss-bar {
   position: absolute;
   top: 14px;
+  bottom: auto;
+  height: auto;
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;

@@ -14,13 +14,13 @@
   user-select: none;
 }
 .kr-slideshow::backdrop { background: #000; }
-.kr-ss-stage {
+.kr-slideshow .kr-ss-stage {
   position: absolute;
   inset: 0;
   background: #000;
   overflow: hidden;
 }
-.kr-ss-img {
+.kr-slideshow .kr-ss-img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -30,9 +30,9 @@
   transition: opacity 0.65s ease;
   pointer-events: none;
 }
-.kr-ss-img.is-visible { opacity: 1; }
+.kr-slideshow .kr-ss-img.is-visible { opacity: 1; }
 
-.kr-ss-info {
+.kr-slideshow .kr-ss-info {
   position: absolute;
   top: 16px;
   left: 20px;
@@ -48,11 +48,11 @@
   transition: opacity 0.35s ease;
   pointer-events: none;
 }
-.kr-ss-info-sub {
+.kr-slideshow .kr-ss-info-sub {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.7);
 }
-.kr-ss-counter {
+.kr-slideshow .kr-ss-counter {
   position: absolute;
   top: 16px;
   right: 20px;
@@ -66,7 +66,7 @@
   pointer-events: none;
 }
 
-.kr-ss-bar {
+.kr-slideshow .kr-ss-bar {
   position: absolute;
   left: 50%;
   bottom: 22px;
@@ -85,8 +85,8 @@
   max-width: calc(100vw - 24px);
   overflow-x: auto;
 }
-.kr-ss-bar button,
-.kr-ss-bar select {
+.kr-slideshow .kr-ss-bar button,
+.kr-slideshow .kr-ss-bar select {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text, #eee);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
@@ -96,16 +96,16 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.kr-ss-bar select { padding-right: 28px; }
-.kr-ss-bar button:hover:not(:disabled),
-.kr-ss-bar select:hover { background: rgba(255, 255, 255, 0.18); }
-.kr-ss-bar button[aria-pressed="true"] {
+.kr-slideshow .kr-ss-bar select { padding-right: 28px; }
+.kr-slideshow .kr-ss-bar button:hover:not(:disabled),
+.kr-slideshow .kr-ss-bar select:hover { background: rgba(255, 255, 255, 0.18); }
+.kr-slideshow .kr-ss-bar button[aria-pressed="true"] {
   background: var(--accent, #c9a26b);
   color: #161618;
   border-color: transparent;
   font-weight: 600;
 }
-.kr-ss-progress {
+.kr-slideshow .kr-ss-progress {
   position: absolute;
   left: 0;
   bottom: 0;
@@ -121,5 +121,5 @@
 }
 .kr-slideshow.is-idle { cursor: none; }
 @media (prefers-reduced-motion: reduce) {
-  .kr-ss-bar, .kr-ss-progress { transition: none; }
+  .kr-slideshow .kr-ss-bar, .kr-slideshow .kr-ss-progress { transition: none; }
 }
