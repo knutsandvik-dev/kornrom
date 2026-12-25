@@ -202,6 +202,7 @@ pub fn run() {
             faces::faces_ai_status,
             faces::faces_download_haar_model,
             faces::faces_download_yunet_model,
+            faces::faces_download_sface_model,
             faces::faces_detect_local,
             faces::faces_suggest_matches,
             app_config::get_app_config,

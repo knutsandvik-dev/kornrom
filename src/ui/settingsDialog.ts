@@ -569,6 +569,9 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const telHint = document.createElement("p");
   telHint.className = "kr-settings-hint";
   telHint.textContent = t("settings.telemetry.hint");
+  const telEndpointLbl = document.createElement("label");
+  telEndpointLbl.className = "kr-settings-hint";
+  telEndpointLbl.textContent = t("settings.telemetry.endpointLbl");
   const telEndpointInput = document.createElement("input");
   telEndpointInput.type = "url";
   telEndpointInput.className = "kr-settings-path";
@@ -587,6 +590,14 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   telTokenInput.addEventListener("input", () => {
     telemetryReadToken = telTokenInput.value.trim() || null;
   });
+  const telAdv = document.createElement("details");
+  telAdv.className = "kr-settings-adv";
+  const telAdvSum = document.createElement("summary");
+  telAdvSum.textContent = t("settings.telemetry.advanced");
+  const telAdvBody = document.createElement("div");
+  telAdvBody.className = "kr-settings-adv-body";
+  telAdvBody.append(telEndpointLbl, telEndpointInput, telTokenLbl, telTokenInput);
+  telAdv.append(telAdvSum, telAdvBody);
   const telRow = document.createElement("div");
   telRow.className = "kr-settings-inline";
   const telPingBtn = btn(t("settings.telemetry.testBtn"));
@@ -609,7 +620,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     }
   });
   telRow.append(telPingBtn);
-  telField.append(telLabel, telLbl, telHint, telEndpointInput, telTokenLbl, telTokenInput, telRow, telReport);
+  telField.append(telLabel, telLbl, telHint, telRow, telReport, telAdv);
 
   backupPane.append(backupPicker.wrap, keepField, toolsField, telField);
 

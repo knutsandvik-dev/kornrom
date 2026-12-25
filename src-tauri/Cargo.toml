@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.62"
+version = "0.3.0-beta.63"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
@@ -23,7 +23,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 # Katalog (SQLite, innebygd – ingen systemavhengighet)
-rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # Rekursiv mappeskanning uten å følge symlinker
 walkdir = "2"
 sha2 = "0.10"

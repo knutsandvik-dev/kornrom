@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 // Tauri forventer fast port; TAURI_DEV_HOST brukes kun ved mobil/fjernutvikling.
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   clearScreen: false,
   server: {
     port: 1420,
@@ -14,7 +14,7 @@ export default defineConfig({
   },
   build: {
     target: "es2021",
-    sourcemap: true,
+    sourcemap: command !== "build",
     rollupOptions: {
       input: {
         main: "index.html",
@@ -30,4 +30,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

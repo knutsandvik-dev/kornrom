@@ -106,7 +106,7 @@ fn describe_backup(path: &Path) -> Result<BackupInfo, String> {
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
             [],
-            |row| row.get(0),
+            |row| row.get::<_, i64>(0).map(|n| n.max(0) as usize),
         )
         .map_err(|e| e.to_string())?;
     Ok(BackupInfo {

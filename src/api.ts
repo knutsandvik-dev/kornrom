@@ -851,6 +851,7 @@ export interface FaceAiStatus {
   detectedModels: string[];
   backend: "onnx" | "haar" | "none";
   hasOnnx: boolean;
+  hasSface: boolean;
   hasHaar: boolean;
 }
 
@@ -950,6 +951,10 @@ export function facesDownloadHaarModel(): Promise<FaceAiStatus> {
 
 export function facesDownloadYunetModel(): Promise<FaceAiStatus> {
   return invoke<FaceAiStatus>("faces_download_yunet_model");
+}
+
+export function facesDownloadSfaceModel(): Promise<FaceAiStatus> {
+  return invoke<FaceAiStatus>("faces_download_sface_model");
 }
 
 export function facesDetectLocal(opts?: {

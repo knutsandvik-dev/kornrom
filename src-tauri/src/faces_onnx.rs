@@ -15,15 +15,25 @@ use crate::faces_ai::{compute_face_descriptor, DetectedFace};
 pub const YUNET_MODEL_FILE: &str = "face_detection_yunet_2023mar.onnx";
 pub const YUNET_MODEL_URL: &str =
     "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
+pub const SFACE_MODEL_FILE: &str = "face_recognition_sface_2021dec.onnx";
+pub const SFACE_MODEL_URL: &str =
+    "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx";
 const MAX_ONNX_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_SFACE_BYTES: u64 = 50 * 1024 * 1024;
 /// YuNet (`face_detection_yunet_2023mar.onnx`) er eksportert med statisk 640×640-graf.
 const INPUT_SIZE: usize = 640;
+/// SFace (`face_recognition_sface_2021dec.onnx`) tar inn 112×112 BGR og returnerer 128-dim embedding.
+const SFACE_INPUT_SIZE: usize = 112;
 
 type OnnxPlan = std::sync::Arc<TypedRunnableModel>;
 
 pub struct YuNetDetector {
     plan: OnnxPlan,
     output_names: Vec<String>,
+}
+
+pub struct SFaceEmbedder {
+    plan: OnnxPlan,
 }
 
 fn validate_yunet_url(url: &str) -> Result<(), String> {
@@ -33,8 +43,27 @@ fn validate_yunet_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_sface_url(url: &str) -> Result<(), String> {
+    if url != SFACE_MODEL_URL {
+        return Err("Ukjent SFace-modell-URL avvist.".into());
+    }
+    Ok(())
+}
+
 pub fn yunet_model_path(models_dir: &Path) -> PathBuf {
     models_dir.join(YUNET_MODEL_FILE)
+}
+
+pub fn sface_model_path(models_dir: &Path) -> PathBuf {
+    models_dir.join(SFACE_MODEL_FILE)
+}
+
+pub fn find_sface_model(models_dir: &Path) -> Option<PathBuf> {
+    let preferred = sface_model_path(models_dir);
+    if preferred.is_file() {
+        return Some(preferred);
+    }
+    None
 }
 
 pub fn find_onnx_model(models_dir: &Path) -> Option<PathBuf> {
@@ -45,6 +74,13 @@ pub fn find_onnx_model(models_dir: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(models_dir).ok()?;
     for entry in entries.flatten() {
         let p = entry.path();
+        let is_sface = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(SFACE_MODEL_FILE) || n.to_ascii_lowercase().contains("sface"));
+        if is_sface {
+            continue;
+        }
         if p.extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("onnx"))
@@ -121,6 +157,146 @@ pub fn download_yunet_model(models_dir: &Path) -> Result<PathBuf, String> {
         format!("Kunne ikke flytte ONNX-modell på plass: {e}")
     })?;
     Ok(target)
+}
+
+pub fn download_sface_model(models_dir: &Path) -> Result<PathBuf, String> {
+    validate_sface_url(SFACE_MODEL_URL)?;
+    fs::create_dir_all(models_dir).map_err(|e| format!("Kunne ikke opprette modellmappe: {e}"))?;
+
+    let target = sface_model_path(models_dir);
+    let tmp = models_dir.join(format!("{SFACE_MODEL_FILE}.tmp"));
+    let _ = fs::remove_file(&tmp);
+
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("curl.exe");
+        c.creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut cmd = Command::new("curl");
+
+    cmd.args([
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--location",
+        "--proto",
+        "=https",
+        "--max-redirs",
+        "6",
+        "--max-time",
+        "180",
+        "--max-filesize",
+        "52428800",
+        "-H",
+        "User-Agent: Skimre",
+        "-o",
+    ])
+    .arg(&tmp)
+    .arg(SFACE_MODEL_URL);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(&tmp);
+        return Err("Nedlasting av SFace ONNX-modell feilet.".into());
+    }
+    let meta = fs::metadata(&tmp).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Kunne ikke lese nedlastet SFace-modell: {e}")
+    })?;
+    if meta.len() < 1024 || meta.len() > MAX_SFACE_BYTES {
+        let _ = fs::remove_file(&tmp);
+        return Err("Ugyldig størrelse på nedlastet SFace-modell.".into());
+    }
+    if let Err(e) = SFaceEmbedder::load_from_path(&tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("SFace-modell kunne ikke valideres: {e}"));
+    }
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Kunne ikke flytte SFace-modell på plass: {e}")
+    })?;
+    Ok(target)
+}
+
+impl SFaceEmbedder {
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese SFace-fil: {e}"))?;
+        if meta.len() > MAX_SFACE_BYTES {
+            return Err("SFace-filen er større enn maksgrensen (50 MB).".into());
+        }
+        let mut model = tract_onnx::onnx()
+            .model_for_path(path)
+            .map_err(|e| format!("SFace ONNX-parse feilet: {e}"))?;
+        model
+            .set_input_fact(
+                0,
+                InferenceFact::dt_shape(f32::datum_type(), tvec!(1, 3, SFACE_INPUT_SIZE, SFACE_INPUT_SIZE)),
+            )
+            .map_err(|e| format!("Kunne ikke sette SFace input-shape: {e}"))?;
+        let plan = model
+            .into_optimized()
+            .map_err(|e| format!("SFace ONNX-optimering feilet: {e}"))?
+            .into_runnable()
+            .map_err(|e| format!("SFace ONNX-plan feilet: {e}"))?;
+        Ok(Self { plan })
+    }
+
+    pub fn embed_crop(&self, img: &DynamicImage, cx: f64, cy: f64, nw: f64, nh: f64) -> Option<Vec<f32>> {
+        let rgb: Cow<'_, RgbImage> = match img.as_rgb8() {
+            Some(r) => Cow::Borrowed(r),
+            None => Cow::Owned(img.to_rgb8()),
+        };
+        let iw = rgb.width() as f64;
+        let ih = rgb.height() as f64;
+        if iw < 16.0 || ih < 16.0 {
+            return None;
+        }
+        let x0 = ((cx - nw * 0.5) * iw).floor().clamp(0.0, iw - 2.0) as u32;
+        let y0 = ((cy - nh * 0.5) * ih).floor().clamp(0.0, ih - 2.0) as u32;
+        let cw = (nw * iw).round().max(2.0).min(iw - x0 as f64) as u32;
+        let ch = (nh * ih).round().max(2.0).min(ih - y0 as f64) as u32;
+        let crop = image::imageops::crop_imm(&*rgb, x0, y0, cw, ch).to_image();
+        let resized = image::imageops::resize(
+            &crop,
+            SFACE_INPUT_SIZE as u32,
+            SFACE_INPUT_SIZE as u32,
+            FilterType::Triangle,
+        );
+        // NCHW BGR f32 i [0..255] iht. OpenCV Zoo SFace.
+        let plane = SFACE_INPUT_SIZE * SFACE_INPUT_SIZE;
+        let mut data = vec![0.0_f32; 3 * plane];
+        let (b_plane, rest) = data.split_at_mut(plane);
+        let (g_plane, r_plane) = rest.split_at_mut(plane);
+        for (i, px) in resized.as_raw().chunks_exact(3).enumerate() {
+            b_plane[i] = px[2] as f32;
+            g_plane[i] = px[1] as f32;
+            r_plane[i] = px[0] as f32;
+        }
+        let input: Tensor =
+            tract_ndarray::Array4::from_shape_vec((1, 3, SFACE_INPUT_SIZE, SFACE_INPUT_SIZE), data)
+                .ok()?
+                .into();
+        let outputs = self.plan.run(tvec!(input.into())).ok()?;
+        let out_t = outputs.first()?;
+        let view = out_t.to_plain_array_view::<f32>().ok()?;
+        let mut vec: Vec<f32> = view.iter().copied().collect();
+        if vec.len() != 128 {
+            return None;
+        }
+        let norm = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if norm <= 1e-6 || !norm.is_finite() {
+            return None;
+        }
+        for v in &mut vec {
+            *v /= norm;
+        }
+        Some(vec)
+    }
 }
 
 impl YuNetDetector {
@@ -340,6 +516,20 @@ mod tests {
     fn validates_yunet_url_allowlist() {
         assert!(validate_yunet_url(YUNET_MODEL_URL).is_ok());
         assert!(validate_yunet_url("https://evil.example/yunet.onnx").is_err());
+        assert!(validate_sface_url(SFACE_MODEL_URL).is_ok());
+        assert!(validate_sface_url("https://evil.example/sface.onnx").is_err());
+    }
+
+    #[test]
+    fn find_onnx_model_ignores_sface() {
+        let dir = std::env::temp_dir().join(format!("skimre-onnx-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sface = dir.join(SFACE_MODEL_FILE);
+        fs::write(&sface, b"dummy").unwrap();
+        assert!(find_sface_model(&dir).is_some());
+        assert!(find_onnx_model(&dir).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -141,6 +141,7 @@ pub struct FaceAiStatus {
     pub detected_models: Vec<String>,
     pub backend: String,
     pub has_onnx: bool,
+    pub has_sface: bool,
     pub has_haar: bool,
 }
 
@@ -1301,7 +1302,28 @@ fn load_image_for_detect_fast(
 }
 
 type CachedOnnx = (PathBuf, u64, Option<std::time::SystemTime>, std::sync::Arc<crate::faces_onnx::YuNetDetector>);
+type CachedSface = (PathBuf, u64, Option<std::time::SystemTime>, std::sync::Arc<crate::faces_onnx::SFaceEmbedder>);
 type CachedHaar = (PathBuf, u64, Option<std::time::SystemTime>, std::sync::Arc<crate::faces_ai::HaarCascade>);
+
+fn cached_sface_embedder(path: &Path) -> Result<std::sync::Arc<crate::faces_onnx::SFaceEmbedder>, String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedSface>>> = std::sync::OnceLock::new();
+    let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese SFace-fil: {e}"))?;
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    let slot = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = slot.lock() {
+        if let Some((ref cp, clen, cmtime, ref emb)) = *guard {
+            if cp == path && clen == len && cmtime == mtime {
+                return Ok(emb.clone());
+            }
+        }
+    }
+    let emb = std::sync::Arc::new(crate::faces_onnx::SFaceEmbedder::load_from_path(path)?);
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((path.to_path_buf(), len, mtime, emb.clone()));
+    }
+    Ok(emb)
+}
 
 fn cached_onnx_detector(path: &Path) -> Result<std::sync::Arc<crate::faces_onnx::YuNetDetector>, String> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedOnnx>>> = std::sync::OnceLock::new();
@@ -1354,6 +1376,20 @@ pub async fn faces_download_yunet_model(app: AppHandle) -> Result<FaceAiStatus, 
     tauri::async_runtime::spawn_blocking(move || crate::faces_onnx::download_yunet_model(&dir_clone))
         .await
         .map_err(|e| format!("ONNX-nedlasting avbrutt: {e}"))??;
+    faces_ai_status(app).await
+}
+
+#[tauri::command]
+pub async fn faces_download_sface_model(app: AppHandle) -> Result<FaceAiStatus, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let dir_clone = models_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::faces_onnx::download_sface_model(&dir_clone))
+        .await
+        .map_err(|e| format!("SFace-nedlasting avbrutt: {e}"))??;
     faces_ai_status(app).await
 }
 
@@ -1475,23 +1511,44 @@ pub async fn faces_detect_local(
         }
     };
 
+    let sface = crate::faces_onnx::find_sface_model(&models_dir)
+        .and_then(|p| cached_sface_embedder(&p).ok());
+
     let scanned = targets.len();
     let results: Vec<(i64, Option<Vec<crate::faces_ai::DetectedFace>>)> =
         tauri::async_runtime::spawn_blocking(move || match detector {
             ActiveDetector::Onnx(yunet) => targets
                 .into_par_iter()
                 .map(|(fid, path, size, mtime)| {
-                    let faces = load_image_for_detect_fast(&cache_dir, &path, size, mtime)
-                        .map(|img| yunet.detect(&img, 0.85, 0.30));
+                    let faces = load_image_for_detect_fast(&cache_dir, &path, size, mtime).map(|img| {
+                        let mut list = yunet.detect(&img, 0.85, 0.30);
+                        if let Some(ref emb) = sface {
+                            for f in &mut list {
+                                if let Some(v) = emb.embed_crop(&img, f.x, f.y, f.w, f.h) {
+                                    f.descriptor = v;
+                                }
+                            }
+                        }
+                        list
+                    });
                     (fid, faces)
                 })
                 .collect(),
             ActiveDetector::Haar(cascade) => targets
                 .into_par_iter()
                 .map(|(fid, path, size, mtime)| {
-                    let gray = load_image_for_detect_fast(&cache_dir, &path, size, mtime)
-                        .map(|img| img.to_luma8());
-                    let faces = gray.map(|g| cascade.detect(&g));
+                    let faces = load_image_for_detect_fast(&cache_dir, &path, size, mtime).map(|img| {
+                        let gray = img.to_luma8();
+                        let mut list = cascade.detect(&gray);
+                        if let Some(ref emb) = sface {
+                            for f in &mut list {
+                                if let Some(v) = emb.embed_crop(&img, f.x, f.y, f.w, f.h) {
+                                    f.descriptor = v;
+                                }
+                            }
+                        }
+                        list
+                    });
                     (fid, faces)
                 })
                 .collect(),
@@ -1559,10 +1616,20 @@ pub async fn faces_detect_local(
 
 #[tauri::command]
 pub async fn faces_suggest_matches(
+    app: AppHandle,
     library: State<'_, LibraryState>,
     min_similarity: Option<f32>,
 ) -> Result<Vec<FaceMatchSuggestion>, String> {
-    let min_sim = min_similarity.unwrap_or(0.68).clamp(0.3, 0.99);
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let sface = crate::faces_onnx::find_sface_model(&models_dir)
+        .and_then(|p| cached_sface_embedder(&p).ok());
+    let has_sface = sface.is_some();
+    let min_sim_sface = min_similarity.unwrap_or(0.38).clamp(0.25, 0.99);
+    let min_sim_legacy = min_similarity.unwrap_or(0.68).clamp(0.3, 0.99);
 
     // Samle navngitte + unavngitte regioner og beregn manglende deskriptorer lokalt.
     let (named_raw, unnamed_raw): (
@@ -1639,33 +1706,45 @@ pub async fn faces_suggest_matches(
     }
 
     let computed: Vec<FaceMatchSuggestion> = tauri::async_runtime::spawn_blocking(move || {
+        let resolve_vec = |desc_opt: Option<String>, x: f64, y: f64, w: f64, h: f64, path: &Path| -> Option<Vec<f32>> {
+            let parsed = desc_opt
+                .and_then(|s| serde_json::from_str::<Vec<f32>>(&s).ok())
+                .filter(|v| !v.is_empty());
+            if let Some(ref v) = parsed {
+                // Gjenbruk lagret 128-dim SFace-embedding direkte; eller legacy hvis SFace ikke er aktiv.
+                if v.len() == 128 || !has_sface {
+                    return Some(v.clone());
+                }
+            }
+            if let Some(ref emb) = sface {
+                if let Some(img) = load_image_for_detect(path) {
+                    if let Some(v) = emb.embed_crop(&img, x, y, w, h) {
+                        return Some(v);
+                    }
+                }
+            }
+            parsed.or_else(|| {
+                load_gray_for_detect(path)
+                    .map(|g| crate::faces_ai::compute_face_descriptor(&g, x, y, w, h))
+            })
+        };
         let mut named_vecs: Vec<(i64, String, Vec<f32>)> = Vec::new();
         for (pid, pname, desc_opt, x, y, w, h, path) in named_raw {
-            let vec = desc_opt
-                .and_then(|s| serde_json::from_str::<Vec<f32>>(&s).ok())
-                .filter(|v| !v.is_empty())
-                .or_else(|| {
-                    load_gray_for_detect(&path)
-                        .map(|g| crate::faces_ai::compute_face_descriptor(&g, x, y, w, h))
-                });
-            if let Some(v) = vec.filter(|v| !v.is_empty()) {
+            if let Some(v) = resolve_vec(desc_opt, x, y, w, h, &path).filter(|v| !v.is_empty()) {
                 named_vecs.push((pid, pname, v));
             }
         }
         let mut out = Vec::new();
         for (rid, desc_opt, x, y, w, h, path) in unnamed_raw {
-            let uvec = desc_opt
-                .and_then(|s| serde_json::from_str::<Vec<f32>>(&s).ok())
-                .filter(|v| !v.is_empty())
-                .or_else(|| {
-                    load_gray_for_detect(&path)
-                        .map(|g| crate::faces_ai::compute_face_descriptor(&g, x, y, w, h))
-                });
-            let Some(uv) = uvec.filter(|v| !v.is_empty()) else {
+            let Some(uv) = resolve_vec(desc_opt, x, y, w, h, &path).filter(|v| !v.is_empty()) else {
                 continue;
             };
+            let min_sim = if uv.len() == 128 { min_sim_sface } else { min_sim_legacy };
             let mut best: Option<(i64, String, f32)> = None;
             for (pid, pname, nv) in &named_vecs {
+                if uv.len() != nv.len() {
+                    continue;
+                }
                 let sim = crate::faces_ai::cosine_similarity(&uv, nv);
                 if sim >= min_sim && best.as_ref().is_none_or(|b| sim > b.2) {
                     best = Some((*pid, pname.clone(), sim));
@@ -1713,6 +1792,7 @@ pub async fn faces_ai_status(app: AppHandle) -> Result<FaceAiStatus, String> {
     }
     detected_models.sort();
     let has_onnx = crate::faces_onnx::find_onnx_model(&models_dir).is_some();
+    let has_sface = crate::faces_onnx::find_sface_model(&models_dir).is_some();
     let has_haar = crate::faces_ai::find_haar_model(&models_dir).is_some();
     let backend = if has_onnx {
         "onnx"
@@ -1727,6 +1807,7 @@ pub async fn faces_ai_status(app: AppHandle) -> Result<FaceAiStatus, String> {
         detected_models,
         backend: backend.to_string(),
         has_onnx,
+        has_sface,
         has_haar,
     })
 }

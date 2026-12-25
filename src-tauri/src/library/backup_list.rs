@@ -59,7 +59,7 @@ pub fn list_backups(dir: &Path) -> Result<Vec<BackupInfo>, String> {
             let tables: usize = db.query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
                 [],
-                |row| row.get(0),
+                |row| row.get::<_, i64>(0).map(|n| n.max(0) as usize),
             ).map_err(|e| e.to_string())?;
 
             Ok((integrity_err.is_none(), tables, integrity_err))

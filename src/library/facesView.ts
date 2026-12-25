@@ -9,6 +9,7 @@ import {
   facesDeleteRegion,
   facesDetectLocal,
   facesDownloadHaarModel,
+  facesDownloadSfaceModel,
   facesDownloadYunetModel,
   facesExportXmp,
   facesListFilesForPerson,
@@ -225,9 +226,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     }
     if (aiStatus.hasOnnx) {
       aiBox.append(document.createTextNode(t("faces.aiOnnxReady")));
-      return;
-    }
-    if (aiStatus.hasHaar) {
+    } else if (aiStatus.hasHaar) {
       aiBox.append(
         document.createTextNode(
           t("faces.aiReady", { models: aiStatus.detectedModels.join(", ") }),
@@ -241,28 +240,53 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       );
     }
 
-    const onnxBtn = el(
-      "button",
-      "small is-primary kr-faces-ai-dl",
-      aiStatus.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx"),
-    );
-    onnxBtn.type = "button";
-    onnxBtn.addEventListener("click", async () => {
-      onnxBtn.disabled = true;
-      onnxBtn.textContent = t("faces.aiDownloading");
-      try {
-        aiStatus = await facesDownloadYunetModel();
-        renderAiBox();
-        setStatus(t("faces.onnxDownloadDone"));
-      } catch (err) {
-        setStatus(String(err));
-        onnxBtn.disabled = false;
-        onnxBtn.textContent = aiStatus?.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx");
-      }
-    });
-    aiBox.append(onnxBtn);
+    if (!aiStatus.hasOnnx) {
+      const onnxBtn = el(
+        "button",
+        "small is-primary kr-faces-ai-dl",
+        aiStatus.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx"),
+      );
+      onnxBtn.type = "button";
+      onnxBtn.addEventListener("click", async () => {
+        onnxBtn.disabled = true;
+        onnxBtn.textContent = t("faces.aiDownloading");
+        try {
+          aiStatus = await facesDownloadYunetModel();
+          renderAiBox();
+          setStatus(t("faces.onnxDownloadDone"));
+        } catch (err) {
+          setStatus(String(err));
+          onnxBtn.disabled = false;
+          onnxBtn.textContent = aiStatus?.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx");
+        }
+      });
+      aiBox.append(onnxBtn);
+    }
 
-    if (!aiStatus.hasHaar) {
+    if (aiStatus.hasSface) {
+      const sfNote = el("div", "kr-faces-stats", t("faces.aiSfaceReady"));
+      sfNote.style.marginTop = "6px";
+      aiBox.append(sfNote);
+    } else if (aiStatus.available) {
+      const sfaceBtn = el("button", "small kr-faces-ai-dl", t("faces.downloadSface"));
+      sfaceBtn.type = "button";
+      sfaceBtn.addEventListener("click", async () => {
+        sfaceBtn.disabled = true;
+        sfaceBtn.textContent = t("faces.aiDownloading");
+        try {
+          aiStatus = await facesDownloadSfaceModel();
+          renderAiBox();
+          setStatus(t("faces.sfaceDownloadDone"));
+        } catch (err) {
+          setStatus(String(err));
+          sfaceBtn.disabled = false;
+          sfaceBtn.textContent = t("faces.downloadSface");
+        }
+      });
+      aiBox.append(sfaceBtn);
+    }
+
+    if (!aiStatus.hasOnnx && !aiStatus.hasHaar) {
       const dlBtn = el("button", "small kr-faces-ai-dl", t("faces.aiDownload"));
       dlBtn.type = "button";
       dlBtn.addEventListener("click", async () => {
@@ -618,7 +642,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     suggestBtn.addEventListener("click", async () => {
       suggestBtn.disabled = true;
       try {
-        const list = await facesSuggestMatches(0.68);
+        const list = await facesSuggestMatches();
         suggestions = new Map(list.map((s) => [s.regionId, s]));
         renderMain();
         setStatus(t("faces.suggestDone", { count: list.length }));
