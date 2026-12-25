@@ -284,7 +284,7 @@ fn validate_feedback_github_url(raw: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
-fn open_external_url(url: &str, err_label: &str) -> CmdResult<()> {
+pub(crate) fn open_external_url(url: &str, err_label: &str) -> CmdResult<()> {
     let mut cmd = if cfg!(target_os = "windows") {
         let mut c = std::process::Command::new("rundll32");
         c.arg("url.dll,FileProtocolHandler").arg(url);

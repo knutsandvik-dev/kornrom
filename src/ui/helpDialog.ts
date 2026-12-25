@@ -1,9 +1,10 @@
 // Rich, searchable Help, About & Sortable Feedback module for Skimre.
 import "./helpDialog.css";
-import { api, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto } from "../api";
+import { api, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl } from "../api";
 import { t, getLocale, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
+import { dismissUpdateTag, getCachedUpdate, getUpdateError, isCheckingUpdates, onUpdateStateChange, runUpdateCheck } from "./updateNotifier";
 
 interface HelpSection {
   id: string;
@@ -95,7 +96,9 @@ export function openHelpDialog(initialSection = "start"): void {
 
   let currentId = initialSection;
   let query = "";
-  let appVer = "0.3.0-beta.37";
+  let appVer = "0.3.0-beta.38";
+  let appBuildSha = "";
+  let appBuildDate = "";
   let appOs = "linux";
   let appLibraw = "";
 
@@ -105,14 +108,24 @@ export function openHelpDialog(initialSection = "start"): void {
 
   const head = document.createElement("div");
   head.className = "kr-help-head";
+  const headLeft = document.createElement("div");
+  headLeft.className = "kr-help-head-left";
   const title = document.createElement("h2");
   title.textContent = t("help.title");
+  const verBadge = document.createElement("span");
+  verBadge.className = "kr-help-ver-badge";
+  const syncVerBadge = (): void => {
+    verBadge.textContent = appBuildSha ? `v${appVer} · ${appBuildSha}` : `v${appVer}`;
+    verBadge.title = appBuildDate ? `${t("help.buildLbl")} ${appBuildSha} · ${appBuildDate}` : verBadge.textContent;
+  };
+  syncVerBadge();
+  headLeft.append(title, verBadge);
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "kr-help-btn";
   closeBtn.textContent = t("help.close");
   closeBtn.addEventListener("click", () => dlg.close());
-  head.append(title, closeBtn);
+  head.append(headLeft, closeBtn);
 
   const searchRow = document.createElement("div");
   searchRow.className = "kr-help-search-row";
@@ -235,7 +248,7 @@ export function openHelpDialog(initialSection = "start"): void {
       const subject = `[Skimre v${appVer}][${cat}][${appOs}] ${summary}`;
       const diag = [
         "---",
-        `App: Skimre v${appVer}`,
+        `App: Skimre v${appVer}${appBuildSha ? ` (build ${appBuildSha})` : ""}`,
         `OS: ${appOs}`,
         appLibraw ? `LibRaw: ${appLibraw}` : "",
         `Language: ${getLocale()}`,
@@ -347,8 +360,74 @@ export function openHelpDialog(initialSection = "start"): void {
     tag.textContent = t("help.about.tagline");
     const ver = document.createElement("div");
     ver.className = "kr-help-about-ver";
-    ver.textContent = `Skimre v${appVer} · ${appOs}${appLibraw ? ` · LibRaw ${appLibraw}` : ""}`;
+    const buildPart = appBuildSha
+      ? ` · ${t("help.buildLbl")} ${appBuildSha}${appBuildDate ? ` (${appBuildDate})` : ""}`
+      : "";
+    ver.textContent = `Skimre v${appVer}${buildPart} · ${appOs}${appLibraw ? ` · LibRaw ${appLibraw}` : ""}`;
     hero.append(logo, tag, ver);
+
+    const updCard = document.createElement("div");
+    const updState = getCachedUpdate();
+    const updErr = getUpdateError();
+    const updChecking = isCheckingUpdates();
+    const hasUpdate = Boolean(updState?.updateAvailable);
+    updCard.className = `kr-update-card${hasUpdate ? " is-available" : ""}`;
+    const updHead = document.createElement("div");
+    updHead.className = "kr-update-card-head";
+    const updTitle = document.createElement("div");
+    updTitle.className = "kr-update-card-title";
+    if (updChecking) {
+      updTitle.textContent = t("update.checking");
+    } else if (hasUpdate && updState) {
+      updTitle.textContent = t("update.availableTitle", { version: updState.latestVersion });
+    } else if (updState) {
+      updTitle.textContent = t("update.upToDate", { version: appVer });
+    } else {
+      updTitle.textContent = `${t("help.buildLbl")}: v${appVer}${appBuildSha ? ` · ${appBuildSha}` : ""}`;
+    }
+    const updCheckBtn = document.createElement("button");
+    updCheckBtn.type = "button";
+    updCheckBtn.className = "kr-help-btn";
+    updCheckBtn.textContent = updChecking ? t("update.checking") : t("update.check");
+    updCheckBtn.disabled = updChecking;
+    updCheckBtn.addEventListener("click", () => { void runUpdateCheck(true); });
+    updHead.append(updTitle, updCheckBtn);
+    updCard.append(updHead);
+
+    if (hasUpdate && updState) {
+      if (updState.notesSnippet) {
+        const notes = document.createElement("p");
+        notes.className = "kr-update-notes";
+        notes.textContent = updState.notesSnippet;
+        updCard.append(notes);
+      }
+      const updBtns = document.createElement("div");
+      updBtns.className = "kr-help-about-btns";
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = "kr-help-btn primary";
+      dlBtn.textContent = updState.assetName
+        ? `${t("update.download")} (${updState.assetName})`
+        : t("update.download");
+      dlBtn.addEventListener("click", () => { void openReleaseUrl(updState.downloadUrl).catch(() => {}); });
+      const relBtn = document.createElement("button");
+      relBtn.type = "button";
+      relBtn.className = "kr-help-btn";
+      relBtn.textContent = t("update.openRelease");
+      relBtn.addEventListener("click", () => { void openReleaseUrl(updState.releaseUrl).catch(() => {}); });
+      const disBtn = document.createElement("button");
+      disBtn.type = "button";
+      disBtn.className = "kr-help-btn";
+      disBtn.textContent = t("update.dismiss");
+      disBtn.addEventListener("click", () => dismissUpdateTag(updState.latestTag));
+      updBtns.append(dlBtn, relBtn, disBtn);
+      updCard.append(updBtns);
+    } else if (updErr) {
+      const errP = document.createElement("p");
+      errP.className = "kr-update-err";
+      errP.textContent = t("update.error", { err: updErr });
+      updCard.append(errP);
+    }
 
     const addBlock = (titleKey: I18nKey, bodyKey: I18nKey, extra?: HTMLElement): void => {
       const sec = document.createElement("section");
@@ -391,7 +470,7 @@ export function openHelpDialog(initialSection = "start"): void {
     backupBtn.addEventListener("click", () => { void openBackupFolder().catch(() => {}); });
     btnRow.append(dataBtn, backupBtn);
 
-    wrap.append(hero);
+    wrap.append(hero, updCard);
     addBlock("help.about.moreTitle", "help.about.moreBody", contactRow);
     addBlock("help.about.techTitle", "help.about.techBody");
     addBlock("help.about.licenseTitle", "help.about.licenseBody");
@@ -445,10 +524,17 @@ export function openHelpDialog(initialSection = "start"): void {
     content.replaceChildren(...matches.map(renderSection));
   };
 
+  const unsubUpdate = onUpdateStateChange(() => {
+    if (activeDialog === dlg && currentId === "about") render();
+  });
+
   void api.appInfo().then((info) => {
     appVer = info.version;
+    appBuildSha = info.buildSha ?? "";
+    appBuildDate = info.buildDate ?? "";
     appOs = `${info.os}-${info.arch}`;
     appLibraw = info.libraw;
+    syncVerBadge();
     if (activeDialog === dlg && (currentId === "about" || currentId === "feedback")) render();
   }).catch(() => {});
 
@@ -460,6 +546,7 @@ export function openHelpDialog(initialSection = "start"): void {
     if (ev.target === dlg) dlg.close();
   });
   dlg.addEventListener("close", () => {
+    unsubUpdate();
     dlg.remove();
     if (activeDialog === dlg) activeDialog = null;
   }, { once: true });

@@ -25,12 +25,16 @@ pub mod print_pdf;
 pub mod second_screen;
 pub mod thumbs;
 pub mod timeutil;
+pub mod update_check;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AppInfo {
     name: &'static str,
     version: &'static str,
+    build_sha: &'static str,
+    build_date: &'static str,
     os: &'static str,
     arch: &'static str,
     libraw: String,
@@ -41,6 +45,8 @@ fn app_info() -> AppInfo {
     AppInfo {
         name: "SKIMRE",
         version: env!("CARGO_PKG_VERSION"),
+        build_sha: env!("SKIMRE_BUILD_SHA"),
+        build_date: env!("SKIMRE_BUILD_DATE"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         libraw: {
@@ -155,6 +161,8 @@ pub fn run() {
             print_pdf::load_layout_project,
             library::commands::open_feedback_mailto,
             library::commands::open_feedback_github_issue,
+            update_check::check_for_updates,
+            update_check::open_release_url,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

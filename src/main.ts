@@ -30,6 +30,7 @@ import { Filmstrip } from "./ui/filmstrip";
 import { initCompactWorkspace } from "./ui/compactWorkspace";
 import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
 import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
+import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 import { initCommandPalette } from "./ui/commandPalette";
 
@@ -1998,9 +1999,10 @@ void syncCatalogSettings();
     const info = await api.appInfo();
 
     setStatus(t("main.ready", { version: info.version }));
+    initBuildAndUpdateBar(info, () => openHelpDialog("about"));
       // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
       const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
-      if (statusBarEl) statusBarEl.title = `SKIMRE ${info.version} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
+      if (statusBarEl) statusBarEl.title = `SKIMRE ${info.version}${info.buildSha ? ` (${info.buildSha})` : ""} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
 
   } catch (err) {
 

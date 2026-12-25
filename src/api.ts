@@ -4,9 +4,24 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 export interface AppInfo {
   name: string;
   version: string;
+  buildSha?: string;
+  buildDate?: string;
   os: string;
   arch: string;
   libraw: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  currentBuild: string;
+  latestVersion: string;
+  latestTag: string;
+  releaseUrl: string;
+  downloadUrl: string;
+  assetName: string | null;
+  notesSnippet: string;
+  updateAvailable: boolean;
+  prerelease: boolean;
 }
 
 export interface RootInfo {
@@ -590,4 +605,12 @@ export function openFeedbackMailto(url: string): Promise<void> {
 
 export function openFeedbackGithubIssue(url: string): Promise<void> {
   return invoke<void>("open_feedback_github_issue", { url });
+}
+
+export function checkForUpdates(): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>("check_for_updates");
+}
+
+export function openReleaseUrl(url: string): Promise<void> {
+  return invoke<void>("open_release_url", { url });
 }

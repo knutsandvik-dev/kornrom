@@ -5,8 +5,35 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    emit_build_metadata();
     build_libraw();
     tauri_build::build()
+}
+
+fn emit_build_metadata() {
+    let git_out = |args: &[&str]| -> Option<String> {
+        let output = std::process::Command::new("git").args(args).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let s = String::from_utf8(output.stdout).ok()?.trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    };
+    let sha = git_out(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "dev".into());
+    let date = git_out(&["log", "-1", "--format=%cs"]).unwrap_or_default();
+    println!("cargo:rustc-env=SKIMRE_BUILD_SHA={sha}");
+    println!("cargo:rustc-env=SKIMRE_BUILD_DATE={date}");
+    if let Some(git_dir) = git_out(&["rev-parse", "--git-dir"]) {
+        println!("cargo:rerun-if-changed={git_dir}/HEAD");
+        if let Ok(head) = fs::read_to_string(Path::new(&git_dir).join("HEAD")) {
+            if let Some(r) = head.trim().strip_prefix("ref: ") {
+                let ref_path = Path::new(&git_dir).join(r);
+                if ref_path.exists() {
+                    println!("cargo:rerun-if-changed={}", ref_path.display());
+                }
+            }
+        }
+    }
 }
 
 fn build_libraw() {
