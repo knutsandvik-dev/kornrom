@@ -86,7 +86,7 @@ export function openHelpDialog(initialSection = "start"): void {
 
   let currentId = initialSection;
   let query = "";
-  let appVer = "0.3.0-beta.29";
+  let appVer = "0.3.0-beta.30";
   let appOs = "linux";
   let appLibraw = "";
 
