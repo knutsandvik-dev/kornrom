@@ -712,6 +712,7 @@ fn iou_xywh(a: &(f32, f32, f32, f32, f32), b: &(f32, f32, f32, f32, f32)) -> f32
     }
 }
 
+#[cfg(test)]
 fn nms(boxes: &mut Vec<(f32, f32, f32, f32, f32)>, thresh: f32) -> Vec<(f32, f32, f32, f32, f32)> {
     boxes.sort_by(|a, b| b.4.partial_cmp(&a.4).unwrap_or(std::cmp::Ordering::Equal));
     let mut keep: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
