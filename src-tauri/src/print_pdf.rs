@@ -256,9 +256,23 @@ struct EncodedImage {
     cmyk: bool,
 }
 
-fn linear_to_srgb(v: f32) -> f32 {
-    let x = v.clamp(0.0, 1.0);
-    if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }
+fn srgb_lut() -> &'static [u8; 4096] {
+    static LUT: std::sync::OnceLock<[u8; 4096]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0u8; 4096];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let x = i as f32 / 4095.0;
+            let s = if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+            *slot = (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        }
+        table
+    })
+}
+
+#[inline]
+fn linear_to_srgb_u8(v: f32, lut: &[u8; 4096]) -> u8 {
+    let idx = (v.clamp(0.0, 1.0) * 4095.0 + 0.5) as usize;
+    lut[idx.min(4095)]
 }
 
 fn encode_slot_image(
@@ -270,21 +284,25 @@ fn encode_slot_image(
     grayscale: bool,
     max_dim_override: u32,
 ) -> Result<EncodedImage, String> {
-    let mut rgb8 = Vec::with_capacity((img.width * img.height * 3) as usize);
-    for chunk in img.data.chunks_exact(3) {
-        let mut r = linear_to_srgb(chunk[0]);
-        let mut g = linear_to_srgb(chunk[1]);
-        let mut b = linear_to_srgb(chunk[2]);
-        if grayscale {
-            let l = (0.299 * r + 0.587 * g + 0.114 * b).clamp(0.0, 1.0);
-            // Gentle analog punch for B&W zine contrast
-            let p = ((l - 0.5) * 1.08 + 0.5).clamp(0.0, 1.0);
-            r = p; g = p; b = p;
-        }
-        rgb8.push((r * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
-        rgb8.push((g * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
-        rgb8.push((b * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
-    }
+    use rayon::prelude::*;
+    let lut = srgb_lut();
+    let rgb8: Vec<u8> = img
+        .data
+        .par_chunks_exact(3)
+        .flat_map_iter(|chunk| {
+            let r = linear_to_srgb_u8(chunk[0], lut);
+            let g = linear_to_srgb_u8(chunk[1], lut);
+            let b = linear_to_srgb_u8(chunk[2], lut);
+            if grayscale {
+                let l = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0;
+                // Gentle analog punch for B&W zine contrast
+                let p = (((l - 0.5) * 1.08 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                [p, p, p]
+            } else {
+                [r, g, b]
+            }
+        })
+        .collect();
     let buf = image::RgbImage::from_raw(img.width, img.height, rgb8)
         .ok_or_else(|| "Ugyldig bildedimensjon".to_string())?;
     let dyn_img = DynamicImage::ImageRgb8(buf);
@@ -1072,6 +1090,21 @@ pub async fn export_print_layout_pdf(
     let target = PathBuf::from(&req.output_path);
     if target.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) != Some("pdf".into()) {
         return Err("Filnavnet må slutte på .pdf".into());
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if !parent.is_dir() {
+        return Err("Lagringsmappen finnes ikke.".into());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err("Kan ikke overskrive en symbolsk lenke.".into());
+        }
+        if meta.is_dir() {
+            return Err("Målbanen er en mappe.".into());
+        }
     }
     let pages = effective_pages(&req);
     if pages.len() > 64 {

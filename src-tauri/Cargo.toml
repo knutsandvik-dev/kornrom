@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.27"
+version = "0.3.0-beta.28"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
@@ -62,4 +62,6 @@ opt-level = 2
 # Trinn 16: HEIC/HEIF (iPhone). Systembibliotek: libheif-dev + libheif-plugin-libde265.
 [target.'cfg(target_os = "linux")'.dependencies]
 libheif-rs = { version = "2.6", default-features = false, features = ["v1_17"] }
+gtk = "0.18"
+webkit2gtk = "2.0"
 

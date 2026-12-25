@@ -59,6 +59,54 @@ fn e7_shutdown_diagnostic(message: &str) {
         let _ = writeln!(file, "{:?} pid={} {}", std::time::SystemTime::now(), std::process::id(), message);
     }
 }
+
+/// Blocks native GTK/WebKitGTK touchpad pinch-to-zoom from scaling the entire UI on Linux,
+/// locks zoom_level to 1.0, and forwards relative pinch factor to the active photo canvas.
+#[cfg(target_os = "linux")]
+fn install_linux_pinch_guard(app: &tauri::AppHandle) {
+    use gtk::prelude::WidgetExt;
+    use webkit2gtk::WebViewExt;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.with_webview(|wv| {
+            let inner = wv.inner();
+            inner.set_zoom_level(1.0);
+            inner.connect_zoom_level_notify(|view| {
+                if (view.zoom_level() - 1.0).abs() > 0.001 {
+                    view.set_zoom_level(1.0);
+                }
+            });
+            let last_scale = std::rc::Rc::new(std::cell::Cell::new(1.0_f64));
+            let last_clone = last_scale.clone();
+            inner.connect_event(move |view, ev| {
+                if ev.event_type() == gtk::gdk::EventType::TouchpadPinch {
+                    if let Some(pinch) = ev.downcast_ref::<gtk::gdk::EventTouchpadPinch>() {
+                        match pinch.as_ref().phase {
+                            0 => last_clone.set(1.0), // BEGIN
+                            1 => {
+                                // UPDATE: compute incremental ratio
+                                let scale = pinch.scale();
+                                let prev = last_clone.get();
+                                if scale.is_finite() && prev.is_finite() && scale > 0.0 && prev > 0.0 {
+                                    let ratio = (scale / prev).clamp(0.7, 1.4);
+                                    last_clone.set(scale);
+                                    if ratio.is_finite() && (ratio - 1.0).abs() > 0.001 {
+                                        let js = format!(
+                                            "window.dispatchEvent(new CustomEvent('kornrom:pinch-zoom', {{ detail: {{ factor: {ratio:.5} }} }}));"
+                                        );
+                                        view.evaluate_javascript(&js, None, None, None::<&gtk::gio::Cancellable>, |_| {});
+                                    }
+                                }
+                            }
+                            _ => last_clone.set(1.0),
+                        }
+                    }
+                    return gtk::glib::Propagation::Stop;
+                }
+                gtk::glib::Propagation::Proceed
+            });
+        });
+    }
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
@@ -79,6 +127,8 @@ pub fn run() {
             app.manage(develop::loader::PreviewLoader::default());
             app.manage(second_screen::SecondScreenState::default());
             app.manage(library::watch::spawn_monitor(app.handle().clone())?);
+            #[cfg(target_os = "linux")]
+            install_linux_pinch_guard(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {

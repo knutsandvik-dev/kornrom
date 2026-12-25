@@ -2151,8 +2151,8 @@ if (krFilmstripContainer) {
       showContextMenu(ev.clientX, ev.clientY, items);
     },
   });
-  // Only refresh visible thumbnails while editing; no RAW decoding or repeated DOM rebuilds.
-  window.setInterval(() => { if (editor.active) filmstrip.sync(); }, 500);
+  // Only refresh visible thumbnails while editing and visible; avoids idle background wakes.
+  window.setInterval(() => { if (editor.active && !document.hidden) filmstrip.sync(); }, 750);
 }
 
 // Trinn 32: gjennomgangsmodus, uforstyrret vurdering av bilder.

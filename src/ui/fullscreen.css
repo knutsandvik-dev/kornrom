@@ -1,3 +1,8 @@
+/* Prevent native browser pinch-zoom on the UI shell while keeping scrolling smooth */
+html, body {
+  touch-action: pan-x pan-y;
+}
+
 /* Focused fullscreen mode (F11): maximizes the photo area and hides side chrome */
 body.kr-fullscreen .topbar,
 body.kr-fullscreen .panel.left,

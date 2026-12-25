@@ -502,6 +502,35 @@ export class Editor {
     canvas.addEventListener("pointerup", (ev) => this.onPointerUp(ev));
     canvas.addEventListener("pointercancel", () => this.endDrag());
     canvas.addEventListener("wheel", (ev) => this.onWheel(ev), { passive: false });
+    window.addEventListener("kornrom:pinch-zoom", (ev: Event) => {
+      if (!this._active || !this.viewport.hasImage) return;
+      const factor = Number((ev as CustomEvent<{ factor?: number }>).detail?.factor);
+      if (!Number.isFinite(factor) || factor <= 0) return;
+      this.viewport.zoomTo(this.viewport.scale * factor, canvas.width * 0.5, canvas.height * 0.5);
+      this.afterViewChange();
+    });
+    // macOS WKWebView: forward trackpad gesture pinch to the active image canvas
+    let lastGestureScale = 1;
+    canvas.addEventListener("gesturestart", (ev) => {
+      ev.preventDefault();
+      lastGestureScale = 1;
+    }, { passive: false } as AddEventListenerOptions);
+    canvas.addEventListener("gesturechange", (ev) => {
+      if (!this._active || !this.viewport.hasImage) return;
+      ev.preventDefault();
+      const scale = Number((ev as Event & { scale?: number }).scale);
+      if (!Number.isFinite(scale) || scale <= 0 || lastGestureScale <= 0) return;
+      const factor = Math.max(0.7, Math.min(1.4, scale / lastGestureScale));
+      lastGestureScale = scale;
+      if (Math.abs(factor - 1) > 0.001) {
+        const ge = ev as Event & { clientX?: number; clientY?: number };
+        const p = typeof ge.clientX === "number" && typeof ge.clientY === "number"
+          ? this.devicePoint({ clientX: ge.clientX, clientY: ge.clientY } as MouseEvent)
+          : { x: canvas.width * 0.5, y: canvas.height * 0.5 };
+        this.viewport.zoomTo(this.viewport.scale * factor, p.x, p.y);
+        this.afterViewChange();
+      }
+    }, { passive: false } as AddEventListenerOptions);
     canvas.addEventListener("webglcontextlost", (ev) => {
       ev.preventDefault();
       this.showError(t("ed.glLost"));
@@ -1526,7 +1555,8 @@ export class Editor {
   // ---------- Visning ----------
 
   private dpr(): number {
-    return window.devicePixelRatio || 1;
+    // Cap DPR at 2 (matches secondScreen) so 3x Retina / 4K HiDPI doesn't waste 2.25x RGBA16F GPU fill-rate.
+    return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
   }
 
   private resize(): void {

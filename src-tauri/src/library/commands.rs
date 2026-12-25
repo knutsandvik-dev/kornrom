@@ -245,7 +245,10 @@ fn validate_feedback_mailto(raw: &str) -> Result<(), String> {
     if trimmed.len() > 4096 {
         return Err("E-postlenken er for lang.".into());
     }
-    if trimmed.chars().any(|c| c == '\0' || c == '\r' || c == '\n') {
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '\0' | '\r' | '\n' | '"' | '|' | '<' | '>' | '^'))
+    {
         return Err("Ugyldige tegn i e-postlenken.".into());
     }
     if !trimmed.starts_with("mailto:knut@sandvik.bz") {
@@ -361,5 +364,10 @@ mod tests {
         assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz.evil.com").is_err());
         assert!(super::validate_feedback_mailto("https://example.com").is_err());
         assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a\nb").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a\"b").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a|b").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a<b").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a>b").is_err());
+        assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a^b").is_err());
     }
 }
