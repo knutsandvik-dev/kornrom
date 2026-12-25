@@ -4,7 +4,7 @@ import "./editor.css";
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { api, lensfunMatchLens, thumbUrl, type FileEntry } from "../api";
-import { parseApertureF, parseFocalMm, suggestLensFromExif, suggestNoiseFromIso } from "./autoLensNoise";
+import { parseApertureF, parseFocalMm, suggestLensFromExif, suggestNoiseFromCameraAndIso } from "./autoLensNoise";
 import { getLocale, t } from "../i18n";
 import { Placeholder, parseQuick } from "./quickPreview";
 import type { PassStages, RenderInput } from "../gl/pass";
@@ -1911,19 +1911,21 @@ export class Editor {
   private async applyAutoNoise(): Promise<void> {
     if (this.editsLocked || !this.file) return;
     let isoRaw: string | null = null;
+    const cameraRaw: string | null = this.file.camera ?? null;
     try {
       const meta = await api.getPhotoInfo(this.file.id);
       isoRaw = meta.iso;
     } catch {
-      // Fall back gracefully when ISO isn't available.
+      // Fall back gracefully when EXIF isn't available.
     }
-    const res = suggestNoiseFromIso(isoRaw);
+    const res = suggestNoiseFromCameraAndIso(cameraRaw, isoRaw);
     this.hoverSettings = null;
     this.settings.noiseLuma = res.noiseLuma;
     this.settings.noiseColor = res.noiseColor;
     this.settings.noiseDetail = res.noiseDetail;
     this.commit(true);
-    this.cb.onStatus(`${t("panel.noise.auto")}${res.iso ? ` (ISO ${res.iso})` : ""}: lys ${res.noiseLuma}, farge ${res.noiseColor}, detalj ${res.noiseDetail}`);
+    const label = [res.profileLabel, res.iso ? `ISO ${res.iso}` : ""].filter(Boolean).join(" · ");
+    this.cb.onStatus(`${t("panel.noise.auto")} (${label}): lys ${res.noiseLuma}, farge ${res.noiseColor}, detalj ${res.noiseDetail}`);
   }
 
   private sampleLinearRgbAt(ev: PointerEvent): [number, number, number] | null {

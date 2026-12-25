@@ -39,10 +39,13 @@ vec3 pass_detail(vec3 c) {
 
   if (uNrLuma > 0.0 || uNrColor > 0.0) {
     float logC = log2(lc);
-    // Detail preservation tightens sigma so fine texture stays crisp while flat zones smooth cleanly.
-    float detailScale = mix(1.45, 0.42, uNrDetail);
-    float sigmaL = (0.08 + 0.72 * uNrLuma) * detailScale;
-    float sigmaC = (0.28 + 0.95 * uNrColor) * mix(1.25, 0.58, uNrDetail);
+    // Physical shot-noise weighting: shadows have lower SNR than highlights, so smooth shadows more strongly
+    // while keeping bright midtones and highlights crisp.
+    float ev = log2(lc / 0.18);
+    float shadowWeight = mix(1.38, 0.72, smoothstep(-3.8, 1.2, ev));
+    float detailScale = mix(1.45, 0.40, uNrDetail);
+    float sigmaL = (0.08 + 0.72 * uNrLuma) * detailScale * shadowWeight;
+    float sigmaC = (0.28 + 0.95 * uNrColor) * mix(1.25, 0.56, uNrDetail) * mix(1.22, 0.85, smoothstep(-3.5, 1.5, ev));
     float inv2L = 0.5 / max(sigmaL * sigmaL, 1.0e-4);
     float inv2C = 0.5 / max(sigmaC * sigmaC, 1.0e-4);
 
@@ -66,7 +69,8 @@ vec3 pass_detail(vec3 c) {
         sumWc += wc;
       }
     }
-    float lNew = mix(lc, exp2(sumL / sumW), uNrLuma);
+    float lMix = clamp(uNrLuma * shadowWeight, 0.0, 1.0);
+    float lNew = mix(lc, exp2(sumL / sumW), lMix);
     vec3 chroma = mix(c / lc, sumChroma / sumWc, uNrColor);
     c = chroma * lNew;
     lc = kr_det_l(c);

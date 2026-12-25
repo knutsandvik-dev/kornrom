@@ -6,6 +6,8 @@ import {
   facesAssignRegion,
   facesDeletePerson,
   facesDeleteRegion,
+  facesDetectLocal,
+  facesDownloadHaarModel,
   facesExportXmp,
   facesListFilesForPerson,
   facesListPeople,
@@ -14,9 +16,11 @@ import {
   facesRenamePerson,
   facesScanXmp,
   facesStats,
+  facesSuggestMatches,
   thumbUrlById,
   type FaceAiStatus,
   type FaceFileItem,
+  type FaceMatchSuggestion,
   type FaceRegionDto,
   type FaceStats,
   type PersonSummary,
@@ -69,7 +73,9 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   let taggerRegions: FaceRegionDto[] = [];
   let selectedRegionId: number | null = null;
   let scanning = false;
+  let detecting = false;
   let scanOffset = 0;
+  let suggestions = new Map<number, FaceMatchSuggestion>();
 
   const dlg = el("dialog", "kr-faces-dlg");
   dlg.setAttribute("aria-label", t("faces.title"));
@@ -87,13 +93,15 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   const actions = el("div", "kr-faces-actions");
   const scanBtn = el("button", "kr-faces-btn primary", t("faces.scanXmp"));
   scanBtn.type = "button";
+  const detectBtn = el("button", "kr-faces-btn", t("faces.detectBtn"));
+  detectBtn.type = "button";
   const tagSelectedBtn = el("button", "kr-faces-btn", t("faces.tagSelected"));
   tagSelectedBtn.type = "button";
   const exportBtn = el("button", "kr-faces-btn", t("faces.exportXmp"));
   exportBtn.type = "button";
   const closeBtn = el("button", "kr-faces-btn", t("faces.close"));
   closeBtn.type = "button";
-  actions.append(scanBtn, tagSelectedBtn, exportBtn, closeBtn);
+  actions.append(scanBtn, detectBtn, tagSelectedBtn, exportBtn, closeBtn);
   header.append(titleEl, statsEl, actions);
 
   // Hovedinnhold
@@ -155,6 +163,22 @@ export function openFacesDialog(opts: FacesViewOptions): void {
           t("faces.aiMissing", { dir: aiStatus.modelsDir }),
         ),
       );
+      const dlBtn = el("button", "kr-faces-btn kr-faces-ai-dl", t("faces.aiDownload"));
+      dlBtn.type = "button";
+      dlBtn.addEventListener("click", async () => {
+        dlBtn.disabled = true;
+        dlBtn.textContent = t("faces.aiDownloading");
+        try {
+          aiStatus = await facesDownloadHaarModel();
+          renderAiBox();
+          setStatus(t("faces.aiDownloadDone"));
+        } catch (err) {
+          setStatus(String(err));
+          dlBtn.disabled = false;
+          dlBtn.textContent = t("faces.aiDownload");
+        }
+      });
+      aiBox.append(dlBtn);
     }
   };
 
@@ -358,6 +382,22 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         `${t("faces.unassigned")} (${unassignedRegions.length})`,
       ),
     );
+    const suggestBtn = el("button", "kr-faces-btn", t("faces.suggestBtn"));
+    suggestBtn.type = "button";
+    suggestBtn.addEventListener("click", async () => {
+      suggestBtn.disabled = true;
+      try {
+        const list = await facesSuggestMatches(0.68);
+        suggestions = new Map(list.map((s) => [s.regionId, s]));
+        renderMain();
+        setStatus(t("faces.suggestDone", { count: list.length }));
+      } catch (err) {
+        setStatus(String(err));
+      } finally {
+        suggestBtn.disabled = false;
+      }
+    });
+    toolbar.append(suggestBtn);
     if (unassignedRegions.length === 0) {
       content.append(el("div", "kr-faces-empty", t("faces.noUnassigned")));
       return;
@@ -407,7 +447,31 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         }
       });
       assignRow.append(nameInput, saveBtn);
-      card.append(wrap, cap, assignRow);
+      const sug = suggestions.get(reg.id);
+      if (sug) {
+        const sugBtn = el(
+          "button",
+          "kr-faces-btn kr-faces-sug-btn",
+          t("faces.confirmMatch", {
+            name: sug.personName,
+            pct: Math.round(sug.similarity * 100),
+          }),
+        );
+        sugBtn.type = "button";
+        sugBtn.addEventListener("click", async () => {
+          try {
+            await facesAssignRegion(reg.id, sug.personName);
+            suggestions.delete(reg.id);
+            await refreshAll();
+            setStatus(t("faces.assigned", { name: sug.personName }));
+          } catch (err) {
+            setStatus(String(err));
+          }
+        });
+        card.append(wrap, cap, sugBtn, assignRow);
+      } else {
+        card.append(wrap, cap, assignRow);
+      }
       grid.append(card);
     }
     content.append(grid);
@@ -692,6 +756,39 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       scanBtn.disabled = false;
       scanBtn.textContent =
         scanOffset > 0 ? t("faces.scanNextBatch") : t("faces.scanXmp");
+    }
+  });
+
+  detectBtn.addEventListener("click", async () => {
+    if (detecting) return;
+    if (!aiStatus?.available) {
+      setStatus(t("faces.aiNeedModel"));
+      return;
+    }
+    detecting = true;
+    detectBtn.disabled = true;
+    detectBtn.textContent = t("faces.detecting");
+    try {
+      const ids = opts.selectedIds();
+      const res = await facesDetectLocal({
+        fileIds: ids.length > 0 ? ids : undefined,
+        limit: 40,
+      });
+      setStatus(
+        t("faces.detectDone", {
+          added: res.facesAdded,
+          found: res.facesFound,
+          scanned: res.scanned,
+        }),
+      );
+      if (res.facesAdded > 0) mode = "unassigned";
+      await refreshAll();
+    } catch (err) {
+      setStatus(String(err));
+    } finally {
+      detecting = false;
+      detectBtn.disabled = false;
+      detectBtn.textContent = t("faces.detectBtn");
     }
   });
 

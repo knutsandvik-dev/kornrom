@@ -1,4 +1,4 @@
-// Pure EXIF-aware helpers for lens correction and noise reduction suggestions.
+// Pure EXIF-aware helpers for lens correction and camera-profiled noise reduction.
 
 export interface LensSuggestion {
   lensDistortion: number;
@@ -11,11 +11,90 @@ export interface LensSuggestion {
   apertureF: number | null;
 }
 
+export interface CameraNoiseProfile {
+  id: string;
+  label: string;
+  /** Multiplicative factor on luminance denoise relative to generic APS-C (1.0). */
+  lumaScale: number;
+  /** Multiplicative factor on chroma denoise relative to generic APS-C (1.0). */
+  colorScale: number;
+  /** Preferred detail preservation bias (added to base detail value). */
+  detailOffset: number;
+  /** Base ISO threshold below which denoise stays off (0). */
+  baseIso: number;
+}
+
 export interface NoiseSuggestion {
   noiseLuma: number;
   noiseColor: number;
   noiseDetail: number;
   iso: number | null;
+  profileId: string;
+  profileLabel: string;
+}
+
+const CAMERA_NOISE_PROFILES: Array<{ match: RegExp; profile: CameraNoiseProfile }> = [
+  {
+    match: /fujifilm.*\bgfx\b|\bgfx\s*\d/i,
+    profile: { id: "fujifilm_gfx", label: "Fujifilm GFX (mellomformat)", lumaScale: 0.72, colorScale: 0.76, detailOffset: 8, baseIso: 400 },
+  },
+  {
+    match: /fujifilm|\bx-t\d|\bx-pro\d|\bx-h\d|\bx-e\d|\bx-s\d|\bx100|\bx-m\d/i,
+    profile: { id: "fujifilm_apsc", label: "Fujifilm X-Trans (APS-C)", lumaScale: 0.88, colorScale: 0.85, detailOffset: 7, baseIso: 320 },
+  },
+  {
+    match: /sony.*\b(ilce-7|a7|ilce-9|a9|ilce-1|a1|ilme-fx)/i,
+    profile: { id: "sony_ff", label: "Sony fullformat", lumaScale: 0.78, colorScale: 0.80, detailOffset: 6, baseIso: 400 },
+  },
+  {
+    match: /sony.*\b(ilce-6|a6\d{3}|zv-e10|fx30)/i,
+    profile: { id: "sony_apsc", label: "Sony APS-C", lumaScale: 0.96, colorScale: 0.94, detailOffset: 3, baseIso: 250 },
+  },
+  {
+    match: /canon.*\b(eos\s*r[13568]?\b|eos\s*r\b|eos\s*rp\b|5d|6d|1d)/i,
+    profile: { id: "canon_ff", label: "Canon EOS fullformat", lumaScale: 0.82, colorScale: 0.84, detailOffset: 5, baseIso: 320 },
+  },
+  {
+    match: /nikon.*\b(z\s*[56789]|z\s*f\b|d850|d810|d780|d750|d6|d5|d4)/i,
+    profile: { id: "nikon_ff", label: "Nikon fullformat", lumaScale: 0.79, colorScale: 0.80, detailOffset: 6, baseIso: 400 },
+  },
+  {
+    match: /leica.*\b(m1[01]|q[23]?|sl[23]?)/i,
+    profile: { id: "leica_ff", label: "Leica fullformat", lumaScale: 0.82, colorScale: 0.86, detailOffset: 7, baseIso: 320 },
+  },
+  {
+    match: /ricoh.*\bgr\b/i,
+    profile: { id: "ricoh_gr", label: "Ricoh GR (APS-C)", lumaScale: 0.94, colorScale: 0.92, detailOffset: 5, baseIso: 250 },
+  },
+  {
+    match: /olympus|om\s*digital|om-\d|panasonic.*\b(gh\d|g9|gx\d|g100|em\d|e-m\d)/i,
+    profile: { id: "mft", label: "Micro Four Thirds", lumaScale: 1.18, colorScale: 1.15, detailOffset: -2, baseIso: 200 },
+  },
+  {
+    match: /panasonic.*\b(dc-s\d|s1|s5|s9)/i,
+    profile: { id: "lumix_ff", label: "Panasonic Lumix fullformat", lumaScale: 0.80, colorScale: 0.82, detailOffset: 5, baseIso: 400 },
+  },
+  {
+    match: /iphone|apple|pixel|samsung|sm-s|xiaomi|oneplus/i,
+    profile: { id: "smartphone", label: "Mobilkamera (liten sensor)", lumaScale: 1.28, colorScale: 1.32, detailOffset: -5, baseIso: 100 },
+  },
+];
+
+const FALLBACK_PROFILE: CameraNoiseProfile = {
+  id: "generic_apsc",
+  label: "Standard (APS-C / generell)",
+  lumaScale: 1.0,
+  colorScale: 1.0,
+  detailOffset: 0,
+  baseIso: 200,
+};
+
+export function detectNoiseProfile(cameraRaw: string | null | undefined): CameraNoiseProfile {
+  if (!cameraRaw || !cameraRaw.trim()) return FALLBACK_PROFILE;
+  for (const entry of CAMERA_NOISE_PROFILES) {
+    if (entry.match.test(cameraRaw)) return entry.profile;
+  }
+  return FALLBACK_PROFILE;
 }
 
 export function parseFocalMm(raw: string | null | undefined): number | null {
@@ -111,16 +190,53 @@ export function suggestLensFromExif(meta: {
   };
 }
 
-export function suggestNoiseFromIso(isoRaw: string | null | undefined): NoiseSuggestion {
+function clampInt(v: number, min = 0, max = 100): number {
+  return Math.max(min, Math.min(max, Math.round(v)));
+}
+
+export function suggestNoiseFromCameraAndIso(
+  cameraRaw: string | null | undefined,
+  isoRaw: string | null | undefined,
+): NoiseSuggestion {
+  const profile = detectNoiseProfile(cameraRaw);
   const iso = parseIso(isoRaw);
   if (iso === null) {
-    return { noiseLuma: 16, noiseColor: 24, noiseDetail: 55, iso: null };
+    return {
+      noiseLuma: clampInt(16 * profile.lumaScale),
+      noiseColor: clampInt(24 * profile.colorScale),
+      noiseDetail: clampInt(55 + profile.detailOffset, 20, 90),
+      iso: null,
+      profileId: profile.id,
+      profileLabel: profile.label,
+    };
   }
-  if (iso <= 200) return { noiseLuma: 0, noiseColor: 0, noiseDetail: 50, iso };
-  if (iso <= 400) return { noiseLuma: 8, noiseColor: 14, noiseDetail: 60, iso };
-  if (iso <= 800) return { noiseLuma: 16, noiseColor: 26, noiseDetail: 58, iso };
-  if (iso <= 1600) return { noiseLuma: 26, noiseColor: 38, noiseDetail: 55, iso };
-  if (iso <= 3200) return { noiseLuma: 38, noiseColor: 52, noiseDetail: 52, iso };
-  if (iso <= 6400) return { noiseLuma: 50, noiseColor: 65, noiseDetail: 48, iso };
-  return { noiseLuma: 64, noiseColor: 76, noiseDetail: 44, iso };
+  if (iso <= profile.baseIso) {
+    return {
+      noiseLuma: 0,
+      noiseColor: 0,
+      noiseDetail: clampInt(52 + profile.detailOffset, 20, 90),
+      iso,
+      profileId: profile.id,
+      profileLabel: profile.label,
+    };
+  }
+
+  // Smooth Poisson/read-noise log-EV curve above sensor base ISO.
+  const stops = Math.log2(iso / Math.max(50, profile.baseIso));
+  const rawLuma = Math.max(0, stops * 10.2 + Math.max(0, stops - 2.5) * 2.8);
+  const rawColor = Math.max(0, stops * 13.8 + Math.max(0, stops - 2.0) * 3.1);
+  const rawDetail = 62 - stops * 2.6 + profile.detailOffset;
+
+  return {
+    noiseLuma: clampInt(rawLuma * profile.lumaScale),
+    noiseColor: clampInt(rawColor * profile.colorScale),
+    noiseDetail: clampInt(rawDetail, 20, 90),
+    iso,
+    profileId: profile.id,
+    profileLabel: profile.label,
+  };
+}
+
+export function suggestNoiseFromIso(isoRaw: string | null | undefined): NoiseSuggestion {
+  return suggestNoiseFromCameraAndIso(null, isoRaw);
 }

@@ -852,3 +852,32 @@ export function facesExportXmp(fileIds?: number[]): Promise<FaceExportResult> {
 export function facesAiStatus(): Promise<FaceAiStatus> {
   return invoke<FaceAiStatus>("faces_ai_status");
 }
+
+export interface FaceDetectResult {
+  scanned: number;
+  facesFound: number;
+  facesAdded: number;
+  skipped: number;
+}
+
+export interface FaceMatchSuggestion {
+  regionId: number;
+  personId: number;
+  personName: string;
+  similarity: number;
+}
+
+export function facesDownloadHaarModel(): Promise<FaceAiStatus> {
+  return invoke<FaceAiStatus>("faces_download_haar_model");
+}
+
+export function facesDetectLocal(opts?: {
+  fileIds?: number[];
+  limit?: number;
+}): Promise<FaceDetectResult> {
+  return invoke<FaceDetectResult>("faces_detect_local", opts ?? {});
+}
+
+export function facesSuggestMatches(minSimilarity?: number): Promise<FaceMatchSuggestion[]> {
+  return invoke<FaceMatchSuggestion[]>("faces_suggest_matches", { minSimilarity });
+}

@@ -17,6 +17,19 @@ const MAX_EMBEDDED_SCAN_BYTES: usize = 256 * 1024;
 const MAX_REGIONS_PER_FILE: usize = 200;
 const MAX_PERSON_NAME_CHARS: usize = 120;
 
+pub fn ensure_descriptor_column(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(face_regions)")?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    if !cols.iter().any(|c| c == "descriptor") {
+        conn.execute_batch("ALTER TABLE face_regions ADD COLUMN descriptor TEXT;")?;
+    }
+    conn.execute_batch("PRAGMA user_version = 9;")?;
+    Ok(())
+}
+
 pub fn migrate_v8(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "BEGIN;
@@ -38,7 +51,8 @@ pub fn migrate_v8(conn: &Connection) -> rusqlite::Result<()> {
              rotation    REAL    NOT NULL DEFAULT 0,
              region_type TEXT    NOT NULL DEFAULT 'Face',
              source      TEXT    NOT NULL DEFAULT 'manual',
-             confidence  REAL
+             confidence  REAL,
+             descriptor  TEXT
          );
          CREATE INDEX IF NOT EXISTS idx_face_regions_file   ON face_regions(file_id);
          CREATE INDEX IF NOT EXISTS idx_face_regions_person ON face_regions(person_id);
@@ -1210,6 +1224,326 @@ pub async fn faces_export_xmp(
         regions_written,
         skipped,
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceDetectResult {
+    pub scanned: usize,
+    pub faces_found: usize,
+    pub faces_added: usize,
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceMatchSuggestion {
+    pub region_id: i64,
+    pub person_id: i64,
+    pub person_name: String,
+    pub similarity: f32,
+}
+
+fn load_gray_for_detect(path: &Path) -> Option<image::GrayImage> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff") {
+        if let Ok(img) = image::open(path) {
+            return Some(img.to_luma8());
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn faces_download_haar_model(app: AppHandle) -> Result<FaceAiStatus, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let dir_clone = models_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::faces_ai::download_haar_model(&dir_clone))
+        .await
+        .map_err(|e| format!("Modellnedlasting avbrutt: {e}"))??;
+    faces_ai_status(app).await
+}
+
+#[tauri::command]
+pub async fn faces_detect_local(
+    app: AppHandle,
+    library: State<'_, LibraryState>,
+    file_ids: Option<Vec<i64>>,
+    limit: Option<usize>,
+) -> Result<FaceDetectResult, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let Some(model_path) = crate::faces_ai::find_haar_model(&models_dir) else {
+        return Err("Ingen lokal Haar-modell funnet i models-mappen. Last ned modellen først.".into());
+    };
+    let cascade = std::sync::Arc::new(crate::faces_ai::HaarCascade::load_from_path(&model_path)?);
+
+    let targets: Vec<(i64, PathBuf)> = {
+        let conn = library.lock_db();
+        let _ = ensure_descriptor_column(&conn);
+        if let Some(ids) = file_ids.filter(|v| !v.is_empty()) {
+            let mut out = Vec::new();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT f.id, r.path, f.rel_path
+                     FROM files f JOIN library_roots r ON r.id = f.root_id
+                     WHERE f.id = ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            for id in ids.into_iter().take(200) {
+                if let Some((fid, root, rel)) = stmt
+                    .query_row([id], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                {
+                    out.push((fid, db::join_rel(Path::new(&root), &rel)));
+                }
+            }
+            out
+        } else {
+            let batch_limit = limit.unwrap_or(40).clamp(1, 200);
+            let mut stmt = conn
+                .prepare(
+                    "SELECT f.id, r.path, f.rel_path
+                     FROM files f
+                     JOIN library_roots r ON r.id = f.root_id
+                     WHERE LOWER(f.ext) IN ('jpg','jpeg','png','webp','tif','tiff')
+                       AND NOT EXISTS (SELECT 1 FROM face_regions fr WHERE fr.file_id = f.id)
+                     ORDER BY COALESCE(f.captured_at, f.mtime) DESC
+                     LIMIT ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([batch_limit as i64], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (fid, root, rel) = row.map_err(|e| e.to_string())?;
+                out.push((fid, db::join_rel(Path::new(&root), &rel)));
+            }
+            out
+        }
+    };
+
+    let scanned = targets.len();
+    let results: Vec<(i64, Option<Vec<crate::faces_ai::DetectedFace>>)> =
+        tauri::async_runtime::spawn_blocking(move || {
+            targets
+                .into_par_iter()
+                .map(|(fid, path)| {
+                    let gray = load_gray_for_detect(&path);
+                    let faces = gray.map(|g| cascade.detect(&g));
+                    (fid, faces)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| format!("Lokal ansiktsdeteksjon avbrutt: {e}"))?;
+
+    let mut faces_found = 0usize;
+    let mut faces_added = 0usize;
+    let mut skipped = 0usize;
+
+    let conn = library.lock_db();
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    for (fid, maybe_faces) in results {
+        let Some(faces) = maybe_faces else {
+            skipped += 1;
+            continue;
+        };
+        faces_found += faces.len();
+        for f in faces {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM face_regions
+                     WHERE file_id = ?1
+                       AND ABS(x - ?2) < 0.04 AND ABS(y - ?3) < 0.04
+                       AND ABS(w - ?4) < 0.06 AND ABS(h - ?5) < 0.06
+                     LIMIT 1",
+                    params![fid, f.x, f.y, f.w, f.h],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if exists.is_some() {
+                continue;
+            }
+            let desc_json = if f.descriptor.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&f.descriptor).ok()
+            };
+            tx.execute(
+                "INSERT INTO face_regions (file_id, person_id, label, x, y, w, h, rotation, region_type, source, confidence, descriptor)
+                 VALUES (?1, NULL, '', ?2, ?3, ?4, ?5, 0, 'Face', 'ai', ?6, ?7)",
+                params![fid, f.x, f.y, f.w, f.h, f.confidence, desc_json],
+            )
+            .map_err(|e| e.to_string())?;
+            faces_added += 1;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+
+    Ok(FaceDetectResult {
+        scanned,
+        faces_found,
+        faces_added,
+        skipped,
+    })
+}
+
+#[tauri::command]
+pub async fn faces_suggest_matches(
+    library: State<'_, LibraryState>,
+    min_similarity: Option<f32>,
+) -> Result<Vec<FaceMatchSuggestion>, String> {
+    let min_sim = min_similarity.unwrap_or(0.68).clamp(0.3, 0.99);
+
+    // Samle navngitte + unavngitte regioner og beregn manglende deskriptorer lokalt.
+    let (named_raw, unnamed_raw): (
+        Vec<(i64, String, Option<String>, f64, f64, f64, f64, PathBuf)>,
+        Vec<(i64, Option<String>, f64, f64, f64, f64, PathBuf)>,
+    ) = {
+        let conn = library.lock_db();
+        let _ = ensure_descriptor_column(&conn);
+        let mut named = Vec::new();
+        let mut nstmt = conn
+            .prepare(
+                "SELECT p.id, p.name, fr.descriptor, fr.x, fr.y, fr.w, fr.h, r.path, f.rel_path
+                 FROM face_regions fr
+                 JOIN people p ON p.id = fr.person_id
+                 JOIN files f ON f.id = fr.file_id
+                 JOIN library_roots r ON r.id = f.root_id
+                 LIMIT 1000",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in nstmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, f64>(4)?,
+                    r.get::<_, f64>(5)?,
+                    r.get::<_, f64>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        {
+            let (pid, pname, desc, x, y, w, h, root, rel) = row.map_err(|e| e.to_string())?;
+            named.push((pid, pname, desc, x, y, w, h, db::join_rel(Path::new(&root), &rel)));
+        }
+
+        let mut unnamed = Vec::new();
+        let mut ustmt = conn
+            .prepare(
+                "SELECT fr.id, fr.descriptor, fr.x, fr.y, fr.w, fr.h, r.path, f.rel_path
+                 FROM face_regions fr
+                 JOIN files f ON f.id = fr.file_id
+                 JOIN library_roots r ON r.id = f.root_id
+                 WHERE fr.person_id IS NULL
+                 LIMIT 300",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in ustmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, f64>(4)?,
+                    r.get::<_, f64>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        {
+            let (rid, desc, x, y, w, h, root, rel) = row.map_err(|e| e.to_string())?;
+            unnamed.push((rid, desc, x, y, w, h, db::join_rel(Path::new(&root), &rel)));
+        }
+        (named, unnamed)
+    };
+
+    if named_raw.is_empty() || unnamed_raw.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let computed: Vec<FaceMatchSuggestion> = tauri::async_runtime::spawn_blocking(move || {
+        let mut named_vecs: Vec<(i64, String, Vec<f32>)> = Vec::new();
+        for (pid, pname, desc_opt, x, y, w, h, path) in named_raw {
+            let vec = desc_opt
+                .and_then(|s| serde_json::from_str::<Vec<f32>>(&s).ok())
+                .filter(|v| !v.is_empty())
+                .or_else(|| {
+                    load_gray_for_detect(&path)
+                        .map(|g| crate::faces_ai::compute_face_descriptor(&g, x, y, w, h))
+                });
+            if let Some(v) = vec.filter(|v| !v.is_empty()) {
+                named_vecs.push((pid, pname, v));
+            }
+        }
+        let mut out = Vec::new();
+        for (rid, desc_opt, x, y, w, h, path) in unnamed_raw {
+            let uvec = desc_opt
+                .and_then(|s| serde_json::from_str::<Vec<f32>>(&s).ok())
+                .filter(|v| !v.is_empty())
+                .or_else(|| {
+                    load_gray_for_detect(&path)
+                        .map(|g| crate::faces_ai::compute_face_descriptor(&g, x, y, w, h))
+                });
+            let Some(uv) = uvec.filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            let mut best: Option<(i64, String, f32)> = None;
+            for (pid, pname, nv) in &named_vecs {
+                let sim = crate::faces_ai::cosine_similarity(&uv, nv);
+                if sim >= min_sim && best.as_ref().is_none_or(|b| sim > b.2) {
+                    best = Some((*pid, pname.clone(), sim));
+                }
+            }
+            if let Some((person_id, person_name, similarity)) = best {
+                out.push(FaceMatchSuggestion {
+                    region_id: rid,
+                    person_id,
+                    person_name,
+                    similarity,
+                });
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| format!("Ansiktsmatching avbrutt: {e}"))?;
+
+    Ok(computed)
 }
 
 #[tauri::command]

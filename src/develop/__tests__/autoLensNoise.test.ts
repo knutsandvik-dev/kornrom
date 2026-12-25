@@ -43,4 +43,22 @@ describe("autoLensNoise", () => {
     expect(fallback.iso).toBeNull();
     expect(fallback.noiseLuma).toBeGreaterThan(0);
   });
+
+  it("applies camera-specific noise profiles by sensor size", async () => {
+    const { detectNoiseProfile, suggestNoiseFromCameraAndIso } = await import("../autoLensNoise");
+    expect(detectNoiseProfile("FUJIFILM X-T5").id).toBe("fujifilm_apsc");
+    expect(detectNoiseProfile("SONY ILCE-7M4").id).toBe("sony_ff");
+    expect(detectNoiseProfile("OM Digital OM-1").id).toBe("mft");
+    expect(detectNoiseProfile("Apple iPhone 15 Pro").id).toBe("smartphone");
+
+    const gfx = suggestNoiseFromCameraAndIso("FUJIFILM GFX100 II", "6400");
+    const ff = suggestNoiseFromCameraAndIso("SONY ILCE-7M4", "6400");
+    const mft = suggestNoiseFromCameraAndIso("Olympus E-M1 Mark III", "6400");
+    const phone = suggestNoiseFromCameraAndIso("Apple iPhone 15 Pro", "6400");
+
+    expect(phone.noiseLuma).toBeGreaterThan(mft.noiseLuma);
+    expect(mft.noiseLuma).toBeGreaterThan(ff.noiseLuma);
+    expect(ff.noiseLuma).toBeGreaterThan(gfx.noiseLuma);
+    expect(gfx.noiseDetail).toBeGreaterThan(phone.noiseDetail);
+  });
 });
