@@ -32,6 +32,7 @@ import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/
 import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
 import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
+import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
 import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
@@ -1836,6 +1837,7 @@ initCommandPalette(() => [
   { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
   { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
   { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog()) },
+  { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
 ]);
 const expTitleEl = document.getElementById("export-title");
 if (expTitleEl) {
@@ -2015,7 +2017,9 @@ void syncCatalogSettings();
   await refreshAll(true);
   // UI-24: show the library only after the initial refresh succeeds.
   document.getElementById("lumora-splash")?.remove();
-  maybeOpenOnboardingTour(() => openHelpDialog());
+  if (!maybeOpenSetupWizard(state.roots.length, () => void refreshAll(true))) {
+    maybeOpenOnboardingTour(() => openHelpDialog());
+  }
 
 }
 

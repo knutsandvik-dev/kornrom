@@ -1,6 +1,7 @@
 // Sentral Innstillinger-dialog (Ctrl+,): mapper for import/eksport, sikkerhetskopi og redigeringsvalg.
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import {
+  api,
   applyRelocatedFiles,
   getAppConfig,
   importLightroomLrcat,
@@ -17,10 +18,12 @@ import {
   type DefaultExportFormat,
   type DefaultNegativeMode,
   type ImportSubfolderMode,
+  type RootInfo,
 } from "../api";
 import { persistCatalogSetting } from "../util/catalogSettings";
 import { applyHtmlTranslations, getLocale, setLocale, t, type Locale } from "../i18n";
 import { createHelpBadge } from "./helpDialog";
+import { openSetupWizard } from "./setupWizard";
 import "./settingsDialog.css";
 
 const EDITOR_MODE_KEY = "kornrom.ui31.mode.v1";
@@ -310,7 +313,112 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   relocRow.append(relocPickBtn, relocApplyBtn);
   relocField.append(relocLabel, relocHint, relocRow, relocReport);
 
-  pathsPane.append(importPicker.wrap, subfolderField, exportPicker.wrap, relocField);
+  // --- Bibliotekets rotmapper ---
+  const rootsField = document.createElement("div");
+  rootsField.className = "kr-settings-field";
+  const rootsLabel = document.createElement("div");
+  rootsLabel.className = "kr-settings-label";
+  rootsLabel.textContent = t("settings.roots.label");
+  const rootsHint = document.createElement("p");
+  rootsHint.className = "kr-settings-hint";
+  rootsHint.textContent = t("settings.roots.hint");
+  const rootsBtns = document.createElement("div");
+  rootsBtns.className = "kr-settings-path-row";
+  const addRootBtn = btn(t("settings.roots.add"), "small is-primary");
+  const wizardBtn = btn(t("settings.roots.openWizard"), "small");
+  wizardBtn.addEventListener("click", () => {
+    dialog.close();
+    openSetupWizard();
+  });
+  rootsBtns.append(addRootBtn, wizardBtn);
+  const rootsListEl = document.createElement("div");
+  rootsListEl.className = "kr-roots-list";
+
+  let rootItems: RootInfo[] = [];
+  const renderRootsList = (): void => {
+    if (!rootItems.length) {
+      const empty = document.createElement("p");
+      empty.className = "kr-settings-hint";
+      empty.textContent = t("settings.roots.empty");
+      rootsListEl.replaceChildren(empty);
+      return;
+    }
+    rootsListEl.replaceChildren(
+      ...rootItems.map((r) => {
+        const row = document.createElement("div");
+        row.className = "kr-setup-root-row";
+        const meta = document.createElement("div");
+        meta.className = "kr-setup-root-meta";
+        const nm = document.createElement("span");
+        nm.className = "kr-setup-root-name";
+        const dot = document.createElement("span");
+        dot.className = `kr-setup-root-dot${r.online ? "" : " is-off"}`;
+        nm.append(dot, document.createTextNode(`${r.name} · ${t("settings.roots.files", { n: r.fileCount })}`));
+        const pt = document.createElement("span");
+        pt.className = "kr-setup-root-path";
+        pt.textContent = r.path;
+        pt.title = r.path;
+        meta.append(nm, pt);
+
+        const acts = document.createElement("div");
+        acts.className = "kr-root-actions";
+        const scanB = btn(t("settings.roots.rescan"));
+        scanB.disabled = !r.online;
+        scanB.addEventListener("click", async () => {
+          scanB.disabled = true;
+          try {
+            await api.rescanRoot(r.id);
+            setStatus(`${r.name}: skanner…`);
+          } catch (err) {
+            setStatus(String(err), true);
+          } finally {
+            scanB.disabled = !r.online;
+          }
+        });
+        const rmB = btn(t("settings.roots.remove"));
+        rmB.addEventListener("click", async () => {
+          try {
+            await api.removeLibraryRoot(r.id);
+            await loadRootsList();
+            window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
+          } catch (err) {
+            setStatus(String(err), true);
+          }
+        });
+        acts.append(scanB, rmB);
+        row.append(meta, acts);
+        return row;
+      }),
+    );
+  };
+
+  const loadRootsList = async (): Promise<void> => {
+    try {
+      rootItems = await api.libraryOverview();
+    } catch {
+      rootItems = [];
+    }
+    renderRootsList();
+  };
+
+  addRootBtn.addEventListener("click", async () => {
+    try {
+      const picked = await openDirDialog({ directory: true, multiple: true, title: t("settings.roots.add") });
+      const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (!paths.length) return;
+      const res = await api.addLibraryRoots(paths);
+      if (res.skipped.length) {
+        setStatus(res.skipped.map((s) => `${s.path}: ${s.reason}`).join(" · "), true);
+      }
+      await loadRootsList();
+      window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
+    } catch (err) {
+      setStatus(String(err), true);
+    }
+  });
+  rootsField.append(rootsLabel, rootsHint, rootsBtns, rootsListEl);
+
+  pathsPane.append(rootsField, importPicker.wrap, subfolderField, exportPicker.wrap, relocField);
 
   // --- Pane 2: Sikkerhetskopi og data ---
   const backupPane = document.createElement("div");
@@ -869,6 +977,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       defaultNegativeMode = loaded.defaultNegativeMode;
       backupDir = loaded.backupDir;
       autoBackupKeep = loaded.autoBackupKeep;
+      await loadRootsList();
       syncUi();
       setStatus("");
       saveBtn.disabled = false;
