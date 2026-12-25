@@ -2,11 +2,13 @@
 //
 // Koordinatene er normalisert i KILDEBILDET (0–1 av forhåndsvisningens bredde/høyde), så maskene
 // følger motivet – også når bildet beskjæres, roteres eller eksporteres i full oppløsning.
-//   gradert: (x1,y1) = full effekt, (x2,y2) = ingen effekt, myk overgang mellom
-//   radielt: (x1,y1) = senter, x2/y2 = radius (andel av bredde/høyde), feather = myk kant
-//   pensel:  strokes = penselstrøk (punkter i kildekoordinater, størrelse som andel av lengste side)
+//   gradert:   (x1,y1) = full effekt, (x2,y2) = ingen effekt, myk overgang mellom
+//   radielt:   (x1,y1) = senter, x2/y2 = radius (andel av bredde/høyde), feather = myk kant
+//   pensel:    strokes = penselstrøk (punkter i kildekoordinater, størrelse som andel av lengste side)
+//   lysstyrke: x1 = fra (0–1), y1 = til (0–1), feather = myk kant (0–100)
+//   farge:     x1 = fargetone (0–1 = 0–360°), y1 = bredde (0.02–0.5), x2 = min. metning (0–1), feather = myk kant
 
-export type MaskType = "linear" | "radial" | "brush";
+export type MaskType = "linear" | "radial" | "brush" | "luminance" | "color";
 
 export interface BrushStroke {
   /** Radius som andel av kildebildets lengste side. */
@@ -141,14 +143,16 @@ export function sanitizeMasks(input: unknown): LocalMask[] {
     if (out.length >= MAX_MASKS) break;
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
-    if (r.type !== "linear" && r.type !== "radial" && r.type !== "brush") continue;
+    if (r.type !== "linear" && r.type !== "radial" && r.type !== "brush" && r.type !== "luminance" && r.type !== "color") continue;
     const radial = r.type === "radial";
+    const isLum = r.type === "luminance";
+    const isCol = r.type === "color";
     const mask: LocalMask = {
       id: typeof r.id === "string" && r.id.length > 0 && r.id.length <= 40 ? r.id : newMaskId(),
       type: r.type,
-      x1: clamp(r.x1, -1, 2, 0.5),
-      y1: clamp(r.y1, -1, 2, radial ? 0.5 : 0.1),
-      x2: radial ? clamp(r.x2, 0.005, 2, 0.25) : clamp(r.x2, -1, 2, 0.5),
+      x1: isLum ? clamp(r.x1, 0, 1, 0.55) : isCol ? clamp(r.x1, 0, 1, 0.58) : clamp(r.x1, -1, 2, 0.5),
+      y1: isLum ? clamp(r.y1, 0, 1, 1.0) : isCol ? clamp(r.y1, 0.02, 0.5, 0.14) : clamp(r.y1, -1, 2, radial ? 0.5 : 0.1),
+      x2: radial ? clamp(r.x2, 0.005, 2, 0.25) : isCol ? clamp(r.x2, 0, 1, 0.18) : clamp(r.x2, -1, 2, 0.5),
       y2: radial ? clamp(r.y2, 0.005, 2, 0.25) : clamp(r.y2, -1, 2, 0.5),
       feather: clamp(r.feather, 0, 100, 60),
       invert: r.invert ? 1 : 0,

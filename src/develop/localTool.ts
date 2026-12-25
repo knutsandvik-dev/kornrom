@@ -78,7 +78,15 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
 
 const fmtDec = (s: string): string => (getLocale() === "en" ? s : s.replace(".", ","));
 const typeName = (type: LocalMask["type"]): string =>
-  type === "linear" ? t("loc.type.linear") : type === "radial" ? t("loc.type.radial") : t("loc.type.brush");
+  type === "linear"
+    ? t("loc.type.linear")
+    : type === "radial"
+      ? t("loc.type.radial")
+      : type === "brush"
+        ? t("loc.type.brush")
+        : type === "luminance"
+          ? t("loc.type.luminance")
+          : t("loc.type.color");
 const label = (m: LocalMask, i: number): string => `${typeName(m.type)} ${i + 1}`;
 
 function loadBrush(): BrushSettings {
@@ -128,6 +136,7 @@ export class LocalTool {
   private readonly paintButton: HTMLButtonElement;
   private readonly eraseBox: HTMLInputElement;
   private readonly brushInfo: HTMLParagraphElement;
+  private readonly rangeBox: HTMLDivElement;
   private readonly sliders = new Map<MaskAdjustKey, { row: HTMLDivElement; input: HTMLInputElement; out: HTMLOutputElement }>();
   private readonly brushSliders = new Map<"size" | "feather" | "flow", { input: HTMLInputElement; out: HTMLOutputElement }>();
 
@@ -162,6 +171,8 @@ export class LocalTool {
       ["linear", t("loc.add.linear"), t("loc.add.linearTip")],
       ["radial", t("loc.add.radial"), t("loc.add.radialTip")],
       ["brush", t("loc.add.brush"), t("loc.add.brushTip")],
+      ["luminance", t("loc.add.luminance"), t("loc.add.luminanceTip")],
+      ["color", t("loc.add.color"), t("loc.add.colorTip")],
     ] as const) {
       const b = document.createElement("button");
       b.type = "button";
@@ -229,6 +240,10 @@ export class LocalTool {
     this.brushInfo.className = "crop-help";
     this.brushBox.append(eraseRow, this.brushInfo);
 
+    this.rangeBox = document.createElement("div");
+    this.rangeBox.className = "brush-box";
+    this.rangeBox.hidden = true;
+
     this.editor = document.createElement("div");
     this.editor.className = "local-editor";
     for (const def of MASK_SLIDERS) {
@@ -289,7 +304,7 @@ export class LocalTool {
     help.className = "crop-help";
     help.textContent = t("loc.help");
 
-    slot.replaceChildren(add, this.list, this.brushBox, this.editor, showRow, overlayRow, help);
+    slot.replaceChildren(add, this.list, this.brushBox, this.rangeBox, this.editor, showRow, overlayRow, help);
     this.syncBrushControls();
     this.sync();
   }
@@ -336,12 +351,17 @@ export class LocalTool {
     const sel = masks.find((m) => m.id === this.selectedId);
     this.editor.hidden = !sel;
     this.brushBox.hidden = sel?.type !== "brush";
+    this.rangeBox.hidden = sel?.type !== "luminance" && sel?.type !== "color";
     if (sel?.type !== "brush" && this.paintOn) this.setPaint(false);
     if (sel) {
+      if (sel.type === "luminance" || sel.type === "color") {
+        this.renderRangeControls(sel, locked);
+      }
       for (const def of MASK_SLIDERS) {
         const s = this.sliders.get(def.key);
         if (!s) continue;
-        s.row.hidden = !!def.radialOnly && sel.type !== "radial";
+        s.row.hidden =
+          !!def.radialOnly && sel.type !== "radial" && sel.type !== "luminance" && sel.type !== "color";
         const val = sel[def.key] ?? def.def;
         s.input.value = String(val);
         s.input.disabled = locked;
@@ -596,8 +616,61 @@ export class LocalTool {
     this.commit(cloneMasks(this.host.settings().masks).filter((m) => m.id !== id));
   }
 
+  private renderRangeControls(sel: LocalMask, locked: boolean): void {
+    const mk = (
+      id: string,
+      labText: string,
+      min: number,
+      max: number,
+      step: number,
+      val: number,
+      fmt: (v: number) => string,
+      onChange: (v: number) => void,
+    ): HTMLDivElement => {
+      const row = document.createElement("div");
+      row.className = "slider-row";
+      const lab = document.createElement("label");
+      lab.htmlFor = id;
+      lab.textContent = labText;
+      const out = document.createElement("output");
+      out.htmlFor.add(id);
+      out.textContent = fmt(val);
+      const inp = document.createElement("input");
+      inp.type = "range";
+      inp.id = id;
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      inp.value = String(val);
+      inp.disabled = locked;
+      inp.addEventListener("input", () => {
+        const v = Number(inp.value);
+        out.textContent = fmt(v);
+        onChange(v);
+      });
+      inp.addEventListener("pointerdown", () => this.setSliderActive(true));
+      inp.addEventListener("pointerup", () => this.setSliderActive(false));
+      inp.addEventListener("pointercancel", () => this.setSliderActive(false));
+      row.append(lab, out, inp);
+      return row;
+    };
+
+    if (sel.type === "luminance") {
+      this.rangeBox.replaceChildren(
+        mk("loc-lum-lo", t("loc.range.lumLo"), 0, 100, 1, Math.round(sel.x1 * 100), (v) => `${Math.round(v)} %`, (v) => this.patchSelected({ x1: v / 100 })),
+        mk("loc-lum-hi", t("loc.range.lumHi"), 0, 100, 1, Math.round(sel.y1 * 100), (v) => `${Math.round(v)} %`, (v) => this.patchSelected({ y1: v / 100 })),
+      );
+    } else {
+      this.rangeBox.replaceChildren(
+        mk("loc-col-hue", t("loc.range.hue"), 0, 360, 1, Math.round(sel.x1 * 360), (v) => `${Math.round(v)}°`, (v) => this.patchSelected({ x1: v / 360 })),
+        mk("loc-col-wid", t("loc.range.width"), 2, 50, 1, Math.round(sel.y1 * 100), (v) => `${Math.round(v)} %`, (v) => this.patchSelected({ y1: v / 100 })),
+        mk("loc-col-sat", t("loc.range.minSat"), 0, 100, 1, Math.round(sel.x2 * 100), (v) => `${Math.round(v)} %`, (v) => this.patchSelected({ x2: v / 100 })),
+      );
+    }
+  }
+
   /** Ny maske, plassert i det som vises nå (følger beskjæring og rotasjon). */
-  private addMask(type: "linear" | "radial" | "brush"): void {
+  private addMask(type: LocalMask["type"]): void {
     const src = this.host.source();
     if (!src || this.host.locked()) {
       this.host.status(t("loc.openFirst"), true);
@@ -625,6 +698,12 @@ export class LocalTool {
       const [x1, y1] = toNorm(W / 2, H / 2);
       const r = 0.28 * Math.min(W, H);
       mask = { id: newMaskId(), type, x1, y1, x2: r / src.w, y2: r / src.h, ...base, exposure: 0.3 };
+    } else if (type === "luminance") {
+      // Standard: høylys / himmel (55–100 %).
+      mask = { id: newMaskId(), type, x1: 0.55, y1: 1.0, x2: 0, y2: 0, ...base, feather: 45, exposure: -0.4 };
+    } else if (type === "color") {
+      // Standard: blå himmel (209°), bredde 14 %, min. metning 18 %.
+      mask = { id: newMaskId(), type, x1: 0.58, y1: 0.14, x2: 0.18, y2: 0, ...base, feather: 50, exposure: -0.35 };
     } else {
       mask = { id: newMaskId(), type, x1: 0, y1: 0, x2: 0, y2: 0, ...base, exposure: 0.5, strokes: [] };
     }

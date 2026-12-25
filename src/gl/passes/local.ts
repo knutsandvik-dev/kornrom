@@ -83,7 +83,19 @@ uniform float uLocSat[${N}];
 uniform highp sampler2DArray uLocBrush;
 float gLocW[${N}];
 
-float kr_localWeight(int i) {
+float kr_rgbHue(vec3 s) {
+  float cMax = max(s.r, max(s.g, s.b));
+  float cMin = min(s.r, min(s.g, s.b));
+  float d = cMax - cMin;
+  if (d < 1e-4) return 0.0;
+  float h;
+  if (cMax == s.r) h = mod((s.g - s.b) / d, 6.0);
+  else if (cMax == s.g) h = (s.b - s.r) / d + 2.0;
+  else h = (s.r - s.g) / d + 4.0;
+  return h / 6.0;
+}
+
+float kr_localWeight(int i, vec3 linC) {
   vec4 g = uLocGeo[i];
   float w;
   if (uLocType[i] == 0) {
@@ -96,8 +108,32 @@ float kr_localWeight(int i) {
     float d = length((gSrcPx - g.xy * uTexSize) / r);
     float f = clamp(uLocFeather[i], 0.0, 1.0);
     w = 1.0 - smoothstep(1.0 - f, 1.0001, d);
-  } else {
+  } else if (uLocType[i] == 2) {
     w = texture(uLocBrush, vec3(gSrcPx / uTexSize, g.x)).r;
+  } else if (uLocType[i] == 3) {
+    // Lysstyrkemaske: g.x = fra, g.y = til i perseptuell sRGB-luminans.
+    vec3 s = pow(clamp(linC, 0.0, 1.0), vec3(1.0 / 2.2));
+    float l = dot(s, LUMA709);
+    float lo = min(g.x, g.y);
+    float hi = max(g.x, g.y);
+    float f = max(0.015, clamp(uLocFeather[i], 0.0, 1.0) * 0.35);
+    float wLo = smoothstep(lo - f, lo + f * 0.25, l);
+    float wHi = 1.0 - smoothstep(hi - f * 0.25, hi + f, l);
+    w = wLo * wHi;
+  } else {
+    // Fargemaske: g.x = hue (0–1), g.y = bredde, g.z = min. metning.
+    vec3 s = pow(clamp(linC, 0.0, 1.0), vec3(1.0 / 2.2));
+    float cMax = max(s.r, max(s.g, s.b));
+    float cMin = min(s.r, min(s.g, s.b));
+    float sat = cMax > 1e-4 ? (cMax - cMin) / cMax : 0.0;
+    float hue = kr_rgbHue(s);
+    float dh = abs(hue - g.x);
+    dh = min(dh, 1.0 - dh);
+    float hw = max(0.02, g.y);
+    float f = max(0.01, clamp(uLocFeather[i], 0.0, 1.0) * hw);
+    float wH = 1.0 - smoothstep(max(0.0, hw - f), hw + f * 0.5, dh);
+    float wS = smoothstep(g.z - 0.08, g.z + 0.10, sat);
+    w = wH * wS;
   }
   return uLocInvert[i] > 0.5 ? 1.0 - w : w;
 }
@@ -106,7 +142,7 @@ vec3 pass_local_linear(vec3 c) {
   for (int i = 0; i < ${N}; i++) gLocW[i] = 0.0;
   for (int i = 0; i < ${N}; i++) {
     if (i >= uLocCount) break;
-    float w = kr_localWeight(i);
+    float w = kr_localWeight(i, c);
     gLocW[i] = w;
     if (w <= 0.0) continue;
     float hlEv = uLocHighlights[i];
@@ -152,7 +188,8 @@ vec3 pass_local_linear(vec3 c) {
         }
         layer++;
       } else {
-        types[i] = m.type === "radial" ? 1 : 0;
+        types[i] =
+          m.type === "radial" ? 1 : m.type === "luminance" ? 3 : m.type === "color" ? 4 : 0;
         geo.set([m.x1, m.y1, m.x2, m.y2], i * 4);
       }
       feather[i] = m.feather / 100;
