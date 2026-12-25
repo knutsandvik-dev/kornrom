@@ -246,6 +246,29 @@ impl SFaceEmbedder {
         Ok(Self { plan })
     }
 
+    /// Beregner 128-dim L2-normalisert SFace-embedding etter 5-punkt similarity-alignment
+    /// (tilsvarende OpenCV `FaceRecognizerSF.alignCrop` mot kanonisk 112×112-ansiktsmal).
+    pub fn embed_aligned(&self, img: &DynamicImage, landmarks_norm: &[[f32; 2]; 5]) -> Option<Vec<f32>> {
+        let rgb: Cow<'_, RgbImage> = match img.as_rgb8() {
+            Some(r) => Cow::Borrowed(r),
+            None => Cow::Owned(img.to_rgb8()),
+        };
+        let iw = rgb.width() as f32;
+        let ih = rgb.height() as f32;
+        if iw < 16.0 || ih < 16.0 {
+            return None;
+        }
+        let src_pts: [[f32; 2]; 5] = [
+            [landmarks_norm[0][0] * iw, landmarks_norm[0][1] * ih],
+            [landmarks_norm[1][0] * iw, landmarks_norm[1][1] * ih],
+            [landmarks_norm[2][0] * iw, landmarks_norm[2][1] * ih],
+            [landmarks_norm[3][0] * iw, landmarks_norm[3][1] * ih],
+            [landmarks_norm[4][0] * iw, landmarks_norm[4][1] * ih],
+        ];
+        let aligned = align_face_112(&rgb, &src_pts)?;
+        self.embed_112_rgb(&aligned)
+    }
+
     pub fn embed_crop(&self, img: &DynamicImage, cx: f64, cy: f64, nw: f64, nh: f64) -> Option<Vec<f32>> {
         let rgb: Cow<'_, RgbImage> = match img.as_rgb8() {
             Some(r) => Cow::Borrowed(r),
@@ -267,6 +290,10 @@ impl SFaceEmbedder {
             SFACE_INPUT_SIZE as u32,
             FilterType::Triangle,
         );
+        self.embed_112_rgb(&resized)
+    }
+
+    fn embed_112_rgb(&self, resized: &RgbImage) -> Option<Vec<f32>> {
         // NCHW BGR f32 i [0..255] iht. OpenCV Zoo SFace.
         let plane = SFACE_INPUT_SIZE * SFACE_INPUT_SIZE;
         let mut data = vec![0.0_f32; 3 * plane];
@@ -297,6 +324,159 @@ impl SFaceEmbedder {
         }
         Some(vec)
     }
+}
+
+/// Kanoniske 5-punkt-koordinater for ArcFace/SFace 112×112-ansiktsalignment.
+const SFACE_REF_PTS: [[f32; 2]; 5] = [
+    [38.2946, 51.6963], // høyre øye (sett fra kameraet: venstre i bildet)
+    [73.5318, 51.5014], // venstre øye
+    [56.0252, 71.7366], // nesetipp
+    [41.5493, 92.3655], // høyre munnvik
+    [70.7299, 92.2041], // venstre munnvik
+];
+
+/// Beregner 2D similarity-transform (s*R, t) fra `dst` (112×112) tilbake til `src` (bildekoordinater)
+/// og bilineær-sampler et rettet 112×112 RGB-utsnitt.
+fn align_face_112(rgb: &RgbImage, src: &[[f32; 2]; 5]) -> Option<RgbImage> {
+    let mut mx = 0.0_f64;
+    let mut my = 0.0_f64;
+    let mut rx = 0.0_f64;
+    let mut ry = 0.0_f64;
+    for i in 0..5 {
+        mx += src[i][0] as f64;
+        my += src[i][1] as f64;
+        rx += SFACE_REF_PTS[i][0] as f64;
+        ry += SFACE_REF_PTS[i][1] as f64;
+    }
+    mx /= 5.0;
+    my /= 5.0;
+    rx /= 5.0;
+    ry /= 5.0;
+
+    // Løs invers transform: ref -> src, for enkel backward-warping uten hull.
+    let mut var_r = 0.0_f64;
+    let mut sum_dot = 0.0_f64;
+    let mut sum_cross = 0.0_f64;
+    for i in 0..5 {
+        let dx = SFACE_REF_PTS[i][0] as f64 - rx;
+        let dy = SFACE_REF_PTS[i][1] as f64 - ry;
+        let sx = src[i][0] as f64 - mx;
+        let sy = src[i][1] as f64 - my;
+        var_r += dx * dx + dy * dy;
+        sum_dot += dx * sx + dy * sy;
+        sum_cross += dx * sy - dy * sx;
+    }
+    if var_r < 1e-6 {
+        return None;
+    }
+    let a = sum_dot / var_r;
+    let b = sum_cross / var_r;
+    let scale = (a * a + b * b).sqrt();
+    if !scale.is_finite() || scale < 0.05 || scale > 100.0 {
+        return None;
+    }
+    let tx = mx - (a * rx - b * ry);
+    let ty = my - (b * rx + a * ry);
+
+    let w = rgb.width() as i32;
+    let h = rgb.height() as i32;
+    let mut out = RgbImage::new(SFACE_INPUT_SIZE as u32, SFACE_INPUT_SIZE as u32);
+    for y in 0..SFACE_INPUT_SIZE {
+        let yf = y as f64;
+        for x in 0..SFACE_INPUT_SIZE {
+            let xf = x as f64;
+            let sx = a * xf - b * yf + tx;
+            let sy = b * xf + a * yf + ty;
+            let x0 = sx.floor() as i32;
+            let y0 = sy.floor() as i32;
+            let fx = (sx - x0 as f64) as f32;
+            let fy = (sy - y0 as f64) as f32;
+            let sample = |ix: i32, iy: i32| -> [f32; 3] {
+                let cx = ix.clamp(0, w - 1) as u32;
+                let cy = iy.clamp(0, h - 1) as u32;
+                let p = rgb.get_pixel(cx, cy).0;
+                [p[0] as f32, p[1] as f32, p[2] as f32]
+            };
+            let p00 = sample(x0, y0);
+            let p10 = sample(x0 + 1, y0);
+            let p01 = sample(x0, y0 + 1);
+            let p11 = sample(x0 + 1, y0 + 1);
+            let mut px = [0u8; 3];
+            for c in 0..3 {
+                let top = p00[c] * (1.0 - fx) + p10[c] * fx;
+                let bot = p01[c] * (1.0 - fx) + p11[c] * fx;
+                px[c] = (top * (1.0 - fy) + bot * fy).round().clamp(0.0, 255.0) as u8;
+            }
+            out.put_pixel(x as u32, y as u32, image::Rgb(px));
+        }
+    }
+    Some(out)
+}
+
+/// Geometrisk sannsynlighetssjekk på YuNet sine 5 ansiktspunkter – fjerner falske treff i trær/stein/gress.
+fn landmarks_are_plausible(x0: f32, y0: f32, bw: f32, bh: f32, kps: &[[f32; 2]; 5]) -> bool {
+    if bw <= 1.0 || bh <= 1.0 {
+        return false;
+    }
+    let mx = bw * 0.25;
+    let my = bh * 0.25;
+    for p in kps {
+        if !p[0].is_finite() || !p[1].is_finite() {
+            return false;
+        }
+        if p[0] < x0 - mx || p[0] > x0 + bw + mx || p[1] < y0 - my || p[1] > y0 + bh + my {
+            return false;
+        }
+    }
+    let eye_dx = kps[1][0] - kps[0][0];
+    let eye_dy = kps[1][1] - kps[0][1];
+    let eye_dist = (eye_dx * eye_dx + eye_dy * eye_dy).sqrt();
+    if eye_dist < bw * 0.14 || eye_dist > bw * 0.88 {
+        return false;
+    }
+    // Gjennomsnittlig øyelinje over nese, nese over munn (romslig margin for hodehelning).
+    let eye_y = (kps[0][1] + kps[1][1]) * 0.5;
+    let nose_y = kps[2][1];
+    let mouth_y = (kps[3][1] + kps[4][1]) * 0.5;
+    if nose_y <= eye_y - bh * 0.05 || mouth_y <= nose_y - bh * 0.05 {
+        return false;
+    }
+    if (mouth_y - eye_y) < bh * 0.16 {
+        return false;
+    }
+    true
+}
+
+/// Varians til 3×3 Laplacian over gråskalautsnittet – fanger opp svært uklare bakgrunnsansikter.
+pub fn sharpness_laplacian(gray: &image::GrayImage) -> f32 {
+    let w = gray.width() as usize;
+    let h = gray.height() as usize;
+    if w < 4 || h < 4 {
+        return 0.0;
+    }
+    let raw = gray.as_raw();
+    let mut sum = 0.0_f64;
+    let mut sq = 0.0_f64;
+    let mut count = 0usize;
+    for y in 1..(h - 1) {
+        let row = y * w;
+        for x in 1..(w - 1) {
+            let c = raw[row + x] as f64;
+            let lap = raw[row - w + x] as f64
+                + raw[row + w + x] as f64
+                + raw[row + x - 1] as f64
+                + raw[row + x + 1] as f64
+                - 4.0 * c;
+            sum += lap;
+            sq += lap * lap;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    let mean = sum / count as f64;
+    ((sq / count as f64) - mean * mean).max(0.0) as f32
 }
 
 impl YuNetDetector {
@@ -387,7 +567,7 @@ impl YuNetDetector {
             outputs.get(idx).map(|t| &**t)
         };
 
-        let mut raw_boxes: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+        let mut raw_boxes: Vec<(f32, f32, f32, f32, f32, Option<[[f32; 2]; 5]>)> = Vec::new();
         for (si, stride) in [8usize, 16, 32].into_iter().enumerate() {
             let (Some(cls_t), Some(obj_t), Some(bbox_t)) = (
                 find_out(&format!("cls_{stride}"), si),
@@ -396,6 +576,9 @@ impl YuNetDetector {
             ) else {
                 continue;
             };
+            let kps_slice = find_out(&format!("kps_{stride}"), 9 + si)
+                .and_then(|t| t.to_plain_array_view::<f32>().ok())
+                .and_then(|v| v.as_slice().map(|s| s.to_vec()));
             let (Ok(cls_v), Ok(obj_v), Ok(bbox_v)) = (
                 cls_t.to_plain_array_view::<f32>(),
                 obj_t.to_plain_array_view::<f32>(),
@@ -432,19 +615,36 @@ impl YuNetDetector {
                     let bh = bbox[b + 3].clamp(-6.0, 6.0).exp() * stride as f32;
                     let x0 = cx - bw * 0.5;
                     let y0 = cy - bh * 0.5;
-                    raw_boxes.push((x0, y0, bw, bh, score));
+                    let kps = kps_slice.as_ref().and_then(|ks| {
+                        let base = i * 10;
+                        if ks.len() < base + 10 {
+                            return None;
+                        }
+                        let mut pts = [[0.0_f32; 2]; 5];
+                        for k in 0..5 {
+                            pts[k][0] = (c as f32 + ks[base + k * 2]) * stride as f32;
+                            pts[k][1] = (r as f32 + ks[base + k * 2 + 1]) * stride as f32;
+                        }
+                        Some(pts)
+                    });
+                    if let Some(ref pts) = kps {
+                        if !landmarks_are_plausible(x0, y0, bw, bh, pts) {
+                            continue;
+                        }
+                    }
+                    raw_boxes.push((x0, y0, bw, bh, score, kps));
                 }
             }
         }
 
-        let kept = nms(&mut raw_boxes, nms_thresh);
+        let kept = nms_with_kps(&mut raw_boxes, nms_thresh);
         if kept.is_empty() {
             return Vec::new();
         }
         // Konverter kun utsnitt av hvert funnet ansikt til gråskala (0 ms når 0 ansikter).
-        let min_face_px = if orig_w.max(orig_h) <= 600.0 { 16.0 } else { 20.0 };
+        let min_face_px = if orig_w.max(orig_h) <= 600.0 { 18.0 } else { 24.0 };
         kept.into_iter()
-            .filter_map(|(x0, y0, bw, bh, score)| {
+            .filter_map(|(x0, y0, bw, bh, score, kps_canvas)| {
                 // Av-letterbox tilbake til normaliserte [0..1] bildekoordinater.
                 let ox0 = (x0 - pad_x as f32) / s;
                 let oy0 = (y0 - pad_y as f32) / s;
@@ -467,6 +667,19 @@ impl YuNetDetector {
                 let crop_h = (nh * orig_h as f64).round().max(2.0).min(orig_h as f64 - crop_y as f64) as u32;
                 let crop_rgb = image::imageops::crop_imm(&*rgb, crop_x, crop_y, crop_w, crop_h).to_image();
                 let crop_gray = DynamicImage::ImageRgb8(crop_rgb).to_luma8();
+                let sharpness = sharpness_laplacian(&crop_gray);
+                // Hopp over ekstremt uklare bakgrunnsansikter med mindre selvtilliten er svært høy.
+                if sharpness < 18.0 && score < 0.96 {
+                    return None;
+                }
+                let landmarks = kps_canvas.map(|pts| {
+                    let mut out_pts = [[0.0_f32; 2]; 5];
+                    for k in 0..5 {
+                        out_pts[k][0] = (((pts[k][0] - pad_x as f32) / s) / orig_w).clamp(0.0, 1.0);
+                        out_pts[k][1] = (((pts[k][1] - pad_y as f32) / s) / orig_h).clamp(0.0, 1.0);
+                    }
+                    out_pts
+                });
                 let descriptor = compute_face_descriptor(&crop_gray, 0.5, 0.5, 1.0, 1.0);
                 Some(DetectedFace {
                     x: cx,
@@ -475,6 +688,8 @@ impl YuNetDetector {
                     h: nh,
                     confidence: score as f64,
                     descriptor,
+                    landmarks,
+                    sharpness,
                 })
             })
             .collect()
@@ -508,6 +723,23 @@ fn nms(boxes: &mut Vec<(f32, f32, f32, f32, f32)>, thresh: f32) -> Vec<(f32, f32
     keep
 }
 
+type RawFaceBox = (f32, f32, f32, f32, f32, Option<[[f32; 2]; 5]>);
+
+fn nms_with_kps(boxes: &mut Vec<RawFaceBox>, thresh: f32) -> Vec<RawFaceBox> {
+    boxes.sort_by(|a, b| b.4.partial_cmp(&a.4).unwrap_or(std::cmp::Ordering::Equal));
+    let mut keep: Vec<RawFaceBox> = Vec::new();
+    for &cand in boxes.iter() {
+        let ca = (cand.0, cand.1, cand.2, cand.3, cand.4);
+        if keep
+            .iter()
+            .all(|k| iou_xywh(&(k.0, k.1, k.2, k.3, k.4), &ca) < thresh)
+        {
+            keep.push(cand);
+        }
+    }
+    keep
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +750,41 @@ mod tests {
         assert!(validate_yunet_url("https://evil.example/yunet.onnx").is_err());
         assert!(validate_sface_url(SFACE_MODEL_URL).is_ok());
         assert!(validate_sface_url("https://evil.example/sface.onnx").is_err());
+    }
+
+    #[test]
+    fn validates_landmark_geometry_and_alignment() {
+        let good = [
+            [38.0, 51.0],
+            [74.0, 51.0],
+            [56.0, 72.0],
+            [42.0, 92.0],
+            [70.0, 92.0],
+        ];
+        assert!(landmarks_are_plausible(10.0, 15.0, 95.0, 105.0, &good));
+        // Falsk geometri: munn over øyne (typisk støy i trær/stein).
+        let bad = [
+            [38.0, 80.0],
+            [74.0, 80.0],
+            [56.0, 60.0],
+            [42.0, 30.0],
+            [70.0, 30.0],
+        ];
+        assert!(!landmarks_are_plausible(10.0, 15.0, 95.0, 105.0, &bad));
+        // Alignment på gyldig bilde gir 112×112 RGB.
+        let img = RgbImage::new(160, 160);
+        let aligned = align_face_112(&img, &good).expect("align 112");
+        assert_eq!(aligned.dimensions(), (112, 112));
+        // Uniformt bilde har 0 skarphet, sjakkmønster har høy skarphet.
+        let flat = image::GrayImage::new(32, 32);
+        assert!(sharpness_laplacian(&flat) < 1e-3);
+        let mut sharp = image::GrayImage::new(32, 32);
+        for y in 0..32 {
+            for x in 0..32 {
+                sharp.put_pixel(x, y, image::Luma([if (x + y) % 2 == 0 { 0 } else { 255 }]));
+            }
+        }
+        assert!(sharpness_laplacian(&sharp) > 1000.0);
     }
 
     #[test]

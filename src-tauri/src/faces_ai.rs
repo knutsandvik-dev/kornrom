@@ -60,6 +60,10 @@ pub struct DetectedFace {
     pub h: f64,
     pub confidence: f64,
     pub descriptor: Vec<f32>,
+    /// Valgfrie 5 ansiktspunkter (normalisert 0..1): [h.øye, v.øye, nese, h.munn, v.munn].
+    pub landmarks: Option<[[f32; 2]; 5]>,
+    /// Skarphetsmål (Laplacian-varians). Brukes kun i minne for filtrering av uklare treff.
+    pub sharpness: f32,
 }
 
 fn validate_model_url(url: &str) -> Result<(), String> {
@@ -383,6 +387,8 @@ impl HaarCascade {
                     h: nh,
                     confidence: (score as f64).clamp(0.1, 0.99),
                     descriptor,
+                    landmarks: None,
+                    sharpness: 0.0,
                 }
             })
             .collect()

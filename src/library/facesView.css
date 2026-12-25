@@ -351,6 +351,24 @@ dialog.kr-faces-dlg::backdrop {
   background: rgba(111, 211, 167, 0.15);
   color: #8ee0bc;
 }
+.kr-faces-badge.is-low {
+  background: rgba(224, 120, 96, 0.18);
+  color: #f0a899;
+}
+.kr-faces-cluster {
+  margin-bottom: 18px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+}
+.kr-faces-cluster-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
 
 .kr-faces-box-overlay {
   position: absolute;

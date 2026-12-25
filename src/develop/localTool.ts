@@ -342,10 +342,11 @@ export class LocalTool {
         const s = this.sliders.get(def.key);
         if (!s) continue;
         s.row.hidden = !!def.radialOnly && sel.type !== "radial";
-        s.input.value = String(sel[def.key]);
+        const val = sel[def.key] ?? def.def;
+        s.input.value = String(val);
         s.input.disabled = locked;
-        s.out.textContent = def.format(sel[def.key]);
-        s.row.classList.toggle("changed", sel[def.key] !== def.def);
+        s.out.textContent = def.format(val);
+        s.row.classList.toggle("changed", val !== def.def);
       }
       this.invertRow.hidden = sel.type === "linear";
       this.invertBox.checked = !!sel.invert;

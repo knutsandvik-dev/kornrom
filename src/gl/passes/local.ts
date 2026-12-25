@@ -16,6 +16,8 @@ const geo = new Float32Array(N * 4);
 const feather = new Float32Array(N);
 const invert = new Float32Array(N);
 const exposure = new Float32Array(N);
+const highlights = new Float32Array(N);
+const shadows = new Float32Array(N);
 const wb = new Float32Array(N * 3);
 const contrast = new Float32Array(N);
 const saturation = new Float32Array(N);
@@ -73,6 +75,8 @@ uniform vec4 uLocGeo[${N}];
 uniform float uLocFeather[${N}];
 uniform float uLocInvert[${N}];
 uniform float uLocExp[${N}];
+uniform float uLocHighlights[${N}];
+uniform float uLocShadows[${N}];
 uniform vec3 uLocWb[${N}];
 uniform float uLocContrast[${N}];
 uniform float uLocSat[${N}];
@@ -105,7 +109,17 @@ vec3 pass_local_linear(vec3 c) {
     float w = kr_localWeight(i);
     gLocW[i] = w;
     if (w <= 0.0) continue;
-    c *= exp2(uLocExp[i] * w) * pow(uLocWb[i], vec3(w));
+    float hlEv = uLocHighlights[i];
+    float shEv = uLocShadows[i];
+    float localEv = uLocExp[i];
+    if (abs(hlEv) > 0.001 || abs(shEv) > 0.001) {
+      float lum = max(dot(max(c, 0.0), LUMA709), 1e-6);
+      float ev = log2(lum / 0.18);
+      float sMask = 1.0 - smoothstep(-4.2, 0.1, ev);
+      float hMask = smoothstep(-0.6, 2.0, ev);
+      localEv += hlEv * hMask + shEv * sMask;
+    }
+    c *= exp2(localEv * w) * pow(uLocWb[i], vec3(w));
   }
   return c;
 }`,
@@ -144,6 +158,8 @@ vec3 pass_local_linear(vec3 c) {
       feather[i] = m.feather / 100;
       invert[i] = m.invert ? 1 : 0;
       exposure[i] = m.exposure;
+      highlights[i] = ((m.highlights ?? 0) / 100) * 1.4;
+      shadows[i] = ((m.shadows ?? 0) / 100) * 1.4;
       wb.set(whiteBalanceGains(m.temperature, 0), i * 3);
       contrast[i] = (m.contrast / 100) * 0.5;
       saturation[i] = m.saturation / 100;
@@ -161,6 +177,8 @@ vec3 pass_local_linear(vec3 c) {
     gl.uniform1fv(loc("uLocFeather"), feather);
     gl.uniform1fv(loc("uLocInvert"), invert);
     gl.uniform1fv(loc("uLocExp"), exposure);
+    gl.uniform1fv(loc("uLocHighlights"), highlights);
+    gl.uniform1fv(loc("uLocShadows"), shadows);
     gl.uniform3fv(loc("uLocWb"), wb);
     gl.uniform1fv(loc("uLocContrast"), contrast);
     gl.uniform1fv(loc("uLocSat"), saturation);

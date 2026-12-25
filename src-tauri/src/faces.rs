@@ -1086,6 +1086,135 @@ pub async fn faces_clear_unassigned_ai(
 }
 
 #[tauri::command]
+pub async fn faces_cleanup_low_quality(
+    library: State<'_, LibraryState>,
+    min_confidence: Option<f64>,
+    min_size: Option<f64>,
+) -> Result<usize, String> {
+    let conf = min_confidence.unwrap_or(0.88).clamp(0.1, 0.99);
+    let size = min_size.unwrap_or(0.045).clamp(0.01, 0.30);
+    let conn = library.lock_db();
+    let deleted = conn
+        .execute(
+            "DELETE FROM face_regions
+             WHERE person_id IS NULL
+               AND source = 'ai'
+               AND ((confidence IS NOT NULL AND confidence < ?1)
+                    OR (w < ?2 AND h < ?2))",
+            params![conf, size],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(deleted)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceCluster {
+    pub id: usize,
+    pub region_ids: Vec<i64>,
+    pub size: usize,
+    pub avg_similarity: f32,
+}
+
+fn cluster_descriptors(
+    items: &[(i64, Vec<f32>)],
+    min_sim_sface: f32,
+    min_sim_legacy: f32,
+) -> Vec<FaceCluster> {
+    let mut used = vec![false; items.len()];
+    let mut clusters: Vec<FaceCluster> = Vec::new();
+    for i in 0..items.len() {
+        if used[i] || items[i].1.is_empty() {
+            continue;
+        }
+        let seed_len = items[i].1.len();
+        let min_sim = if seed_len == 128 { min_sim_sface } else { min_sim_legacy };
+        used[i] = true;
+        let mut group = vec![items[i].0];
+        let mut sim_sum = 0.0_f32;
+        let mut sim_cnt = 0usize;
+        for j in (i + 1)..items.len() {
+            if used[j] || items[j].1.len() != seed_len {
+                continue;
+            }
+            let sim = crate::faces_ai::cosine_similarity(&items[i].1, &items[j].1);
+            if sim >= min_sim {
+                used[j] = true;
+                group.push(items[j].0);
+                sim_sum += sim;
+                sim_cnt += 1;
+            }
+        }
+        if group.len() >= 2 {
+            clusters.push(FaceCluster {
+                id: clusters.len(),
+                size: group.len(),
+                region_ids: group,
+                avg_similarity: if sim_cnt > 0 { sim_sum / sim_cnt as f32 } else { 0.0 },
+            });
+        }
+    }
+    clusters.sort_by(|a, b| b.size.cmp(&a.size));
+    for (idx, c) in clusters.iter_mut().enumerate() {
+        c.id = idx;
+    }
+    clusters
+}
+
+#[tauri::command]
+pub async fn faces_cluster_unassigned(
+    app: AppHandle,
+    library: State<'_, LibraryState>,
+    min_similarity: Option<f32>,
+) -> Result<Vec<FaceCluster>, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let has_sface = crate::faces_onnx::find_sface_model(&models_dir).is_some();
+    let min_sim_sface = min_similarity.unwrap_or(0.40).clamp(0.25, 0.99);
+    let min_sim_legacy = min_similarity.unwrap_or(0.76).clamp(0.40, 0.99);
+
+    let rows: Vec<(i64, Option<String>)> = {
+        let conn = library.lock_db();
+        let _ = ensure_descriptor_column(&conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, descriptor
+                 FROM face_regions
+                 WHERE person_id IS NULL AND descriptor IS NOT NULL
+                 ORDER BY COALESCE(confidence, 0) DESC, id ASC
+                 LIMIT 600",
+            )
+            .map_err(|e| e.to_string())?;
+        let out = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        out
+    };
+
+    let items: Vec<(i64, Vec<f32>)> = rows
+        .into_iter()
+        .filter_map(|(id, desc)| {
+            let vec = serde_json::from_str::<Vec<f32>>(&desc?).ok()?;
+            if vec.is_empty() {
+                return None;
+            }
+            // Prioriter 128-dim SFace når SFace-modell er aktiv.
+            if has_sface && vec.len() != 128 {
+                return None;
+            }
+            Some((id, vec))
+        })
+        .collect();
+
+    Ok(cluster_descriptors(&items, min_sim_sface, min_sim_legacy))
+}
+
+#[tauri::command]
 pub async fn faces_rename_person(
     library: State<'_, LibraryState>,
     person_id: i64,
@@ -1521,11 +1650,16 @@ pub async fn faces_detect_local(
                 .into_par_iter()
                 .map(|(fid, path, size, mtime)| {
                     let faces = load_image_for_detect_fast(&cache_dir, &path, size, mtime).map(|img| {
-                        let mut list = yunet.detect(&img, 0.85, 0.30);
+                        let mut list = yunet.detect(&img, 0.88, 0.30);
                         if let Some(ref emb) = sface {
                             for f in &mut list {
-                                if let Some(v) = emb.embed_crop(&img, f.x, f.y, f.w, f.h) {
-                                    f.descriptor = v;
+                                let v = f
+                                    .landmarks
+                                    .as_ref()
+                                    .and_then(|kps| emb.embed_aligned(&img, kps))
+                                    .or_else(|| emb.embed_crop(&img, f.x, f.y, f.w, f.h));
+                                if let Some(vec) = v {
+                                    f.descriptor = vec;
                                 }
                             }
                         }
@@ -1922,6 +2056,21 @@ mod tests {
         let updated = upsert_mwg_rs_xmp(Some(existing), &regs);
         assert!(updated.contains("xmp:Rating=\"5\""));
         assert_eq!(parse_mwg_rs_regions(&updated).len(), 1);
+    }
+
+    #[test]
+    fn clusters_matching_face_descriptors() {
+        let items = vec![
+            (1, vec![1.0, 0.0, 0.0, 0.0]),
+            (2, vec![0.98, 0.1, 0.0, 0.0]),
+            (3, vec![0.0, 1.0, 0.0, 0.0]),
+            (4, vec![0.05, 0.99, 0.0, 0.0]),
+            (5, vec![0.0, 0.0, 1.0, 0.0]),
+        ];
+        let clusters = cluster_descriptors(&items, 0.4, 0.76);
+        assert_eq!(clusters.len(), 2);
+        assert_eq!(clusters[0].size, 2);
+        assert_eq!(clusters[1].size, 2);
     }
 
     #[test]

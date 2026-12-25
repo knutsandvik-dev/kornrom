@@ -34,6 +34,10 @@ export interface LocalMask {
   invert: number;
   /** EV, −4…4 */
   exposure: number;
+  /** Lokale høylys, −100…100 */
+  highlights?: number;
+  /** Lokale skygger, −100…100 */
+  shadows?: number;
   contrast: number;
   temperature: number;
   saturation: number;
@@ -41,7 +45,7 @@ export interface LocalMask {
   strokes?: BrushStroke[];
 }
 
-export type MaskAdjustKey = "exposure" | "contrast" | "temperature" | "saturation" | "feather";
+export type MaskAdjustKey = "exposure" | "highlights" | "shadows" | "contrast" | "temperature" | "saturation" | "feather";
 
 export const MAX_MASKS = 8;
 /** Maks antall tall (x og y) i alle strøk i én penselmaske – holder sidecar-filen liten. */
@@ -59,6 +63,8 @@ export const MASK_SLIDERS: {
   radialOnly?: boolean;
 }[] = [
   { key: "exposure", label: "Eksponering", min: -4, max: 4, step: 0.01, def: 0, format: (v) => `${sign(v)}${Math.abs(v).toFixed(2).replace(".", ",")} EV` },
+  { key: "highlights", label: "Høylys", min: -100, max: 100, step: 1, def: 0, format: (v) => `${sign(v)}${Math.abs(Math.round(v))}` },
+  { key: "shadows", label: "Skygger", min: -100, max: 100, step: 1, def: 0, format: (v) => `${sign(v)}${Math.abs(Math.round(v))}` },
   { key: "contrast", label: "Kontrast", min: -100, max: 100, step: 1, def: 0, format: (v) => `${sign(v)}${Math.abs(Math.round(v))}` },
   { key: "temperature", label: "Temperatur", min: -100, max: 100, step: 1, def: 0, format: (v) => `${sign(v)}${Math.abs(Math.round(v))}` },
   { key: "saturation", label: "Metning", min: -100, max: 100, step: 1, def: 0, format: (v) => `${sign(v)}${Math.abs(Math.round(v))}` },
@@ -147,6 +153,8 @@ export function sanitizeMasks(input: unknown): LocalMask[] {
       feather: clamp(r.feather, 0, 100, 60),
       invert: r.invert ? 1 : 0,
       exposure: clamp(r.exposure, -4, 4, 0),
+      highlights: clamp(r.highlights, -100, 100, 0),
+      shadows: clamp(r.shadows, -100, 100, 0),
       contrast: clamp(r.contrast, -100, 100, 0),
       temperature: clamp(r.temperature, -100, 100, 0),
       saturation: clamp(r.saturation, -100, 100, 0),

@@ -122,17 +122,58 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Valgfri kodesignering og notarisering — aktiveres automatisk når secrets legges inn i repoet.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: "Skimre v__VERSION__"
           releaseBody: |
             Installasjonsfiler for Skimre v__VERSION__.
 
-            - **Windows:** `-setup.exe` (NSIS). Appen er ikke signert, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
-            - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert – høyreklikk → «Åpne» første gang.
+            - **Windows:** `-setup.exe` (NSIS). Appen er ikke signert ennå, så SmartScreen kan advare – velg «Mer info» → «Kjør likevel».
+            - **macOS:** `.dmg` (`aarch64` = Apple Silicon, `x64` = Intel). Ikke notarisert ennå – høyreklikk → «Åpne» første gang.
             - **Linux:** `.deb` (Ubuntu/Pop!_OS), `.rpm` (Fedora) eller `.AppImage`.
+            - **Verifisering:** Sjekk nedlastede filer mot `SHA256SUMS.txt` på utgivelsen.
 
             Skimre bruker LibRaw (CDDL 1.0) – se THIRD_PARTY_NOTICES.md.
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+  checksums:
+    name: SHA-256 sjekksummer
+    needs: build
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Generer og last opp SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$TAG" != v* ]]; then
+            echo "Hopper over sjekksummer for ikke-tagg ($TAG)."
+            exit 0
+          fi
+          mkdir -p dist-assets
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist-assets --skip-existing || exit 0
+          cd dist-assets
+          rm -f SHA256SUMS.txt
+          ls -A > /dev/null
+          FILES=$(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt | sort)
+          if [ -z "$FILES" ]; then
+            echo "Ingen release-filer å sjekksumme."
+            exit 0
+          fi
+          sha256sum $FILES > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber

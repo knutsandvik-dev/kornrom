@@ -907,6 +907,21 @@ export function facesClearUnassignedAi(): Promise<number> {
   return invoke<number>("faces_clear_unassigned_ai");
 }
 
+export function facesCleanupLowQuality(minConfidence = 0.88, minSize = 0.045): Promise<number> {
+  return invoke<number>("faces_cleanup_low_quality", { minConfidence, minSize });
+}
+
+export interface FaceCluster {
+  id: number;
+  regionIds: number[];
+  size: number;
+  avgSimilarity: number;
+}
+
+export function facesClusterUnassigned(minSimilarity?: number): Promise<FaceCluster[]> {
+  return invoke<FaceCluster[]>("faces_cluster_unassigned", { minSimilarity });
+}
+
 export function facesRenamePerson(personId: number, newName: string): Promise<void> {
   return invoke<void>("faces_rename_person", { personId, newName });
 }

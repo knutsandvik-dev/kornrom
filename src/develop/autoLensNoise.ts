@@ -75,6 +75,26 @@ const CAMERA_NOISE_PROFILES: Array<{ match: RegExp; profile: CameraNoiseProfile 
     profile: { id: "lumix_ff", label: "Panasonic Lumix fullformat", lumaScale: 0.80, colorScale: 0.82, detailOffset: 5, baseIso: 400 },
   },
   {
+    match: /hasselblad|\bx[12]d\b|\b907x\b/i,
+    profile: { id: "hasselblad_mf", label: "Hasselblad (mellomformat)", lumaScale: 0.70, colorScale: 0.74, detailOffset: 9, baseIso: 400 },
+  },
+  {
+    match: /nikon.*\b(z\s*50|z\s*fc|z\s*30|d7\d{3}|d5\d{3}|d500)\b/i,
+    profile: { id: "nikon_apsc", label: "Nikon DX (APS-C)", lumaScale: 0.96, colorScale: 0.94, detailOffset: 3, baseIso: 250 },
+  },
+  {
+    match: /canon.*\b(eos\s*r7|eos\s*r10|eos\s*r50|eos\s*r100|eos\s*m\d|90d|80d|7d)\b/i,
+    profile: { id: "canon_apsc", label: "Canon EOS (APS-C)", lumaScale: 1.02, colorScale: 0.98, detailOffset: 2, baseIso: 200 },
+  },
+  {
+    match: /sony.*\b(dsc-rx100|zv-1)\b/i,
+    profile: { id: "sony_1in", label: "Sony 1″ kompaktkamera", lumaScale: 1.18, colorScale: 1.16, detailOffset: -2, baseIso: 160 },
+  },
+  {
+    match: /\bdji\b|fc\d{4}|mavic|mini\s*\d\s*pro/i,
+    profile: { id: "drone_small", label: "DJI / dronekamera", lumaScale: 1.24, colorScale: 1.28, detailOffset: -4, baseIso: 100 },
+  },
+  {
     match: /iphone|apple|pixel|samsung|sm-s|xiaomi|oneplus/i,
     profile: { id: "smartphone", label: "Mobilkamera (liten sensor)", lumaScale: 1.28, colorScale: 1.32, detailOffset: -5, baseIso: 100 },
   },

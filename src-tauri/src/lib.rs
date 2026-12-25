@@ -195,6 +195,8 @@ pub fn run() {
             faces::faces_assign_region,
             faces::faces_delete_region,
             faces::faces_clear_unassigned_ai,
+            faces::faces_cleanup_low_quality,
+            faces::faces_cluster_unassigned,
             faces::faces_rename_person,
             faces::faces_merge_people,
             faces::faces_delete_person,

@@ -4,7 +4,9 @@ import {
   facesAddRegion,
   facesAiStatus,
   facesAssignRegion,
+  facesCleanupLowQuality,
   facesClearUnassignedAi,
+  facesClusterUnassigned,
   facesDeletePerson,
   facesDeleteRegion,
   facesDetectLocal,
@@ -22,6 +24,7 @@ import {
   facesSuggestMatches,
   thumbUrlById,
   type FaceAiStatus,
+  type FaceCluster,
   type FaceFileItem,
   type FaceMatchSuggestion,
   type FaceRegionDto,
@@ -42,8 +45,18 @@ export interface FacesViewOptions {
 type ViewMode = "selected" | "person" | "unassigned" | "tagger";
 
 const CROP_PREF_KEY = "kornrom.faces.crop.v1";
+const HIDE_LOW_KEY = "kornrom.faces.hideLow.v1";
+const MIN_QUALITY_CONF = 0.88;
+const MIN_QUALITY_SIZE = 0.045;
 const SELECTED_CAP = 80;
 const UNASSIGNED_PAGE = 300;
+
+function isLowQualityFace(reg: FaceRegionDto): boolean {
+  if (reg.source !== "ai") return false;
+  const lowConf = reg.confidence !== null && reg.confidence < MIN_QUALITY_CONF;
+  const tiny = reg.w < MIN_QUALITY_SIZE && reg.h < MIN_QUALITY_SIZE;
+  return lowConf || tiny;
+}
 
 let activeFacesDlg: HTMLDialogElement | null = null;
 
@@ -125,11 +138,15 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   let cancelDetect = false;
   let scanOffset = 0;
   let suggestions = new Map<number, FaceMatchSuggestion>();
+  let clusters: FaceCluster[] | null = null;
   let useFaceCrop = true;
+  let hideLowQuality = true;
   try {
     useFaceCrop = localStorage.getItem(CROP_PREF_KEY) !== "0";
+    hideLowQuality = localStorage.getItem(HIDE_LOW_KEY) !== "0";
   } catch {
     useFaceCrop = true;
+    hideLowQuality = true;
   }
 
   const dlg = el("dialog", "kr-faces-dlg");
@@ -616,13 +633,61 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   };
 
   const renderUnassignedView = () => {
-    const shownCount = unassignedRegions.length;
-    const totalCount = Math.max(shownCount, stats.unnamedRegionCount);
+    const lowCount = unassignedRegions.filter(isLowQualityFace).length;
+    const visibleRegions = hideLowQuality
+      ? unassignedRegions.filter((r) => !isLowQualityFace(r))
+      : unassignedRegions;
+    const hiddenCount = unassignedRegions.length - visibleRegions.length;
+
+    const shownCount = visibleRegions.length;
+    const totalCount = Math.max(unassignedRegions.length, stats.unnamedRegionCount);
     const titleText =
-      totalCount > shownCount
-        ? `${t("faces.unassigned")} · ${t("faces.showingOf", { shown: shownCount, total: totalCount })}`
-        : `${t("faces.unassigned")} (${shownCount})`;
+      hiddenCount > 0
+        ? `${t("faces.unassigned")} · ${t("faces.visibleHidden", { shown: shownCount, hidden: hiddenCount })}`
+        : totalCount > shownCount
+          ? `${t("faces.unassigned")} · ${t("faces.showingOf", { shown: shownCount, total: totalCount })}`
+          : `${t("faces.unassigned")} (${shownCount})`;
     toolbar.append(el("span", "kr-faces-toolbar-title", titleText));
+
+    if (lowCount > 0) {
+      const qualBtn = el(
+        "button",
+        `small${hideLowQuality ? " is-active" : ""}`,
+        hideLowQuality
+          ? t("faces.showLowQuality", { n: lowCount })
+          : t("faces.hideLowQuality"),
+      );
+      qualBtn.type = "button";
+      qualBtn.addEventListener("click", () => {
+        hideLowQuality = !hideLowQuality;
+        try { localStorage.setItem(HIDE_LOW_KEY, hideLowQuality ? "1" : "0"); } catch { /* ignore */ }
+        renderMain();
+      });
+      toolbar.append(qualBtn);
+
+      const cleanBtn = el("button", "small is-danger", t("faces.cleanupLowBtn", { n: lowCount }));
+      cleanBtn.type = "button";
+      cleanBtn.addEventListener("click", async () => {
+        const ok = await darkConfirm(
+          t("faces.cleanupConfirmTitle"),
+          t("faces.cleanupConfirmBody", { pct: Math.round(MIN_QUALITY_CONF * 100) }),
+          { confirmLabel: t("faces.confirmDelete"), cancelLabel: t("faces.cancel"), danger: true },
+        );
+        if (!ok) return;
+        cleanBtn.disabled = true;
+        try {
+          const count = await facesCleanupLowQuality(MIN_QUALITY_CONF, MIN_QUALITY_SIZE);
+          clusters = null;
+          suggestions.clear();
+          await refreshAll();
+          setStatus(t("faces.cleanupDone", { count }));
+        } catch (err) {
+          setStatus(String(err));
+          cleanBtn.disabled = false;
+        }
+      });
+      toolbar.append(cleanBtn);
+    }
 
     const cropToggleBtn = el(
       "button",
@@ -636,6 +701,32 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       renderMain();
     });
     toolbar.append(cropToggleBtn);
+
+    const clusterBtn = el(
+      "button",
+      `small${clusters ? " is-active" : ""}`,
+      clusters ? t("faces.unclusterBtn") : t("faces.clusterBtn"),
+    );
+    clusterBtn.type = "button";
+    clusterBtn.addEventListener("click", async () => {
+      if (clusters) {
+        clusters = null;
+        renderMain();
+        return;
+      }
+      clusterBtn.disabled = true;
+      try {
+        const found = await facesClusterUnassigned();
+        clusters = found;
+        renderMain();
+        setStatus(t("faces.clusterDone", { n: found.length }));
+      } catch (err) {
+        setStatus(String(err));
+      } finally {
+        clusterBtn.disabled = false;
+      }
+    });
+    toolbar.append(clusterBtn);
 
     const suggestBtn = el("button", "small", t("faces.suggestBtn"));
     suggestBtn.type = "button";
@@ -667,6 +758,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         clearAiBtn.disabled = true;
         try {
           const count = await facesClearUnassignedAi();
+          clusters = null;
           suggestions.clear();
           await refreshAll();
           setStatus(t("faces.clearedUnassignedAi", { count }));
@@ -678,13 +770,20 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       toolbar.append(clearAiBtn);
     }
 
-    if (unassignedRegions.length === 0) {
-      content.append(el("div", "kr-faces-empty", t("faces.noUnassigned")));
+    if (visibleRegions.length === 0) {
+      content.append(
+        el(
+          "div",
+          "kr-faces-empty",
+          hiddenCount > 0 ? t("faces.allHiddenByFilter", { n: hiddenCount }) : t("faces.noUnassigned"),
+        ),
+      );
       return;
     }
 
-    const grid = el("div", "kr-faces-grid");
-    for (const reg of unassignedRegions) {
+    const byId = new Map(visibleRegions.map((r) => [r.id, r]));
+
+    const buildCard = (reg: FaceRegionDto, grid: HTMLElement): HTMLElement => {
       const card = el("div", "kr-faces-card");
 
       // 1-click quick dismiss button
@@ -731,7 +830,15 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       }
       wrap.addEventListener("click", () => void openTagger(reg.fileId));
 
+      const meta = el("div", "kr-faces-card-meta");
       const cap = el("div", "kr-faces-card-caption", reg.fileName);
+      meta.append(cap);
+      if (reg.source === "ai" && reg.confidence !== null) {
+        const confPct = Math.round(reg.confidence * 100);
+        const cls = isLowQualityFace(reg) ? "kr-faces-badge is-low" : "kr-faces-badge has-faces";
+        meta.append(el("span", cls, `${confPct}%`));
+      }
+
       const assignRow = el("div", "kr-faces-card-assign");
       const nameInput = el("input", "kr-faces-input");
       nameInput.type = "text";
@@ -761,7 +868,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       });
       assignRow.append(nameInput, saveBtn);
 
-      card.append(dismissBtn, wrap, cap);
+      card.append(dismissBtn, wrap, meta);
       const sug = suggestions.get(reg.id);
       if (sug) {
         const sugBtn = el(
@@ -787,9 +894,74 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         card.append(sugBtn);
       }
       card.append(assignRow);
-      grid.append(card);
+      return card;
+    };
+
+    if (clusters && clusters.length > 0) {
+      const clusteredIds = new Set<number>();
+      for (const cl of clusters) {
+        const regs = cl.regionIds.map((id) => byId.get(id)).filter((r): r is FaceRegionDto => Boolean(r));
+        if (regs.length < 2) continue;
+        for (const r of regs) clusteredIds.add(r.id);
+
+        const sec = el("div", "kr-faces-cluster");
+        const cHead = el("div", "kr-faces-cluster-head");
+        cHead.append(
+          el(
+            "span",
+            "kr-faces-toolbar-title",
+            t("faces.clusterTitle", { n: regs.length, pct: Math.round(cl.avgSimilarity * 100) }),
+          ),
+        );
+        const bulkInp = el("input", "kr-faces-input");
+        bulkInp.type = "text";
+        bulkInp.placeholder = t("faces.namePlaceholder");
+        bulkInp.setAttribute("list", peopleListId);
+        bulkInp.style.maxWidth = "200px";
+        const bulkBtn = el("button", "small is-primary", t("faces.clusterAssignAll", { n: regs.length }));
+        bulkBtn.type = "button";
+        const doBulk = async () => {
+          const val = bulkInp.value.trim();
+          if (!val) return;
+          bulkBtn.disabled = true;
+          try {
+            for (const r of regs) {
+              await facesAssignRegion(r.id, val);
+            }
+            clusters = null;
+            await refreshAll();
+            setStatus(t("faces.assigned", { name: `${val} (${regs.length})` }));
+          } catch (err) {
+            bulkBtn.disabled = false;
+            setStatus(String(err));
+          }
+        };
+        bulkBtn.addEventListener("click", () => void doBulk());
+        bulkInp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void doBulk();
+          }
+        });
+        cHead.append(bulkInp, bulkBtn);
+        const cGrid = el("div", "kr-faces-grid");
+        for (const r of regs) cGrid.append(buildCard(r, cGrid));
+        sec.append(cHead, cGrid);
+        content.append(sec);
+      }
+      const rest = visibleRegions.filter((r) => !clusteredIds.has(r.id));
+      if (rest.length > 0) {
+        const restHead = el("div", "kr-faces-cluster-head");
+        restHead.append(el("span", "kr-faces-stats", t("faces.clusterUngrouped", { n: rest.length })));
+        const rGrid = el("div", "kr-faces-grid");
+        for (const r of rest) rGrid.append(buildCard(r, rGrid));
+        content.append(restHead, rGrid);
+      }
+    } else {
+      const grid = el("div", "kr-faces-grid");
+      for (const reg of visibleRegions) grid.append(buildCard(reg, grid));
+      content.append(grid);
     }
-    content.append(grid);
 
     if (stats.unnamedRegionCount > unassignedRegions.length) {
       const moreWrap = el("div", "kr-faces-load-more");

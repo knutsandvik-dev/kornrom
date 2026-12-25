@@ -20,23 +20,26 @@ vec3 kr_highlight_recover(vec3 c, float pullAmount) {
   float cMin = min(c.r, min(c.g, c.b));
   if (cMax <= 0.80 || pullAmount <= 0.0) return c;
 
-  // Kanaler nær klipping (>0.88) får myk rekonstruksjon fra de uklippede nabokanalene.
-  float clipMask = smoothstep(0.82, 1.04, cMax);
+  // Kanaler nær klipping (>0.82) får dypere ratio-bevarende rekonstruksjon fra uklippede nabokanaler.
+  float clipMask = smoothstep(0.80, 1.02, cMax);
+  float asymMask = smoothstep(0.03, 0.25, cMax - cMin);
   float l = max(dot(c, LUMA709), 1e-6);
   float cMid = c.r + c.g + c.b - cMax - cMin;
 
-  // Demper fargestikk (f.eks. magenta/cyan) når én eller to kanaler treffer taket.
+  // Demper fargestikk (f.eks. magenta/cyan) og bevarer tekstur i delvis klippede sky-/hudtoner.
+  float neighborRef = mix(cMin, cMid, 0.65);
+  vec3 reconstructed = c * (neighborRef / max(cMax, 1e-4));
   vec3 neutral = vec3(mix(l, (cMin + cMid) * 0.5, 0.35));
-  vec3 declip = mix(c, neutral, clipMask * pullAmount * 0.58);
+  vec3 declip = mix(c, mix(neutral, reconstructed, asymMask * 0.55), clipMask * pullAmount * 0.66);
 
   // Myk filmisk høylysskulder over 0.72 slik at trukket himmel/hud beholder tekstur i stedet for flatt grått.
-  float knee = smoothstep(0.72, 1.60, cMax);
-  float shoulder = 1.0 / (1.0 + knee * pullAmount * 0.36);
+  float knee = smoothstep(0.70, 1.65, cMax);
+  float shoulder = 1.0 / (1.0 + knee * pullAmount * 0.42);
   vec3 outC = declip * shoulder;
 
   // Lett naturlig avmetning i de aller lyseste høylysene ved kraftig gjenvinning.
   float outL = dot(outC, LUMA709);
-  return mix(outC, vec3(outL), clipMask * pullAmount * 0.16);
+  return mix(outC, vec3(outL), clipMask * pullAmount * 0.18);
 }
 
 vec3 pass_highlights_shadows(vec3 c) {
