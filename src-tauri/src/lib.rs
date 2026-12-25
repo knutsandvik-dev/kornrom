@@ -28,6 +28,7 @@ pub mod timeutil;
 pub mod update_check;
 pub mod lensfun;
 pub mod map_geo;
+pub mod map_gpx;
 pub mod faces;
 pub mod faces_ai;
 
@@ -176,6 +177,9 @@ pub fn run() {
             map_geo::map_scan_exif_gps,
             map_geo::set_file_gps,
             map_geo::clear_file_gps,
+            map_gpx::map_import_gpx,
+            map_gpx::map_geocode_search,
+            map_gpx::map_reverse_geocode,
             faces::faces_stats,
             faces::faces_list_people,
             faces::faces_list_regions,

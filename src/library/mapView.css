@@ -81,6 +81,44 @@ dialog.kr-map-dlg::backdrop {
   height: 100%;
   pointer-events: none;
 }
+.kr-map-track-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.kr-map-search-row {
+  display: flex;
+  gap: 5px;
+}
+.kr-map-search-row input {
+  flex: 1;
+  min-width: 0;
+}
+.kr-map-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kr-map-search-hit {
+  text-align: left;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  background: var(--surface-1, #161616);
+  color: var(--text, #dedede);
+  cursor: pointer;
+}
+.kr-map-search-hit:hover {
+  border-color: var(--accent, #c9a26b);
+}
+.kr-map-rev-label {
+  font-size: 11.5px;
+  color: var(--accent, #d9b16e);
+}
 .kr-map-pins {
   position: absolute;
   inset: 0;

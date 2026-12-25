@@ -722,6 +722,37 @@ export function clearFileGps(fileIds: number[]): Promise<number> {
   return invoke<number>("clear_file_gps", { fileIds });
 }
 
+export interface GpxImportResult {
+  trackPoints: number;
+  matchedPhotos: number;
+  skippedNoTime: number;
+  track: [number, number][];
+}
+
+export interface GeocodeHit {
+  displayName: string;
+  lat: number;
+  lon: number;
+  offline: boolean;
+}
+
+export function mapImportGpx(opts: {
+  path: string;
+  maxGapSec?: number;
+  tzOffsetMin?: number;
+  fileIds?: number[];
+}): Promise<GpxImportResult> {
+  return invoke<GpxImportResult>("map_import_gpx", opts);
+}
+
+export function mapGeocodeSearch(query: string): Promise<GeocodeHit[]> {
+  return invoke<GeocodeHit[]>("map_geocode_search", { query });
+}
+
+export function mapReverseGeocode(lat: number, lon: number): Promise<GeocodeHit> {
+  return invoke<GeocodeHit>("map_reverse_geocode", { lat, lon });
+}
+
 export interface FaceStats {
   totalFiles: number;
   peopleCount: number;

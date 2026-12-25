@@ -1,8 +1,12 @@
 // Interactive zero-dependency Web Mercator photo map with clustering, manual GPS placement,
 // and opt-in OpenStreetMap tiles (privacy-first: zero network calls until enabled).
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   clearFileGps,
+  mapGeocodeSearch,
+  mapImportGpx,
   mapListPoints,
+  mapReverseGeocode,
   mapScanExifGps,
   mapStats,
   setFileGps,
@@ -69,6 +73,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   let zoom = 5;
   let placingMode = false;
   let scanning = false;
+  let gpxTrack: [number, number][] = [];
   let useOsm = true;
   try {
     useOsm = localStorage.getItem(OSM_PREF_KEY) !== "0";
@@ -100,6 +105,10 @@ export function openMapDialog(opts: MapViewOptions): void {
   scanBtn.type = "button";
   scanBtn.className = "small";
   scanBtn.textContent = t("map.scanExif");
+  const gpxBtn = document.createElement("button");
+  gpxBtn.type = "button";
+  gpxBtn.className = "small";
+  gpxBtn.textContent = t("map.importGpx");
   const fitBtn = document.createElement("button");
   fitBtn.type = "button";
   fitBtn.className = "small";
@@ -108,7 +117,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   closeBtn.type = "button";
   closeBtn.className = "small";
   closeBtn.textContent = t("help.close");
-  headRight.append(osmBtn, scanBtn, fitBtn, closeBtn);
+  headRight.append(osmBtn, scanBtn, gpxBtn, fitBtn, closeBtn);
   head.append(headLeft, headRight);
 
   const body = document.createElement("div");
@@ -120,6 +129,8 @@ export function openMapDialog(opts: MapViewOptions): void {
   tilesLayer.className = "kr-map-tiles";
   const canvas = document.createElement("canvas");
   canvas.className = "kr-map-canvas";
+  const trackCanvas = document.createElement("canvas");
+  trackCanvas.className = "kr-map-track-canvas";
   const pinsLayer = document.createElement("div");
   pinsLayer.className = "kr-map-pins";
 
@@ -141,7 +152,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   attrEl.textContent = "© OpenStreetMap contributors";
   attrEl.hidden = !useOsm;
 
-  stage.append(canvas, tilesLayer, pinsLayer, controls, coordsEl, attrEl);
+  stage.append(canvas, tilesLayer, trackCanvas, pinsLayer, controls, coordsEl, attrEl);
 
   const side = document.createElement("aside");
   side.className = "kr-map-side";
@@ -150,6 +161,27 @@ export function openMapDialog(opts: MapViewOptions): void {
 
   const placeBox = document.createElement("div");
   placeBox.className = "kr-map-place-box";
+  const searchRow = document.createElement("div");
+  searchRow.className = "kr-map-search-row";
+  const searchInput = document.createElement("input");
+  searchInput.type = "search";
+  searchInput.placeholder = t("map.searchPlace");
+  const searchBtn = document.createElement("button");
+  searchBtn.type = "button";
+  searchBtn.className = "small";
+  searchBtn.textContent = t("map.searchBtn");
+  searchRow.append(searchInput, searchBtn);
+  const searchResults = document.createElement("div");
+  searchResults.className = "kr-map-search-results";
+
+  const reverseBtn = document.createElement("button");
+  reverseBtn.type = "button";
+  reverseBtn.className = "small";
+  reverseBtn.textContent = t("map.reverseBtn");
+  const reverseLabel = document.createElement("p");
+  reverseLabel.className = "kr-map-empty kr-map-rev-label";
+  reverseLabel.hidden = true;
+
   const placeInfo = document.createElement("p");
   placeInfo.className = "kr-map-empty";
   const placeBtn = document.createElement("button");
@@ -166,7 +198,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   clearGpsBtn.type = "button";
   clearGpsBtn.className = "small";
   clearGpsBtn.textContent = t("map.clearGps");
-  placeBox.append(placeInfo, placeBtn, coordInput, coordSaveBtn, clearGpsBtn);
+  placeBox.append(searchRow, searchResults, placeInfo, placeBtn, coordInput, coordSaveBtn, reverseBtn, reverseLabel, clearGpsBtn);
 
   const photoGrid = document.createElement("div");
   photoGrid.className = "kr-map-photos";
@@ -356,6 +388,35 @@ export function openMapDialog(opts: MapViewOptions): void {
     coordsEl.textContent = `${centerLat.toFixed(4)}, ${centerLon.toFixed(4)} · z${zoom}`;
 
     drawGraticule(w, h);
+
+    // Draw GPX track polyline cleanly above OSM tiles
+    {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      trackCanvas.width = Math.max(1, Math.round(w * dpr));
+      trackCanvas.height = Math.max(1, Math.round(h * dpr));
+      const tctx = trackCanvas.getContext("2d");
+      if (tctx) {
+        tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        tctx.clearRect(0, 0, w, h);
+        if (gpxTrack.length >= 2) {
+          tctx.beginPath();
+          for (let i = 0; i < gpxTrack.length; i++) {
+            const sx = lonToWorldX(gpxTrack[i][1], zoom) - cx + w / 2;
+            const sy = latToWorldY(gpxTrack[i][0], zoom) - cy + h / 2;
+            if (i === 0) tctx.moveTo(sx, sy);
+            else tctx.lineTo(sx, sy);
+          }
+          tctx.lineWidth = 4;
+          tctx.strokeStyle = "rgba(18, 16, 12, 0.72)";
+          tctx.lineJoin = "round";
+          tctx.lineCap = "round";
+          tctx.stroke();
+          tctx.lineWidth = 2.2;
+          tctx.strokeStyle = "#f2b85b";
+          tctx.stroke();
+        }
+      }
+    }
 
     // OpenStreetMap tiles (loaded by default, toggleable offline; vector map stays underneath)
     tileErrorCount = 0;
@@ -578,6 +639,116 @@ export function openMapDialog(opts: MapViewOptions): void {
     selectedClusterItems = [];
     renderSidePhotos();
     await reloadData(false);
+  });
+
+  const runPlaceSearch = async (): Promise<void> => {
+    const q = searchInput.value.trim();
+    if (!q) {
+      searchResults.replaceChildren();
+      return;
+    }
+    searchBtn.disabled = true;
+    try {
+      const hits = await mapGeocodeSearch(q);
+      if (hits.length === 0) {
+        const p = document.createElement("p");
+        p.className = "kr-map-empty";
+        p.textContent = t("map.searchNoHits");
+        searchResults.replaceChildren(p);
+        return;
+      }
+      searchResults.replaceChildren(
+        ...hits.map((hit) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "kr-map-search-hit";
+          btn.textContent = hit.offline ? `${hit.displayName} (offline)` : hit.displayName;
+          btn.addEventListener("click", () => {
+            centerLat = hit.lat;
+            centerLon = hit.lon;
+            zoom = Math.max(zoom, 11);
+            coordInput.value = `${hit.lat.toFixed(5)}, ${hit.lon.toFixed(5)}`;
+            reverseLabel.hidden = false;
+            reverseLabel.textContent = hit.offline
+              ? t("map.reverseOffline", { name: hit.displayName })
+              : hit.displayName;
+            searchResults.replaceChildren();
+            renderMap();
+          });
+          return btn;
+        }),
+      );
+    } catch (err) {
+      statsEl.textContent = String(err);
+    } finally {
+      searchBtn.disabled = false;
+    }
+  };
+  searchBtn.addEventListener("click", () => void runPlaceSearch());
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void runPlaceSearch();
+    }
+  });
+
+  reverseBtn.addEventListener("click", async () => {
+    const targetLat = selectedClusterItems[0]?.lat ?? centerLat;
+    const targetLon = selectedClusterItems[0]?.lon ?? centerLon;
+    reverseBtn.disabled = true;
+    try {
+      const hit = await mapReverseGeocode(targetLat, targetLon);
+      reverseLabel.hidden = false;
+      reverseLabel.textContent = hit.offline
+        ? t("map.reverseOffline", { name: hit.displayName })
+        : hit.displayName;
+    } catch (err) {
+      reverseLabel.hidden = false;
+      reverseLabel.textContent = String(err);
+    } finally {
+      reverseBtn.disabled = false;
+    }
+  });
+
+  gpxBtn.addEventListener("click", async () => {
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: "GPX", extensions: ["gpx", "GPX"] }],
+    });
+    if (typeof picked !== "string" || !picked) return;
+    gpxBtn.disabled = true;
+    try {
+      const ids = opts.selectedIds();
+      const res = await mapImportGpx({
+        path: picked,
+        maxGapSec: 1800,
+        tzOffsetMin: 0,
+        fileIds: ids.length > 0 ? ids : undefined,
+      });
+      gpxTrack = res.track;
+      statsEl.textContent = t("map.gpxDone", {
+        matched: res.matchedPhotos,
+        points: res.trackPoints,
+      });
+      if (gpxTrack.length > 0) {
+        let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+        for (const [la, lo] of gpxTrack) {
+          if (la < minLat) minLat = la;
+          if (la > maxLat) maxLat = la;
+          if (lo < minLon) minLon = lo;
+          if (lo > maxLon) maxLon = lo;
+        }
+        centerLat = (minLat + maxLat) / 2;
+        centerLon = (minLon + maxLon) / 2;
+        const span = Math.max(maxLat - minLat, maxLon - minLon);
+        zoom = span > 20 ? 4 : span > 8 ? 5 : span > 3 ? 7 : span > 1 ? 8 : span > 0.25 ? 10 : 12;
+      }
+      await reloadData(false);
+    } catch (err) {
+      statsEl.textContent = String(err);
+    } finally {
+      gpxBtn.disabled = false;
+    }
   });
 
   scanBtn.addEventListener("click", async () => {
