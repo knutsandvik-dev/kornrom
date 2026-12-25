@@ -69,12 +69,13 @@ export function openMapDialog(opts: MapViewOptions): void {
   let zoom = 5;
   let placingMode = false;
   let scanning = false;
-  let useOsm = false;
+  let useOsm = true;
   try {
-    useOsm = localStorage.getItem(OSM_PREF_KEY) === "1";
+    useOsm = localStorage.getItem(OSM_PREF_KEY) !== "0";
   } catch {
-    useOsm = false;
+    useOsm = true;
   }
+  let tileErrorCount = 0;
 
   const dlg = document.createElement("dialog");
   dlg.className = "kr-map-dlg";
@@ -140,7 +141,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   attrEl.textContent = "© OpenStreetMap contributors";
   attrEl.hidden = !useOsm;
 
-  stage.append(tilesLayer, canvas, pinsLayer, controls, coordsEl, attrEl);
+  stage.append(canvas, tilesLayer, pinsLayer, controls, coordsEl, attrEl);
 
   const side = document.createElement("aside");
   side.className = "kr-map-side";
@@ -220,6 +221,44 @@ export function openMapDialog(opts: MapViewOptions): void {
     );
   };
 
+  // Built-in simplified vector coastlines (lon, lat) so the map is always readable immediately & offline.
+  const LAND_POLYGONS: Array<Array<[number, number]>> = [
+    // Scandinavia & Northern/Central/Western Europe
+    [[-9,37],[-9,43],[-2,43],[0,49],[2,51],[4,52],[8,54],[8,57],[10.5,57.5],[12.5,55.5],[14,54],[19,54.5],[21,55],[24,57],[28,60],[22,60.5],[21,64],[25,65.5],[21,65.5],[18,62],[18.5,59],[16,56],[12.5,56],[11,59],[10.5,59.9],[9,58.8],[6,58],[5,60],[5,62],[8,63.5],[11,65],[15,68],[20,69.5],[26,71],[31,70],[33,69],[42,67],[50,68],[60,68],[62,55],[46,45],[40,44],[30,46],[28,41],[24,38],[20,39],[18,41],[16,38],[12,42],[9,44],[5,43],[0,39],[-5,36]],
+    // Great Britain & Ireland
+    [[-5.5,50],[1.5,51],[1.8,52.8],[-0.5,54.5],[-2,57.5],[-5,58.6],[-5.8,56],[-4.5,53.5],[-5,51.5]],
+    [[-10,51.8],[-6,52.2],[-5.8,55],[-8,55.2],[-10,53.5]],
+    // Iceland
+    [[-24.5,64],[-19,63.4],[-14,64.8],[-14.5,66.2],[-18,66.2],[-23,66]],
+    // North America
+    [[-168,66],[-162,70],[-140,70],[-110,69],[-94,69],[-80,62],[-65,60],[-55,52],[-60,46],[-70,42],[-75,35],[-81,25],[-84,30],[-97,26],[-97,20],[-87,21],[-83,9],[-78,8],[-88,13],[-105,20],[-117,32],[-124,42],[-125,49],[-135,57],[-152,60],[-164,55]],
+    // Greenland
+    [[-52,60],[-42,60],[-20,70],[-18,81],[-45,83],[-68,78],[-56,70]],
+    // South America
+    [[-78,9],[-62,10],[-50,0],[-35,-6],[-38,-14],[-42,-23],[-54,-35],[-65,-42],[-68,-55],[-74,-50],[-72,-35],[-71,-18],[-81,-5]],
+    // Africa
+    [[-17,15],[-12,28],[-6,36],[10,37],[20,32],[32,31],[39,20],[44,12],[51,11],[41,-4],[40,-15],[34,-26],[26,-34],[18,-34],[14,-22],[12,-6],[8,4],[-8,5],[-17,15]],
+    // Asia (simplified)
+    [[30,41],[40,44],[50,40],[60,68],[85,73],[115,74],[145,71],[175,66],[162,55],[142,52],[135,43],[129,35],[121,31],[120,24],[110,20],[105,10],[100,13],[95,18],[88,22],[80,8],[72,22],[60,25],[48,30],[44,13],[36,28],[32,36]],
+    // Japan
+    [[130,31],[136,34],[141,38],[145,44],[140,42],[135,36],[130,33]],
+    // Australia
+    [[114,-22],[122,-17],[132,-12],[142,-11],[153,-28],[150,-37],[140,-38],[130,-32],[115,-34]],
+  ];
+
+  const REF_CITIES: Array<[string, number, number]> = [
+    ["Oslo", 59.9139, 10.7522],
+    ["Bergen", 60.3913, 5.3221],
+    ["Trondheim", 63.4305, 10.3951],
+    ["Tromsø", 69.6492, 18.9553],
+    ["Stockholm", 59.3293, 18.0686],
+    ["København", 55.6761, 12.5683],
+    ["London", 51.5072, -0.1276],
+    ["Paris", 48.8566, 2.3522],
+    ["New York", 40.7128, -74.006],
+    ["Tokyo", 35.6762, 139.6503],
+  ];
+
   const drawGraticule = (w: number, h: number): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.round(w * dpr));
@@ -227,17 +266,46 @@ export function openMapDialog(opts: MapViewOptions): void {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    if (useOsm) return;
+
+    // Deep darkroom ocean background
+    ctx.fillStyle = "#13202c";
+    ctx.fillRect(0, 0, w, h);
 
     const cx = lonToWorldX(centerLon, zoom);
     const cy = latToWorldY(centerLat, zoom);
-    const stepDeg = zoom <= 3 ? 30 : zoom <= 5 ? 10 : zoom <= 8 ? 2 : zoom <= 11 ? 0.5 : 0.1;
+    const worldW = TILE_SIZE * 2 ** zoom;
 
+    // Landmass polygons (wrapped across anti-meridian)
+    ctx.fillStyle = "#263139";
+    ctx.strokeStyle = "rgba(210, 200, 180, 0.28)";
+    ctx.lineWidth = 1;
+    for (const shift of [-worldW, 0, worldW]) {
+      for (const poly of LAND_POLYGONS) {
+        if (poly.length < 3) continue;
+        ctx.beginPath();
+        let minX = Infinity;
+        let maxX = -Infinity;
+        for (let i = 0; i < poly.length; i++) {
+          const sx = lonToWorldX(poly[i][0], zoom) + shift - cx + w / 2;
+          const sy = latToWorldY(poly[i][1], zoom) - cy + h / 2;
+          if (sx < minX) minX = sx;
+          if (sx > maxX) maxX = sx;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        if (maxX < -40 || minX > w + 40) continue;
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Subtle lat/lon graticule
+    const stepDeg = zoom <= 3 ? 30 : zoom <= 5 ? 10 : zoom <= 8 ? 2 : zoom <= 11 ? 0.5 : 0.1;
     ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
     ctx.lineWidth = 1;
     ctx.font = "10px ui-monospace, monospace";
-    ctx.fillStyle = "rgba(180, 175, 165, 0.45)";
+    ctx.fillStyle = "rgba(200, 196, 188, 0.45)";
 
     const lonMin = Math.floor(worldXToLon(cx - w / 2, zoom) / stepDeg) * stepDeg;
     for (let lon = lonMin; lon <= lonMin + 360; lon += stepDeg) {
@@ -263,6 +331,20 @@ export function openMapDialog(opts: MapViewOptions): void {
       ctx.stroke();
       ctx.fillText(`${lat.toFixed(stepDeg < 1 ? 1 : 0)}°`, 4, sy - 3);
     }
+
+    // Reference cities for orientation when offline or before OSM tiles finish loading
+    ctx.font = "11px system-ui, -apple-system, sans-serif";
+    for (const [name, lat, lon] of REF_CITIES) {
+      const sx = lonToWorldX(lon, zoom) - cx + w / 2;
+      const sy = latToWorldY(lat, zoom) - cy + h / 2;
+      if (sx < -40 || sx > w + 40 || sy < -20 || sy > h + 20) continue;
+      ctx.fillStyle = "rgba(217, 177, 110, 0.72)";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(232, 226, 214, 0.78)";
+      ctx.fillText(name, sx + 5, sy + 3);
+    }
   };
 
   const renderMap = (): void => {
@@ -275,7 +357,8 @@ export function openMapDialog(opts: MapViewOptions): void {
 
     drawGraticule(w, h);
 
-    // Optional OpenStreetMap tiles (loaded ONLY when opted in)
+    // OpenStreetMap tiles (loaded by default, toggleable offline; vector map stays underneath)
+    tileErrorCount = 0;
     if (useOsm) {
       const maxTile = 2 ** zoom;
       const x0 = Math.floor((cx - w / 2) / TILE_SIZE);
@@ -293,6 +376,13 @@ export function openMapDialog(opts: MapViewOptions): void {
           img.src = `https://tile.openstreetmap.org/${zoom}/${wrapX}/${ty}.png`;
           img.decoding = "async";
           img.alt = "";
+          img.addEventListener("error", () => {
+            img.style.display = "none";
+            tileErrorCount += 1;
+            if (tileErrorCount >= 1) {
+              coordsEl.textContent = `${centerLat.toFixed(4)}, ${centerLon.toFixed(4)} · z${zoom} · offline`;
+            }
+          });
           tileNodes.push(img);
         }
       }

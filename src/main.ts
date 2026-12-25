@@ -693,12 +693,19 @@ function openEditor(file: FileEntry): void {
 
   }
 
+  document.body.classList.remove("kr-negative-mode", "kr-layout-mode");
+
   setMode("develop");
 
   showInfo(file);
 
   editor.open(file);
 
+}
+
+function openPhotoById(id: number): void {
+  const f = state.files.find((x) => x.id === id) ?? state.allFiles.find((x) => x.id === id);
+  if (f) openEditor(f);
 }
 
 function navigate(direction: 1 | -1): void {
@@ -1846,10 +1853,7 @@ initCommandPalette(() => [
     category: t("cmd.cat.action"),
     run: () => openMapDialog({
       selectedIds: () => grid.selectedIds(),
-      onOpenPhoto: (id) => {
-        const f = state.files.find((x) => x.id === id);
-        if (f) editor.open(f);
-      },
+      onOpenPhoto: openPhotoById,
     }),
   },
   {
@@ -1858,10 +1862,7 @@ initCommandPalette(() => [
     category: t("cmd.cat.action"),
     run: () => openFacesDialog({
       selectedIds: () => grid.selectedIds(),
-      onOpenPhoto: (id) => {
-        const f = state.files.find((x) => x.id === id);
-        if (f) editor.open(f);
-      },
+      onOpenPhoto: openPhotoById,
     }),
   },
 ]);
@@ -2178,10 +2179,7 @@ initHelpButton();
   mapBtn.addEventListener("click", () => {
     openMapDialog({
       selectedIds: () => grid.selectedIds(),
-      onOpenPhoto: (id) => {
-        const f = state.files.find((x) => x.id === id);
-        if (f) editor.open(f);
-      },
+      onOpenPhoto: openPhotoById,
     });
   });
   document.querySelector(".topbar .modes")?.append(mapBtn);
@@ -2194,10 +2192,7 @@ initHelpButton();
   facesBtn.addEventListener("click", () => {
     openFacesDialog({
       selectedIds: () => grid.selectedIds(),
-      onOpenPhoto: (id) => {
-        const f = state.files.find((x) => x.id === id);
-        if (f) editor.open(f);
-      },
+      onOpenPhoto: openPhotoById,
     });
   });
   document.querySelector(".topbar .modes")?.append(facesBtn);

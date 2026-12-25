@@ -55,7 +55,7 @@ dialog.kr-map-dlg::backdrop {
 .kr-map-stage {
   position: relative;
   overflow: hidden;
-  background: var(--surface-0, #111111);
+  background: #13202c;
   cursor: grab;
   user-select: none;
   touch-action: none;
