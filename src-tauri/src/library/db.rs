@@ -88,6 +88,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 6 {
         conn.execute_batch(crate::virtual_copies::SCHEMA_V6)?;
     }
+    if version < 7 {
+        crate::map_geo::migrate_v7(conn)?;
+    }
     Ok(())
 }
 
@@ -335,12 +338,20 @@ pub fn upsert_files(conn: &mut Connection, root_id: i64, files: &[ScannedFile]) 
     tx.commit()
 }
 
-fn make_location(id: i64, root: String, rel: String, size: i64, mtime: i64, ext: String) -> Option<FileLocation> {
-    let kind = formats::kind_for_ext(&ext)?;
-    let mut abs_path = PathBuf::from(root);
+pub fn join_rel(root: &Path, rel: &str) -> PathBuf {
+    let mut abs_path = root.to_path_buf();
     for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            continue;
+        }
         abs_path.push(part);
     }
+    abs_path
+}
+
+fn make_location(id: i64, root: String, rel: String, size: i64, mtime: i64, ext: String) -> Option<FileLocation> {
+    let kind = formats::kind_for_ext(&ext)?;
+    let abs_path = join_rel(Path::new(&root), &rel);
     Some(FileLocation { id, abs_path, size, mtime, kind })
 }
 
@@ -389,9 +400,10 @@ pub fn set_thumb_ok(conn: &Connection, id: i64, meta: Option<&ImageMeta>) -> rus
     match meta {
         Some(m) => conn.execute(
             "UPDATE files SET thumb_state = 1, width = ?2, height = ?3,
-                    captured_at = COALESCE(?4, captured_at), camera = ?5, lens = ?6
+                    captured_at = COALESCE(?4, captured_at), camera = ?5, lens = ?6,
+                    gps_lat = COALESCE(?7, gps_lat), gps_lon = COALESCE(?8, gps_lon)
              WHERE id = ?1",
-            params![id, m.width, m.height, m.captured_at, m.camera, m.lens],
+            params![id, m.width, m.height, m.captured_at, m.camera, m.lens, m.gps_lat, m.gps_lon],
         )?,
         None => conn.execute("UPDATE files SET thumb_state = 1 WHERE id = ?1", [id])?,
     };

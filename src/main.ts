@@ -33,6 +33,7 @@ import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog
 import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
+import { openMapDialog } from "./library/mapView";
 import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
@@ -1838,6 +1839,18 @@ initCommandPalette(() => [
   { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
   { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog()) },
   { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
+  {
+    id: "map",
+    label: t("map.title"),
+    category: t("cmd.cat.action"),
+    run: () => openMapDialog({
+      selectedIds: () => grid.selectedIds(),
+      onOpenPhoto: (id) => {
+        const f = state.files.find((x) => x.id === id);
+        if (f) editor.open(f);
+      },
+    }),
+  },
 ]);
 const expTitleEl = document.getElementById("export-title");
 if (expTitleEl) {
@@ -2142,6 +2155,24 @@ secondScreen = initSecondScreenClient({
   }),
 });
 initHelpButton();
+{
+  const mapBtn = document.createElement("button");
+  mapBtn.id = "kr-map-btn";
+  mapBtn.type = "button";
+  mapBtn.className = "mode";
+  mapBtn.textContent = t("map.btn");
+  mapBtn.title = t("map.title");
+  mapBtn.addEventListener("click", () => {
+    openMapDialog({
+      selectedIds: () => grid.selectedIds(),
+      onOpenPhoto: (id) => {
+        const f = state.files.find((x) => x.id === id);
+        if (f) editor.open(f);
+      },
+    });
+  });
+  document.querySelector(".topbar .modes")?.append(mapBtn);
+}
 
 // Trinn 31B-2: filmstripe, kun i redigeringsvisningen.
 const krFilmstripContainer = document.getElementById("develop-view") ?? document.getElementById("editor-view");

@@ -27,6 +27,7 @@ pub mod thumbs;
 pub mod timeutil;
 pub mod update_check;
 pub mod lensfun;
+pub mod map_geo;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -168,6 +169,11 @@ pub fn run() {
             lensfun::lensfun_update_db,
             lensfun::lensfun_match_lens,
             lensfun::lensfun_search_lenses,
+            map_geo::map_stats,
+            map_geo::map_list_points,
+            map_geo::map_scan_exif_gps,
+            map_geo::set_file_gps,
+            map_geo::clear_file_gps,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

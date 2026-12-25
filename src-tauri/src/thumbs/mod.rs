@@ -54,6 +54,8 @@ pub struct ImageMeta {
     pub captured_at: Option<i64>,
     pub camera: Option<String>,
     pub lens: Option<String>,
+    pub gps_lat: Option<f64>,
+    pub gps_lon: Option<f64>,
 }
 
 pub struct Ensured {
@@ -102,12 +104,15 @@ fn load_raw(path: &Path) -> Result<(DynamicImage, ImageMeta), ThumbError> {
     let m = &preview.metadata;
     let quarter_turn = matches!(m.flip, 5 | 6);
     let (w, h) = if quarter_turn { (m.height, m.width) } else { (m.width, m.height) };
+    let gps = crate::map_geo::read_gps_from_path(path);
     let meta = ImageMeta {
         width: (w > 0).then_some(w),
         height: (h > 0).then_some(h),
         captured_at: m.timestamp,
         camera: camera_name(&m.make, &m.model),
         lens: m.lens.clone(),
+        gps_lat: gps.map(|g| g.0),
+        gps_lon: gps.map(|g| g.1),
     };
 
     let embedded = match preview.preview {
@@ -149,6 +154,8 @@ fn load_raster(path: &Path) -> Result<(DynamicImage, ImageMeta), ThumbError> {
             captured_at: exif.captured_at,
             camera: exif.camera,
             lens: exif.lens,
+            gps_lat: exif.gps.map(|g| g.0),
+            gps_lon: exif.gps.map(|g| g.1),
         };
         return Ok((img, meta));
     }
@@ -164,6 +171,8 @@ fn load_raster(path: &Path) -> Result<(DynamicImage, ImageMeta), ThumbError> {
         captured_at: exif.captured_at,
         camera: exif.camera,
         lens: exif.lens,
+        gps_lat: exif.gps.map(|g| g.0),
+        gps_lon: exif.gps.map(|g| g.1),
     };
     Ok((img, meta))
 }
@@ -173,6 +182,7 @@ struct ExifInfo {
     captured_at: Option<i64>,
     camera: Option<String>,
     lens: Option<String>,
+    gps: Option<(f64, f64)>,
 }
 
 fn read_exif(path: &Path) -> ExifInfo {
@@ -197,7 +207,12 @@ fn read_exif(path: &Path) -> ExifInfo {
         .or_else(|| ascii(exif::Tag::DateTime))
         .and_then(|s| timeutil::parse_exif_datetime(&s));
     let camera = camera_name(&ascii(exif::Tag::Make).unwrap_or_default(), &ascii(exif::Tag::Model).unwrap_or_default());
-    ExifInfo { captured_at, camera, lens: ascii(exif::Tag::LensModel) }
+    ExifInfo {
+        captured_at,
+        camera,
+        lens: ascii(exif::Tag::LensModel),
+        gps: crate::map_geo::parse_exif_gps(&data),
+    }
 }
 
 /// «Canon» + «Canon EOS R6» → «Canon EOS R6»; «FUJIFILM» + «X-T4» → «FUJIFILM X-T4».

@@ -64,6 +64,29 @@ export interface LensfunStatus {
   builtinOnly: boolean;
 }
 
+export interface MapPhotoPoint {
+  id: number;
+  fileName: string;
+  lat: number;
+  lon: number;
+  capturedAt: number | null;
+  rating: number;
+  camera: string | null;
+}
+
+export interface MapStats {
+  totalFiles: number;
+  geotaggedFiles: number;
+  missingFiles: number;
+}
+
+export interface MapScanResult {
+  scanned: number;
+  found: number;
+  geotaggedTotal: number;
+  remaining: number;
+}
+
 export interface RootInfo {
   id: number;
   path: string;
@@ -250,6 +273,10 @@ export interface LutFileInfo {
 /** URL til miniatyr via egen protokoll. `v` endres når filen endres, så nettleser-cachen blir riktig. */
 export function thumbUrl(file: FileEntry): string {
   return `${convertFileSrc(String(file.id), "thumb")}?v=${file.mtime}&e=${thumbVersions.get(file.id) ?? 0}`;
+}
+
+export function thumbUrlById(id: number): string {
+  return `${convertFileSrc(String(id), "thumb")}?e=${thumbVersions.get(id) ?? 0}`;
 }
 
 export interface SetMarksResult {
@@ -673,4 +700,24 @@ export function lensfunMatchLens(
 
 export function lensfunSearchLenses(query: string): Promise<LensfunListItem[]> {
   return invoke<LensfunListItem[]>("lensfun_search_lenses", { query });
+}
+
+export function mapStats(): Promise<MapStats> {
+  return invoke<MapStats>("map_stats");
+}
+
+export function mapListPoints(): Promise<MapPhotoPoint[]> {
+  return invoke<MapPhotoPoint[]>("map_list_points");
+}
+
+export function mapScanExifGps(limit?: number): Promise<MapScanResult> {
+  return invoke<MapScanResult>("map_scan_exif_gps", { limit });
+}
+
+export function setFileGps(fileIds: number[], lat: number, lon: number): Promise<number> {
+  return invoke<number>("set_file_gps", { fileIds, lat, lon });
+}
+
+export function clearFileGps(fileIds: number[]): Promise<number> {
+  return invoke<number>("clear_file_gps", { fileIds });
 }
