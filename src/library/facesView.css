@@ -22,8 +22,8 @@ dialog.kr-faces-dlg::backdrop {
 .kr-faces-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--line, #2b2722);
   background: var(--surface, #191612);
   flex-wrap: wrap;
@@ -50,7 +50,7 @@ dialog.kr-faces-dlg::backdrop {
 }
 
 .kr-faces-btn {
-  padding: 6px 11px;
+  padding: 5px 10px;
   font-size: 12px;
   line-height: 1.2;
   border-radius: 6px;
@@ -58,6 +58,7 @@ dialog.kr-faces-dlg::backdrop {
   background: var(--surface-2, #221e19);
   color: var(--fg, #ece6dd);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .kr-faces-btn:hover:not(:disabled) {
@@ -281,21 +282,35 @@ dialog.kr-faces-dlg::backdrop {
   overflow: hidden;
   background: #0d0b09;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.kr-faces-card-img-wrap img {
+.kr-faces-card-img-wrap > img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.kr-faces-card-caption {
-  font-size: 11px;
-  color: var(--muted, #9a9184);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.kr-faces-card-img-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  line-height: 0;
+}
+
+.kr-faces-card-img-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 132px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 
 .kr-faces-box-overlay {
@@ -305,6 +320,45 @@ dialog.kr-faces-dlg::backdrop {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
   pointer-events: none;
   box-sizing: border-box;
+}
+
+.kr-faces-box-overlay.named {
+  border-color: #6fd3a7;
+}
+
+.kr-faces-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kr-faces-card-caption {
+  font-size: 11px;
+  color: var(--muted, #9a9184);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.kr-faces-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted, #9a9184);
+  white-space: nowrap;
+}
+
+.kr-faces-badge.has-faces {
+  background: rgba(217, 177, 110, 0.16);
+  color: var(--accent, #d9b16e);
+}
+
+.kr-faces-badge.named {
+  background: rgba(111, 211, 167, 0.15);
+  color: #8ee0bc;
 }
 
 .kr-faces-card-assign {

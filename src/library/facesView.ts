@@ -36,7 +36,7 @@ export interface FacesViewOptions {
   onOpenPhoto: (fileId: number) => void;
 }
 
-type ViewMode = "person" | "unassigned" | "tagger";
+type ViewMode = "selected" | "person" | "unassigned" | "tagger";
 
 let activeFacesDlg: HTMLDialogElement | null = null;
 
@@ -68,9 +68,11 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   let people: PersonSummary[] = [];
   let aiStatus: FaceAiStatus | null = null;
   let filterText = "";
-  let mode: ViewMode = "person";
+  const initialSelIds = opts.selectedIds();
+  let mode: ViewMode = initialSelIds.length > 0 ? "selected" : "person";
   let selectedPersonId: number | null = null;
   let personFiles: FaceFileItem[] = [];
+  let selectedRegionsMap = new Map<number, FaceRegionDto[]>();
   let unassignedRegions: FaceRegionDto[] = [];
   let taggerFileId: number | null = null;
   let taggerRegions: FaceRegionDto[] = [];
@@ -236,6 +238,28 @@ export function openFacesDialog(opts: FacesViewOptions): void {
 
   const renderSidebar = () => {
     nav.innerHTML = "";
+
+    // Valgte bilder-rad (når bruker har merket bilder i biblioteket)
+    const selIdsNow = opts.selectedIds();
+    if (selIdsNow.length > 0) {
+      const selRow = el(
+        "button",
+        `kr-faces-person-row${mode === "selected" ? " active" : ""}`,
+      );
+      selRow.type = "button";
+      const sAv = el("span", "kr-faces-avatar", String(selIdsNow.length));
+      const sMeta = el("span", "kr-faces-person-meta");
+      sMeta.append(
+        el("span", "kr-faces-person-name", t("faces.scopeSelected", { n: selIdsNow.length })),
+        el("span", "kr-faces-person-count", t("faces.selectedHint")),
+      );
+      selRow.append(sAv, sMeta);
+      selRow.addEventListener("click", () => {
+        mode = "selected";
+        void loadSelectedAndRender();
+      });
+      nav.append(selRow);
+    }
 
     // Umerkede ansikter-rad
     const unassignedRow = el(
@@ -467,6 +491,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     for (const reg of unassignedRegions) {
       const card = el("div", "kr-faces-card");
       const wrap = el("div", "kr-faces-card-img-wrap");
+      const stage = el("div", "kr-faces-card-img-stage");
       const img = el("img");
       img.src = thumbUrlById(reg.fileId);
       img.alt = reg.fileName;
@@ -476,7 +501,8 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       box.style.top = `${(reg.y - reg.h / 2) * 100}%`;
       box.style.width = `${reg.w * 100}%`;
       box.style.height = `${reg.h * 100}%`;
-      wrap.append(img, box);
+      stage.append(img, box);
+      wrap.append(stage);
       wrap.addEventListener("click", () => {
         void openTagger(reg.fileId);
       });
@@ -538,14 +564,108 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     content.append(grid);
   };
 
+  const renderSelectedView = () => {
+    const ids = opts.selectedIds();
+    toolbar.append(
+      el(
+        "span",
+        "kr-faces-toolbar-title",
+        t("faces.selectedPhotoCount", { n: ids.length }),
+      ),
+      el("span", "kr-faces-stats", t("faces.selectedHint")),
+    );
+    if (ids.length === 0) {
+      content.append(el("div", "kr-faces-empty", t("faces.noSelection")));
+      return;
+    }
+    const grid = el("div", "kr-faces-grid");
+    for (const fid of ids) {
+      const regs = selectedRegionsMap.get(fid) ?? [];
+      const namedCount = regs.filter((r) => r.personId !== null).length;
+      const card = el("div", "kr-faces-card");
+      const wrap = el("div", "kr-faces-card-img-wrap");
+      const stage = el("div", "kr-faces-card-img-stage");
+      const img = el("img");
+      img.src = thumbUrlById(fid);
+      img.alt = regs[0]?.fileName ?? t("faces.photoNumber", { id: fid });
+      img.loading = "lazy";
+      stage.append(img);
+      for (const reg of regs) {
+        const box = el(
+          "div",
+          `kr-faces-box-overlay${reg.personId !== null ? " named" : ""}`,
+        );
+        box.style.left = `${(reg.x - reg.w / 2) * 100}%`;
+        box.style.top = `${(reg.y - reg.h / 2) * 100}%`;
+        box.style.width = `${reg.w * 100}%`;
+        box.style.height = `${reg.h * 100}%`;
+        stage.append(box);
+      }
+      wrap.append(stage);
+      wrap.addEventListener("click", () => {
+        void openTagger(fid);
+      });
+      wrap.addEventListener("dblclick", () => {
+        dlg.close();
+        opts.onOpenPhoto(fid);
+      });
+
+      const meta = el("div", "kr-faces-card-meta");
+      const cap = el(
+        "div",
+        "kr-faces-card-caption",
+        regs[0]?.fileName ?? t("faces.photoNumber", { id: fid }),
+      );
+      const badgeLabel =
+        regs.length === 0
+          ? t("faces.zeroFaces")
+          : regs.length === 1
+            ? t("faces.oneFace")
+            : t("faces.faceCount", { n: regs.length });
+      const badge = el(
+        "span",
+        `kr-faces-badge${regs.length > 0 ? (namedCount === regs.length ? " named" : " has-faces") : ""}`,
+        badgeLabel,
+      );
+      meta.append(cap, badge);
+
+      const tagBtn = el("button", "kr-faces-btn", t("faces.tagBtn"));
+      tagBtn.type = "button";
+      tagBtn.addEventListener("click", () => {
+        void openTagger(fid);
+      });
+      card.append(wrap, meta, tagBtn);
+      grid.append(card);
+    }
+    content.append(grid);
+  };
+
   const renderTaggerView = () => {
     if (taggerFileId === null) return;
     const fileId = taggerFileId;
+    const selIds = opts.selectedIds();
+    const selIdx = selIds.indexOf(fileId);
 
     toolbar.append(
       el("span", "kr-faces-toolbar-title", t("faces.taggerTitle")),
       el("span", "kr-faces-stats", t("faces.drawHint")),
     );
+    if (selIds.length > 1 && selIdx >= 0) {
+      const prevBtn = el("button", "kr-faces-btn", t("faces.prevPhoto"));
+      prevBtn.type = "button";
+      prevBtn.disabled = selIdx <= 0;
+      prevBtn.addEventListener("click", () => {
+        if (selIdx > 0) void openTagger(selIds[selIdx - 1]);
+      });
+      const idxEl = el("span", "kr-faces-badge", `${selIdx + 1}/${selIds.length}`);
+      const nextBtn = el("button", "kr-faces-btn", t("faces.nextPhoto"));
+      nextBtn.type = "button";
+      nextBtn.disabled = selIdx >= selIds.length - 1;
+      nextBtn.addEventListener("click", () => {
+        if (selIdx < selIds.length - 1) void openTagger(selIds[selIdx + 1]);
+      });
+      toolbar.append(prevBtn, idxEl, nextBtn);
+    }
     const expOneBtn = el("button", "kr-faces-btn", t("faces.exportPhotoXmp"));
     expOneBtn.type = "button";
     expOneBtn.addEventListener("click", async () => {
@@ -719,9 +839,28 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   const renderMain = () => {
     toolbar.innerHTML = "";
     content.innerHTML = "";
-    if (mode === "unassigned") renderUnassignedView();
+    if (mode === "selected") renderSelectedView();
+    else if (mode === "unassigned") renderUnassignedView();
     else if (mode === "tagger") renderTaggerView();
     else renderPersonView();
+  };
+
+  const loadSelectedAndRender = async () => {
+    const ids = opts.selectedIds().slice(0, 80);
+    const next = new Map<number, FaceRegionDto[]>();
+    try {
+      const lists = await Promise.all(
+        ids.map((fid) =>
+          facesListRegions({ fileId: fid, limit: 100 }).catch(() => [] as FaceRegionDto[]),
+        ),
+      );
+      ids.forEach((fid, i) => next.set(fid, lists[i]));
+    } catch (err) {
+      setStatus(String(err));
+    }
+    selectedRegionsMap = next;
+    renderSidebar();
+    renderMain();
   };
 
   const loadPersonAndRender = async () => {
@@ -766,7 +905,9 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       updateDatalist();
       renderStats();
       renderAiBox();
-      if (mode === "person") {
+      if (mode === "selected") {
+        await loadSelectedAndRender();
+      } else if (mode === "person") {
         if (selectedPersonId === null || !people.some((p) => p.id === selectedPersonId)) {
           selectedPersonId = people[0]?.id ?? null;
         }
@@ -787,6 +928,13 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       setStatus(String(err));
     }
   };
+
+  scopeSel.addEventListener("change", () => {
+    if (scopeSel.value === "selected" && opts.selectedIds().length > 0) {
+      mode = "selected";
+      void loadSelectedAndRender();
+    }
+  });
 
   searchInput.addEventListener("input", () => {
     filterText = searchInput.value;
@@ -896,7 +1044,8 @@ export function openFacesDialog(opts: FacesViewOptions): void {
           })}`,
         );
       }
-      if (totalAdded > 0) mode = "unassigned";
+      if (scope === "selected") mode = "selected";
+      else if (totalAdded > 0) mode = "unassigned";
       await refreshAll();
     } catch (err) {
       setStatus(String(err));
