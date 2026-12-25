@@ -1,5 +1,5 @@
 // Interactive zero-dependency Web Mercator photo map with clustering, manual GPS placement,
-// and opt-in OpenStreetMap tiles (privacy-first: zero network calls until enabled).
+// tile DOM caching, cursor-anchored zoom, and opt-in OpenStreetMap tiles.
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   clearFileGps,
@@ -14,12 +14,16 @@ import {
   type MapPhotoPoint,
 } from "../api";
 import { t } from "../i18n";
+import { darkConfirm } from "../ui/darkDialogs";
+import { openHelpDialog } from "../ui/helpDialog";
 import "./mapView.css";
 
 const OSM_PREF_KEY = "kornrom.map.osm.v1";
 const TILE_SIZE = 256;
+const MAX_CACHED_TILES = 180;
 
 interface Cluster {
+  key: string;
   x: number;
   y: number;
   lat: number;
@@ -68,10 +72,12 @@ export function openMapDialog(opts: MapViewOptions): void {
 
   let points: MapPhotoPoint[] = [];
   let selectedClusterItems: MapPhotoPoint[] = [];
+  let selectedClusterKey: string | null = null;
   let centerLat = 60.5;
   let centerLon = 9.5;
   let zoom = 5;
   let placingMode = false;
+  let pickedBySearchOrPan = false;
   let scanning = false;
   let gpxTrack: [number, number][] = [];
   let useOsm = true;
@@ -81,11 +87,13 @@ export function openMapDialog(opts: MapViewOptions): void {
     useOsm = true;
   }
   let tileErrorCount = 0;
+  const tileCache = new Map<string, HTMLImageElement>();
 
   const dlg = document.createElement("dialog");
   dlg.className = "kr-map-dlg";
   dlg.setAttribute("aria-label", t("map.title"));
 
+  // --- Header ---
   const head = document.createElement("div");
   head.className = "kr-map-head";
   const headLeft = document.createElement("div");
@@ -109,17 +117,31 @@ export function openMapDialog(opts: MapViewOptions): void {
   gpxBtn.type = "button";
   gpxBtn.className = "small";
   gpxBtn.textContent = t("map.importGpx");
+  const clearGpxBtn = document.createElement("button");
+  clearGpxBtn.type = "button";
+  clearGpxBtn.className = "small";
+  clearGpxBtn.textContent = t("map.clearGpsTrack");
+  clearGpxBtn.hidden = true;
+  const sep1 = document.createElement("span");
+  sep1.className = "kr-map-head-sep";
   const fitBtn = document.createElement("button");
   fitBtn.type = "button";
   fitBtn.className = "small";
   fitBtn.textContent = t("map.fitAll");
+  const helpBtn = document.createElement("button");
+  helpBtn.type = "button";
+  helpBtn.className = "small kr-map-help-btn";
+  helpBtn.textContent = "?";
+  helpBtn.title = t("map.helpTitle");
+  helpBtn.setAttribute("aria-label", t("map.helpTitle"));
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "small";
   closeBtn.textContent = t("help.close");
-  headRight.append(osmBtn, scanBtn, gpxBtn, fitBtn, closeBtn);
+  headRight.append(osmBtn, scanBtn, gpxBtn, clearGpxBtn, sep1, fitBtn, helpBtn, closeBtn);
   head.append(headLeft, headRight);
 
+  // --- Map Stage ---
   const body = document.createElement("div");
   body.className = "kr-map-body";
 
@@ -137,14 +159,38 @@ export function openMapDialog(opts: MapViewOptions): void {
   crosshairEl.className = "kr-map-crosshair";
   crosshairEl.hidden = true;
 
+  const placingBanner = document.createElement("div");
+  placingBanner.className = "kr-map-banner";
+  placingBanner.hidden = true;
+
+  const offlineBadge = document.createElement("div");
+  offlineBadge.className = "kr-map-offline-badge";
+  offlineBadge.textContent = t("map.offlineBadge");
+  offlineBadge.hidden = true;
+
+  const emptyHero = document.createElement("div");
+  emptyHero.className = "kr-map-empty-hero";
+  emptyHero.hidden = true;
+  const heroTitle = document.createElement("strong");
+  heroTitle.textContent = t("map.emptyHeroTitle");
+  const heroBody = document.createElement("p");
+  heroBody.textContent = t("map.emptyHeroBody");
+  const heroScanBtn = document.createElement("button");
+  heroScanBtn.type = "button";
+  heroScanBtn.className = "small is-primary";
+  heroScanBtn.textContent = t("map.scanExif");
+  emptyHero.append(heroTitle, heroBody, heroScanBtn);
+
   const controls = document.createElement("div");
   controls.className = "kr-map-controls";
   const zoomInBtn = document.createElement("button");
   zoomInBtn.type = "button";
   zoomInBtn.textContent = "+";
+  zoomInBtn.setAttribute("aria-label", "+");
   const zoomOutBtn = document.createElement("button");
   zoomOutBtn.type = "button";
   zoomOutBtn.textContent = "−";
+  zoomOutBtn.setAttribute("aria-label", "−");
   controls.append(zoomInBtn, zoomOutBtn);
 
   const coordsEl = document.createElement("div");
@@ -155,15 +201,18 @@ export function openMapDialog(opts: MapViewOptions): void {
   attrEl.textContent = "© OpenStreetMap contributors";
   attrEl.hidden = !useOsm;
 
-  stage.append(canvas, tilesLayer, trackCanvas, pinsLayer, crosshairEl, controls, coordsEl, attrEl);
+  stage.append(canvas, tilesLayer, trackCanvas, pinsLayer, crosshairEl, placingBanner, offlineBadge, emptyHero, controls, coordsEl, attrEl);
 
+  // --- 3-Zone Sidebar ---
   const side = document.createElement("aside");
   side.className = "kr-map-side";
-  const sideTitle = document.createElement("h3");
-  sideTitle.textContent = t("map.selectedTitle");
 
-  const placeBox = document.createElement("div");
-  placeBox.className = "kr-map-place-box";
+  // Zone 1: Search
+  const searchSection = document.createElement("section");
+  searchSection.className = "kr-map-section";
+  const searchTitle = document.createElement("h3");
+  searchTitle.className = "kr-map-section-title";
+  searchTitle.textContent = t("map.sectionSearch");
   const searchRow = document.createElement("div");
   searchRow.className = "kr-map-search-row";
   const searchInput = document.createElement("input");
@@ -176,32 +225,67 @@ export function openMapDialog(opts: MapViewOptions): void {
   searchRow.append(searchInput, searchBtn);
   const searchResults = document.createElement("div");
   searchResults.className = "kr-map-search-results";
+  searchSection.append(searchTitle, searchRow, searchResults);
 
-  const reverseBtn = document.createElement("button");
-  reverseBtn.type = "button";
-  reverseBtn.className = "small";
-  reverseBtn.textContent = t("map.reverseBtn");
-  const reverseLabel = document.createElement("p");
-  reverseLabel.className = "kr-map-empty kr-map-rev-label";
-  reverseLabel.hidden = true;
-
+  // Zone 2: Location for selected photos
+  const placeSection = document.createElement("section");
+  placeSection.className = "kr-map-section";
+  const placeTitle = document.createElement("h3");
+  placeTitle.className = "kr-map-section-title";
+  placeTitle.textContent = t("map.sectionPlace");
   const placeInfo = document.createElement("p");
   placeInfo.className = "kr-map-empty";
+  const selStrip = document.createElement("div");
+  selStrip.className = "kr-map-sel-strip";
+  const saveCenterBtn = document.createElement("button");
+  saveCenterBtn.type = "button";
+  saveCenterBtn.className = "small is-primary";
+  saveCenterBtn.textContent = t("map.saveCenterGps");
   const placeBtn = document.createElement("button");
   placeBtn.type = "button";
   placeBtn.className = "small";
+  const reverseLabel = document.createElement("p");
+  reverseLabel.className = "kr-map-empty kr-map-rev-label";
+  reverseLabel.hidden = true;
+  placeSection.append(placeTitle, placeInfo, selStrip, saveCenterBtn, placeBtn, reverseLabel);
+
+  // Zone 3: Advanced (collapsible coordinates, lookup, remove GPS)
+  const advDetails = document.createElement("details");
+  advDetails.className = "kr-map-section kr-map-advanced";
+  const advSummary = document.createElement("summary");
+  advSummary.textContent = t("map.sectionAdvanced");
+  const advBody = document.createElement("div");
+  advBody.className = "kr-map-adv-body";
   const coordInput = document.createElement("input");
   coordInput.type = "text";
   coordInput.placeholder = "59.9139, 10.7522";
   const coordSaveBtn = document.createElement("button");
   coordSaveBtn.type = "button";
-  coordSaveBtn.className = "small is-primary";
+  coordSaveBtn.className = "small";
   coordSaveBtn.textContent = t("map.applyCoords");
+  const reverseBtn = document.createElement("button");
+  reverseBtn.type = "button";
+  reverseBtn.className = "small";
+  reverseBtn.textContent = t("map.reverseBtn");
   const clearGpsBtn = document.createElement("button");
   clearGpsBtn.type = "button";
-  clearGpsBtn.className = "small";
+  clearGpsBtn.className = "small is-danger";
   clearGpsBtn.textContent = t("map.clearGps");
-  placeBox.append(searchRow, searchResults, placeInfo, placeBtn, coordInput, coordSaveBtn, reverseBtn, reverseLabel, clearGpsBtn);
+  advBody.append(coordInput, coordSaveBtn, reverseBtn, clearGpsBtn);
+  advDetails.append(advSummary, advBody);
+
+  // Cluster photo list
+  const photosHead = document.createElement("div");
+  photosHead.className = "kr-map-side-photos-head";
+  const photosTitle = document.createElement("h3");
+  photosTitle.className = "kr-map-section-title";
+  photosTitle.textContent = t("map.selectedTitle");
+  const zoomClusterBtn = document.createElement("button");
+  zoomClusterBtn.type = "button";
+  zoomClusterBtn.className = "small";
+  zoomClusterBtn.textContent = t("map.zoomInCluster");
+  zoomClusterBtn.hidden = true;
+  photosHead.append(photosTitle, zoomClusterBtn);
 
   const photoGrid = document.createElement("div");
   photoGrid.className = "kr-map-photos";
@@ -209,7 +293,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   emptySide.className = "kr-map-empty";
   emptySide.textContent = t("map.clickPinHint");
 
-  side.append(sideTitle, placeBox, photoGrid, emptySide);
+  side.append(searchSection, placeSection, advDetails, photosHead, photoGrid, emptySide);
   body.append(stage, side);
   dlg.append(head, body);
 
@@ -217,6 +301,7 @@ export function openMapDialog(opts: MapViewOptions): void {
     osmBtn.textContent = t("map.osmToggle");
     osmBtn.setAttribute("aria-pressed", String(useOsm));
     attrEl.hidden = !useOsm;
+    if (!useOsm) offlineBadge.hidden = true;
   };
 
   const targetPhotoIds = (): number[] => {
@@ -225,13 +310,41 @@ export function openMapDialog(opts: MapViewOptions): void {
     return selectedClusterItems.map((p) => p.id);
   };
 
-  let pickedBySearchOrPan = false;
+  const renderSelStrip = (): void => {
+    const ids = targetPhotoIds();
+    if (ids.length === 0) {
+      selStrip.hidden = true;
+      selStrip.replaceChildren();
+      return;
+    }
+    selStrip.hidden = false;
+    const shown = ids.slice(0, 10);
+    const nodes: HTMLElement[] = shown.map((id) => {
+      const img = document.createElement("img");
+      img.className = "kr-map-sel-thumb";
+      img.src = thumbUrlById(id);
+      img.alt = "";
+      img.loading = "lazy";
+      return img;
+    });
+    if (ids.length > shown.length) {
+      const more = document.createElement("span");
+      more.className = "kr-map-sel-more";
+      more.textContent = `+${ids.length - shown.length}`;
+      nodes.push(more);
+    }
+    selStrip.replaceChildren(...nodes);
+  };
 
   const syncPlaceBox = (): void => {
     const ids = targetPhotoIds();
     placeInfo.textContent = ids.length
       ? t("map.selectedCount", { n: ids.length })
       : t("map.noSelection");
+    renderSelStrip();
+    const showSaveCenter = pickedBySearchOrPan && ids.length > 0 && !placingMode;
+    saveCenterBtn.hidden = !showSaveCenter;
+    saveCenterBtn.disabled = ids.length === 0;
     placeBtn.textContent = placingMode ? t("map.cancelPlace") : t("map.placeOnMap");
     placeBtn.setAttribute("aria-pressed", String(placingMode));
     placeBtn.disabled = ids.length === 0;
@@ -239,6 +352,10 @@ export function openMapDialog(opts: MapViewOptions): void {
     clearGpsBtn.disabled = ids.length === 0;
     stage.classList.toggle("is-placing", placingMode);
     crosshairEl.hidden = !placingMode && !pickedBySearchOrPan;
+    placingBanner.hidden = !placingMode;
+    if (placingMode) {
+      placingBanner.textContent = t("map.placingBanner", { n: ids.length });
+    }
   };
 
   const applySavedFeedback = async (ids: number[], lat: number, lon: number): Promise<void> => {
@@ -249,8 +366,10 @@ export function openMapDialog(opts: MapViewOptions): void {
     await reloadData(false);
     const idSet = new Set(ids);
     selectedClusterItems = points.filter((p) => idSet.has(p.id));
+    selectedClusterKey = selectedClusterItems[0] ? String(selectedClusterItems[0].id) : null;
     renderSidePhotos();
     syncPlaceBox();
+    renderMap();
     reverseLabel.hidden = false;
     reverseLabel.textContent = `✓ ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
     try {
@@ -263,6 +382,7 @@ export function openMapDialog(opts: MapViewOptions): void {
 
   const renderSidePhotos = (): void => {
     emptySide.hidden = selectedClusterItems.length > 0;
+    zoomClusterBtn.hidden = !(selectedClusterItems.length > 1 && zoom < 13);
     photoGrid.replaceChildren(
       ...selectedClusterItems.slice(0, 60).map((pt) => {
         const card = document.createElement("button");
@@ -287,26 +407,16 @@ export function openMapDialog(opts: MapViewOptions): void {
 
   // Built-in simplified vector coastlines (lon, lat) so the map is always readable immediately & offline.
   const LAND_POLYGONS: Array<Array<[number, number]>> = [
-    // Scandinavia & Northern/Central/Western Europe
     [[-9,37],[-9,43],[-2,43],[0,49],[2,51],[4,52],[8,54],[8,57],[10.5,57.5],[12.5,55.5],[14,54],[19,54.5],[21,55],[24,57],[28,60],[22,60.5],[21,64],[25,65.5],[21,65.5],[18,62],[18.5,59],[16,56],[12.5,56],[11,59],[10.5,59.9],[9,58.8],[6,58],[5,60],[5,62],[8,63.5],[11,65],[15,68],[20,69.5],[26,71],[31,70],[33,69],[42,67],[50,68],[60,68],[62,55],[46,45],[40,44],[30,46],[28,41],[24,38],[20,39],[18,41],[16,38],[12,42],[9,44],[5,43],[0,39],[-5,36]],
-    // Great Britain & Ireland
     [[-5.5,50],[1.5,51],[1.8,52.8],[-0.5,54.5],[-2,57.5],[-5,58.6],[-5.8,56],[-4.5,53.5],[-5,51.5]],
     [[-10,51.8],[-6,52.2],[-5.8,55],[-8,55.2],[-10,53.5]],
-    // Iceland
     [[-24.5,64],[-19,63.4],[-14,64.8],[-14.5,66.2],[-18,66.2],[-23,66]],
-    // North America
     [[-168,66],[-162,70],[-140,70],[-110,69],[-94,69],[-80,62],[-65,60],[-55,52],[-60,46],[-70,42],[-75,35],[-81,25],[-84,30],[-97,26],[-97,20],[-87,21],[-83,9],[-78,8],[-88,13],[-105,20],[-117,32],[-124,42],[-125,49],[-135,57],[-152,60],[-164,55]],
-    // Greenland
     [[-52,60],[-42,60],[-20,70],[-18,81],[-45,83],[-68,78],[-56,70]],
-    // South America
     [[-78,9],[-62,10],[-50,0],[-35,-6],[-38,-14],[-42,-23],[-54,-35],[-65,-42],[-68,-55],[-74,-50],[-72,-35],[-71,-18],[-81,-5]],
-    // Africa
     [[-17,15],[-12,28],[-6,36],[10,37],[20,32],[32,31],[39,20],[44,12],[51,11],[41,-4],[40,-15],[34,-26],[26,-34],[18,-34],[14,-22],[12,-6],[8,4],[-8,5],[-17,15]],
-    // Asia (simplified)
     [[30,41],[40,44],[50,40],[60,68],[85,73],[115,74],[145,71],[175,66],[162,55],[142,52],[135,43],[129,35],[121,31],[120,24],[110,20],[105,10],[100,13],[95,18],[88,22],[80,8],[72,22],[60,25],[48,30],[44,13],[36,28],[32,36]],
-    // Japan
     [[130,31],[136,34],[141,38],[145,44],[140,42],[135,36],[130,33]],
-    // Australia
     [[114,-22],[122,-17],[132,-12],[142,-11],[153,-28],[150,-37],[140,-38],[130,-32],[115,-34]],
   ];
 
@@ -331,7 +441,6 @@ export function openMapDialog(opts: MapViewOptions): void {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Deep darkroom ocean background
     ctx.fillStyle = "#13202c";
     ctx.fillRect(0, 0, w, h);
 
@@ -339,7 +448,6 @@ export function openMapDialog(opts: MapViewOptions): void {
     const cy = latToWorldY(centerLat, zoom);
     const worldW = TILE_SIZE * 2 ** zoom;
 
-    // Landmass polygons (wrapped across anti-meridian)
     ctx.fillStyle = "#263139";
     ctx.strokeStyle = "rgba(210, 200, 180, 0.28)";
     ctx.lineWidth = 1;
@@ -364,7 +472,6 @@ export function openMapDialog(opts: MapViewOptions): void {
       }
     }
 
-    // Subtle lat/lon graticule
     const stepDeg = zoom <= 3 ? 30 : zoom <= 5 ? 10 : zoom <= 8 ? 2 : zoom <= 11 ? 0.5 : 0.1;
     ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
     ctx.lineWidth = 1;
@@ -396,7 +503,6 @@ export function openMapDialog(opts: MapViewOptions): void {
       ctx.fillText(`${lat.toFixed(stepDeg < 1 ? 1 : 0)}°`, 4, sy - 3);
     }
 
-    // Reference cities for orientation when offline or before OSM tiles finish loading
     ctx.font = "11px system-ui, -apple-system, sans-serif";
     for (const [name, lat, lon] of REF_CITIES) {
       const sx = lonToWorldX(lon, zoom) - cx + w / 2;
@@ -411,6 +517,62 @@ export function openMapDialog(opts: MapViewOptions): void {
     }
   };
 
+  // Persistent tile layer updater: reuses <img> elements by z/x/y so panning never flickers.
+  const updateTiles = (w: number, h: number, cx: number, cy: number): void => {
+    if (!useOsm) {
+      tilesLayer.replaceChildren();
+      return;
+    }
+    const maxTile = 2 ** zoom;
+    const x0 = Math.floor((cx - w / 2) / TILE_SIZE);
+    const x1 = Math.floor((cx + w / 2) / TILE_SIZE);
+    const y0 = Math.max(0, Math.floor((cy - h / 2) / TILE_SIZE));
+    const y1 = Math.min(maxTile - 1, Math.floor((cy + h / 2) / TILE_SIZE));
+    const needed = new Set<string>();
+    const activeNodes: HTMLImageElement[] = [];
+
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const wrapX = ((tx % maxTile) + maxTile) % maxTile;
+        const key = `${zoom}/${wrapX}/${ty}@${tx}`;
+        needed.add(key);
+        let img = tileCache.get(key);
+        if (!img) {
+          img = document.createElement("img");
+          img.className = "kr-map-tile";
+          img.src = `https://tile.openstreetmap.org/${zoom}/${wrapX}/${ty}.png`;
+          img.decoding = "async";
+          img.alt = "";
+          img.addEventListener("error", () => {
+            img!.style.display = "none";
+            tileErrorCount += 1;
+            if (tileErrorCount >= 1 && useOsm) offlineBadge.hidden = false;
+          });
+          tileCache.set(key, img);
+        }
+        img.style.left = `${Math.round(tx * TILE_SIZE - cx + w / 2)}px`;
+        img.style.top = `${Math.round(ty * TILE_SIZE - cy + h / 2)}px`;
+        if (!img.isConnected) tilesLayer.append(img);
+        activeNodes.push(img);
+      }
+    }
+
+    // Remove DOM nodes no longer visible (keeps cached element alive up to MAX_CACHED_TILES)
+    for (const child of Array.from(tilesLayer.children)) {
+      if (!activeNodes.includes(child as HTMLImageElement)) {
+        child.remove();
+      }
+    }
+    if (tileCache.size > MAX_CACHED_TILES) {
+      for (const key of Array.from(tileCache.keys())) {
+        if (!needed.has(key)) {
+          tileCache.delete(key);
+          if (tileCache.size <= MAX_CACHED_TILES) break;
+        }
+      }
+    }
+  };
+
   const renderMap = (): void => {
     const rect = stage.getBoundingClientRect();
     const w = Math.max(100, rect.width);
@@ -418,6 +580,7 @@ export function openMapDialog(opts: MapViewOptions): void {
     const cx = lonToWorldX(centerLon, zoom);
     const cy = latToWorldY(centerLat, zoom);
     coordsEl.textContent = `${centerLat.toFixed(4)}, ${centerLon.toFixed(4)} · z${zoom}`;
+    emptyHero.hidden = points.length > 0 || placingMode || pickedBySearchOrPan;
 
     drawGraticule(w, h);
 
@@ -450,39 +613,7 @@ export function openMapDialog(opts: MapViewOptions): void {
       }
     }
 
-    // OpenStreetMap tiles (loaded by default, toggleable offline; vector map stays underneath)
-    tileErrorCount = 0;
-    if (useOsm) {
-      const maxTile = 2 ** zoom;
-      const x0 = Math.floor((cx - w / 2) / TILE_SIZE);
-      const x1 = Math.floor((cx + w / 2) / TILE_SIZE);
-      const y0 = Math.max(0, Math.floor((cy - h / 2) / TILE_SIZE));
-      const y1 = Math.min(maxTile - 1, Math.floor((cy + h / 2) / TILE_SIZE));
-      const tileNodes: HTMLImageElement[] = [];
-      for (let ty = y0; ty <= y1; ty++) {
-        for (let tx = x0; tx <= x1; tx++) {
-          const wrapX = ((tx % maxTile) + maxTile) % maxTile;
-          const img = document.createElement("img");
-          img.className = "kr-map-tile";
-          img.style.left = `${Math.round(tx * TILE_SIZE - cx + w / 2)}px`;
-          img.style.top = `${Math.round(ty * TILE_SIZE - cy + h / 2)}px`;
-          img.src = `https://tile.openstreetmap.org/${zoom}/${wrapX}/${ty}.png`;
-          img.decoding = "async";
-          img.alt = "";
-          img.addEventListener("error", () => {
-            img.style.display = "none";
-            tileErrorCount += 1;
-            if (tileErrorCount >= 1) {
-              coordsEl.textContent = `${centerLat.toFixed(4)}, ${centerLon.toFixed(4)} · z${zoom} · offline`;
-            }
-          });
-          tileNodes.push(img);
-        }
-      }
-      tilesLayer.replaceChildren(...tileNodes);
-    } else {
-      tilesLayer.replaceChildren();
-    }
+    updateTiles(w, h, cx, cy);
 
     // Fast greedy pixel clustering (42px radius)
     const clusters: Cluster[] = [];
@@ -508,7 +639,7 @@ export function openMapDialog(opts: MapViewOptions): void {
         hit.lon = (hit.lon * n + pt.lon) / (n + 1);
         hit.items.push(pt);
       } else {
-        clusters.push({ x: sx, y: sy, lat: pt.lat, lon: pt.lon, items: [pt] });
+        clusters.push({ key: String(pt.id), x: sx, y: sy, lat: pt.lat, lon: pt.lon, items: [pt] });
       }
     }
 
@@ -517,21 +648,33 @@ export function openMapDialog(opts: MapViewOptions): void {
         const b = document.createElement("button");
         b.type = "button";
         const single = c.items.length === 1;
-        b.className = `kr-map-pin${single ? " is-single" : ""}`;
+        const isSel =
+          selectedClusterKey !== null &&
+          c.items.some((item) => String(item.id) === selectedClusterKey);
+        b.className = `kr-map-pin${single ? " is-single" : ""}${isSel ? " is-selected" : ""}`;
         b.style.left = `${Math.round(c.x)}px`;
         b.style.top = `${Math.round(c.y)}px`;
         b.textContent = single ? "" : String(c.items.length);
+        const label = single
+          ? t("map.pinAria", { name: c.items[0].fileName })
+          : t("map.clusterAria", { n: c.items.length });
+        b.setAttribute("aria-label", label);
         b.title = single
           ? `${c.items[0].fileName} (${c.lat.toFixed(4)}, ${c.lon.toFixed(4)})`
-          : `${c.items.length} bilder`;
+          : label;
         b.addEventListener("click", (ev) => {
           ev.stopPropagation();
           selectedClusterItems = c.items;
+          selectedClusterKey = String(c.items[0].id);
           coordInput.value = `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`;
           pickedBySearchOrPan = false;
           renderSidePhotos();
           syncPlaceBox();
-          if (c.items.length > 1 && zoom < 13) {
+          renderMap();
+        });
+        b.addEventListener("dblclick", (ev) => {
+          ev.stopPropagation();
+          if (c.items.length > 1 && zoom < 18) {
             centerLat = c.lat;
             centerLon = c.lon;
             zoom = Math.min(18, zoom + 2);
@@ -605,8 +748,8 @@ export function openMapDialog(opts: MapViewOptions): void {
       if (pickedBySearchOrPan || targetPhotoIds().length > 0) {
         coordInput.value = `${centerLat.toFixed(5)}, ${centerLon.toFixed(5)}`;
         pickedBySearchOrPan = true;
-        crosshairEl.hidden = false;
         reverseLabel.hidden = true;
+        syncPlaceBox();
       }
       renderMap();
     }
@@ -631,22 +774,50 @@ export function openMapDialog(opts: MapViewOptions): void {
     }
   });
 
+  // Cursor-anchored scroll zoom
   stage.addEventListener("wheel", (ev) => {
     ev.preventDefault();
     const nextZ = Math.max(2, Math.min(18, zoom + (ev.deltaY < 0 ? 1 : -1)));
-    if (nextZ !== zoom) {
-      zoom = nextZ;
-      renderMap();
-    }
+    if (nextZ === zoom) return;
+    const rect = stage.getBoundingClientRect();
+    const mx = ev.clientX - rect.left - rect.width / 2;
+    const my = ev.clientY - rect.top - rect.height / 2;
+    const anchorLon = worldXToLon(lonToWorldX(centerLon, zoom) + mx, zoom);
+    const anchorLat = worldYToLat(latToWorldY(centerLat, zoom) + my, zoom);
+    zoom = nextZ;
+    centerLon = worldXToLon(lonToWorldX(anchorLon, zoom) - mx, zoom);
+    centerLat = worldYToLat(latToWorldY(anchorLat, zoom) - my, zoom);
+    renderMap();
   }, { passive: false });
 
-  zoomInBtn.addEventListener("click", () => { zoom = Math.min(18, zoom + 1); renderMap(); });
-  zoomOutBtn.addEventListener("click", () => { zoom = Math.max(2, zoom - 1); renderMap(); });
+  zoomInBtn.addEventListener("click", () => { zoom = Math.min(18, zoom + 1); renderSidePhotos(); renderMap(); });
+  zoomOutBtn.addEventListener("click", () => { zoom = Math.max(2, zoom - 1); renderSidePhotos(); renderMap(); });
+  zoomClusterBtn.addEventListener("click", () => {
+    if (!selectedClusterItems.length) return;
+    const lat = selectedClusterItems.reduce((s, p) => s + p.lat, 0) / selectedClusterItems.length;
+    const lon = selectedClusterItems.reduce((s, p) => s + p.lon, 0) / selectedClusterItems.length;
+    centerLat = lat;
+    centerLon = lon;
+    zoom = Math.min(18, zoom + 2);
+    renderSidePhotos();
+    renderMap();
+  });
   fitBtn.addEventListener("click", fitAll);
+  helpBtn.addEventListener("click", () => openHelpDialog("library"));
   closeBtn.addEventListener("click", () => dlg.close());
+
+  // First Escape cancels placingMode instead of closing the whole map dialog.
+  dlg.addEventListener("cancel", (ev) => {
+    if (placingMode) {
+      ev.preventDefault();
+      placingMode = false;
+      syncPlaceBox();
+    }
+  });
 
   osmBtn.addEventListener("click", () => {
     useOsm = !useOsm;
+    tileErrorCount = 0;
     try { localStorage.setItem(OSM_PREF_KEY, useOsm ? "1" : "0"); } catch { /* ignore */ }
     syncOsmBtn();
     renderMap();
@@ -655,6 +826,15 @@ export function openMapDialog(opts: MapViewOptions): void {
   placeBtn.addEventListener("click", () => {
     placingMode = !placingMode;
     syncPlaceBox();
+  });
+
+  saveCenterBtn.addEventListener("click", async () => {
+    const ids = targetPhotoIds();
+    if (!ids.length) return;
+    try {
+      await setFileGps(ids, centerLat, centerLon);
+      await applySavedFeedback(ids, centerLat, centerLon);
+    } catch { /* ignore invalid */ }
   });
 
   coordSaveBtn.addEventListener("click", async () => {
@@ -673,8 +853,15 @@ export function openMapDialog(opts: MapViewOptions): void {
   clearGpsBtn.addEventListener("click", async () => {
     const ids = targetPhotoIds();
     if (!ids.length) return;
+    const ok = await darkConfirm(
+      t("map.clearGpsConfirmTitle"),
+      t("map.clearGpsConfirmBody", { n: ids.length }),
+      { confirmLabel: t("map.clearGps"), cancelLabel: t("map.cancel"), danger: true },
+    );
+    if (!ok) return;
     await clearFileGps(ids).catch(() => {});
     selectedClusterItems = [];
+    selectedClusterKey = null;
     reverseLabel.hidden = true;
     renderSidePhotos();
     syncPlaceBox();
@@ -709,12 +896,12 @@ export function openMapDialog(opts: MapViewOptions): void {
             zoom = Math.max(zoom, 11);
             coordInput.value = `${hit.lat.toFixed(5)}, ${hit.lon.toFixed(5)}`;
             pickedBySearchOrPan = true;
-            crosshairEl.hidden = false;
             reverseLabel.hidden = false;
             reverseLabel.textContent = hit.offline
               ? t("map.reverseOffline", { name: hit.displayName })
               : hit.displayName;
             searchResults.replaceChildren();
+            syncPlaceBox();
             renderMap();
           });
           return btn;
@@ -768,6 +955,7 @@ export function openMapDialog(opts: MapViewOptions): void {
         fileIds: ids.length > 0 ? ids : undefined,
       });
       gpxTrack = res.track;
+      clearGpxBtn.hidden = gpxTrack.length === 0;
       statsEl.textContent = t("map.gpxDone", {
         matched: res.matchedPhotos,
         points: res.trackPoints,
@@ -793,10 +981,17 @@ export function openMapDialog(opts: MapViewOptions): void {
     }
   });
 
-  scanBtn.addEventListener("click", async () => {
+  clearGpxBtn.addEventListener("click", () => {
+    gpxTrack = [];
+    clearGpxBtn.hidden = true;
+    renderMap();
+  });
+
+  const runScanExif = async (): Promise<void> => {
     if (scanning) return;
     scanning = true;
     scanBtn.disabled = true;
+    heroScanBtn.disabled = true;
     scanBtn.textContent = t("map.scanning");
     try {
       const res = await mapScanExifGps(1000);
@@ -811,13 +1006,17 @@ export function openMapDialog(opts: MapViewOptions): void {
     } finally {
       scanning = false;
       scanBtn.disabled = false;
+      heroScanBtn.disabled = false;
       scanBtn.textContent = t("map.scanExif");
     }
-  });
+  };
+  scanBtn.addEventListener("click", () => void runScanExif());
+  heroScanBtn.addEventListener("click", () => void runScanExif());
 
   const ro = new ResizeObserver(() => renderMap());
   dlg.addEventListener("close", () => {
     ro.disconnect();
+    tileCache.clear();
     dlg.remove();
     if (activeMapDlg === dlg) activeMapDlg = null;
   }, { once: true });

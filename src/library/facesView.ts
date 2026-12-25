@@ -1,5 +1,5 @@
 // Lokal ansikts- og personvisning med SQLite-persongalleri, Lightroom/XMP (mwg-rs)
-// import/eksport, manuell ansiktsmarkering og valgfri lokal AI-modellstatus.
+// import/eksport, ansiktscrop-kort, rask bulk-navngivning og lokal AI-deteksjon.
 import {
   facesAddRegion,
   facesAiStatus,
@@ -28,6 +28,8 @@ import {
   type PersonSummary,
 } from "../api";
 import { t } from "../i18n";
+import { darkConfirm } from "../ui/darkDialogs";
+import { openHelpDialog } from "../ui/helpDialog";
 import "./facesView.css";
 
 export interface FacesViewOptions {
@@ -37,6 +39,10 @@ export interface FacesViewOptions {
 }
 
 type ViewMode = "selected" | "person" | "unassigned" | "tagger";
+
+const CROP_PREF_KEY = "kornrom.faces.crop.v1";
+const SELECTED_CAP = 80;
+const UNASSIGNED_PAGE = 300;
 
 let activeFacesDlg: HTMLDialogElement | null = null;
 
@@ -49,6 +55,37 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+/** Positions an <img> inside a square container so the padded face box fills the frame cleanly. */
+function applyFaceCrop(
+  img: HTMLImageElement,
+  reg: { x: number; y: number; w: number; h: number },
+): void {
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (!nw || !nh) return;
+  const pad = 1.9;
+  const faceWpx = Math.max(24, reg.w * nw * pad);
+  const faceHpx = Math.max(24, reg.h * nh * pad);
+  const boxPx = Math.max(faceWpx, faceHpx);
+  // Percentage of square container width/height:
+  const scaleW = (nw / boxPx) * 100;
+  const scaleH = (nh / boxPx) * 100;
+  const cxPx = reg.x * nw;
+  const cyPx = reg.y * nh;
+  let left = (0.5 - cxPx / boxPx) * 100;
+  let top = (0.5 - cyPx / boxPx) * 100;
+  // Clamp so the image edge never leaves blank gaps when smaller than container
+  if (scaleW >= 100) left = Math.min(0, Math.max(100 - scaleW, left));
+  else left = (100 - scaleW) / 2;
+  if (scaleH >= 100) top = Math.min(0, Math.max(100 - scaleH, top));
+  else top = (100 - scaleH) / 2;
+
+  img.style.width = `${scaleW.toFixed(2)}%`;
+  img.style.height = `${scaleH.toFixed(2)}%`;
+  img.style.left = `${left.toFixed(2)}%`;
+  img.style.top = `${top.toFixed(2)}%`;
 }
 
 export function openFacesDialog(opts: FacesViewOptions): void {
@@ -70,10 +107,13 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   let filterText = "";
   const initialSelIds = opts.selectedIds();
   let mode: ViewMode = initialSelIds.length > 0 ? "selected" : "person";
+  let returnMode: Exclude<ViewMode, "tagger"> = mode === "selected" ? "selected" : "person";
   let selectedPersonId: number | null = null;
+  let renamingPerson = false;
   let personFiles: FaceFileItem[] = [];
   let selectedRegionsMap = new Map<number, FaceRegionDto[]>();
   let unassignedRegions: FaceRegionDto[] = [];
+  let unassignedLimit = UNASSIGNED_PAGE;
   let taggerFileId: number | null = null;
   let taggerRegions: FaceRegionDto[] = [];
   let selectedRegionId: number | null = null;
@@ -82,23 +122,57 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   let cancelDetect = false;
   let scanOffset = 0;
   let suggestions = new Map<number, FaceMatchSuggestion>();
+  let useFaceCrop = true;
+  try {
+    useFaceCrop = localStorage.getItem(CROP_PREF_KEY) !== "0";
+  } catch {
+    useFaceCrop = true;
+  }
 
   const dlg = el("dialog", "kr-faces-dlg");
   dlg.setAttribute("aria-label", t("faces.title"));
   activeFacesDlg = dlg;
 
-  // Datalist for rask autofullføring av eksisterende personnavn
   const peopleListId = `kr-faces-datalist-${Date.now()}`;
   const datalist = el("datalist");
   datalist.id = peopleListId;
 
-  // Topplinje
+  // --- Clean Header ---
   const header = el("div", "kr-faces-header");
+  const headLeft = el("div", "kr-faces-head-left");
   const titleEl = el("h2", "kr-faces-title", t("faces.title"));
   const statsEl = el("span", "kr-faces-stats");
-  const actions = el("div", "kr-faces-actions");
-  const scanBtn = el("button", "kr-faces-btn primary", t("faces.scanXmp"));
-  scanBtn.type = "button";
+  headLeft.append(titleEl, statsEl);
+
+  const headRight = el("div", "kr-faces-head-right");
+  const exportBtn = el("button", "small", t("faces.exportXmp"));
+  exportBtn.type = "button";
+  const helpBtn = el("button", "small kr-faces-help-btn", "?");
+  helpBtn.type = "button";
+  helpBtn.title = t("faces.helpTitle");
+  helpBtn.setAttribute("aria-label", t("faces.helpTitle"));
+  const closeBtn = el("button", "small", t("faces.close"));
+  closeBtn.type = "button";
+  headRight.append(exportBtn, helpBtn, closeBtn);
+  header.append(headLeft, headRight);
+
+  // --- Body ---
+  const body = el("div", "kr-faces-body");
+
+  // Sidebar
+  const sidebar = el("div", "kr-faces-sidebar");
+  const searchWrap = el("div", "kr-faces-search-wrap");
+  const searchInput = el("input", "kr-faces-input");
+  searchInput.type = "search";
+  searchInput.placeholder = t("faces.searchPlaceholder");
+  searchWrap.append(searchInput);
+  const nav = el("div", "kr-faces-nav");
+  const aiBox = el("div", "kr-faces-ai-box");
+  sidebar.append(searchWrap, nav, aiBox);
+
+  // Main column with dedicated workflow bar
+  const main = el("div", "kr-faces-main");
+  const workbar = el("div", "kr-faces-workbar");
   const scopeSel = el("select", "kr-faces-select");
   scopeSel.setAttribute("aria-label", t("faces.scopeLabel"));
   const selCount = opts.selectedIds().length;
@@ -111,38 +185,17 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   optAll.value = "catalog";
   scopeSel.append(optSel, optFolder, optAll);
   scopeSel.value = selCount > 0 ? "selected" : folderCount > 0 ? "folder" : "catalog";
-  const detectBtn = el("button", "kr-faces-btn", t("faces.detectBtn"));
+  const detectBtn = el("button", "small is-primary", t("faces.detectBtn"));
   detectBtn.type = "button";
-  const tagSelectedBtn = el("button", "kr-faces-btn", t("faces.tagSelected"));
-  tagSelectedBtn.type = "button";
-  const exportBtn = el("button", "kr-faces-btn", t("faces.exportXmp"));
-  exportBtn.type = "button";
-  const closeBtn = el("button", "kr-faces-btn", t("faces.close"));
-  closeBtn.type = "button";
-  actions.append(scanBtn, scopeSel, detectBtn, tagSelectedBtn, exportBtn, closeBtn);
-  header.append(titleEl, statsEl, actions);
+  const wbSpacer = el("span", "kr-faces-workbar-spacer");
+  const scanBtn = el("button", "small", t("faces.scanXmp"));
+  scanBtn.type = "button";
+  workbar.append(scopeSel, detectBtn, wbSpacer, scanBtn);
 
-  // Hovedinnhold
-  const body = el("div", "kr-faces-body");
-
-  // Venstre sidepanel
-  const sidebar = el("div", "kr-faces-sidebar");
-  const searchWrap = el("div", "kr-faces-search-wrap");
-  const searchInput = el("input", "kr-faces-input");
-  searchInput.type = "search";
-  searchInput.placeholder = t("faces.searchPlaceholder");
-  searchWrap.append(searchInput);
-
-  const nav = el("div", "kr-faces-nav");
-  const aiBox = el("div", "kr-faces-ai-box");
-  sidebar.append(searchWrap, nav, aiBox);
-
-  // Høyre område
-  const main = el("div", "kr-faces-main");
   const toolbar = el("div", "kr-faces-toolbar");
   const content = el("div", "kr-faces-content");
   const statusEl = el("div", "kr-faces-status");
-  main.append(toolbar, content, statusEl);
+  main.append(workbar, toolbar, content, statusEl);
 
   body.append(sidebar, main);
   dlg.append(datalist, header, body);
@@ -163,8 +216,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
 
   const renderAiBox = () => {
     aiBox.innerHTML = "";
-    const heading = el("strong", undefined, t("faces.aiTitle"));
-    aiBox.append(heading);
+    aiBox.append(el("strong", undefined, t("faces.aiTitle")));
     if (!aiStatus) {
       aiBox.append(document.createTextNode(t("faces.aiChecking")));
       return;
@@ -189,7 +241,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
 
     const onnxBtn = el(
       "button",
-      "kr-faces-btn primary kr-faces-ai-dl",
+      "small is-primary kr-faces-ai-dl",
       aiStatus.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx"),
     );
     onnxBtn.type = "button";
@@ -209,7 +261,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     aiBox.append(onnxBtn);
 
     if (!aiStatus.hasHaar) {
-      const dlBtn = el("button", "kr-faces-btn kr-faces-ai-dl", t("faces.aiDownload"));
+      const dlBtn = el("button", "small kr-faces-ai-dl", t("faces.aiDownload"));
       dlBtn.type = "button";
       dlBtn.addEventListener("click", async () => {
         dlBtn.disabled = true;
@@ -236,10 +288,20 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     });
   };
 
+  const refreshCountsOnly = async () => {
+    try {
+      const [st, ppl] = await Promise.all([facesStats(), facesListPeople()]);
+      stats = st;
+      people = ppl;
+      updateDatalist();
+      renderStats();
+      renderSidebar();
+    } catch { /* ignore transient count error */ }
+  };
+
   const renderSidebar = () => {
     nav.innerHTML = "";
 
-    // Valgte bilder-rad (når bruker har merket bilder i biblioteket)
     const selIdsNow = opts.selectedIds();
     if (selIdsNow.length > 0) {
       const selRow = el(
@@ -256,12 +318,12 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       selRow.append(sAv, sMeta);
       selRow.addEventListener("click", () => {
         mode = "selected";
+        returnMode = "selected";
         void loadSelectedAndRender();
       });
       nav.append(selRow);
     }
 
-    // Umerkede ansikter-rad
     const unassignedRow = el(
       "button",
       `kr-faces-person-row${mode === "unassigned" ? " active" : ""}`,
@@ -280,6 +342,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     unassignedRow.append(uAv, uMeta);
     unassignedRow.addEventListener("click", () => {
       mode = "unassigned";
+      returnMode = "unassigned";
       void loadUnassignedAndRender();
     });
     nav.append(unassignedRow);
@@ -316,7 +379,9 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       row.append(meta);
       row.addEventListener("click", () => {
         mode = "person";
+        returnMode = "person";
         selectedPersonId = p.id;
+        renamingPerson = false;
         void loadPersonAndRender();
       });
       nav.append(row);
@@ -324,6 +389,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   };
 
   const openTagger = async (fileId: number) => {
+    if (mode !== "tagger") returnMode = mode;
     mode = "tagger";
     taggerFileId = fileId;
     selectedRegionId = null;
@@ -337,23 +403,72 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     renderMain();
   };
 
-  const renderPersonToolbar = (person: PersonSummary) => {
-    toolbar.append(el("span", "kr-faces-toolbar-title", person.name));
+  const leaveTagger = () => {
+    mode = returnMode;
+    if (mode === "selected") void loadSelectedAndRender();
+    else if (mode === "unassigned") void loadUnassignedAndRender();
+    else void loadPersonAndRender();
+  };
 
-    const renameBtn = el("button", "kr-faces-btn", t("faces.rename"));
-    renameBtn.type = "button";
-    renameBtn.addEventListener("click", async () => {
-      const next = window.prompt(t("faces.renamePrompt"), person.name);
-      if (!next || !next.trim() || next.trim() === person.name) return;
-      try {
-        await facesRenamePerson(person.id, next.trim());
-        await refreshAll();
-        setStatus(t("faces.renamed", { name: next.trim() }));
-      } catch (err) {
-        setStatus(String(err));
-      }
-    });
-    toolbar.append(renameBtn);
+  const renderPersonToolbar = (person: PersonSummary) => {
+    if (renamingPerson) {
+      const form = el("div", "kr-faces-inline-rename");
+      const inp = el("input", "kr-faces-input");
+      inp.type = "text";
+      inp.value = person.name;
+      const saveBtn = el("button", "small is-primary", t("faces.save"));
+      saveBtn.type = "button";
+      const cancelBtn = el("button", "small", t("faces.cancel"));
+      cancelBtn.type = "button";
+
+      const commit = async () => {
+        const next = inp.value.trim();
+        if (!next || next === person.name) {
+          renamingPerson = false;
+          renderMain();
+          return;
+        }
+        try {
+          await facesRenamePerson(person.id, next);
+          renamingPerson = false;
+          await refreshAll();
+          setStatus(t("faces.renamed", { name: next }));
+        } catch (err) {
+          setStatus(String(err));
+        }
+      };
+      saveBtn.addEventListener("click", () => void commit());
+      cancelBtn.addEventListener("click", () => {
+        renamingPerson = false;
+        renderMain();
+      });
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void commit();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          renamingPerson = false;
+          renderMain();
+        }
+      });
+      form.append(inp, saveBtn, cancelBtn);
+      toolbar.append(form);
+      queueMicrotask(() => {
+        inp.focus();
+        inp.select();
+      });
+    } else {
+      toolbar.append(el("span", "kr-faces-toolbar-title", person.name));
+      const renameBtn = el("button", "small", t("faces.rename"));
+      renameBtn.type = "button";
+      renameBtn.addEventListener("click", () => {
+        renamingPerson = true;
+        renderMain();
+      });
+      toolbar.append(renameBtn);
+    }
 
     const others = people.filter((p) => p.id !== person.id);
     if (others.length > 0) {
@@ -372,9 +487,19 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         if (!targetId) return;
         const target = others.find((o) => o.id === targetId);
         if (!target) return;
+        const ok = await darkConfirm(
+          t("faces.mergeConfirmTitle"),
+          t("faces.mergeConfirmBody", { from: person.name, to: target.name }),
+          { confirmLabel: t("faces.confirmMerge"), cancelLabel: t("faces.cancel") },
+        );
+        if (!ok) {
+          mergeSel.value = "";
+          return;
+        }
         try {
           await facesMergePeople(person.id, targetId);
           selectedPersonId = targetId;
+          renamingPerson = false;
           await refreshAll();
           setStatus(t("faces.merged", { from: person.name, to: target.name }));
         } catch (err) {
@@ -384,12 +509,19 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       toolbar.append(mergeSel);
     }
 
-    const delBtn = el("button", "kr-faces-btn danger", t("faces.deletePerson"));
+    const delBtn = el("button", "small is-danger", t("faces.deletePerson"));
     delBtn.type = "button";
     delBtn.addEventListener("click", async () => {
+      const ok = await darkConfirm(
+        t("faces.deletePersonConfirmTitle"),
+        t("faces.deletePersonConfirmBody", { name: person.name }),
+        { confirmLabel: t("faces.confirmDelete"), cancelLabel: t("faces.cancel"), danger: true },
+      );
+      if (!ok) return;
       try {
         await facesDeletePerson(person.id);
         selectedPersonId = null;
+        renamingPerson = false;
         await refreshAll();
         setStatus(t("faces.personDeleted", { name: person.name }));
       } catch (err) {
@@ -403,8 +535,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     const person = people.find((p) => p.id === selectedPersonId) ?? null;
     if (!person) {
       toolbar.append(el("span", "kr-faces-toolbar-title", t("faces.title")));
-      const empty = el("div", "kr-faces-empty", t("faces.emptyPeople"));
-      content.append(empty);
+      content.append(el("div", "kr-faces-empty", t("faces.emptyPeople")));
       return;
     }
     renderPersonToolbar(person);
@@ -421,16 +552,14 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       img.alt = file.fileName;
       img.loading = "lazy";
       wrap.append(img);
-      wrap.addEventListener("click", () => {
-        void openTagger(file.id);
-      });
+      wrap.addEventListener("click", () => void openTagger(file.id));
       wrap.addEventListener("dblclick", () => {
         dlg.close();
         opts.onOpenPhoto(file.id);
       });
 
       const cap = el("div", "kr-faces-card-caption", file.fileName);
-      const openBtn = el("button", "kr-faces-btn", t("faces.openInEditor"));
+      const openBtn = el("button", "small", t("faces.openInEditor"));
       openBtn.type = "button";
       openBtn.addEventListener("click", () => {
         dlg.close();
@@ -442,15 +571,47 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     content.append(grid);
   };
 
+  const removeCardAndFocusNext = (card: HTMLElement, grid: HTMLElement, regId: number) => {
+    const nextCard = card.nextElementSibling as HTMLElement | null;
+    const prevCard = card.previousElementSibling as HTMLElement | null;
+    card.remove();
+    unassignedRegions = unassignedRegions.filter((r) => r.id !== regId);
+    suggestions.delete(regId);
+    const focusTarget = (nextCard ?? prevCard)?.querySelector<HTMLInputElement>("input.kr-faces-input");
+    if (focusTarget) focusTarget.focus();
+    const titleNode = toolbar.querySelector(".kr-faces-toolbar-title");
+    if (titleNode) {
+      titleNode.textContent = `${t("faces.unassigned")} (${unassignedRegions.length})`;
+    }
+    if (unassignedRegions.length === 0 && grid.isConnected) {
+      renderMain();
+    }
+    void refreshCountsOnly();
+  };
+
   const renderUnassignedView = () => {
-    toolbar.append(
-      el(
-        "span",
-        "kr-faces-toolbar-title",
-        `${t("faces.unassigned")} (${unassignedRegions.length})`,
-      ),
+    const shownCount = unassignedRegions.length;
+    const totalCount = Math.max(shownCount, stats.unnamedRegionCount);
+    const titleText =
+      totalCount > shownCount
+        ? `${t("faces.unassigned")} · ${t("faces.showingOf", { shown: shownCount, total: totalCount })}`
+        : `${t("faces.unassigned")} (${shownCount})`;
+    toolbar.append(el("span", "kr-faces-toolbar-title", titleText));
+
+    const cropToggleBtn = el(
+      "button",
+      "small",
+      useFaceCrop ? t("faces.fullPhotoToggle") : t("faces.cropToggle"),
     );
-    const suggestBtn = el("button", "kr-faces-btn", t("faces.suggestBtn"));
+    cropToggleBtn.type = "button";
+    cropToggleBtn.addEventListener("click", () => {
+      useFaceCrop = !useFaceCrop;
+      try { localStorage.setItem(CROP_PREF_KEY, useFaceCrop ? "1" : "0"); } catch { /* ignore */ }
+      renderMain();
+    });
+    toolbar.append(cropToggleBtn);
+
+    const suggestBtn = el("button", "small", t("faces.suggestBtn"));
     suggestBtn.type = "button";
     suggestBtn.addEventListener("click", async () => {
       suggestBtn.disabled = true;
@@ -466,10 +627,17 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       }
     });
     toolbar.append(suggestBtn);
+
     if (unassignedRegions.some((r) => r.source === "ai")) {
-      const clearAiBtn = el("button", "kr-faces-btn danger", t("faces.clearUnassignedAi"));
+      const clearAiBtn = el("button", "small is-danger", t("faces.clearUnassignedAi"));
       clearAiBtn.type = "button";
       clearAiBtn.addEventListener("click", async () => {
+        const ok = await darkConfirm(
+          t("faces.clearAiConfirmTitle"),
+          t("faces.clearAiConfirmBody"),
+          { confirmLabel: t("faces.confirmDelete"), cancelLabel: t("faces.cancel"), danger: true },
+        );
+        if (!ok) return;
         clearAiBtn.disabled = true;
         try {
           const count = await facesClearUnassignedAi();
@@ -483,29 +651,58 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       });
       toolbar.append(clearAiBtn);
     }
+
     if (unassignedRegions.length === 0) {
       content.append(el("div", "kr-faces-empty", t("faces.noUnassigned")));
       return;
     }
+
     const grid = el("div", "kr-faces-grid");
     for (const reg of unassignedRegions) {
       const card = el("div", "kr-faces-card");
-      const wrap = el("div", "kr-faces-card-img-wrap");
-      const stage = el("div", "kr-faces-card-img-stage");
-      const img = el("img");
-      img.src = thumbUrlById(reg.fileId);
-      img.alt = reg.fileName;
-      img.loading = "lazy";
-      const box = el("div", "kr-faces-box-overlay");
-      box.style.left = `${(reg.x - reg.w / 2) * 100}%`;
-      box.style.top = `${(reg.y - reg.h / 2) * 100}%`;
-      box.style.width = `${reg.w * 100}%`;
-      box.style.height = `${reg.h * 100}%`;
-      stage.append(img, box);
-      wrap.append(stage);
-      wrap.addEventListener("click", () => {
-        void openTagger(reg.fileId);
+
+      // 1-click quick dismiss button
+      const dismissBtn = el("button", "kr-faces-dismiss-btn", "×");
+      dismissBtn.type = "button";
+      dismissBtn.title = t("faces.dismissFace");
+      dismissBtn.setAttribute("aria-label", t("faces.dismissFace"));
+      dismissBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        dismissBtn.disabled = true;
+        try {
+          await facesDeleteRegion(reg.id);
+          removeCardAndFocusNext(card, grid, reg.id);
+          setStatus(t("faces.dismissedFace"));
+        } catch (err) {
+          dismissBtn.disabled = false;
+          setStatus(String(err));
+        }
       });
+
+      const wrap = el("div", `kr-faces-card-img-wrap${useFaceCrop ? " is-crop" : ""}`);
+      if (useFaceCrop) {
+        const img = el("img", "kr-faces-crop-img");
+        img.src = thumbUrlById(reg.fileId);
+        img.alt = reg.fileName;
+        img.loading = "lazy";
+        img.addEventListener("load", () => applyFaceCrop(img, reg));
+        wrap.append(img);
+        if (img.complete && img.naturalWidth > 0) applyFaceCrop(img, reg);
+      } else {
+        const stage = el("div", "kr-faces-card-img-stage");
+        const img = el("img");
+        img.src = thumbUrlById(reg.fileId);
+        img.alt = reg.fileName;
+        img.loading = "lazy";
+        const box = el("div", "kr-faces-box-overlay");
+        box.style.left = `${(reg.x - reg.w / 2) * 100}%`;
+        box.style.top = `${(reg.y - reg.h / 2) * 100}%`;
+        box.style.width = `${reg.w * 100}%`;
+        box.style.height = `${reg.h * 100}%`;
+        stage.append(img, box);
+        wrap.append(stage);
+      }
+      wrap.addEventListener("click", () => void openTagger(reg.fileId));
 
       const cap = el("div", "kr-faces-card-caption", reg.fileName);
       const assignRow = el("div", "kr-faces-card-assign");
@@ -513,16 +710,18 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       nameInput.type = "text";
       nameInput.placeholder = t("faces.namePlaceholder");
       nameInput.setAttribute("list", peopleListId);
-      const saveBtn = el("button", "kr-faces-btn primary", t("faces.save"));
+      const saveBtn = el("button", "small is-primary", t("faces.save"));
       saveBtn.type = "button";
       const doAssign = async () => {
         const val = nameInput.value.trim();
         if (!val) return;
+        saveBtn.disabled = true;
         try {
           await facesAssignRegion(reg.id, val);
-          await refreshAll();
+          removeCardAndFocusNext(card, grid, reg.id);
           setStatus(t("faces.assigned", { name: val }));
         } catch (err) {
+          saveBtn.disabled = false;
           setStatus(String(err));
         }
       };
@@ -534,11 +733,13 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         }
       });
       assignRow.append(nameInput, saveBtn);
+
+      card.append(dismissBtn, wrap, cap);
       const sug = suggestions.get(reg.id);
       if (sug) {
         const sugBtn = el(
           "button",
-          "kr-faces-btn kr-faces-sug-btn",
+          "small kr-faces-sug-btn",
           t("faces.confirmMatch", {
             name: sug.personName,
             pct: Math.round(sug.similarity * 100),
@@ -546,32 +747,45 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         );
         sugBtn.type = "button";
         sugBtn.addEventListener("click", async () => {
+          sugBtn.disabled = true;
           try {
             await facesAssignRegion(reg.id, sug.personName);
-            suggestions.delete(reg.id);
-            await refreshAll();
+            removeCardAndFocusNext(card, grid, reg.id);
             setStatus(t("faces.assigned", { name: sug.personName }));
           } catch (err) {
+            sugBtn.disabled = false;
             setStatus(String(err));
           }
         });
-        card.append(wrap, cap, sugBtn, assignRow);
-      } else {
-        card.append(wrap, cap, assignRow);
+        card.append(sugBtn);
       }
+      card.append(assignRow);
       grid.append(card);
     }
     content.append(grid);
+
+    if (stats.unnamedRegionCount > unassignedRegions.length) {
+      const moreWrap = el("div", "kr-faces-load-more");
+      const moreBtn = el("button", "small", t("faces.loadMore"));
+      moreBtn.type = "button";
+      moreBtn.addEventListener("click", async () => {
+        moreBtn.disabled = true;
+        unassignedLimit += UNASSIGNED_PAGE;
+        await loadUnassignedAndRender();
+      });
+      moreWrap.append(moreBtn);
+      content.append(moreWrap);
+    }
   };
 
   const renderSelectedView = () => {
     const ids = opts.selectedIds();
+    const titleText =
+      ids.length > SELECTED_CAP
+        ? `${t("faces.selectedPhotoCount", { n: ids.length })} · ${t("faces.showingOf", { shown: SELECTED_CAP, total: ids.length })}`
+        : t("faces.selectedPhotoCount", { n: ids.length });
     toolbar.append(
-      el(
-        "span",
-        "kr-faces-toolbar-title",
-        t("faces.selectedPhotoCount", { n: ids.length }),
-      ),
+      el("span", "kr-faces-toolbar-title", titleText),
       el("span", "kr-faces-stats", t("faces.selectedHint")),
     );
     if (ids.length === 0) {
@@ -579,7 +793,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       return;
     }
     const grid = el("div", "kr-faces-grid");
-    for (const fid of ids) {
+    for (const fid of ids.slice(0, SELECTED_CAP)) {
       const regs = selectedRegionsMap.get(fid) ?? [];
       const namedCount = regs.filter((r) => r.personId !== null).length;
       const card = el("div", "kr-faces-card");
@@ -602,9 +816,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         stage.append(box);
       }
       wrap.append(stage);
-      wrap.addEventListener("click", () => {
-        void openTagger(fid);
-      });
+      wrap.addEventListener("click", () => void openTagger(fid));
       wrap.addEventListener("dblclick", () => {
         dlg.close();
         opts.onOpenPhoto(fid);
@@ -629,11 +841,9 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       );
       meta.append(cap, badge);
 
-      const tagBtn = el("button", "kr-faces-btn", t("faces.tagBtn"));
+      const tagBtn = el("button", "small", t("faces.tagBtn"));
       tagBtn.type = "button";
-      tagBtn.addEventListener("click", () => {
-        void openTagger(fid);
-      });
+      tagBtn.addEventListener("click", () => void openTagger(fid));
       card.append(wrap, meta, tagBtn);
       grid.append(card);
     }
@@ -646,19 +856,23 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     const selIds = opts.selectedIds();
     const selIdx = selIds.indexOf(fileId);
 
+    const backBtn = el("button", "small", t("faces.back"));
+    backBtn.type = "button";
+    backBtn.addEventListener("click", leaveTagger);
     toolbar.append(
+      backBtn,
       el("span", "kr-faces-toolbar-title", t("faces.taggerTitle")),
       el("span", "kr-faces-stats", t("faces.drawHint")),
     );
     if (selIds.length > 1 && selIdx >= 0) {
-      const prevBtn = el("button", "kr-faces-btn", t("faces.prevPhoto"));
+      const prevBtn = el("button", "small", t("faces.prevPhoto"));
       prevBtn.type = "button";
       prevBtn.disabled = selIdx <= 0;
       prevBtn.addEventListener("click", () => {
         if (selIdx > 0) void openTagger(selIds[selIdx - 1]);
       });
       const idxEl = el("span", "kr-faces-badge", `${selIdx + 1}/${selIds.length}`);
-      const nextBtn = el("button", "kr-faces-btn", t("faces.nextPhoto"));
+      const nextBtn = el("button", "small", t("faces.nextPhoto"));
       nextBtn.type = "button";
       nextBtn.disabled = selIdx >= selIds.length - 1;
       nextBtn.addEventListener("click", () => {
@@ -666,7 +880,8 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       });
       toolbar.append(prevBtn, idxEl, nextBtn);
     }
-    const expOneBtn = el("button", "kr-faces-btn", t("faces.exportPhotoXmp"));
+
+    const expOneBtn = el("button", "small", t("faces.exportPhotoXmp"));
     expOneBtn.type = "button";
     expOneBtn.addEventListener("click", async () => {
       try {
@@ -681,7 +896,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         setStatus(String(err));
       }
     });
-    const openBtn = el("button", "kr-faces-btn", t("faces.openInEditor"));
+    const openBtn = el("button", "small", t("faces.openInEditor"));
     openBtn.type = "button";
     openBtn.addEventListener("click", () => {
       dlg.close();
@@ -696,31 +911,48 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     img.alt = "";
     stage.append(img);
 
+    const boxEls = new Map<number, HTMLElement>();
+    const itemEls = new Map<number, HTMLElement>();
+    const inputEls = new Map<number, HTMLInputElement>();
+
+    const highlightRegion = (rid: number | null, focusInput = false) => {
+      selectedRegionId = rid;
+      for (const [id, b] of boxEls) b.classList.toggle("selected", id === rid);
+      for (const [id, item] of itemEls) item.classList.toggle("is-selected", id === rid);
+      if (rid !== null && focusInput) {
+        const item = itemEls.get(rid);
+        item?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        inputEls.get(rid)?.focus();
+      }
+    };
+
     for (const reg of taggerRegions) {
+      const topFrac = reg.y - reg.h / 2;
       const box = el(
         "div",
         `kr-faces-stage-box${selectedRegionId === reg.id ? " selected" : ""}`,
       );
       box.style.left = `${(reg.x - reg.w / 2) * 100}%`;
-      box.style.top = `${(reg.y - reg.h / 2) * 100}%`;
+      box.style.top = `${topFrac * 100}%`;
       box.style.width = `${reg.w * 100}%`;
       box.style.height = `${reg.h * 100}%`;
+      // Flip label inside the box near the top edge so overflow:hidden never clips it
       const lbl = el(
         "span",
-        "kr-faces-stage-label",
+        `kr-faces-stage-label${topFrac < 0.08 ? " is-inside" : ""}`,
         reg.personName ?? (reg.label || t("faces.unassignedShort")),
       );
       box.append(lbl);
       box.addEventListener("pointerdown", (e) => e.stopPropagation());
       box.addEventListener("click", (e) => {
         e.stopPropagation();
-        selectedRegionId = reg.id;
-        renderMain();
+        highlightRegion(reg.id, true);
       });
+      boxEls.set(reg.id, box);
       stage.append(box);
     }
 
-    // Dra rektangel for å legge til ny ansiktsregion
+    // Draw rectangle to add a new face region
     let dragStart: { x: number; y: number } | null = null;
     let draftEl: HTMLDivElement | null = null;
 
@@ -742,14 +974,10 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       const rect = stage.getBoundingClientRect();
       const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-      const left = Math.min(dragStart.x, cx);
-      const top = Math.min(dragStart.y, cy);
-      const w = Math.abs(cx - dragStart.x);
-      const h = Math.abs(cy - dragStart.y);
-      draftEl.style.left = `${left * 100}%`;
-      draftEl.style.top = `${top * 100}%`;
-      draftEl.style.width = `${w * 100}%`;
-      draftEl.style.height = `${h * 100}%`;
+      draftEl.style.left = `${Math.min(dragStart.x, cx) * 100}%`;
+      draftEl.style.top = `${Math.min(dragStart.y, cy) * 100}%`;
+      draftEl.style.width = `${Math.abs(cx - dragStart.x) * 100}%`;
+      draftEl.style.height = `${Math.abs(cy - dragStart.y) * 100}%`;
     });
 
     stage.addEventListener("pointerup", async (e) => {
@@ -765,18 +993,17 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       draftEl?.remove();
       draftEl = null;
       if (w < 0.03 || h < 0.03) return;
-      const centerX = left + w / 2;
-      const centerY = top + h / 2;
       try {
         const added = await facesAddRegion({
           fileId,
-          x: centerX,
-          y: centerY,
+          x: left + w / 2,
+          y: top + h / 2,
           w,
           h,
         });
         selectedRegionId = added.id;
         await refreshAll();
+        highlightRegion(added.id, true);
         setStatus(t("faces.regionAdded"));
       } catch (err) {
         setStatus(String(err));
@@ -788,17 +1015,22 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       rightList.append(el("div", "kr-faces-empty", t("faces.drawHint")));
     } else {
       for (const reg of taggerRegions) {
-        const item = el("div", "kr-faces-region-item");
+        const item = el(
+          "div",
+          `kr-faces-region-item${selectedRegionId === reg.id ? " is-selected" : ""}`,
+        );
         const input = el("input", "kr-faces-input");
         input.type = "text";
         input.value = reg.personName ?? reg.label;
         input.placeholder = t("faces.namePlaceholder");
         input.setAttribute("list", peopleListId);
+        input.addEventListener("focus", () => highlightRegion(reg.id, false));
+        item.addEventListener("click", () => highlightRegion(reg.id, false));
 
         const btnRow = el("div", "kr-faces-card-assign");
-        const saveBtn = el("button", "kr-faces-btn primary", t("faces.save"));
+        const saveBtn = el("button", "small is-primary", t("faces.save"));
         saveBtn.type = "button";
-        const delBtn = el("button", "kr-faces-btn danger", t("faces.removeRegion"));
+        const delBtn = el("button", "small is-danger", t("faces.removeRegion"));
         delBtn.type = "button";
 
         const doSave = async () => {
@@ -828,6 +1060,8 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         });
         btnRow.append(saveBtn, delBtn);
         item.append(input, btnRow);
+        itemEls.set(reg.id, item);
+        inputEls.set(reg.id, input);
         rightList.append(item);
       }
     }
@@ -846,7 +1080,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   };
 
   const loadSelectedAndRender = async () => {
-    const ids = opts.selectedIds().slice(0, 80);
+    const ids = opts.selectedIds().slice(0, SELECTED_CAP);
     const next = new Map<number, FaceRegionDto[]>();
     try {
       const lists = await Promise.all(
@@ -882,7 +1116,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     try {
       unassignedRegions = await facesListRegions({
         unassignedOnly: true,
-        limit: 300,
+        limit: unassignedLimit,
       });
     } catch (err) {
       unassignedRegions = [];
@@ -913,6 +1147,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         }
         if (selectedPersonId === null && stats.unnamedRegionCount > 0) {
           mode = "unassigned";
+          returnMode = "unassigned";
           await loadUnassignedAndRender();
           return;
         }
@@ -932,6 +1167,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   scopeSel.addEventListener("change", () => {
     if (scopeSel.value === "selected" && opts.selectedIds().length > 0) {
       mode = "selected";
+      returnMode = "selected";
       void loadSelectedAndRender();
     }
   });
@@ -1044,8 +1280,13 @@ export function openFacesDialog(opts: FacesViewOptions): void {
           })}`,
         );
       }
-      if (scope === "selected") mode = "selected";
-      else if (totalAdded > 0) mode = "unassigned";
+      if (scope === "selected") {
+        mode = "selected";
+        returnMode = "selected";
+      } else if (totalAdded > 0) {
+        mode = "unassigned";
+        returnMode = "unassigned";
+      }
       await refreshAll();
     } catch (err) {
       setStatus(String(err));
@@ -1056,15 +1297,6 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       detectBtn.disabled = false;
       detectBtn.textContent = t("faces.detectBtn");
     }
-  });
-
-  tagSelectedBtn.addEventListener("click", () => {
-    const ids = opts.selectedIds();
-    if (ids.length === 0) {
-      setStatus(t("faces.noSelection"));
-      return;
-    }
-    void openTagger(ids[0]);
   });
 
   exportBtn.addEventListener("click", async () => {
@@ -1085,7 +1317,19 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     }
   });
 
+  helpBtn.addEventListener("click", () => openHelpDialog("library"));
   closeBtn.addEventListener("click", () => dlg.close());
+
+  dlg.addEventListener("cancel", (ev) => {
+    if (renamingPerson) {
+      ev.preventDefault();
+      renamingPerson = false;
+      renderMain();
+    } else if (mode === "tagger") {
+      ev.preventDefault();
+      leaveTagger();
+    }
+  });
   dlg.addEventListener("close", () => {
     cancelDetect = true;
     activeFacesDlg = null;

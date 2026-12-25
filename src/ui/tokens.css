@@ -267,6 +267,15 @@ button.is-primary:hover:not(:disabled) {
   border-color: var(--accent-hover);
   color: var(--on-accent);
 }
+button.is-danger {
+  color: #f08a7e;
+  border-color: rgba(240, 138, 126, 0.35);
+  background: rgba(240, 138, 126, 0.08);
+}
+button.is-danger:hover:not(:disabled) {
+  background: rgba(240, 138, 126, 0.16);
+  border-color: rgba(240, 138, 126, 0.62);
+}
 /* Felles base for mørke bekreftelses- og innskrivingsdialoger (darkDialogs.ts) */
 .kr-neg-preset-dialog { width: min(360px, 90vw); padding: 18px; }
 .kr-neg-preset-dialog h3 { margin: 0 0 10px; font-size: 15px; }

@@ -74,6 +74,65 @@ export function darkPrompt(
   });
 }
 
+export function darkConfirm(
+  title: string,
+  message: string,
+  options?: { confirmLabel?: string; cancelLabel?: string; danger?: boolean },
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+
+    const modal = document.createElement("dialog");
+    modal.className = "kr-neg-preset-dialog";
+    modal.setAttribute("aria-label", title);
+
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+
+    const desc = document.createElement("p");
+    desc.className = "kr-dark-dialog-body";
+    desc.style.margin = "0 0 14px";
+    desc.textContent = message;
+
+    const row = document.createElement("div");
+    row.className = "kr-neg-preset-row";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = options?.cancelLabel ?? "Avbryt";
+    cancelBtn.addEventListener("click", () => {
+      finish(false);
+      modal.close();
+    });
+
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = options?.danger ? "is-danger" : "is-primary";
+    okBtn.textContent = options?.confirmLabel ?? "OK";
+    okBtn.addEventListener("click", () => {
+      finish(true);
+      modal.close();
+    });
+
+    modal.addEventListener("cancel", () => finish(false));
+    modal.addEventListener("close", () => {
+      modal.remove();
+      finish(false);
+    }, { once: true });
+
+    row.append(cancelBtn, okBtn);
+    modal.append(heading, desc, row);
+    document.body.append(modal);
+    modal.showModal();
+    cancelBtn.focus();
+  });
+}
+
 export function darkAlert(title: string, message: string): Promise<void> {
   return new Promise((resolve) => {
     const modal = document.createElement("dialog");
