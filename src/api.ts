@@ -512,6 +512,19 @@ export interface PrintSlotInput {
   focalY?: number;
   rotateDeg?: number;
   caption?: string;
+  borderMm?: number;
+  borderHex?: string;
+}
+
+export interface PrintTextBlockInput {
+  xMm: number;
+  yMm: number;
+  wMm: number;
+  text: string;
+  fontSizePt?: number;
+  bold?: boolean;
+  align?: "left" | "center" | "right";
+  colorHex?: string;
 }
 
 export interface PrintPageInput {
@@ -522,6 +535,10 @@ export interface PrintPageInput {
   textXMm: number;
   textYMm: number;
   textWMm: number;
+  paperHex?: string;
+  textAlign?: "left" | "center" | "right";
+  textFontScale?: number;
+  extraTexts?: PrintTextBlockInput[];
   slots: PrintSlotInput[];
 }
 

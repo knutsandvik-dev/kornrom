@@ -48,6 +48,36 @@ pub struct PrintSlotInput {
     pub rotate_deg: u16,
     #[serde(default)]
     pub caption: String,
+    #[serde(default)]
+    pub border_mm: f32,
+    #[serde(default)]
+    pub border_hex: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintTextBlockInput {
+    pub x_mm: f32,
+    pub y_mm: f32,
+    pub w_mm: f32,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default = "default_text_size")]
+    pub font_size_pt: f32,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default = "default_align")]
+    pub align: String, // "left" | "center" | "right"
+    #[serde(default)]
+    pub color_hex: String,
+}
+
+fn default_text_size() -> f32 {
+    12.0
+}
+
+fn default_align() -> String {
+    "left".to_string()
 }
 
 fn default_one() -> f32 {
@@ -87,6 +117,14 @@ pub struct PrintPageInput {
     pub text_y_mm: f32,
     #[serde(default)]
     pub text_w_mm: f32,
+    #[serde(default)]
+    pub paper_hex: String,
+    #[serde(default = "default_align")]
+    pub text_align: String,
+    #[serde(default = "default_one")]
+    pub text_font_scale: f32,
+    #[serde(default)]
+    pub extra_texts: Vec<PrintTextBlockInput>,
     #[serde(default)]
     pub slots: Vec<PrintSlotInput>,
 }
@@ -181,6 +219,10 @@ fn effective_pages(req: &PrintLayoutRequest) -> Vec<PrintPageInput> {
         text_x_mm: req.text_x_mm,
         text_y_mm: req.text_y_mm,
         text_w_mm: req.text_w_mm,
+        paper_hex: String::new(),
+        text_align: "left".into(),
+        text_font_scale: 1.0,
+        extra_texts: Vec::new(),
         slots: req.slots.clone(),
     }]
 }
@@ -625,6 +667,10 @@ fn draw_logical_page(
 ) {
     // Clip to logical page rect so full-bleed photos stay tidy inside panel borders
     let _ = writeln!(ops, "q 0 0 {page_w_pt:.2} {page_h_pt:.2} re W n");
+    if !page.paper_hex.trim().is_empty() {
+        push_color(ops, page.paper_hex.trim(), cmyk, false);
+        let _ = writeln!(ops, "0 0 {page_w_pt:.2} {page_h_pt:.2} re f");
+    }
     draw_style_background(ops, style_kind, page_w_pt, page_h_pt, cmyk);
 
     for (slot_idx, slot) in page.slots.iter().enumerate() {
@@ -654,6 +700,12 @@ fn draw_logical_page(
             let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{im_id} Do Q");
             draw_style_frame(ops, style_kind, dx, dy, dw, dh, slot_idx, cmyk);
         }
+        if slot.border_mm > 0.05 {
+            let b_hex = if slot.border_hex.trim().is_empty() { text_hex } else { slot.border_hex.trim() };
+            push_color(ops, b_hex, cmyk, true);
+            let bw = mm(slot.border_mm.clamp(0.1, 8.0));
+            let _ = writeln!(ops, "{bw:.2} w {dx:.2} {dy:.2} {dw:.2} {dh:.2} re S");
+        }
         if !slot.caption.trim().is_empty() && dy > mm(5.0) {
             let max_chars = ((slot.w_mm / 1.4).round() as usize).clamp(16, 90);
             let cap_line = wrap_text(slot.caption.trim(), max_chars)
@@ -671,51 +723,106 @@ fn draw_logical_page(
 
     // Typography (title, subtitle, body) + style-specific label/accent treatment
     let tx = mm(page.text_x_mm);
-    let mut cursor_y = page_h_pt - mm(page.text_y_mm) - 18.0;
+    let tw_pt = mm(page.text_w_mm.max(20.0));
+    let fscale = if page.text_font_scale.is_finite() {
+        page.text_font_scale.clamp(0.5, 2.5)
+    } else {
+        1.0
+    };
+    let align_x = |line: &str, size: f32, base_x: f32, box_w: f32, align: &str| -> f32 {
+        let est_w = (line.chars().count() as f32 * size * 0.52).min(box_w);
+        match align {
+            "center" => base_x + (box_w - est_w) * 0.5,
+            "right" => base_x + (box_w - est_w).max(0.0),
+            _ => base_x,
+        }
+    };
+    let main_align = page.text_align.as_str();
+    let mut cursor_y = page_h_pt - mm(page.text_y_mm) - 18.0 * fscale;
     if style_kind == "punk" && !page.title.trim().is_empty() {
         // Real black Dymo embossed tape label behind title!
-        let est_w = (page.title.chars().count() as f32 * 11.8 + 16.0).min(mm(page.text_w_mm));
+        let sz = 18.0 * fscale;
+        let est_w = (page.title.chars().count() as f32 * sz * 0.65 + 16.0).min(tw_pt);
+        let lx = align_x(&page.title, sz, tx, tw_pt, main_align);
         push_color(ops, "#111113", cmyk, false);
-        let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} 26.0 re f", tx - 5.0, cursor_y - 6.0);
-        push_text(ops, "F2", 18.0, tx + 2.0, cursor_y + 1.0, &page.title.to_uppercase(), "#F5F5F0", cmyk);
-        cursor_y -= 24.0;
+        let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} {:.2} re f", lx - 5.0, cursor_y - 6.0, sz + 8.0);
+        push_text(ops, "F2", sz, lx + 2.0, cursor_y + 1.0, &page.title.to_uppercase(), "#F5F5F0", cmyk);
+        cursor_y -= 24.0 * fscale;
     } else if style_kind == "magazine" && !page.title.trim().is_empty() {
-        let est_w = (page.title.chars().count() as f32 * 11.5 + 16.0).min(mm(page.text_w_mm));
+        let sz = 18.5 * fscale;
+        let est_w = (page.title.chars().count() as f32 * sz * 0.62 + 16.0).min(tw_pt);
+        let lx = align_x(&page.title, sz, tx, tw_pt, main_align);
         push_color(ops, if accent_hex.is_empty() { "#C85A3A" } else { accent_hex }, cmyk, false);
-        let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} 26.0 re f", tx - 5.0, cursor_y - 6.0);
-        push_text(ops, "F2", 18.5, tx + 2.0, cursor_y + 1.0, &page.title, "#FFFFFF", cmyk);
-        cursor_y -= 22.0;
+        let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} {:.2} re f", lx - 5.0, cursor_y - 6.0, sz + 8.0);
+        push_text(ops, "F2", sz, lx + 2.0, cursor_y + 1.0, &page.title, "#FFFFFF", cmyk);
+        cursor_y -= 22.0 * fscale;
     } else {
         if !accent_hex.trim().is_empty() && (!page.title.trim().is_empty() || !page.subtitle.trim().is_empty()) {
             push_color(ops, accent_hex, cmyk, false);
-            let _ = writeln!(ops, "{tx:.2} {:.2} {:.2} 2.2 re f", cursor_y + 18.0, mm(18.0));
+            let bar_w = mm(18.0).min(tw_pt);
+            let bx = match main_align {
+                "center" => tx + (tw_pt - bar_w) * 0.5,
+                "right" => tx + (tw_pt - bar_w),
+                _ => tx,
+            };
+            let _ = writeln!(ops, "{bx:.2} {:.2} {bar_w:.2} 2.2 re f", cursor_y + 18.0 * fscale);
         }
         if !page.title.trim().is_empty() {
+            let sz = 20.0 * fscale;
             let ttxt = if style_kind == "bw" { page.title.to_uppercase() } else { page.title.clone() };
-            push_text(ops, "F2", 20.0, tx, cursor_y, &ttxt, text_hex, cmyk);
-            cursor_y -= 18.0;
+            let lx = align_x(&ttxt, sz, tx, tw_pt, main_align);
+            push_text(ops, "F2", sz, lx, cursor_y, &ttxt, text_hex, cmyk);
+            cursor_y -= 18.0 * fscale;
         }
     }
     if !page.subtitle.trim().is_empty() {
         if style_kind == "punk" {
-            let est_w = (page.subtitle.chars().count() as f32 * 7.2 + 12.0).min(mm(page.text_w_mm));
+            let sz = 10.0 * fscale;
+            let est_w = (page.subtitle.chars().count() as f32 * sz * 0.72 + 12.0).min(tw_pt);
+            let lx = align_x(&page.subtitle, sz, tx, tw_pt, main_align);
             push_color(ops, "#D92B2B", cmyk, false);
-            let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} 16.0 re f", tx - 3.0, cursor_y - 4.0);
-            push_text(ops, "F2", 10.0, tx + 2.0, cursor_y + 0.5, &page.subtitle.to_uppercase(), "#FFFFFF", cmyk);
-            cursor_y -= 18.0;
+            let _ = writeln!(ops, "{:.2} {:.2} {est_w:.2} {:.2} re f", lx - 3.0, cursor_y - 4.0, sz + 6.0);
+            push_text(ops, "F2", sz, lx + 2.0, cursor_y + 0.5, &page.subtitle.to_uppercase(), "#FFFFFF", cmyk);
+            cursor_y -= 18.0 * fscale;
         } else {
-            push_text(ops, "F1", 11.5, tx, cursor_y, &page.subtitle, text_hex, cmyk);
-            cursor_y -= 16.0;
+            let sz = 11.5 * fscale;
+            let lx = align_x(&page.subtitle, sz, tx, tw_pt, main_align);
+            push_text(ops, "F1", sz, lx, cursor_y, &page.subtitle, text_hex, cmyk);
+            cursor_y -= 16.0 * fscale;
         }
     }
     if !page.body.trim().is_empty() {
-        let chars_per_line = ((page.text_w_mm.max(30.0) / 1.9).round() as usize).clamp(22, 110);
+        let sz = 9.5 * fscale;
+        let chars_per_line = ((page.text_w_mm.max(30.0) / (1.9 * fscale)).round() as usize).clamp(14, 120);
         for line in wrap_text(&page.body, chars_per_line) {
             if cursor_y < mm(6.0) { break; }
             if !line.is_empty() {
-                push_text(ops, "F1", 9.5, tx, cursor_y, &line, text_hex, cmyk);
+                let lx = align_x(&line, sz, tx, tw_pt, main_align);
+                push_text(ops, "F1", sz, lx, cursor_y, &line, text_hex, cmyk);
             }
-            cursor_y -= 13.0;
+            cursor_y -= 13.0 * fscale;
+        }
+    }
+
+    // Freeform extra text blocks placed directly on the sheet
+    for tb in &page.extra_texts {
+        if tb.text.trim().is_empty() {
+            continue;
+        }
+        let fx = mm(tb.x_mm);
+        let fw = mm(tb.w_mm.max(12.0));
+        let fsz = if tb.font_size_pt.is_finite() { tb.font_size_pt.clamp(6.0, 96.0) } else { 12.0 };
+        let fcol = if tb.color_hex.trim().is_empty() { text_hex } else { tb.color_hex.trim() };
+        let font_key = if tb.bold { "F2" } else { "F1" };
+        let chars_per_line = ((tb.w_mm.max(15.0) / (fsz * 0.2)).round() as usize).clamp(8, 120);
+        let mut fy = page_h_pt - mm(tb.y_mm) - fsz;
+        for line in wrap_text(&tb.text, chars_per_line) {
+            if fy < mm(2.0) { break; }
+            if !line.is_empty() {
+                let lx = align_x(&line, fsz, fx, fw, &tb.align);
+                push_text(ops, font_key, fsz, lx, fy, &line, fcol, cmyk);
+            }
+            fy -= fsz * 1.28;
         }
     }
 
@@ -1444,6 +1551,10 @@ mod tests {
             text_x_mm: 15.0,
             text_y_mm: 180.0,
             text_w_mm: 170.0,
+            paper_hex: String::new(),
+            text_align: "left".into(),
+            text_font_scale: 1.0,
+            extra_texts: vec![],
             slots: vec![],
         }
     }
@@ -1655,5 +1766,61 @@ mod tests {
         assert!(s.contains("(Knut Sandvik) Tj"));
         assert!(s.contains("(2) Tj"));
         assert!(s.contains("(3) Tj"));
+    }
+
+    #[test]
+    fn emits_extra_freeform_text_and_page_paper_override() {
+        let mut pg = sample_page("Forside", "Fri layout");
+        pg.paper_hex = "#123456".into();
+        pg.text_align = "center".into();
+        pg.text_font_scale = 1.2;
+        pg.extra_texts.push(PrintTextBlockInput {
+            x_mm: 20.0,
+            y_mm: 40.0,
+            w_mm: 120.0,
+            text: "Egen tekstboks".into(),
+            font_size_pt: 16.0,
+            bold: true,
+            align: "center".into(),
+            color_hex: "#F3CB78".into(),
+        });
+        let req = PrintLayoutRequest {
+            output_path: "free.pdf".into(),
+            page_w_mm: 210.0,
+            page_h_mm: 297.0,
+            bleed_mm: 3.0,
+            crop_marks: true,
+            color_bar: false,
+            fold_guides: false,
+            color_mode: "rgb".into(),
+            imposition: "single".into(),
+            paper_hex: "#FFFFFF".into(),
+            font_family: "sans".into(),
+            grayscale: false,
+            text_color_hex: "#18181C".into(),
+            accent_hex: String::new(),
+            style_kind: "elegant".into(),
+            target_dpi: 200,
+            jpeg_quality: 90,
+            margin_mm: 10.0,
+            gutter_mm: 0.0,
+            page_numbers: false,
+            page_number_pos: "outer_bottom".into(),
+            skip_cover_numbers: true,
+            running_header: String::new(),
+            running_footer: String::new(),
+            pages: vec![pg],
+            title: String::new(),
+            subtitle: String::new(),
+            body: String::new(),
+            text_x_mm: 0.0,
+            text_y_mm: 0.0,
+            text_w_mm: 0.0,
+            slots: vec![],
+        };
+        let pages = effective_pages(&req);
+        let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.contains("(Egen tekstboks) Tj"));
     }
 }
