@@ -139,6 +139,9 @@ pub struct FaceAiStatus {
     pub available: bool,
     pub models_dir: String,
     pub detected_models: Vec<String>,
+    pub backend: String,
+    pub has_onnx: bool,
+    pub has_haar: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1236,6 +1239,7 @@ pub struct FaceDetectResult {
     pub total_candidates: usize,
     pub next_offset: usize,
     pub done: bool,
+    pub backend: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1247,7 +1251,7 @@ pub struct FaceMatchSuggestion {
     pub similarity: f32,
 }
 
-fn load_gray_for_detect(path: &Path) -> Option<image::GrayImage> {
+fn load_image_for_detect(path: &Path) -> Option<image::DynamicImage> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -1255,10 +1259,28 @@ fn load_gray_for_detect(path: &Path) -> Option<image::GrayImage> {
         .unwrap_or_default();
     if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "tif" | "tiff") {
         if let Ok(img) = image::open(path) {
-            return Some(img.to_luma8());
+            return Some(img);
         }
     }
     None
+}
+
+fn load_gray_for_detect(path: &Path) -> Option<image::GrayImage> {
+    load_image_for_detect(path).map(|img| img.to_luma8())
+}
+
+#[tauri::command]
+pub async fn faces_download_yunet_model(app: AppHandle) -> Result<FaceAiStatus, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let dir_clone = models_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::faces_onnx::download_yunet_model(&dir_clone))
+        .await
+        .map_err(|e| format!("ONNX-nedlasting avbrutt: {e}"))??;
+    faces_ai_status(app).await
 }
 
 #[tauri::command]
@@ -1288,10 +1310,20 @@ pub async fn faces_detect_local(
         .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("models");
-    let Some(model_path) = crate::faces_ai::find_haar_model(&models_dir) else {
-        return Err("Ingen lokal Haar-modell funnet i models-mappen. Last ned modellen først.".into());
+    enum ActiveDetector {
+        Onnx(std::sync::Arc<crate::faces_onnx::YuNetDetector>),
+        Haar(std::sync::Arc<crate::faces_ai::HaarCascade>),
+    }
+
+    let (backend_name, detector) = if let Some(onnx_path) = crate::faces_onnx::find_onnx_model(&models_dir) {
+        let det = crate::faces_onnx::YuNetDetector::load_from_path(&onnx_path)?;
+        ("onnx", ActiveDetector::Onnx(std::sync::Arc::new(det)))
+    } else if let Some(model_path) = crate::faces_ai::find_haar_model(&models_dir) {
+        let det = crate::faces_ai::HaarCascade::load_from_path(&model_path)?;
+        ("haar", ActiveDetector::Haar(std::sync::Arc::new(det)))
+    } else {
+        return Err("Ingen lokal AI-modell funnet i models-mappen. Last ned ONNX (YuNet) eller Haar først.".into());
     };
-    let cascade = std::sync::Arc::new(crate::faces_ai::HaarCascade::load_from_path(&model_path)?);
     let batch_offset = offset.unwrap_or(0);
     let batch_limit = limit.unwrap_or(40).clamp(1, 200);
 
@@ -1366,15 +1398,22 @@ pub async fn faces_detect_local(
 
     let scanned = targets.len();
     let results: Vec<(i64, Option<Vec<crate::faces_ai::DetectedFace>>)> =
-        tauri::async_runtime::spawn_blocking(move || {
-            targets
+        tauri::async_runtime::spawn_blocking(move || match detector {
+            ActiveDetector::Onnx(yunet) => targets
+                .into_iter()
+                .map(|(fid, path)| {
+                    let faces = load_image_for_detect(&path).map(|img| yunet.detect(&img, 0.58, 0.30));
+                    (fid, faces)
+                })
+                .collect(),
+            ActiveDetector::Haar(cascade) => targets
                 .into_par_iter()
                 .map(|(fid, path)| {
                     let gray = load_gray_for_detect(&path);
                     let faces = gray.map(|g| cascade.detect(&g));
                     (fid, faces)
                 })
-                .collect()
+                .collect(),
         })
         .await
         .map_err(|e| format!("Lokal ansiktsdeteksjon avbrutt: {e}"))?;
@@ -1433,6 +1472,7 @@ pub async fn faces_detect_local(
         total_candidates,
         next_offset,
         done,
+        backend: backend_name.to_string(),
     })
 }
 
@@ -1591,10 +1631,22 @@ pub async fn faces_ai_status(app: AppHandle) -> Result<FaceAiStatus, String> {
         }
     }
     detected_models.sort();
+    let has_onnx = crate::faces_onnx::find_onnx_model(&models_dir).is_some();
+    let has_haar = crate::faces_ai::find_haar_model(&models_dir).is_some();
+    let backend = if has_onnx {
+        "onnx"
+    } else if has_haar {
+        "haar"
+    } else {
+        "none"
+    };
     Ok(FaceAiStatus {
-        available: !detected_models.is_empty(),
+        available: has_onnx || has_haar,
         models_dir: models_dir.to_string_lossy().into_owned(),
         detected_models,
+        backend: backend.to_string(),
+        has_onnx,
+        has_haar,
     })
 }
 

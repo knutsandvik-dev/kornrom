@@ -814,6 +814,9 @@ export interface FaceAiStatus {
   available: boolean;
   modelsDir: string;
   detectedModels: string[];
+  backend: "onnx" | "haar" | "none";
+  hasOnnx: boolean;
+  hasHaar: boolean;
 }
 
 export function facesStats(): Promise<FaceStats> {
@@ -892,6 +895,7 @@ export interface FaceDetectResult {
   totalCandidates: number;
   nextOffset: number;
   done: boolean;
+  backend: string;
 }
 
 export interface FaceMatchSuggestion {
@@ -903,6 +907,10 @@ export interface FaceMatchSuggestion {
 
 export function facesDownloadHaarModel(): Promise<FaceAiStatus> {
   return invoke<FaceAiStatus>("faces_download_haar_model");
+}
+
+export function facesDownloadYunetModel(): Promise<FaceAiStatus> {
+  return invoke<FaceAiStatus>("faces_download_yunet_model");
 }
 
 export function facesDetectLocal(opts?: {

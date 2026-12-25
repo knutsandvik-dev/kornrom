@@ -8,6 +8,7 @@ import {
   facesDeleteRegion,
   facesDetectLocal,
   facesDownloadHaarModel,
+  facesDownloadYunetModel,
   facesExportXmp,
   facesListFilesForPerson,
   facesListPeople,
@@ -165,7 +166,11 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       aiBox.append(document.createTextNode(t("faces.aiChecking")));
       return;
     }
-    if (aiStatus.available) {
+    if (aiStatus.hasOnnx) {
+      aiBox.append(document.createTextNode(t("faces.aiOnnxReady")));
+      return;
+    }
+    if (aiStatus.hasHaar) {
       aiBox.append(
         document.createTextNode(
           t("faces.aiReady", { models: aiStatus.detectedModels.join(", ") }),
@@ -177,6 +182,30 @@ export function openFacesDialog(opts: FacesViewOptions): void {
           t("faces.aiMissing", { dir: aiStatus.modelsDir }),
         ),
       );
+    }
+
+    const onnxBtn = el(
+      "button",
+      "kr-faces-btn primary kr-faces-ai-dl",
+      aiStatus.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx"),
+    );
+    onnxBtn.type = "button";
+    onnxBtn.addEventListener("click", async () => {
+      onnxBtn.disabled = true;
+      onnxBtn.textContent = t("faces.aiDownloading");
+      try {
+        aiStatus = await facesDownloadYunetModel();
+        renderAiBox();
+        setStatus(t("faces.onnxDownloadDone"));
+      } catch (err) {
+        setStatus(String(err));
+        onnxBtn.disabled = false;
+        onnxBtn.textContent = aiStatus?.hasHaar ? t("faces.upgradeOnnx") : t("faces.downloadOnnx");
+      }
+    });
+    aiBox.append(onnxBtn);
+
+    if (!aiStatus.hasHaar) {
       const dlBtn = el("button", "kr-faces-btn kr-faces-ai-dl", t("faces.aiDownload"));
       dlBtn.type = "button";
       dlBtn.addEventListener("click", async () => {
@@ -809,6 +838,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
     let totalScanned = 0;
     let totalFound = 0;
     let totalAdded = 0;
+    let usedBackend = "";
     try {
       while (!cancelDetect) {
         const res = await facesDetectLocal({
@@ -816,35 +846,36 @@ export function openFacesDialog(opts: FacesViewOptions): void {
           offset,
           limit: 40,
         });
+        usedBackend = res.backend === "onnx" ? "ONNX (YuNet)" : "Haar";
         totalScanned += res.scanned;
         totalFound += res.facesFound;
         totalAdded += res.facesAdded;
         offset = res.nextOffset;
         const progress = `${Math.min(offset, res.totalCandidates)}/${res.totalCandidates}`;
         setStatus(
-          t("faces.detectProgress", {
+          `${usedBackend}: ${t("faces.detectProgress", {
             progress,
             added: totalAdded,
             found: totalFound,
-          }),
+          })}`,
         );
         if (res.done || cancelDetect) break;
       }
       if (cancelDetect) {
         setStatus(
-          t("faces.detectStopped", {
+          `${usedBackend ? `${usedBackend}: ` : ""}${t("faces.detectStopped", {
             scanned: totalScanned,
             added: totalAdded,
             found: totalFound,
-          }),
+          })}`,
         );
       } else {
         setStatus(
-          t("faces.detectDone", {
+          `${usedBackend ? `${usedBackend}: ` : ""}${t("faces.detectDone", {
             added: totalAdded,
             found: totalFound,
             scanned: totalScanned,
-          }),
+          })}`,
         );
       }
       if (totalAdded > 0) mode = "unassigned";

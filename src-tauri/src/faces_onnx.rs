@@ -1,0 +1,343 @@
+//! Ren-Rust ONNX-ansiktsdeteksjon med OpenCV Zoo YuNet (`face_detection_yunet_2023mar.onnx`).
+//! Ingen C++/DLL-avhengighet og ingen skyopplasting. Nedlasting skjer kun når brukeren ber om det.
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use image::{imageops::FilterType, DynamicImage, RgbImage};
+use tract_onnx::prelude::*;
+
+use crate::faces_ai::{compute_face_descriptor, DetectedFace};
+
+pub const YUNET_MODEL_FILE: &str = "face_detection_yunet_2023mar.onnx";
+pub const YUNET_MODEL_URL: &str =
+    "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
+const MAX_ONNX_BYTES: u64 = 10 * 1024 * 1024;
+const INPUT_SIZE: usize = 640;
+
+type OnnxPlan = std::sync::Arc<TypedRunnableModel>;
+
+pub struct YuNetDetector {
+    plan: OnnxPlan,
+    output_names: Vec<String>,
+}
+
+fn validate_yunet_url(url: &str) -> Result<(), String> {
+    if url != YUNET_MODEL_URL {
+        return Err("Ukjent ONNX-modell-URL avvist.".into());
+    }
+    Ok(())
+}
+
+pub fn yunet_model_path(models_dir: &Path) -> PathBuf {
+    models_dir.join(YUNET_MODEL_FILE)
+}
+
+pub fn find_onnx_model(models_dir: &Path) -> Option<PathBuf> {
+    let preferred = yunet_model_path(models_dir);
+    if preferred.is_file() {
+        return Some(preferred);
+    }
+    let entries = fs::read_dir(models_dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("onnx"))
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn download_yunet_model(models_dir: &Path) -> Result<PathBuf, String> {
+    validate_yunet_url(YUNET_MODEL_URL)?;
+    fs::create_dir_all(models_dir).map_err(|e| format!("Kunne ikke opprette modellmappe: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("curl.exe");
+        c.creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut cmd = Command::new("curl");
+
+    cmd.args([
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--location",
+        "--proto",
+        "=https",
+        "--max-redirs",
+        "5",
+        "--max-time",
+        "45",
+        "--max-filesize",
+        "10485760",
+        "-H",
+        "User-Agent: Skimre",
+        YUNET_MODEL_URL,
+    ]);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
+    if !out.status.success() {
+        return Err("Nedlasting av YuNet ONNX-modell feilet.".into());
+    }
+    if out.stdout.is_empty() || out.stdout.len() as u64 > MAX_ONNX_BYTES {
+        return Err("Ugyldig størrelse på nedlastet ONNX-modell.".into());
+    }
+
+    let target = yunet_model_path(models_dir);
+    let tmp = models_dir.join(format!("{YUNET_MODEL_FILE}.tmp"));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = File::create(&tmp)?;
+        f.write_all(&out.stdout)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Kunne ikke lagre ONNX-modell: {e}"));
+    }
+
+    // Verifiser at modellen laster rent i tract-onnx før atomisk rename.
+    if let Err(e) = YuNetDetector::load_from_path(&tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("ONNX-modell kunne ikke valideres: {e}"));
+    }
+
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Kunne ikke flytte ONNX-modell på plass: {e}")
+    })?;
+    Ok(target)
+}
+
+impl YuNetDetector {
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese ONNX-fil: {e}"))?;
+        if meta.len() > MAX_ONNX_BYTES {
+            return Err("ONNX-filen er større enn maksgrensen (10 MB).".into());
+        }
+        let mut model = tract_onnx::onnx()
+            .model_for_path(path)
+            .map_err(|e| format!("ONNX-parse feilet: {e}"))?;
+        model
+            .set_input_fact(0, InferenceFact::dt_shape(f32::datum_type(), tvec!(1, 3, INPUT_SIZE, INPUT_SIZE)))
+            .map_err(|e| format!("Kunne ikke sette ONNX input-shape: {e}"))?;
+        let output_names: Vec<String> = model
+            .outputs
+            .iter()
+            .map(|&o| {
+                model
+                    .outlet_label(o)
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| model.node(o.node).name.clone())
+            })
+            .collect();
+        let plan = model
+            .into_optimized()
+            .map_err(|e| format!("ONNX-optimering feilet: {e}"))?
+            .into_runnable()
+            .map_err(|e| format!("ONNX-plan feilet: {e}"))?;
+        Ok(Self { plan, output_names })
+    }
+
+    pub fn detect(&self, img: &DynamicImage, score_thresh: f32, nms_thresh: f32) -> Vec<DetectedFace> {
+        let rgb = img.to_rgb8();
+        let orig_w = rgb.width() as f32;
+        let orig_h = rgb.height() as f32;
+        if orig_w < 16.0 || orig_h < 16.0 {
+            return Vec::new();
+        }
+        let gray = img.to_luma8();
+
+        // Letterbox til 640×640 med bevart aspektforhold.
+        let s = (INPUT_SIZE as f32 / orig_w).min(INPUT_SIZE as f32 / orig_h);
+        let nw = (orig_w * s).round().clamp(1.0, INPUT_SIZE as f32) as u32;
+        let nh = (orig_h * s).round().clamp(1.0, INPUT_SIZE as f32) as u32;
+        let pad_x = ((INPUT_SIZE as u32).saturating_sub(nw)) / 2;
+        let pad_y = ((INPUT_SIZE as u32).saturating_sub(nh)) / 2;
+
+        let resized = image::imageops::resize(&rgb, nw, nh, FilterType::Triangle);
+        let mut canvas = RgbImage::new(INPUT_SIZE as u32, INPUT_SIZE as u32);
+        image::imageops::replace(&mut canvas, &resized, pad_x as i64, pad_y as i64);
+
+        // NCHW BGR f32 i [0..255] iht. OpenCV YuNet.
+        let plane = INPUT_SIZE * INPUT_SIZE;
+        let mut data = vec![0.0_f32; 3 * plane];
+        for y in 0..INPUT_SIZE {
+            for x in 0..INPUT_SIZE {
+                let px = canvas.get_pixel(x as u32, y as u32);
+                let idx = y * INPUT_SIZE + x;
+                data[idx] = px[2] as f32;             // B
+                data[plane + idx] = px[1] as f32;     // G
+                data[2 * plane + idx] = px[0] as f32; // R
+            }
+        }
+
+        let input: Tensor = tract_ndarray::Array4::from_shape_vec((1, 3, INPUT_SIZE, INPUT_SIZE), data)
+            .expect("valid input tensor shape")
+            .into();
+
+        let Ok(outputs) = self.plan.run(tvec!(input.into())) else {
+            return Vec::new();
+        };
+
+        // Slå opp output-indeks etter kantnavn (`cls_8`, `obj_8`, `bbox_8`), med fallback
+        // til OpenCV YuNet standard rekkefølge [cls8,16,32, obj8,16,32, bbox8,16,32, kps8,16,32].
+        let find_out = |target: &str, fallback_idx: usize| -> Option<&Tensor> {
+            let idx = self
+                .output_names
+                .iter()
+                .position(|n| n == target)
+                .unwrap_or(fallback_idx);
+            outputs.get(idx).map(|t| &**t)
+        };
+
+        let mut raw_boxes: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+        for (si, stride) in [8usize, 16, 32].into_iter().enumerate() {
+            let (Some(cls_t), Some(obj_t), Some(bbox_t)) = (
+                find_out(&format!("cls_{stride}"), si),
+                find_out(&format!("obj_{stride}"), 3 + si),
+                find_out(&format!("bbox_{stride}"), 6 + si),
+            ) else {
+                continue;
+            };
+            let (Ok(cls_v), Ok(obj_v), Ok(bbox_v)) = (
+                cls_t.to_plain_array_view::<f32>(),
+                obj_t.to_plain_array_view::<f32>(),
+                bbox_t.to_plain_array_view::<f32>(),
+            ) else {
+                continue;
+            };
+            let cls: Vec<f32> = cls_v.iter().copied().collect();
+            let obj: Vec<f32> = obj_v.iter().copied().collect();
+            let bbox: Vec<f32> = bbox_v.iter().copied().collect();
+            let cols = INPUT_SIZE / stride;
+            let rows = INPUT_SIZE / stride;
+            let total = rows * cols;
+            if cls.len() < total || obj.len() < total || bbox.len() < total * 4 {
+                continue;
+            }
+            for r in 0..rows {
+                for c in 0..cols {
+                    let i = r * cols + c;
+                    let cs = cls[i].clamp(0.0, 1.0);
+                    let os = obj[i].clamp(0.0, 1.0);
+                    let score = (cs * os).sqrt();
+                    if score < score_thresh {
+                        continue;
+                    }
+                    let b = i * 4;
+                    let cx = (c as f32 + bbox[b]) * stride as f32;
+                    let cy = (r as f32 + bbox[b + 1]) * stride as f32;
+                    let bw = bbox[b + 2].clamp(-6.0, 6.0).exp() * stride as f32;
+                    let bh = bbox[b + 3].clamp(-6.0, 6.0).exp() * stride as f32;
+                    let x0 = cx - bw * 0.5;
+                    let y0 = cy - bh * 0.5;
+                    raw_boxes.push((x0, y0, bw, bh, score));
+                }
+            }
+        }
+
+        let kept = nms(&mut raw_boxes, nms_thresh);
+        kept.into_iter()
+            .filter_map(|(x0, y0, bw, bh, score)| {
+                // Av-letterbox tilbake til normaliserte [0..1] bildekoordinater.
+                let ox0 = (x0 - pad_x as f32) / s;
+                let oy0 = (y0 - pad_y as f32) / s;
+                let obw = bw / s;
+                let obh = bh / s;
+                let cx = ((ox0 + obw * 0.5) / orig_w).clamp(0.0, 1.0) as f64;
+                let cy = ((oy0 + obh * 0.5) / orig_h).clamp(0.0, 1.0) as f64;
+                let nw = (obw / orig_w).clamp(0.015, 1.0) as f64;
+                let nh = (obh / orig_h).clamp(0.015, 1.0) as f64;
+                if nw * (orig_w as f64) < 12.0 || nh * (orig_h as f64) < 12.0 {
+                    return None;
+                }
+                let descriptor = compute_face_descriptor(&gray, cx, cy, nw, nh);
+                Some(DetectedFace {
+                    x: cx,
+                    y: cy,
+                    w: nw,
+                    h: nh,
+                    confidence: score as f64,
+                    descriptor,
+                })
+            })
+            .collect()
+    }
+}
+
+fn iou_xywh(a: &(f32, f32, f32, f32, f32), b: &(f32, f32, f32, f32, f32)) -> f32 {
+    let ix0 = a.0.max(b.0);
+    let iy0 = a.1.max(b.1);
+    let ix1 = (a.0 + a.2).min(b.0 + b.2);
+    let iy1 = (a.1 + a.3).min(b.1 + b.3);
+    let iw = (ix1 - ix0).max(0.0);
+    let ih = (iy1 - iy0).max(0.0);
+    let inter = iw * ih;
+    let union = a.2 * a.3 + b.2 * b.3 - inter;
+    if union <= 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+fn nms(boxes: &mut Vec<(f32, f32, f32, f32, f32)>, thresh: f32) -> Vec<(f32, f32, f32, f32, f32)> {
+    boxes.sort_by(|a, b| b.4.partial_cmp(&a.4).unwrap_or(std::cmp::Ordering::Equal));
+    let mut keep: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+    for &cand in boxes.iter() {
+        if keep.iter().all(|k| iou_xywh(k, &cand) < thresh) {
+            keep.push(cand);
+        }
+    }
+    keep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_yunet_url_allowlist() {
+        assert!(validate_yunet_url(YUNET_MODEL_URL).is_ok());
+        assert!(validate_yunet_url("https://evil.example/yunet.onnx").is_err());
+    }
+
+    #[test]
+    fn nms_keeps_highest_scoring_box() {
+        let mut boxes = vec![
+            (10.0, 10.0, 50.0, 50.0, 0.72),
+            (12.0, 11.0, 50.0, 50.0, 0.94),
+            (150.0, 120.0, 40.0, 40.0, 0.81),
+        ];
+        let kept = nms(&mut boxes, 0.30);
+        assert_eq!(kept.len(), 2);
+        assert!((kept[0].4 - 0.94).abs() < 1e-6);
+        assert!((kept[1].4 - 0.81).abs() < 1e-6);
+    }
+
+    #[test]
+    fn loads_and_runs_real_yunet_model_if_present() {
+        let p = Path::new("/home/knutsandvik/.gemini/antigravity/brain/57220e2c-849f-45bb-8cb3-a3bdf1c15300/scratch/yunet.onnx");
+        if !p.is_file() {
+            return;
+        }
+        let det = YuNetDetector::load_from_path(p).expect("load real YuNet ONNX");
+        assert_eq!(det.output_names.len(), 12, "outputs: {:?}", det.output_names);
+        let blank = DynamicImage::ImageRgb8(RgbImage::new(640, 480));
+        let hits = det.detect(&blank, 0.6, 0.3);
+        assert!(hits.is_empty(), "blank image should have 0 faces");
+    }
+}

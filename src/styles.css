@@ -464,6 +464,43 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 #lumora-splash span.skimre-splash-tagline { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: #c9a26b; opacity: .88; }
 #lumora-splash p { color: #a6a6a6; font-size: 13px; max-width: 340px; }
 #lumora-splash p.skimre-splash-feedback { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(201, 162, 107, 0.2); font-size: 12px; color: #b8ad9d; max-width: 380px; line-height: 1.45; }
+.kr-startup-feedback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 7px 14px;
+  margin: 0 12px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(201, 162, 107, 0.30);
+  background: rgba(201, 162, 107, 0.08);
+  color: var(--text, #e6dfd5);
+  font-size: 12px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.kr-startup-feedback-bar[hidden] { display: none !important; }
+.kr-startup-feedback-bar button.link {
+  color: var(--accent, #d9b16e);
+  font-weight: 600;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font-size: 12px;
+}
+.kr-startup-feedback-bar .kr-fb-close {
+  background: none;
+  border: 0;
+  color: var(--muted, #9a9184);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 4px;
+  margin-left: 4px;
+}
+.kr-startup-feedback-bar .kr-fb-close:hover { color: var(--text, #ece6dd); }
 
 
 /* UI-25A: Venstrepanel */

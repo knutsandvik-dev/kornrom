@@ -2046,6 +2046,23 @@ void syncCatalogSettings();
   await refreshAll(true);
   // UI-24: show the library only after the initial refresh succeeds.
   document.getElementById("lumora-splash")?.remove();
+  // Show compact dismissible feedback bar in the startup Library screen once per version.
+  {
+    const fbBar = document.getElementById("kr-startup-feedback-bar");
+    const fbSend = document.getElementById("kr-startup-fb-send");
+    const fbClose = document.getElementById("kr-startup-fb-close");
+    const key = "kornrom.fbBanner.dismissed.v0.3.0-beta.52";
+    let dismissed = false;
+    try { dismissed = localStorage.getItem(key) === "1"; } catch { dismissed = false; }
+    if (fbBar && !dismissed) {
+      fbBar.hidden = false;
+      fbSend?.addEventListener("click", () => openHelpDialog("feedback"));
+      fbClose?.addEventListener("click", () => {
+        fbBar.hidden = true;
+        try { localStorage.setItem(key, "1"); } catch { /* ignore */ }
+      });
+    }
+  }
   if (!maybeOpenSetupWizard(state.roots.length, () => void refreshAll(true))) {
     maybeOpenOnboardingTour(() => openHelpDialog());
   }

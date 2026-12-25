@@ -1,10 +1,10 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.51"
+version = "0.3.0-beta.52"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.91"
 
 [lib]
 # _lib-suffiks unngår navnekollisjon med binæren på Windows.
@@ -43,6 +43,8 @@ tiff = "0.9"
 flate2 = "1"
 # AVIF encoding; avoid assembly dependency on Windows.
 ravif = { version = "=0.13.0", default-features = false, features = ["threading"] }
+# Lokal ren-Rust ONNX-inferens for YuNet ansiktsdeteksjon (ingen C++/DLL-avhengighet)
+tract-onnx = { version = "0.23.12", default-features = false }
 
 [dev-dependencies]
 anyhow = "1"

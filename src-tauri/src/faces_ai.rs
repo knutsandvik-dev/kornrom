@@ -13,7 +13,7 @@ pub const HAAR_MODEL_FILE: &str = "haarcascade_frontalface_default.xml";
 pub const HAAR_MODEL_URL: &str =
     "https://raw.githubusercontent.com/opencv/opencv/4.10.0/data/haarcascades/haarcascade_frontalface_default.xml";
 const MAX_MODEL_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_DETECT_DIM: u32 = 560;
+const MAX_DETECT_DIM: u32 = 900;
 
 #[derive(Debug, Clone)]
 struct HaarRect {
@@ -301,31 +301,62 @@ impl HaarCascade {
         let (sat, sqsat) = build_integral_images(&work);
 
         let mut raw_hits: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
-        let min_win = 28.0_f32.max(self.width.min(self.height) as f32);
-        let max_win = (w.min(h) as f32) * 0.92;
+        let min_win = 24.0_f32.max(self.width.min(self.height) as f32);
+        let max_win = (w.min(h) as f32) * 0.94;
         let mut scale = min_win / self.width as f32;
 
         while (self.width as f32 * scale) <= max_win && (self.height as f32 * scale) <= max_win {
             let win_w = (self.width as f32 * scale).round() as usize;
             let win_h = (self.height as f32 * scale).round() as usize;
-            if win_w == 0 || win_h == 0 || win_w >= w || win_h >= h {
+            if win_w <= 4 || win_h <= 4 || win_w >= w || win_h >= h {
                 break;
             }
-            let step = ((win_w as f32) * 0.09).round().max(2.0) as usize;
-            let area = (win_w * win_h) as f64;
+            // Precompute exact scaled rectangles & zero-mean compensated weight per scale.
+            let scaled_feats: Vec<Vec<(usize, usize, usize, usize, f32)>> = self
+                .features
+                .iter()
+                .map(|feat| {
+                    let mut v: Vec<(usize, usize, usize, usize, f32)> = feat
+                        .rects
+                        .iter()
+                        .map(|r| {
+                            let rx = (r.x as f32 * scale).round() as usize;
+                            let ry = (r.y as f32 * scale).round() as usize;
+                            let rw = (r.w as f32 * scale).round().max(1.0) as usize;
+                            let rh = (r.h as f32 * scale).round().max(1.0) as usize;
+                            (rx, ry, rw, rh, r.weight)
+                        })
+                        .collect();
+                    // Compensate rect[0] weight so scaled sum(area * weight) == 0 (matches OpenCV).
+                    if v.len() >= 2 {
+                        let sum_rest: f32 = v[1..].iter().map(|r| (r.2 * r.3) as f32 * r.4).sum();
+                        let a0 = (v[0].2 * v[0].3) as f32;
+                        if a0 > 0.0 {
+                            v[0].4 = -sum_rest / a0;
+                        }
+                    }
+                    v
+                })
+                .collect();
+
+            let step = ((win_w as f32) * 0.05).round().max(2.0) as usize;
+            // OpenCV computes variance on the inner (win_w - 2) × (win_h - 2) window.
+            let vw = win_w - 2;
+            let vh = win_h - 2;
+            let area = (vw * vh) as f64;
             let inv_area = 1.0 / area;
             let mut y = 0usize;
             while y + win_h < h {
                 let mut x = 0usize;
                 while x + win_w < w {
-                    let sum = rect_sum_u64(&sat, stride, x, y, win_w, win_h) as f64;
-                    let sqsum = rect_sum_f64(&sqsat, stride, x, y, win_w, win_h);
+                    let sum = rect_sum_u64(&sat, stride, x + 1, y + 1, vw, vh) as f64;
+                    let sqsum = rect_sum_f64(&sqsat, stride, x + 1, y + 1, vw, vh);
                     let mean = sum * inv_area;
                     let var = (sqsum * inv_area) - mean * mean;
-                    if var > 100.0 {
+                    if var > 40.0 {
                         let std_dev = var.sqrt() as f32;
                         let norm = (area as f32) * std_dev;
-                        if let Some(margin) = self.eval_window(&sat, stride, x, y, scale, norm) {
+                        if let Some(margin) = self.eval_window_scaled(&sat, stride, x, y, &scaled_feats, norm) {
                             raw_hits.push((x as f32, y as f32, win_w as f32, win_h as f32, margin));
                         }
                     }
@@ -333,10 +364,16 @@ impl HaarCascade {
                 }
                 y += step;
             }
-            scale *= 1.18;
+            scale *= 1.09;
         }
 
-        let grouped = group_detections(&raw_hits, 2);
+        let mut grouped = group_detections(&raw_hits, 2);
+        if grouped.is_empty() && !raw_hits.is_empty() {
+            grouped = group_detections(&raw_hits, 1)
+                .into_iter()
+                .filter(|g| g.4 >= 0.56)
+                .collect();
+        }
         grouped
             .into_iter()
             .map(|(x, y, bw, bh, score)| {
@@ -358,27 +395,22 @@ impl HaarCascade {
     }
 
     #[inline]
-    fn eval_window(
+    fn eval_window_scaled(
         &self,
         sat: &[u64],
         stride: usize,
         ox: usize,
         oy: usize,
-        scale: f32,
+        scaled_feats: &[Vec<(usize, usize, usize, usize, f32)>],
         norm: f32,
     ) -> Option<f32> {
         let mut total_margin = 0.0_f32;
         for stage in &self.stages {
             let mut sum = 0.0_f32;
             for wc in &stage.weak {
-                let feat = &self.features[wc.feature_idx];
                 let mut fsum = 0.0_f32;
-                for r in &feat.rects {
-                    let rx = ox + (r.x as f32 * scale).round() as usize;
-                    let ry = oy + (r.y as f32 * scale).round() as usize;
-                    let rw = (r.w as f32 * scale).round().max(1.0) as usize;
-                    let rh = (r.h as f32 * scale).round().max(1.0) as usize;
-                    fsum += rect_sum_u64(sat, stride, rx, ry, rw, rh) as f32 * r.weight;
+                for &(rx, ry, rw, rh, weight) in &scaled_feats[wc.feature_idx] {
+                    fsum += rect_sum_u64(sat, stride, ox + rx, oy + ry, rw, rh) as f32 * weight;
                 }
                 if fsum < wc.threshold * norm {
                     sum += wc.left_val;
@@ -391,7 +423,6 @@ impl HaarCascade {
             }
             total_margin += sum - stage.threshold;
         }
-        // Konverter total kaskademargin til en intuitiv 0.5..0.98 confidence-score.
         let conf = 0.5 + (total_margin / (self.stages.len() as f32 * 4.0)).clamp(0.0, 0.48);
         Some(conf)
     }
