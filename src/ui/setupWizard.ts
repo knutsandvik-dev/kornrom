@@ -356,6 +356,8 @@ export function openSetupWizard(onDone?: () => void): void {
         defaultNegativeMode: loaded?.defaultNegativeMode ?? "color",
         backupDir,
         autoBackupKeep: loaded?.autoBackupKeep ?? 14,
+        telemetryOptIn: loaded?.telemetryOptIn ?? false,
+        telemetryEndpoint: loaded?.telemetryEndpoint ?? null,
       });
       try {
         localStorage.setItem(EDITOR_MODE_KEY, editorMode);

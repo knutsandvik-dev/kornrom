@@ -26,6 +26,7 @@ pub mod second_screen;
 pub mod thumbs;
 pub mod timeutil;
 pub mod update_check;
+pub mod telemetry;
 pub mod lensfun;
 pub mod map_geo;
 pub mod map_gpx;
@@ -169,6 +170,8 @@ pub fn run() {
             library::commands::open_feedback_github_issue,
             update_check::check_for_updates,
             update_check::open_release_url,
+            update_check::get_release_downloads,
+            telemetry::send_anonymous_ping,
             lensfun::lensfun_status,
             lensfun::lensfun_update_db,
             lensfun::lensfun_match_lens,

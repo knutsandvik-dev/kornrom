@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=10";
+const RELEASES_STATS_API_URL: &str =
+    "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=50";
 const RELEASES_URL_PREFIX: &str = "https://github.com/knutsandvik-dev/kornrom/releases/";
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,6 +30,29 @@ pub struct UpdateCheckResult {
 struct GhAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    download_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseDownloadRow {
+    pub tag: String,
+    pub total: u64,
+    pub linux: u64,
+    pub windows: u64,
+    pub macos: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseDownloadSummary {
+    pub release_count: usize,
+    pub total_downloads: u64,
+    pub linux_downloads: u64,
+    pub windows_downloads: u64,
+    pub macos_downloads: u64,
+    pub recent: Vec<ReleaseDownloadRow>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -203,7 +228,7 @@ pub fn parse_latest_release(
     })
 }
 
-fn fetch_releases_json() -> Result<String, String> {
+fn fetch_url_json(url: &str, max_bytes: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
@@ -224,14 +249,14 @@ fn fetch_releases_json() -> Result<String, String> {
         "--max-redirs",
         "3",
         "--max-time",
-        "6",
+        "8",
         "--max-filesize",
-        "262144",
+        max_bytes,
         "-H",
         "Accept: application/vnd.github+json",
         "-H",
         "User-Agent: Skimre",
-        RELEASES_API_URL,
+        url,
     ]);
 
     let out = cmd
@@ -239,9 +264,73 @@ fn fetch_releases_json() -> Result<String, String> {
         .map_err(|e| format!("Kunne ikke kontakte GitHub (curl): {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("Oppdateringssjekk feilet: {}", stderr.trim()));
+        return Err(format!("GitHub-forespørsel feilet: {}", stderr.trim()));
     }
     String::from_utf8(out.stdout).map_err(|e| format!("Ugyldig tegnkoding fra GitHub: {e}"))
+}
+
+fn fetch_releases_json() -> Result<String, String> {
+    fetch_url_json(RELEASES_API_URL, "262144")
+}
+
+pub fn parse_download_stats(json: &str) -> Result<ReleaseDownloadSummary, String> {
+    let releases: Vec<GhRelease> =
+        serde_json::from_str(json).map_err(|e| format!("Ugyldig svar fra GitHub: {e}"))?;
+    let mut total_downloads = 0u64;
+    let mut linux_downloads = 0u64;
+    let mut windows_downloads = 0u64;
+    let mut macos_downloads = 0u64;
+    let mut recent = Vec::new();
+    let mut release_count = 0usize;
+
+    for rel in releases.into_iter().filter(|r| !r.draft) {
+        release_count += 1;
+        let mut row_total = 0u64;
+        let mut row_lin = 0u64;
+        let mut row_win = 0u64;
+        let mut row_mac = 0u64;
+        for a in rel.assets {
+            let n = a.name.to_ascii_lowercase();
+            row_total += a.download_count;
+            if n.ends_with(".deb") || n.ends_with(".rpm") || n.ends_with(".appimage") {
+                row_lin += a.download_count;
+            } else if n.ends_with(".exe") || n.ends_with(".msi") {
+                row_win += a.download_count;
+            } else if n.ends_with(".dmg") || n.ends_with(".app.tar.gz") {
+                row_mac += a.download_count;
+            }
+        }
+        total_downloads += row_total;
+        linux_downloads += row_lin;
+        windows_downloads += row_win;
+        macos_downloads += row_mac;
+        if recent.len() < 10 {
+            recent.push(ReleaseDownloadRow {
+                tag: rel.tag_name,
+                total: row_total,
+                linux: row_lin,
+                windows: row_win,
+                macos: row_mac,
+            });
+        }
+    }
+
+    Ok(ReleaseDownloadSummary {
+        release_count,
+        total_downloads,
+        linux_downloads,
+        windows_downloads,
+        macos_downloads,
+        recent,
+    })
+}
+
+#[tauri::command]
+pub async fn get_release_downloads() -> Result<ReleaseDownloadSummary, String> {
+    let json = tauri::async_runtime::spawn_blocking(|| fetch_url_json(RELEASES_STATS_API_URL, "1048576"))
+        .await
+        .map_err(|e| format!("Nedlastingsstatistikk avbrutt: {e}"))??;
+    parse_download_stats(&json)
 }
 
 #[tauri::command]

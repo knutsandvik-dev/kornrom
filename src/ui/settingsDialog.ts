@@ -17,6 +17,7 @@ import {
   scanLightroomLrcat,
   scanLightroomXmp,
   scanRelocatedFiles,
+  sendAnonymousPing,
   type AppConfigView,
   type DefaultExportFormat,
   type DefaultNegativeMode,
@@ -101,6 +102,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   let defaultNegativeMode: DefaultNegativeMode = "color";
   let backupDir: string | null = null;
   let autoBackupKeep = 14;
+  let telemetryOptIn = false;
+  let telemetryEndpoint: string | null = null;
   let editorMode: "simple" | "advanced" = "simple";
   let proofingBg: "dark" | "gray" | "light" = "dark";
   let activeTab: TabId = "paths";
@@ -545,7 +548,58 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   toolsRow.append(openBackupBtn, openDataBtn, checkDbBtn);
   toolsField.append(toolsLabel, toolsRow, healthEl);
 
-  backupPane.append(backupPicker.wrap, keepField, toolsField);
+  // --- GDPR opt-in anonym bruksstatistikk (AV som standard) ---
+  const telField = document.createElement("div");
+  telField.className = "kr-settings-field";
+  const telLabel = document.createElement("div");
+  telLabel.className = "kr-settings-label";
+  telLabel.textContent = t("settings.telemetry.label");
+  const telLbl = document.createElement("label");
+  telLbl.className = "kr-settings-hint";
+  telLbl.style.display = "flex";
+  telLbl.style.alignItems = "center";
+  telLbl.style.gap = "6px";
+  telLbl.style.color = "var(--text, #e6e6ea)";
+  const telCb = document.createElement("input");
+  telCb.type = "checkbox";
+  telCb.checked = false;
+  telCb.addEventListener("change", () => { telemetryOptIn = telCb.checked; });
+  telLbl.append(telCb, document.createTextNode(t("settings.telemetry.optIn")));
+  const telHint = document.createElement("p");
+  telHint.className = "kr-settings-hint";
+  telHint.textContent = t("settings.telemetry.hint");
+  const telEndpointInput = document.createElement("input");
+  telEndpointInput.type = "url";
+  telEndpointInput.className = "kr-settings-path";
+  telEndpointInput.placeholder = "https://stats.eksempel.eu/ping";
+  telEndpointInput.addEventListener("input", () => {
+    telemetryEndpoint = telEndpointInput.value.trim() || null;
+  });
+  const telRow = document.createElement("div");
+  telRow.className = "kr-settings-inline";
+  const telPingBtn = btn(t("settings.telemetry.testBtn"));
+  const telReport = document.createElement("p");
+  telReport.className = "kr-settings-health";
+  telReport.hidden = true;
+  telPingBtn.addEventListener("click", async () => {
+    telPingBtn.disabled = true;
+    telReport.hidden = false;
+    telReport.className = "kr-settings-health";
+    try {
+      const p = await sendAnonymousPing();
+      telReport.className = "kr-settings-health is-ok";
+      telReport.textContent = t("settings.telemetry.sent", { json: JSON.stringify(p) });
+    } catch (err) {
+      telReport.className = "kr-settings-health is-err";
+      telReport.textContent = String(err);
+    } finally {
+      telPingBtn.disabled = false;
+    }
+  });
+  telRow.append(telPingBtn);
+  telField.append(telLabel, telLbl, telHint, telEndpointInput, telRow, telReport);
+
+  backupPane.append(backupPicker.wrap, keepField, toolsField, telField);
 
   // --- Pane 3: Redigering ---
   const editorPane = document.createElement("div");
@@ -1011,6 +1065,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     negSeg.sync();
     backupPicker.setValue(backupDir, loaded ? `Standard: ${loaded.defaultBackupDir}` : undefined);
     keepInput.value = String(autoBackupKeep);
+    telCb.checked = telemetryOptIn;
+    telEndpointInput.value = telemetryEndpoint ?? "";
     langSeg.sync();
     modeSeg.sync();
     bgSeg.sync();
@@ -1041,6 +1097,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       defaultNegativeMode = loaded.defaultNegativeMode;
       backupDir = loaded.backupDir;
       autoBackupKeep = loaded.autoBackupKeep;
+      telemetryOptIn = loaded.telemetryOptIn ?? false;
+      telemetryEndpoint = loaded.telemetryEndpoint ?? null;
       await loadRootsList();
       void loadLensfunStatus();
       syncUi();
@@ -1067,6 +1125,8 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         defaultNegativeMode,
         backupDir,
         autoBackupKeep: Math.min(200, Math.max(1, Math.round(Number(keepInput.value) || 14))),
+        telemetryOptIn,
+        telemetryEndpoint,
       });
       loaded = next;
       try {

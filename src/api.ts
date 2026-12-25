@@ -408,6 +408,8 @@ export interface AppConfig {
   defaultNegativeMode: DefaultNegativeMode;
   backupDir: string | null;
   autoBackupKeep: number;
+  telemetryOptIn: boolean;
+  telemetryEndpoint: string | null;
 }
 
 export interface AppConfigView extends AppConfig {
@@ -680,6 +682,38 @@ export function checkForUpdates(): Promise<UpdateCheckResult> {
 
 export function openReleaseUrl(url: string): Promise<void> {
   return invoke<void>("open_release_url", { url });
+}
+
+export interface ReleaseDownloadRow {
+  tag: string;
+  total: number;
+  linux: number;
+  windows: number;
+  macos: number;
+}
+
+export interface ReleaseDownloadSummary {
+  releaseCount: number;
+  totalDownloads: number;
+  linuxDownloads: number;
+  windowsDownloads: number;
+  macosDownloads: number;
+  recent: ReleaseDownloadRow[];
+}
+
+export function getReleaseDownloads(): Promise<ReleaseDownloadSummary> {
+  return invoke<ReleaseDownloadSummary>("get_release_downloads");
+}
+
+export interface AnonymousPingPayload {
+  app: string;
+  version: string;
+  os: string;
+  arch: string;
+}
+
+export function sendAnonymousPing(): Promise<AnonymousPingPayload> {
+  return invoke<AnonymousPingPayload>("send_anonymous_ping");
 }
 
 export function lensfunStatus(): Promise<LensfunStatus> {

@@ -26,6 +26,8 @@ pub struct AppConfig {
     pub default_negative_mode: String,
     pub backup_dir: Option<String>,
     pub auto_backup_keep: usize,
+    pub telemetry_opt_in: bool,
+    pub telemetry_endpoint: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -41,6 +43,8 @@ impl Default for AppConfig {
             default_negative_mode: "color".into(),
             backup_dir: None,
             auto_backup_keep: DEFAULT_AUTO_BACKUP_KEEP,
+            telemetry_opt_in: false,
+            telemetry_endpoint: None,
         }
     }
 }
@@ -58,6 +62,8 @@ pub struct AppConfigView {
     pub default_negative_mode: String,
     pub backup_dir: Option<String>,
     pub auto_backup_keep: usize,
+    pub telemetry_opt_in: bool,
+    pub telemetry_endpoint: Option<String>,
     pub effective_backup_dir: String,
     pub default_backup_dir: String,
     pub data_dir: String,
@@ -138,6 +144,12 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
         "bw" | "slide" => cfg.default_negative_mode,
         _ => "color".into(),
     };
+    let telemetry_endpoint = match cfg.telemetry_endpoint {
+        Some(raw) if !raw.trim().is_empty() => {
+            Some(crate::telemetry::validate_telemetry_endpoint(&raw)?.to_string())
+        }
+        _ => None,
+    };
     Ok(AppConfig {
         language,
         import_dest_dir: clean_opt_path(cfg.import_dest_dir, "Import-målmappe")?,
@@ -151,6 +163,8 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
         auto_backup_keep: cfg
             .auto_backup_keep
             .clamp(MIN_AUTO_BACKUP_KEEP, MAX_AUTO_BACKUP_KEEP),
+        telemetry_opt_in: cfg.telemetry_opt_in,
+        telemetry_endpoint,
     })
 }
 
@@ -226,6 +240,8 @@ fn to_view(data_dir: &Path, doc_dir: &Path, cfg: AppConfig) -> AppConfigView {
         default_negative_mode: cfg.default_negative_mode,
         backup_dir: cfg.backup_dir,
         auto_backup_keep: cfg.auto_backup_keep,
+        telemetry_opt_in: cfg.telemetry_opt_in,
+        telemetry_endpoint: cfg.telemetry_endpoint,
         effective_backup_dir: effective.display().to_string(),
         default_backup_dir: default_dir.display().to_string(),
         data_dir: data_dir.display().to_string(),
@@ -349,6 +365,8 @@ mod tests {
             default_export_format: "webp".into(),
             default_export_quality: 150,
             default_negative_mode: "bw".into(),
+            telemetry_opt_in: false,
+            telemetry_endpoint: None,
         };
         let saved = save_to_dir(&data, cfg).unwrap();
         assert_eq!(saved.auto_backup_keep, MAX_AUTO_BACKUP_KEEP);

@@ -1,6 +1,6 @@
 // Rich, searchable Help, About & Sortable Feedback module for Skimre.
 import "./helpDialog.css";
-import { api, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl } from "../api";
+import { api, getReleaseDownloads, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl, type ReleaseDownloadSummary } from "../api";
 import { t, getLocale, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
@@ -96,7 +96,7 @@ export function openHelpDialog(initialSection = "start"): void {
 
   let currentId = initialSection;
   let query = "";
-  let appVer = "0.3.0-beta.54";
+  let appVer = "0.3.0-beta.55";
   let appBuildSha = "";
   let appBuildDate = "";
   let appOs = "linux";
@@ -428,6 +428,77 @@ export function openHelpDialog(initialSection = "start"): void {
       errP.textContent = t("update.error", { err: updErr });
       updCard.append(errP);
     }
+
+    // Anonymous GitHub Releases download stats (fetched ONLY when clicked — zero background calls).
+    const dlCard = document.createElement("div");
+    dlCard.className = "kr-update-card";
+    const dlHead = document.createElement("div");
+    dlHead.className = "kr-update-card-head";
+    const dlTitle = document.createElement("div");
+    dlTitle.className = "kr-update-card-title";
+    dlTitle.textContent = t("help.downloads.title");
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = "kr-help-btn";
+    dlBtn.textContent = t("help.downloads.fetch");
+    const dlBody = document.createElement("div");
+    dlBody.className = "kr-update-notes";
+    dlBody.textContent = t("help.downloads.hint");
+    dlBtn.addEventListener("click", async () => {
+      dlBtn.disabled = true;
+      dlBtn.textContent = t("help.downloads.loading");
+      try {
+        const s: ReleaseDownloadSummary = await getReleaseDownloads();
+        dlBody.replaceChildren();
+        const sumP = document.createElement("p");
+        sumP.style.margin = "4px 0 8px";
+        sumP.style.fontWeight = "600";
+        sumP.textContent = t("help.downloads.summary", {
+          total: s.totalDownloads,
+          releases: s.releaseCount,
+          linux: s.linuxDownloads,
+          win: s.windowsDownloads,
+          mac: s.macosDownloads,
+        });
+        dlBody.append(sumP);
+        if (s.recent.length > 0) {
+          const tbl = document.createElement("table");
+          tbl.style.width = "100%";
+          tbl.style.borderCollapse = "collapse";
+          tbl.style.fontSize = "11.5px";
+          const hdr = document.createElement("tr");
+          for (const h of [t("help.downloads.colVer"), t("help.downloads.colTotal"), "Linux", "Win", "macOS"]) {
+            const th = document.createElement("th");
+            th.textContent = h;
+            th.style.textAlign = h === t("help.downloads.colVer") ? "left" : "right";
+            th.style.padding = "2px 4px";
+            th.style.borderBottom = "1px solid var(--border-subtle, rgba(255,255,255,0.1))";
+            hdr.append(th);
+          }
+          tbl.append(hdr);
+          for (const row of s.recent) {
+            const tr = document.createElement("tr");
+            for (const [idx, val] of [row.tag, String(row.total), String(row.linux), String(row.windows), String(row.macos)].entries()) {
+              const td = document.createElement("td");
+              td.textContent = val;
+              td.style.textAlign = idx === 0 ? "left" : "right";
+              td.style.padding = "2px 4px";
+              tr.append(td);
+            }
+            tbl.append(tr);
+          }
+          dlBody.append(tbl);
+        }
+      } catch (err) {
+        dlBody.textContent = String(err);
+      } finally {
+        dlBtn.disabled = false;
+        dlBtn.textContent = t("help.downloads.fetch");
+      }
+    });
+    dlHead.append(dlTitle, dlBtn);
+    dlCard.append(dlHead, dlBody);
+    wrap.append(dlCard);
 
     const addBlock = (titleKey: I18nKey, bodyKey: I18nKey, extra?: HTMLElement): void => {
       const sec = document.createElement("section");
