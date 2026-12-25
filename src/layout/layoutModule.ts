@@ -1022,7 +1022,10 @@ export class LayoutModule {
       const p = this.currentPage(); if (p) { p.body = this.bodyIn.value; this.renderPreview(); }
     });
     bodyLbl.append(this.bodyIn);
-    txtBody.append(maLbl, msRow, titleLbl, subLbl, bodyLbl);
+    const delMainBtn = mkMiniBtn(t("lay.deleteText"), () => this.deleteMainText());
+    delMainBtn.className = "kr-lay-btn is-danger";
+    delMainBtn.style.cssText = "padding:4px 8px;font-size:11px;align-self:flex-start;";
+    txtBody.append(maLbl, msRow, titleLbl, subLbl, bodyLbl, delMainBtn);
     txtDetails.append(txtSum, txtBody);
 
     // Page & Format section
@@ -1359,7 +1362,20 @@ export class LayoutModule {
 
   private deleteSelected(): void {
     if (this.selectionKind === "extraText") this.deleteActiveExtraText();
+    else if (this.selectionKind === "mainText") this.deleteMainText();
     else if (this.selectionKind === "slot") this.deleteActiveSlot();
+  }
+
+  private deleteMainText(): void {
+    const p = this.currentPage(); if (!p) return;
+    if (!p.title && !p.subtitle && !p.body) return;
+    this.pushUndo();
+    p.title = "";
+    p.subtitle = "";
+    p.body = "";
+    this.editingInlineMain = false;
+    this.selectionKind = this.effectiveSlots(p).length ? "slot" : "mainText";
+    this.renderAll();
   }
 
   private addPhotoFrame(x = 0.2, y = 0.2): void {
@@ -2295,7 +2311,13 @@ export class LayoutModule {
         if (moved) {
           this.renderAll();
         } else if (selChanged) {
-          // Only update inspector & selection outline lazily on next frame so dblclick still fires reliably!
+          // Update selection visuals in-place so dblclick keeps firing on the exact same DOM node!
+          wrap.querySelectorAll(".kr-lay-text.is-selected, .kr-lay-extra-text.is-selected, .kr-lay-slot.is-selected").forEach((n) => {
+            n.classList.remove("is-selected");
+            n.querySelectorAll(".kr-lay-handle, .kr-lay-text-pills").forEach((c) => c.remove());
+          });
+          el.classList.add("is-selected");
+          this.mountTextControls(el, kind, extraIdx);
           this.syncEditorInputs();
         }
       };
@@ -2312,27 +2334,44 @@ export class LayoutModule {
       (kind === "mainText" && this.selectionKind === "mainText") ||
       (kind === "extraText" && this.selectionKind === "extraText" && this.activeExtraTextIdx === extraIdx);
     if (isSelected) {
-      for (const h of ["w", "e"]) {
-        const dot = document.createElement("div");
-        dot.className = `kr-lay-handle h-${h}`; dot.dataset.handle = h;
-        el.append(dot);
-      }
-      // Always-visible floating quick "Rediger tekst" button so editing never depends on dblclick discovery!
-      const isEditing = kind === "mainText" ? this.editingInlineMain : this.editingInlineExtraIdx === extraIdx;
-      if (!isEditing) {
-        const pill = document.createElement("button");
-        pill.type = "button";
-        const topPct = parseFloat(el.style.top) || 0;
-        pill.className = `kr-lay-edit-pill${topPct < 7 ? " is-below" : ""}`;
-        pill.textContent = `✎ ${t("lay.editInline")}`;
-        pill.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (kind === "mainText") this.editingInlineMain = true;
-          else this.editingInlineExtraIdx = extraIdx;
-          this.renderPreview();
-        });
-        el.append(pill);
-      }
+      this.mountTextControls(el, kind, extraIdx);
+    }
+  }
+
+  private mountTextControls(el: HTMLElement, kind: "mainText" | "extraText", extraIdx: number): void {
+    for (const h of ["w", "e"]) {
+      const dot = document.createElement("div");
+      dot.className = `kr-lay-handle h-${h}`; dot.dataset.handle = h;
+      el.append(dot);
+    }
+    const isEditing = kind === "mainText" ? this.editingInlineMain : this.editingInlineExtraIdx === extraIdx;
+    if (!isEditing) {
+      const pills = document.createElement("div");
+      const topPct = parseFloat(el.style.top) || 0;
+      pills.className = `kr-lay-text-pills${topPct < 7 ? " is-below" : ""}`;
+      const editPill = document.createElement("button");
+      editPill.type = "button";
+      editPill.className = "kr-lay-edit-pill";
+      editPill.textContent = `✎ ${t("lay.editInline")}`;
+      editPill.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (kind === "mainText") this.editingInlineMain = true;
+        else { this.activeExtraTextIdx = extraIdx; this.editingInlineExtraIdx = extraIdx; }
+        this.renderPreview();
+      });
+      const delPill = document.createElement("button");
+      delPill.type = "button";
+      delPill.className = "kr-lay-edit-pill is-del";
+      delPill.title = t("lay.deleteText");
+      delPill.setAttribute("aria-label", t("lay.deleteText"));
+      delPill.textContent = "×";
+      delPill.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (kind === "mainText") this.deleteMainText();
+        else { this.activeExtraTextIdx = extraIdx; this.deleteActiveExtraText(); }
+      });
+      pills.append(editPill, delPill);
+      el.append(pills);
     }
   }
 
@@ -2457,22 +2496,47 @@ export class LayoutModule {
       txt.style.color = this.textColorHex; txt.style.textAlign = page.textAlign ?? "left"; txt.style.fontFamily = fontCss;
       const sc = page.textFontScale ?? 1;
       if (interactiveSlots && this.editingInlineMain) {
-        const ta = document.createElement("textarea"); ta.className = "kr-lay-inline-edit";
-        ta.value = [page.title, page.body].filter(Boolean).join("\n");
+        const ed = document.createElement("div");
+        ed.className = "kr-lay-inline-main-editor";
+        ed.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        const tIn = document.createElement("input");
+        tIn.type = "text"; tIn.value = page.title; tIn.placeholder = t("lay.headingPh");
+        const sIn = document.createElement("input");
+        sIn.type = "text"; sIn.value = page.subtitle; sIn.placeholder = t("lay.subtitlePh");
+        const bIn = document.createElement("textarea");
+        bIn.value = page.body; bIn.placeholder = t("lay.bodyPh");
+        const actRow = document.createElement("div");
+        actRow.className = "kr-lay-inline-main-actions";
+        const delBtn = document.createElement("button");
+        delBtn.type = "button"; delBtn.className = "is-danger"; delBtn.textContent = t("lay.deleteText");
+        delBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this.deleteMainText(); });
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button"; cancelBtn.textContent = t("lay.close");
+        cancelBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation(); this.editingInlineMain = false; this.renderPreview();
+        });
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button"; saveBtn.className = "is-primary"; saveBtn.textContent = t("faces.save");
         const commit = () => {
-          const lines = ta.value.split("\n");
           this.pushUndo();
-          page.title = lines[0] ?? "";
-          page.body = lines.slice(1).join("\n");
+          page.title = tIn.value;
+          page.subtitle = sIn.value;
+          page.body = bIn.value;
           this.editingInlineMain = false;
           this.renderAll();
         };
-        ta.addEventListener("blur", commit);
-        ta.addEventListener("keydown", (ev) => {
+        saveBtn.addEventListener("click", (ev) => { ev.stopPropagation(); commit(); });
+        const onKey = (ev: KeyboardEvent) => {
           if (ev.key === "Escape") { ev.stopPropagation(); this.editingInlineMain = false; this.renderPreview(); }
-        });
-        txt.append(ta);
-        queueMicrotask(() => ta.focus());
+          else if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); commit(); }
+        };
+        tIn.addEventListener("keydown", onKey);
+        sIn.addEventListener("keydown", onKey);
+        bIn.addEventListener("keydown", onKey);
+        actRow.append(delBtn, cancelBtn, saveBtn);
+        ed.append(tIn, sIn, bIn, actRow);
+        txt.append(ed);
+        queueMicrotask(() => { tIn.focus(); tIn.select(); });
       } else {
         if (this.accentHex && (page.title || page.subtitle)) {
           const bar = document.createElement("div"); bar.className = "kr-lay-accent-bar"; bar.style.background = this.accentHex;
