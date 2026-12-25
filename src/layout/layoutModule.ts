@@ -1,6 +1,6 @@
-// Blog, Print Layout & Multi-page Zine Module — Interactive Canvas with drag/resize photo frames,
-// inline-editable freeform text blocks, smart snap guides, grid overlay, Z-order, exact mm inspector,
-// project save/load, undo/redo, CMYK/RGB, bleed, crop/reg marks, fold imposition, pagination & PDF export.
+// Professional DTP Print Layout Studio for Skimre — Vertical Toolbox, Command Ribbon,
+// Pixel-aligned mm Rulers with live cursor hairlines, Drag/8-handle Resize, Direct Inline Text Editing,
+// Smart Snap Guides, Grid Overlay, Z-order, Tabbed Inspector, Save/Load, Undo/Redo, CMYK/RGB & PDF Export.
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   exportPrintLayoutPdf,
@@ -24,6 +24,8 @@ import "./layoutModule.css";
 type TemplateId = PageTemplateId;
 type TextAlign = "left" | "center" | "right";
 type SelectionKind = "slot" | "mainText" | "extraText";
+type ToolId = "select" | "text" | "frame" | "edit";
+type RightTab = "props" | "pages" | "photos";
 
 interface PaperSize {
   id: string;
@@ -51,7 +53,7 @@ const PAPERS: readonly PaperSize[] = [
   { id: "custom", label: "Egendefinert (mm)", wMm: 210, hMm: 297 },
 ] as const;
 
-interface SlotDef { x: number; y: number; w: number; h: number } // normalized 0..1 of trim page
+interface SlotDef { x: number; y: number; w: number; h: number }
 interface TextDef { x: number; y: number; w: number }
 
 interface SlotMeta {
@@ -88,7 +90,7 @@ interface PageState {
   textAlign?: TextAlign;
   textFontScale?: number;
   extraTexts?: ExtraTextBlock[];
-  paperHex?: string; // per-page background override
+  paperHex?: string;
 }
 
 interface LayoutProjectFile {
@@ -139,31 +141,62 @@ interface ImposedSheetPreview {
   placements: Placement[];
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgIcon(paths: string[]): SVGSVGElement {
+  const s = document.createElementNS(SVG_NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "1.9");
+  s.setAttribute("stroke-linecap", "round");
+  s.setAttribute("stroke-linejoin", "round");
+  for (const d of paths) {
+    const p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d);
+    s.append(p);
+  }
+  return s;
+}
+
+const ICONS = {
+  select: ["M5 3l14 8-6 2-2 6z"],
+  text: ["M4 6h16", "M12 6v13", "M9 19h6"],
+  frame: ["M4 5h16v14H4z", "M4 16l5-5 4 4 3-3 4 4", "M15 9h.01"],
+  edit: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
+  grid: ["M3 3h18v18H3z", "M3 9h18", "M3 15h18", "M9 3v18", "M15 3v18"],
+  snap: ["M6 3v7a6 6 0 0 0 12 0V3", "M6 8h4", "M14 8h4"],
+  ruler: ["M3 8h18v8H3z", "M7 8v3", "M11 8v4", "M15 8v3", "M19 8v4"],
+  open: ["M3 7h5l2 2h11v10H3z"],
+  save: ["M5 3h11l4 4v14H5z", "M8 3v5h8", "M8 21v-6h8v6"],
+  undo: ["M9 14L4 9l5-5", "M20 20v-7a4 4 0 0 0-4-4H4"],
+  redo: ["M15 14l5-5-5-5", "M4 20v-7a4 4 0 0 1 4-4h12"],
+  addPage: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6", "M12 12v6", "M9 15h6"],
+  colophon: ["M4 6h16", "M4 10h16", "M4 14h10", "M4 18h12"],
+  alignL: ["M4 4v16", "M8 7h12v4H8z", "M8 14h8v4H8z"],
+  alignC: ["M12 3v18", "M5 7h14v4H5z", "M8 14h8v4H8z"],
+  alignR: ["M20 4v16", "M4 7h12v4H4z", "M8 14h8v4H8z"],
+  margins: ["M4 4h16v16H4z", "M8 8h8v8H8z"],
+  full: ["M3 3h18v18H3z", "M3 9l6-6", "M21 15l-6 6"],
+  front: ["M8 8h12v12H8z", "M4 16V4h12"],
+  back: ["M4 4h12v12H4z", "M16 8h4v12H8v-4"],
+  trash: ["M3 6h18", "M8 6V4h8v2", "M6 6l1 14h10l1-14"],
+  pdf: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6", "M9 15h6", "M12 12v6"],
+};
+
 function templateSpec(id: TemplateId): { slots: SlotDef[]; text: TextDef | null } {
   switch (id) {
     case "cover":
-      return {
-        slots: [{ x: 0.08, y: 0.08, w: 0.84, h: 0.62 }],
-        text: { x: 0.08, y: 0.74, w: 0.84 },
-      };
+      return { slots: [{ x: 0.08, y: 0.08, w: 0.84, h: 0.62 }], text: { x: 0.08, y: 0.74, w: 0.84 } };
     case "back":
-      return {
-        slots: [{ x: 0.25, y: 0.14, w: 0.5, h: 0.42 }],
-        text: { x: 0.12, y: 0.62, w: 0.76 },
-      };
+      return { slots: [{ x: 0.25, y: 0.14, w: 0.5, h: 0.42 }], text: { x: 0.12, y: 0.62, w: 0.76 } };
     case "full":
       return { slots: [{ x: 0, y: 0, w: 1, h: 1 }], text: null };
     case "art":
-      return {
-        slots: [{ x: 0.1, y: 0.08, w: 0.8, h: 0.68 }],
-        text: { x: 0.1, y: 0.8, w: 0.8 },
-      };
+      return { slots: [{ x: 0.1, y: 0.08, w: 0.8, h: 0.68 }], text: { x: 0.1, y: 0.8, w: 0.8 } };
     case "diptych":
       return {
-        slots: [
-          { x: 0.06, y: 0.14, w: 0.42, h: 0.62 },
-          { x: 0.52, y: 0.14, w: 0.42, h: 0.62 },
-        ],
+        slots: [{ x: 0.06, y: 0.14, w: 0.42, h: 0.62 }, { x: 0.52, y: 0.14, w: 0.42, h: 0.62 }],
         text: { x: 0.06, y: 0.8, w: 0.88 },
       };
     case "triptych":
@@ -178,24 +211,18 @@ function templateSpec(id: TemplateId): { slots: SlotDef[]; text: TextDef | null 
     case "grid2x2":
       return {
         slots: [
-          { x: 0.06, y: 0.06, w: 0.42, h: 0.36 },
-          { x: 0.52, y: 0.06, w: 0.42, h: 0.36 },
-          { x: 0.06, y: 0.45, w: 0.42, h: 0.36 },
-          { x: 0.52, y: 0.45, w: 0.42, h: 0.36 },
+          { x: 0.06, y: 0.06, w: 0.42, h: 0.36 }, { x: 0.52, y: 0.06, w: 0.42, h: 0.36 },
+          { x: 0.06, y: 0.45, w: 0.42, h: 0.36 }, { x: 0.52, y: 0.45, w: 0.42, h: 0.36 },
         ],
         text: { x: 0.06, y: 0.84, w: 0.88 },
       };
     case "text":
-      return {
-        slots: [],
-        text: { x: 0.1, y: 0.14, w: 0.8 },
-      };
+      return { slots: [], text: { x: 0.1, y: 0.14, w: 0.8 } };
     case "blog":
       return {
         slots: [
           { x: 0.06, y: 0.06, w: 0.88, h: 0.4 },
-          { x: 0.06, y: 0.74, w: 0.42, h: 0.2 },
-          { x: 0.52, y: 0.74, w: 0.42, h: 0.2 },
+          { x: 0.06, y: 0.74, w: 0.42, h: 0.2 }, { x: 0.52, y: 0.74, w: 0.42, h: 0.2 },
         ],
         text: { x: 0.06, y: 0.49, w: 0.88 },
       };
@@ -208,10 +235,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
   switch (mode) {
     case "mini_zine_8":
       return [{
-        cols: 4,
-        rows: 2,
-        tag: t("lay.imp.mini8"),
-        cutSlitMiddle: true,
+        cols: 4, rows: 2, tag: t("lay.imp.mini8"), cutSlitMiddle: true,
         placements: [
           { pageIdx: p(4), col: 0, row: 0, rot180: true },
           { pageIdx: p(3), col: 1, row: 0, rot180: true },
@@ -231,8 +255,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
         const right = s % 2 === 0 ? s : total - 1 - s;
         const sheetNo = Math.floor(s / 2) + 1;
         out.push({
-          cols: 2,
-          rows: 1,
+          cols: 2, rows: 1,
           tag: t("lay.sheetSide", { n: sheetNo, side: s % 2 === 0 ? t("lay.front") : t("lay.back") }),
           cutSlitMiddle: false,
           placements: [
@@ -248,10 +271,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
       const out: ImposedSheetPreview[] = [];
       for (let s = 0; s < total / 2; s++) {
         out.push({
-          cols: 2,
-          rows: 1,
-          tag: t("lay.spreadN", { n: s + 1 }),
-          cutSlitMiddle: false,
+          cols: 2, rows: 1, tag: t("lay.spreadN", { n: s + 1 }), cutSlitMiddle: false,
           placements: [
             { pageIdx: p(s * 2), col: 0, row: 0, rot180: false },
             { pageIdx: p(s * 2 + 1), col: 1, row: 0, rot180: false },
@@ -264,10 +284,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
       if (count <= 6) {
         return [
           {
-            cols: 3,
-            rows: 1,
-            tag: t("lay.trifoldOuter"),
-            cutSlitMiddle: false,
+            cols: 3, rows: 1, tag: t("lay.trifoldOuter"), cutSlitMiddle: false,
             placements: [
               { pageIdx: p(4), col: 0, row: 0, rot180: false },
               { pageIdx: p(5), col: 1, row: 0, rot180: false },
@@ -275,10 +292,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
             ],
           },
           {
-            cols: 3,
-            rows: 1,
-            tag: t("lay.trifoldInner"),
-            cutSlitMiddle: false,
+            cols: 3, rows: 1, tag: t("lay.trifoldInner"), cutSlitMiddle: false,
             placements: [
               { pageIdx: p(1), col: 0, row: 0, rot180: false },
               { pageIdx: p(2), col: 1, row: 0, rot180: false },
@@ -289,10 +303,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
       }
       const groups = Math.ceil(count / 3);
       return Array.from({ length: groups }, (_, g) => ({
-        cols: 3,
-        rows: 1,
-        tag: t("lay.spreadN", { n: g + 1 }),
-        cutSlitMiddle: false,
+        cols: 3, rows: 1, tag: t("lay.spreadN", { n: g + 1 }), cutSlitMiddle: false,
         placements: [
           { pageIdx: p(g * 3), col: 0, row: 0, rot180: false },
           { pageIdx: p(g * 3 + 1), col: 1, row: 0, rot180: false },
@@ -302,10 +313,7 @@ function imposeSheetsPreview(n: number, mode: PrintImposition): ImposedSheetPrev
     }
     default:
       return Array.from({ length: count }, (_, i) => ({
-        cols: 1,
-        rows: 1,
-        tag: t("lay.pageN", { i: i + 1, n: count }),
-        cutSlitMiddle: false,
+        cols: 1, rows: 1, tag: t("lay.pageN", { i: i + 1, n: count }), cutSlitMiddle: false,
         placements: [{ pageIdx: i, col: 0, row: 0, rot180: false }],
       }));
   }
@@ -323,22 +331,43 @@ export interface LayoutHost {
 
 export class LayoutModule {
   private readonly dialog = document.createElement("dialog");
+  private readonly presetsBar = document.createElement("div");
   private readonly stage = document.createElement("div");
-  private readonly canvasBar = document.createElement("div");
-  private readonly gridBtn = document.createElement("button");
-  private readonly snapBtn = document.createElement("button");
+  private readonly pasteboard = document.createElement("div");
+  private readonly rulerTop = document.createElement("div");
+  private readonly rulerLeft = document.createElement("div");
+  private readonly rulerCursorX = document.createElement("div");
+  private readonly rulerCursorY = document.createElement("div");
   private readonly sheetNav = document.createElement("div");
   private readonly sheet = document.createElement("div");
+  private readonly readerWrap = document.createElement("div");
   private readonly preflight = document.createElement("div");
   private readonly foldNote = document.createElement("div");
-  private readonly presetsBar = document.createElement("div");
   private readonly pagesList = document.createElement("div");
   private readonly poolGrid = document.createElement("div");
   private readonly statusEl = document.createElement("p");
+  private readonly coordsEl = document.createElement("span");
 
+  // Ribbon / toolbox buttons
   private readonly undoBtn = document.createElement("button");
   private readonly redoBtn = document.createElement("button");
+  private readonly zoomValEl = document.createElement("span");
+  private readonly exportBtn = document.createElement("button");
+  private readonly toolBtns = new Map<ToolId, HTMLButtonElement>();
+  private readonly gridToolBtn = document.createElement("button");
+  private readonly snapToolBtn = document.createElement("button");
+  private readonly rulerToolBtn = document.createElement("button");
 
+  // Tabs
+  private readonly tabBtns = new Map<RightTab, HTMLButtonElement>();
+  private readonly tabPanes = new Map<RightTab, HTMLElement>();
+
+  // View toggle
+  private readonly viewPageBtn = document.createElement("button");
+  private readonly viewSheetBtn = document.createElement("button");
+  private readonly viewFlipBtn = document.createElement("button");
+
+  // Inspector inputs
   private readonly impSel = document.createElement("select");
   private readonly paperSel = document.createElement("select");
   private readonly customSizeRow = document.createElement("div");
@@ -374,7 +403,6 @@ export class LayoutModule {
   private readonly headerIn = document.createElement("input");
   private readonly footerIn = document.createElement("input");
 
-  // Per-slot inspector
   private readonly slotInspector = document.createElement("div");
   private readonly slotInspTitle = document.createElement("div");
   private readonly slotXIn = document.createElement("input");
@@ -392,7 +420,6 @@ export class LayoutModule {
   private readonly slotBorderColIn = document.createElement("input");
   private readonly slotCapIn = document.createElement("input");
 
-  // Extra freeform text inspector
   private readonly textInspector = document.createElement("div");
   private readonly extTextIn = document.createElement("textarea");
   private readonly extSizeIn = document.createElement("input");
@@ -403,11 +430,7 @@ export class LayoutModule {
   private readonly extYIn = document.createElement("input");
   private readonly extWIn = document.createElement("input");
 
-  private readonly viewPageBtn = document.createElement("button");
-  private readonly viewSheetBtn = document.createElement("button");
-  private readonly viewFlipBtn = document.createElement("button");
-  private readonly readerWrap = document.createElement("div");
-
+  // State
   private activePresetId = "";
   private paper: PaperSize = PAPERS[0]!;
   private customWMm = 210;
@@ -432,6 +455,8 @@ export class LayoutModule {
   private showSafe = true;
   private gridDivisions = 0; // 0 | 8 | 12
   private snapEnabled = true;
+  private showRulers = true;
+  private zoomFactor = 1.0;
   private fit: "cover" | "contain" = "cover";
   private pageNumbers = true;
   private pageNumberPos: PrintPageNumPos = "outer_bottom";
@@ -439,6 +464,7 @@ export class LayoutModule {
   private runningHeader = "";
   private runningFooter = "";
   private viewMode: "page" | "sheet" | "flip" = "page";
+  private activeTool: ToolId = "select";
   private activeSpread = 0;
 
   private pool: FileEntry[] = [];
@@ -452,7 +478,9 @@ export class LayoutModule {
   private editingInlineMain = false;
   private activeSheet = 0;
   private draggedFileId: number | null = null;
-  private exportBtn!: HTMLButtonElement;
+
+  private lastTrimEl: HTMLElement | null = null;
+  private lastScalePxPerMm = 1;
 
   private undoStack: string[] = [];
   private redoStack: string[] = [];
@@ -464,7 +492,7 @@ export class LayoutModule {
     const shell = document.createElement("div");
     shell.className = "kr-layout-shell";
 
-    // Header
+    // 1. HEADER
     const head = document.createElement("div");
     head.className = "kr-layout-head";
     const h2 = document.createElement("h2");
@@ -472,166 +500,291 @@ export class LayoutModule {
 
     const headMid = document.createElement("div");
     headMid.className = "kr-layout-head-mid";
-    this.viewPageBtn.type = "button";
-    this.viewSheetBtn.type = "button";
-    this.viewFlipBtn.type = "button";
-    this.viewPageBtn.textContent = t("lay.viewPage");
-    this.viewSheetBtn.textContent = t("lay.viewSheet");
-    this.viewFlipBtn.textContent = t("lay.viewFlip");
-    this.viewPageBtn.addEventListener("click", () => { this.viewMode = "page"; this.syncViewBtns(); this.renderAll(); });
-    this.viewSheetBtn.addEventListener("click", () => { this.viewMode = "sheet"; this.syncViewBtns(); this.renderAll(); });
-    this.viewFlipBtn.addEventListener("click", () => { this.viewMode = "flip"; this.activeSpread = 0; this.syncViewBtns(); this.renderAll(); });
-    headMid.append(this.viewPageBtn, this.viewSheetBtn, this.viewFlipBtn);
+    for (const [btn, mode, key] of [
+      [this.viewPageBtn, "page", "lay.viewPage"],
+      [this.viewSheetBtn, "sheet", "lay.viewSheet"],
+      [this.viewFlipBtn, "flip", "lay.viewFlip"],
+    ] as const) {
+      btn.type = "button";
+      btn.textContent = t(key);
+      btn.addEventListener("click", () => {
+        this.viewMode = mode;
+        if (mode === "flip") this.activeSpread = 0;
+        this.syncViewBtns();
+        this.renderAll();
+      });
+      headMid.append(btn);
+    }
 
-    const headTools = document.createElement("div");
-    headTools.className = "kr-lay-head-tools";
-    this.undoBtn.type = "button"; this.undoBtn.className = "kr-lay-btn"; this.undoBtn.textContent = "↶";
-    this.undoBtn.title = `${t("lay.undo")} (Ctrl+Z)`;
-    this.undoBtn.addEventListener("click", () => this.undo());
-    this.redoBtn.type = "button"; this.redoBtn.className = "kr-lay-btn"; this.redoBtn.textContent = "↷";
-    this.redoBtn.title = `${t("lay.redo")} (Ctrl+Shift+Z)`;
-    this.redoBtn.addEventListener("click", () => this.redo());
-    const loadBtn = document.createElement("button");
-    loadBtn.type = "button"; loadBtn.className = "kr-lay-btn"; loadBtn.textContent = t("lay.loadProj");
-    loadBtn.addEventListener("click", () => { void this.loadProject(); });
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button"; saveBtn.className = "kr-lay-btn"; saveBtn.textContent = t("lay.saveProj");
-    saveBtn.addEventListener("click", () => { void this.saveProject(); });
     const closeTop = document.createElement("button");
-    closeTop.type = "button"; closeTop.className = "kr-lay-btn"; closeTop.textContent = t("action.cancel");
+    closeTop.type = "button"; closeTop.className = "kr-lay-btn";
+    closeTop.textContent = t("action.cancel");
     closeTop.addEventListener("click", () => this.close());
-    headTools.append(this.undoBtn, this.redoBtn, loadBtn, saveBtn, createHelpBadge("layout"), closeTop);
-    head.append(h2, headMid, headTools);
+    const headRight = document.createElement("div");
+    headRight.style.cssText = "display:flex;align-items:center;gap:8px;";
+    headRight.append(createHelpBadge("layout"), closeTop);
+    head.append(h2, headMid, headRight);
 
+    // 2. COMMAND RIBBON (grouped horizontal button bar)
+    const ribbon = document.createElement("div");
+    ribbon.className = "kr-lay-ribbon";
+    const mkRBtn = (icon: string[], label: string, onClick: () => void, cls = "", target?: HTMLButtonElement) => {
+      const b = target ?? document.createElement("button");
+      b.type = "button";
+      b.className = `kr-lay-rbtn${cls ? " " + cls : ""}`;
+      b.replaceChildren(svgIcon(icon));
+      if (label) {
+        const sp = document.createElement("span");
+        sp.textContent = label;
+        b.append(sp);
+      }
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    const mkGroup = (...items: HTMLElement[]) => {
+      const g = document.createElement("div");
+      g.className = "kr-lay-rgroup";
+      g.append(...items);
+      return g;
+    };
+
+    const gProj = mkGroup(
+      mkRBtn(ICONS.open, t("lay.loadProj"), () => { void this.loadProject(); }),
+      mkRBtn(ICONS.save, t("lay.saveProj"), () => { void this.saveProject(); }),
+      mkRBtn(ICONS.undo, "", () => this.undo(), "", this.undoBtn),
+      mkRBtn(ICONS.redo, "", () => this.redo(), "", this.redoBtn),
+    );
+    this.undoBtn.title = `${t("lay.undo")} (Ctrl+Z)`;
+    this.redoBtn.title = `${t("lay.redo")} (Ctrl+Shift+Z)`;
+
+    const gInsert = mkGroup(
+      mkRBtn(ICONS.frame, t("lay.addFrame"), () => this.addPhotoFrame()),
+      mkRBtn(ICONS.text, t("lay.addTextBox"), () => this.addFreeTextBox()),
+      mkRBtn(ICONS.addPage, t("lay.addPage"), () => this.addInnerPage()),
+      mkRBtn(ICONS.colophon, t("lay.addColophon"), () => this.addColophonPage()),
+    );
+
+    const withTitle = (b: HTMLButtonElement, title: string) => { b.title = title; return b; };
+    const gArrange = mkGroup(
+      withTitle(mkRBtn(ICONS.alignL, "", () => this.alignSelected("left")), t("lay.alignLeft")),
+      withTitle(mkRBtn(ICONS.alignC, "", () => this.alignSelected("center")), t("lay.alignHCenter")),
+      withTitle(mkRBtn(ICONS.alignR, "", () => this.alignSelected("right")), t("lay.alignRight")),
+      mkRBtn(ICONS.margins, t("lay.fitMargins"), () => this.applySlotPreset("margins")),
+      mkRBtn(ICONS.full, t("lay.fillPage"), () => this.applySlotPreset("full")),
+      withTitle(mkRBtn(ICONS.front, "", () => this.reorderActiveSlot(1)), t("lay.bringFront")),
+      withTitle(mkRBtn(ICONS.back, "", () => this.reorderActiveSlot(-1)), t("lay.sendBack")),
+      withTitle(mkRBtn(ICONS.trash, "", () => this.deleteSelected(), "is-danger"), t("lay.deleteFrame")),
+    );
+
+    const zOut = mkRBtn([], "−", () => this.setZoom(this.zoomFactor - 0.2));
+    zOut.title = t("lay.zoomOut");
+    this.zoomValEl.className = "kr-lay-zoom-val";
+    this.zoomValEl.textContent = "100%";
+    const zIn = mkRBtn([], "+", () => this.setZoom(this.zoomFactor + 0.2));
+    zIn.title = t("lay.zoomIn");
+    const zFit = mkRBtn([], t("lay.zoomFit"), () => this.setZoom(1.0));
+    const gZoom = mkGroup(zOut, this.zoomValEl, zIn, zFit);
+
+    const gExport = mkGroup(
+      mkRBtn(ICONS.pdf, t("lay.exportPdf"), () => { void this.exportPdf(); }, "is-primary", this.exportBtn),
+    );
+    ribbon.append(gProj, gInsert, gArrange, gZoom, gExport);
+
+    // 3. PRESETS BAR
+    this.presetsBar.className = "kr-lay-presets";
+    this.presetsBar.setAttribute("aria-label", t("lay.presets"));
+
+    // 4. MAIN 3-COLUMN DTP WORKSPACE: Toolbox | Rulers+Canvas | Tabbed Inspector
     const main = document.createElement("div");
     main.className = "kr-layout-main";
 
-    // LEFT SIDEBAR
-    const side = document.createElement("aside");
-    side.className = "kr-layout-side";
+    // LEFT VERTICAL TOOLBOX
+    const toolbox = document.createElement("nav");
+    toolbox.className = "kr-lay-toolbox";
+    const mkTool = (id: ToolId, icon: string[], title: string) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "kr-lay-tool-btn";
+      b.title = title;
+      b.append(svgIcon(icon));
+      b.addEventListener("click", () => this.setTool(id));
+      this.toolBtns.set(id, b);
+      return b;
+    };
+    const sep = () => { const d = document.createElement("div"); d.className = "kr-lay-tool-sep"; return d; };
 
-    const impLbl = document.createElement("label");
-    impLbl.textContent = t("lay.imposition");
-    this.impSel.append(
-      new Option(t("lay.imp.single"), "single"),
-      new Option(t("lay.imp.booklet"), "booklet"),
-      new Option(t("lay.imp.mini8"), "mini_zine_8"),
-      new Option(t("lay.imp.trifold"), "trifold"),
-      new Option(t("lay.imp.half"), "half_fold"),
-    );
-    this.impSel.addEventListener("change", () => {
-      this.pushUndo();
-      this.imposition = this.impSel.value as PrintImposition;
-      this.activeSheet = 0;
-      if (this.imposition !== "single") { this.viewMode = "sheet"; this.syncViewBtns(); }
-      this.renderAll();
-    });
-    impLbl.append(this.impSel);
-
-    const paperLbl = document.createElement("label");
-    paperLbl.textContent = t("lay.paper");
-    for (const p of PAPERS) {
-      this.paperSel.append(new Option(p.id === "custom" ? t("lay.customSize") : p.label, p.id));
-    }
-    this.paperSel.addEventListener("change", () => {
-      this.pushUndo();
-      this.paper = PAPERS.find((p) => p.id === this.paperSel.value) ?? PAPERS[0]!;
-      this.renderAll();
-    });
-    paperLbl.append(this.paperSel);
-
-    this.customSizeRow.className = "kr-lay-pair";
-    const cwLbl = document.createElement("label"); cwLbl.textContent = t("lay.widthMm");
-    this.customWIn.type = "number"; this.customWIn.min = "50"; this.customWIn.max = "600";
-    this.customWIn.addEventListener("change", () => {
-      this.pushUndo();
-      this.customWMm = clamp(Number(this.customWIn.value) || 210, 50, 600);
-      this.renderAll();
-    });
-    cwLbl.append(this.customWIn);
-    const chLbl = document.createElement("label"); chLbl.textContent = t("lay.heightMm");
-    this.customHIn.type = "number"; this.customHIn.min = "50"; this.customHIn.max = "600";
-    this.customHIn.addEventListener("change", () => {
-      this.pushUndo();
-      this.customHMm = clamp(Number(this.customHIn.value) || 297, 50, 600);
-      this.renderAll();
-    });
-    chLbl.append(this.customHIn);
-    this.customSizeRow.append(cwLbl, chLbl);
-
-    const oriRow = document.createElement("div");
-    oriRow.className = "kr-layout-row";
-    this.portBtn.type = "button"; this.landBtn.type = "button";
-    this.portBtn.textContent = t("lay.portrait"); this.landBtn.textContent = t("lay.landscape");
-    this.portBtn.addEventListener("click", () => { this.pushUndo(); this.landscape = false; this.renderAll(); });
-    this.landBtn.addEventListener("click", () => { this.pushUndo(); this.landscape = true; this.renderAll(); });
-    oriRow.append(this.portBtn, this.landBtn);
-
-    const tplLbl = document.createElement("label");
-    tplLbl.textContent = t("lay.template");
-    const tplItems: Array<[TemplateId, string]> = [
-      ["cover", t("lay.tpl.cover")],
-      ["back", t("lay.tpl.back")],
-      ["blog", t("lay.tpl.blog")],
-      ["art", t("lay.tpl.art")],
-      ["full", t("lay.tpl.full")],
-      ["diptych", t("lay.tpl.diptych")],
-      ["triptych", t("lay.tpl.triptych")],
-      ["grid2x2", t("lay.tpl.grid2x2")],
-      ["text", t("lay.tpl.text")],
-    ];
-    for (const [id, name] of tplItems) this.tplSel.append(new Option(name, id));
-    this.tplSel.addEventListener("change", () => {
-      const page = this.currentPage();
-      if (!page) return;
-      this.pushUndo();
-      const prev = page.slotFiles.filter((x): x is number => x != null);
-      const prevMeta = [...page.slotMeta];
-      page.template = this.tplSel.value as TemplateId;
-      delete page.customSlots;
-      delete page.textBox;
-      const spec = templateSpec(page.template);
-      page.slotFiles = spec.slots.map((_, i) => prev[i] ?? this.pool[i % Math.max(1, this.pool.length)]?.id ?? null);
-      page.slotMeta = spec.slots.map((_, i) => prevMeta[i] ? { ...prevMeta[i] } : {});
-      this.activeSlot = 0;
-      this.selectionKind = spec.slots.length ? "slot" : "mainText";
-      this.renderAll();
-    });
-    tplLbl.append(this.tplSel);
-
-    // Per-page background override
-    const pageBgRow = document.createElement("div");
-    pageBgRow.className = "kr-lay-bg-row";
-    const bgLbl = document.createElement("span");
-    bgLbl.textContent = t("lay.pageBg");
-    this.pageBgIn.type = "color";
-    this.pageBgIn.addEventListener("input", () => {
-      const pg = this.currentPage();
-      if (!pg) return;
-      pg.paperHex = this.pageBgIn.value;
+    this.gridToolBtn.type = "button"; this.gridToolBtn.className = "kr-lay-tool-btn";
+    this.gridToolBtn.title = t("lay.grid8");
+    this.gridToolBtn.append(svgIcon(ICONS.grid));
+    this.gridToolBtn.addEventListener("click", () => {
+      this.gridDivisions = this.gridDivisions === 0 ? 8 : this.gridDivisions === 8 ? 12 : 0;
+      this.syncToolbox();
       this.renderPreview();
-      this.renderPagesList();
     });
-    const bgReset = document.createElement("button");
-    bgReset.type = "button";
-    bgReset.className = "kr-lay-btn";
-    bgReset.style.cssText = "padding:3px 7px;font-size:10px;";
-    bgReset.textContent = t("lay.pageBgReset");
-    bgReset.addEventListener("click", () => {
-      const pg = this.currentPage();
-      if (!pg) return;
-      this.pushUndo();
-      delete pg.paperHex;
-      this.renderAll();
+    this.snapToolBtn.type = "button"; this.snapToolBtn.className = "kr-lay-tool-btn";
+    this.snapToolBtn.title = t("lay.snap");
+    this.snapToolBtn.append(svgIcon(ICONS.snap));
+    this.snapToolBtn.addEventListener("click", () => {
+      this.snapEnabled = !this.snapEnabled;
+      this.syncToolbox();
     });
-    pageBgRow.append(bgLbl, this.pageBgIn, bgReset);
+    this.rulerToolBtn.type = "button"; this.rulerToolBtn.className = "kr-lay-tool-btn";
+    this.rulerToolBtn.title = t("lay.rulers");
+    this.rulerToolBtn.append(svgIcon(ICONS.ruler));
+    this.rulerToolBtn.addEventListener("click", () => {
+      this.showRulers = !this.showRulers;
+      this.stage.classList.toggle("no-rulers", !this.showRulers);
+      this.syncToolbox();
+      this.renderRulers();
+    });
+    toolbox.append(
+      mkTool("select", ICONS.select, t("lay.tool.select")),
+      mkTool("text", ICONS.text, t("lay.tool.text")),
+      mkTool("frame", ICONS.frame, t("lay.tool.frame")),
+      mkTool("edit", ICONS.edit, t("lay.tool.edit")),
+      sep(),
+      this.gridToolBtn,
+      this.snapToolBtn,
+      this.rulerToolBtn,
+    );
 
-    // Per-slot inspector (with exact mm + alignment + z-order + border + framing)
-    this.slotInspector.className = "kr-lay-slot-inspector";
-    this.slotInspTitle.className = "kr-lay-sec-title";
+    // CENTER STAGE: MM Rulers + Pasteboard
+    this.stage.className = "kr-layout-stage";
+    const corner = document.createElement("div");
+    corner.className = "kr-lay-ruler-corner";
+    corner.textContent = "mm";
+    this.rulerTop.className = "kr-lay-ruler-top";
+    this.rulerLeft.className = "kr-lay-ruler-left";
+    this.rulerCursorX.className = "kr-lay-ruler-cursor-x";
+    this.rulerCursorY.className = "kr-lay-ruler-cursor-y";
+    this.rulerTop.append(this.rulerCursorX);
+    this.rulerLeft.append(this.rulerCursorY);
 
-    const slotMm = document.createElement("div");
-    slotMm.className = "kr-lay-mm4";
+    this.pasteboard.className = "kr-lay-pasteboard";
+    this.sheetNav.className = "kr-lay-sheet-nav";
+    this.sheet.className = "kr-lay-sheet";
+    this.readerWrap.className = "kr-lay-reader";
+    this.readerWrap.hidden = true;
+    this.pasteboard.append(this.sheetNav, this.sheet, this.readerWrap);
+    this.pasteboard.addEventListener("scroll", () => this.renderRulers());
+    this.pasteboard.addEventListener("pointermove", (ev) => this.updateRulerCursor(ev));
+    this.pasteboard.addEventListener("pointerleave", () => {
+      this.rulerCursorX.style.display = "none";
+      this.rulerCursorY.style.display = "none";
+    });
+    this.stage.append(corner, this.rulerTop, this.rulerLeft, this.pasteboard);
+
+    // RIGHT PANEL: Sleek 3-Tab Inspector
+    const right = document.createElement("aside");
+    right.className = "kr-layout-right";
+    const tabBar = document.createElement("div");
+    tabBar.className = "kr-lay-tabs";
+    for (const [id, key] of [
+      ["props", "lay.tab.props"],
+      ["pages", "lay.tab.pages"],
+      ["photos", "lay.tab.photos"],
+    ] as const) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "kr-lay-tab"; b.textContent = t(key);
+      b.addEventListener("click", () => this.setRightTab(id));
+      this.tabBtns.set(id, b);
+      tabBar.append(b);
+    }
+
+    const propsPane = this.buildPropsPane();
+    const pagesPane = this.buildPagesPane();
+    const photosPane = this.buildPhotosPane();
+    this.tabPanes.set("props", propsPane);
+    this.tabPanes.set("pages", pagesPane);
+    this.tabPanes.set("photos", photosPane);
+    right.append(tabBar, propsPane, pagesPane, photosPane);
+
+    main.append(toolbox, this.stage, right);
+
+    // 5. FOOTER STATUS BAR
+    const foot = document.createElement("div");
+    foot.className = "kr-layout-foot";
+    const leftFoot = document.createElement("div");
+    leftFoot.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0;";
+    this.coordsEl.className = "kr-lay-coords";
+    this.coordsEl.textContent = "X: —  Y: —";
+    this.statusEl.className = "kr-layout-status";
+    leftFoot.append(this.coordsEl, this.statusEl);
+    foot.append(leftFoot);
+
+    shell.append(head, ribbon, this.presetsBar, main, foot);
+    this.dialog.append(shell);
+    document.body.append(this.dialog);
+
+    // Shortcuts
+    this.dialog.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        if (this.editingInlineExtraIdx !== null || this.editingInlineMain) {
+          this.editingInlineExtraIdx = null;
+          this.editingInlineMain = false;
+          this.renderPreview();
+          ev.stopPropagation();
+          return;
+        }
+        if (this.activeTool !== "select") {
+          this.setTool("select");
+          ev.stopPropagation();
+          return;
+        }
+        ev.preventDefault();
+        this.close();
+        return;
+      }
+      if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        if (ev.shiftKey) this.redo(); else this.undo();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
+        ev.preventDefault(); this.redo(); return;
+      }
+      const k = ev.key.toLowerCase();
+      if (k === "v") { this.setTool("select"); return; }
+      if (k === "t") { this.setTool("text"); return; }
+      if (k === "f") { this.setTool("frame"); return; }
+      if (k === "e") { this.setTool("edit"); return; }
+      if (k === "g") { this.gridToolBtn.click(); return; }
+      if (k === "r") { this.rulerToolBtn.click(); return; }
+      if (k === "s") { this.snapToolBtn.click(); return; }
+
+      if (this.viewMode === "flip") {
+        if (ev.key === "ArrowRight" || ev.key === " ") { ev.preventDefault(); this.stepSpread(1); }
+        else if (ev.key === "ArrowLeft") { ev.preventDefault(); this.stepSpread(-1); }
+        return;
+      }
+      if (this.viewMode === "page") {
+        if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); this.deleteSelected(); return; }
+        const stepMm = ev.shiftKey ? 5 : 1;
+        if (ev.key === "ArrowLeft") { ev.preventDefault(); this.nudgeSelected(-stepMm, 0); }
+        else if (ev.key === "ArrowRight") { ev.preventDefault(); this.nudgeSelected(stepMm, 0); }
+        else if (ev.key === "ArrowUp") { ev.preventDefault(); this.nudgeSelected(0, -stepMm); }
+        else if (ev.key === "ArrowDown") { ev.preventDefault(); this.nudgeSelected(0, stepMm); }
+      }
+    });
+    this.dialog.addEventListener("close", () => {
+      document.body.classList.remove("kr-layout-mode");
+      window.dispatchEvent(new CustomEvent("kornrom:layout-closed"));
+    });
+    this.setRightTab("props");
+    this.syncToolbox();
+  }
+
+  private buildPropsPane(): HTMLElement {
+    const pane = document.createElement("div");
+    pane.className = "kr-lay-tab-pane";
+
+    const mkMiniBtn = (txt: string, fn: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = txt;
+      b.addEventListener("click", fn);
+      return b;
+    };
     const mkMm = (lbl: string, input: HTMLInputElement, onChange: () => void) => {
       const l = document.createElement("label");
       const s = document.createElement("span"); s.textContent = lbl;
@@ -640,12 +793,25 @@ export class LayoutModule {
       l.append(s, input);
       return l;
     };
+    const mkSlider = (
+      label: string, input: HTMLInputElement, valEl: HTMLSpanElement,
+      min: number, max: number, step: number, onInput: () => void,
+    ) => {
+      const row = document.createElement("div"); row.className = "kr-lay-slider-row";
+      const sp = document.createElement("span"); sp.textContent = label;
+      input.type = "range"; input.min = String(min); input.max = String(max); input.step = String(step);
+      input.addEventListener("input", onInput);
+      row.append(sp, input, valEl);
+      return row;
+    };
+
+    // Selected Photo Frame Inspector
+    this.slotInspector.className = "kr-lay-slot-inspector";
+    this.slotInspTitle.className = "kr-lay-sec-title";
+    const slotMm = document.createElement("div"); slotMm.className = "kr-lay-mm4";
     const commitSlotMm = () => {
-      const pg = this.currentPage();
-      if (!pg) return;
-      const slots = this.ensureMutableSlots(pg);
-      const sl = slots[this.activeSlot];
-      if (!sl) return;
+      const pg = this.currentPage(); if (!pg) return;
+      const sl = this.ensureMutableSlots(pg)[this.activeSlot]; if (!sl) return;
       const sz = this.pageSizeMm();
       this.pushUndo();
       sl.x = clamp((Number(this.slotXIn.value) || 0) / sz.w, 0, 0.96);
@@ -660,158 +826,84 @@ export class LayoutModule {
       mkMm("B mm", this.slotWIn, commitSlotMm),
       mkMm("H mm", this.slotHIn, commitSlotMm),
     );
-
-    const alignRow = document.createElement("div");
-    alignRow.className = "kr-layout-row";
-    const mkMiniBtn = (txt: string, fn: () => void) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.textContent = txt;
-      b.addEventListener("click", fn);
-      return b;
-    };
-    alignRow.append(
-      mkMiniBtn(t("lay.fitMargins"), () => this.applySlotPreset("margins")),
-      mkMiniBtn(t("lay.fillPage"), () => this.applySlotPreset("full")),
-      mkMiniBtn(t("lay.bringFront"), () => this.reorderActiveSlot(1)),
-      mkMiniBtn(t("lay.sendBack"), () => this.reorderActiveSlot(-1)),
-    );
-
-    const sFitLbl = document.createElement("label");
-    sFitLbl.textContent = t("lay.slotFit");
+    const sFitLbl = document.createElement("label"); sFitLbl.textContent = t("lay.slotFit");
     this.slotFitSel.append(
       new Option(t("lay.slotFitDefault"), ""),
       new Option(t("lay.fitCover"), "cover"),
       new Option(t("lay.fitContain"), "contain"),
     );
     this.slotFitSel.addEventListener("change", () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
       this.pushUndo();
-      meta.fit = this.slotFitSel.value === "cover" || this.slotFitSel.value === "contain"
-        ? this.slotFitSel.value : undefined;
+      m.fit = this.slotFitSel.value === "cover" || this.slotFitSel.value === "contain" ? this.slotFitSel.value : undefined;
       this.renderPreview();
     });
     sFitLbl.append(this.slotFitSel);
-
-    const mkSlider = (
-      label: string,
-      input: HTMLInputElement,
-      valEl: HTMLSpanElement,
-      min: number, max: number, step: number,
-      onInput: () => void,
-    ) => {
-      const row = document.createElement("div");
-      row.className = "kr-lay-slider-row";
-      const sp = document.createElement("span"); sp.textContent = label;
-      input.type = "range"; input.min = String(min); input.max = String(max); input.step = String(step);
-      input.addEventListener("input", onInput);
-      row.append(sp, input, valEl);
-      return row;
-    };
-
     const zoomRow = mkSlider(t("lay.slotZoom"), this.slotZoomIn, this.slotZoomVal, 1, 3, 0.05, () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
-      meta.zoom = Number(this.slotZoomIn.value);
-      this.slotZoomVal.textContent = `${meta.zoom.toFixed(1)}×`;
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      m.zoom = Number(this.slotZoomIn.value); this.slotZoomVal.textContent = `${m.zoom.toFixed(1)}×`;
       this.renderPreview();
     });
     const fxRow = mkSlider(t("lay.slotFocalX"), this.slotFxIn, this.slotFxVal, 0, 100, 1, () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
-      meta.focalX = Number(this.slotFxIn.value) / 100;
-      this.slotFxVal.textContent = `${Math.round(meta.focalX * 100)}%`;
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      m.focalX = Number(this.slotFxIn.value) / 100; this.slotFxVal.textContent = `${Math.round(m.focalX * 100)}%`;
       this.renderPreview();
     });
     const fyRow = mkSlider(t("lay.slotFocalY"), this.slotFyIn, this.slotFyVal, 0, 100, 1, () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
-      meta.focalY = Number(this.slotFyIn.value) / 100;
-      this.slotFyVal.textContent = `${Math.round(meta.focalY * 100)}%`;
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      m.focalY = Number(this.slotFyIn.value) / 100; this.slotFyVal.textContent = `${Math.round(m.focalY * 100)}%`;
       this.renderPreview();
     });
-
-    const borderRow = document.createElement("div");
-    borderRow.className = "kr-lay-bg-row";
+    const borderRow = document.createElement("div"); borderRow.className = "kr-lay-bg-row";
     const bdLbl = document.createElement("span"); bdLbl.textContent = t("lay.borderMm");
     this.slotBorderIn.type = "number"; this.slotBorderIn.min = "0"; this.slotBorderIn.max = "8"; this.slotBorderIn.step = "0.5";
     this.slotBorderIn.style.width = "54px";
     this.slotBorderIn.addEventListener("change", () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
-      this.pushUndo();
-      meta.borderMm = clamp(Number(this.slotBorderIn.value) || 0, 0, 8);
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      this.pushUndo(); m.borderMm = clamp(Number(this.slotBorderIn.value) || 0, 0, 8);
       this.renderPreview();
     });
     this.slotBorderColIn.type = "color";
     this.slotBorderColIn.addEventListener("input", () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
-      meta.borderHex = this.slotBorderColIn.value;
-      this.renderPreview();
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      m.borderHex = this.slotBorderColIn.value; this.renderPreview();
     });
     borderRow.append(bdLbl, this.slotBorderIn, this.slotBorderColIn);
-
-    const slotBtns = document.createElement("div");
-    slotBtns.className = "kr-layout-row";
-    slotBtns.style.flexWrap = "wrap";
+    const sCapLbl = document.createElement("label"); sCapLbl.textContent = t("lay.slotCaption");
+    this.slotCapIn.type = "text"; this.slotCapIn.placeholder = t("lay.slotCaptionPh");
+    this.slotCapIn.addEventListener("input", () => {
+      const m = this.ensureActiveSlotMeta(); if (!m) return;
+      m.caption = this.slotCapIn.value; this.renderPreview();
+    });
+    sCapLbl.append(this.slotCapIn);
+    const slotBtns = document.createElement("div"); slotBtns.className = "kr-layout-row"; slotBtns.style.flexWrap = "wrap";
     slotBtns.append(
       mkMiniBtn(t("lay.slotRotate"), () => {
-        const meta = this.ensureActiveSlotMeta();
-        if (!meta) return;
-        this.pushUndo();
-        meta.rotateDeg = ((meta.rotateDeg ?? 0) + 90) % 360;
-        this.renderPreview();
+        const m = this.ensureActiveSlotMeta(); if (!m) return;
+        this.pushUndo(); m.rotateDeg = ((m.rotateDeg ?? 0) + 90) % 360; this.renderPreview();
       }),
       mkMiniBtn(t("lay.slotSwap"), () => this.swapActiveSlotNext()),
       mkMiniBtn(t("lay.slotClear"), () => {
-        const p = this.currentPage();
-        if (!p || this.activeSlot >= p.slotFiles.length) return;
-        this.pushUndo();
-        p.slotFiles[this.activeSlot] = null;
-        p.slotMeta[this.activeSlot] = {};
-        this.renderAll();
+        const p = this.currentPage(); if (!p || this.activeSlot >= p.slotFiles.length) return;
+        this.pushUndo(); p.slotFiles[this.activeSlot] = null; p.slotMeta[this.activeSlot] = {}; this.renderAll();
       }),
-      mkMiniBtn(t("lay.deleteFrame"), () => this.deleteActiveSlot()),
     );
+    this.slotInspector.append(this.slotInspTitle, slotMm, sFitLbl, zoomRow, fxRow, fyRow, borderRow, sCapLbl, slotBtns);
 
-    const sCapLbl = document.createElement("label");
-    sCapLbl.textContent = t("lay.slotCaption");
-    this.slotCapIn.type = "text"; this.slotCapIn.placeholder = t("lay.slotCaptionPh");
-    this.slotCapIn.addEventListener("input", () => {
-      const meta = this.ensureActiveSlotMeta();
-      if (!meta) return;
-      meta.caption = this.slotCapIn.value;
-      this.renderPreview();
-    });
-    sCapLbl.append(this.slotCapIn);
-
-    this.slotInspector.append(this.slotInspTitle, slotMm, alignRow, sFitLbl, zoomRow, fxRow, fyRow, borderRow, sCapLbl, slotBtns);
-
-    // Extra freeform text block inspector
+    // Extra freeform text inspector
     this.textInspector.className = "kr-lay-slot-inspector";
-    const extHead = document.createElement("div");
-    extHead.className = "kr-lay-sec-title";
-    extHead.textContent = t("lay.textInspector");
-
+    const extHead = document.createElement("div"); extHead.className = "kr-lay-sec-title"; extHead.textContent = t("lay.textInspector");
     this.extTextIn.rows = 3;
     this.extTextIn.addEventListener("input", () => {
-      const tb = this.currentExtraText();
-      if (!tb) return;
-      tb.text = this.extTextIn.value;
-      this.renderPreview();
+      const tb = this.currentExtraText(); if (!tb) return;
+      tb.text = this.extTextIn.value; this.renderPreview();
     });
-
-    const extStyleRow = document.createElement("div");
-    extStyleRow.className = "kr-lay-pair";
+    const extStyleRow = document.createElement("div"); extStyleRow.className = "kr-lay-pair";
     const eszLbl = document.createElement("label"); eszLbl.textContent = t("lay.textSizePt");
     this.extSizeIn.type = "number"; this.extSizeIn.min = "6"; this.extSizeIn.max = "96";
     this.extSizeIn.addEventListener("change", () => {
-      const tb = this.currentExtraText();
-      if (!tb) return;
-      this.pushUndo();
-      tb.fontSizePt = clamp(Number(this.extSizeIn.value) || 12, 6, 96);
-      this.renderPreview();
+      const tb = this.currentExtraText(); if (!tb) return;
+      this.pushUndo(); tb.fontSizePt = clamp(Number(this.extSizeIn.value) || 12, 6, 96); this.renderPreview();
     });
     eszLbl.append(this.extSizeIn);
     const ealLbl = document.createElement("label"); ealLbl.textContent = t("lay.alignLeft");
@@ -821,45 +913,30 @@ export class LayoutModule {
       new Option(t("lay.alignRight"), "right"),
     );
     this.extAlignSel.addEventListener("change", () => {
-      const tb = this.currentExtraText();
-      if (!tb) return;
-      this.pushUndo();
-      tb.align = this.extAlignSel.value as TextAlign;
-      this.renderPreview();
+      const tb = this.currentExtraText(); if (!tb) return;
+      this.pushUndo(); tb.align = this.extAlignSel.value as TextAlign; this.renderPreview();
     });
     ealLbl.append(this.extAlignSel);
     extStyleRow.append(eszLbl, ealLbl);
-
-    const extOptRow = document.createElement("div");
-    extOptRow.className = "kr-lay-bg-row";
+    const extOptRow = document.createElement("div"); extOptRow.className = "kr-lay-bg-row";
     const boldLbl = document.createElement("label"); boldLbl.className = "kr-lay-check";
     this.extBoldCb.type = "checkbox";
     this.extBoldCb.addEventListener("change", () => {
-      const tb = this.currentExtraText();
-      if (!tb) return;
-      this.pushUndo();
-      tb.bold = this.extBoldCb.checked;
-      this.renderPreview();
+      const tb = this.currentExtraText(); if (!tb) return;
+      this.pushUndo(); tb.bold = this.extBoldCb.checked; this.renderPreview();
     });
     boldLbl.append(this.extBoldCb, document.createTextNode(t("lay.textBold")));
-    this.extColorIn.type = "color";
-    this.extColorIn.title = t("lay.textColor");
+    this.extColorIn.type = "color"; this.extColorIn.title = t("lay.textColor");
     this.extColorIn.addEventListener("input", () => {
-      const tb = this.currentExtraText();
-      if (!tb) return;
-      tb.colorHex = this.extColorIn.value;
-      this.renderPreview();
+      const tb = this.currentExtraText(); if (!tb) return;
+      tb.colorHex = this.extColorIn.value; this.renderPreview();
     });
     const delExtBtn = mkMiniBtn(t("lay.deleteText"), () => this.deleteActiveExtraText());
-    delExtBtn.className = "kr-lay-btn";
-    delExtBtn.style.cssText = "padding:3px 7px;font-size:10px;";
+    delExtBtn.className = "kr-lay-btn"; delExtBtn.style.cssText = "padding:3px 7px;font-size:10px;";
     extOptRow.append(boldLbl, this.extColorIn, delExtBtn);
-
-    const extMm = document.createElement("div");
-    extMm.className = "kr-lay-mm4";
+    const extMm = document.createElement("div"); extMm.className = "kr-lay-mm4";
     const commitExtMm = () => {
-      const tb = this.currentExtraText();
-      if (!tb) return;
+      const tb = this.currentExtraText(); if (!tb) return;
       const sz = this.pageSizeMm();
       this.pushUndo();
       tb.x = clamp((Number(this.extXIn.value) || 0) / sz.w, 0, 0.94);
@@ -867,20 +944,13 @@ export class LayoutModule {
       tb.w = clamp((Number(this.extWIn.value) || 60) / sz.w, 0.08, 1);
       this.renderPreview();
     };
-    extMm.append(
-      mkMm("X mm", this.extXIn, commitExtMm),
-      mkMm("Y mm", this.extYIn, commitExtMm),
-      mkMm("B mm", this.extWIn, commitExtMm),
-    );
+    extMm.append(mkMm("X mm", this.extXIn, commitExtMm), mkMm("Y mm", this.extYIn, commitExtMm), mkMm("B mm", this.extWIn, commitExtMm));
     this.textInspector.append(extHead, this.extTextIn, extStyleRow, extOptRow, extMm);
 
-    // Main page text controls
-    const txtHead = document.createElement("div");
-    txtHead.className = "kr-lay-sec-title";
-    txtHead.textContent = t("lay.pageText");
-
-    const mainTextOpts = document.createElement("div");
-    mainTextOpts.className = "kr-lay-pair";
+    // Main text section
+    const txtDetails = document.createElement("details"); txtDetails.className = "kr-lay-adv"; txtDetails.open = true;
+    const txtSum = document.createElement("summary"); txtSum.textContent = t("lay.pageText");
+    const txtBody = document.createElement("div"); txtBody.className = "kr-lay-adv-body";
     const maLbl = document.createElement("label"); maLbl.textContent = t("lay.mainTextPos");
     this.mainAlignSel.append(
       new Option(t("lay.alignLeft"), "left"),
@@ -888,155 +958,123 @@ export class LayoutModule {
       new Option(t("lay.alignRight"), "right"),
     );
     this.mainAlignSel.addEventListener("change", () => {
-      const p = this.currentPage();
-      if (!p) return;
-      this.pushUndo();
-      p.textAlign = this.mainAlignSel.value as TextAlign;
-      this.renderPreview();
+      const p = this.currentPage(); if (!p) return;
+      this.pushUndo(); p.textAlign = this.mainAlignSel.value as TextAlign; this.renderPreview();
     });
     maLbl.append(this.mainAlignSel);
     const msRow = mkSlider(t("lay.textScale"), this.mainScaleIn, this.mainScaleVal, 0.6, 2.0, 0.05, () => {
-      const p = this.currentPage();
-      if (!p) return;
+      const p = this.currentPage(); if (!p) return;
       p.textFontScale = Number(this.mainScaleIn.value) || 1;
       this.mainScaleVal.textContent = `${Math.round(p.textFontScale * 100)}%`;
       this.renderPreview();
     });
-    mainTextOpts.append(maLbl);
-
     const titleLbl = document.createElement("label"); titleLbl.textContent = t("lay.heading");
     this.titleIn.type = "text"; this.titleIn.placeholder = t("lay.headingPh");
     this.titleIn.addEventListener("input", () => {
-      const p = this.currentPage();
-      if (p) { p.title = this.titleIn.value; this.renderPreview(); this.renderPagesList(); }
+      const p = this.currentPage(); if (p) { p.title = this.titleIn.value; this.renderPreview(); this.renderPagesList(); }
     });
     titleLbl.append(this.titleIn);
-
     const subLbl = document.createElement("label"); subLbl.textContent = t("lay.subtitle");
     this.subIn.type = "text"; this.subIn.placeholder = t("lay.subtitlePh");
     this.subIn.addEventListener("input", () => {
-      const p = this.currentPage();
-      if (p) { p.subtitle = this.subIn.value; this.renderPreview(); }
+      const p = this.currentPage(); if (p) { p.subtitle = this.subIn.value; this.renderPreview(); }
     });
     subLbl.append(this.subIn);
-
     const bodyLbl = document.createElement("label"); bodyLbl.textContent = t("lay.body");
     this.bodyIn.placeholder = t("lay.bodyPh");
     this.bodyIn.addEventListener("input", () => {
-      const p = this.currentPage();
-      if (p) { p.body = this.bodyIn.value; this.renderPreview(); }
+      const p = this.currentPage(); if (p) { p.body = this.bodyIn.value; this.renderPreview(); }
     });
     bodyLbl.append(this.bodyIn);
+    txtBody.append(maLbl, msRow, titleLbl, subLbl, bodyLbl);
+    txtDetails.append(txtSum, txtBody);
 
-    // Advanced print options
-    const csRow = document.createElement("div");
-    csRow.className = "kr-layout-row";
-    this.cmykBtn.type = "button"; this.rgbBtn.type = "button";
-    this.cmykBtn.textContent = t("lay.colorCmyk"); this.rgbBtn.textContent = t("lay.colorRgb");
-    this.cmykBtn.addEventListener("click", () => { this.pushUndo(); this.colorMode = "cmyk"; this.renderAll(); });
-    this.rgbBtn.addEventListener("click", () => { this.pushUndo(); this.colorMode = "rgb"; this.renderAll(); });
-    csRow.append(this.cmykBtn, this.rgbBtn);
+    // Page & Format section
+    const fmtDetails = document.createElement("details"); fmtDetails.className = "kr-lay-adv"; fmtDetails.open = true;
+    const fmtSum = document.createElement("summary"); fmtSum.textContent = t("lay.propSection.page");
+    const fmtBody = document.createElement("div"); fmtBody.className = "kr-lay-adv-body";
 
-    const tintLbl = document.createElement("label"); tintLbl.textContent = t("lay.paperTint");
-    this.tintSel.append(
-      new Option(t("lay.tint.white"), "#FFFFFF"),
-      new Option(t("lay.tint.cotton"), "#F7F3EA"),
-      new Option(t("lay.tint.matte"), "#EFECE4"),
-      new Option(t("lay.tint.cream"), "#F4F1DE"),
-      new Option(t("lay.tint.noir"), "#141416"),
+    const impLbl = document.createElement("label"); impLbl.textContent = t("lay.imposition");
+    this.impSel.append(
+      new Option(t("lay.imp.single"), "single"),
+      new Option(t("lay.imp.booklet"), "booklet"),
+      new Option(t("lay.imp.mini8"), "mini_zine_8"),
+      new Option(t("lay.imp.trifold"), "trifold"),
+      new Option(t("lay.imp.half"), "half_fold"),
     );
-    this.tintSel.addEventListener("change", () => {
-      this.pushUndo();
-      this.paperHex = this.tintSel.value;
-      this.textColorHex = this.tintSel.value.toLowerCase() === "#141416" ? "#F0EFEA" : "#18181C";
+    this.impSel.addEventListener("change", () => {
+      this.pushUndo(); this.imposition = this.impSel.value as PrintImposition; this.activeSheet = 0;
+      if (this.imposition !== "single") { this.viewMode = "sheet"; this.syncViewBtns(); }
       this.renderAll();
     });
-    tintLbl.append(this.tintSel);
+    impLbl.append(this.impSel);
 
-    const fontLbl = document.createElement("label"); fontLbl.textContent = t("lay.font");
-    this.fontSel.append(
-      new Option(t("lay.font.sans"), "sans"),
-      new Option(t("lay.font.serif"), "serif"),
-      new Option(t("lay.font.mono"), "mono"),
-    );
-    this.fontSel.addEventListener("change", () => {
+    const paperLbl = document.createElement("label"); paperLbl.textContent = t("lay.paper");
+    for (const p of PAPERS) this.paperSel.append(new Option(p.id === "custom" ? t("lay.customSize") : p.label, p.id));
+    this.paperSel.addEventListener("change", () => {
+      this.pushUndo(); this.paper = PAPERS.find((p) => p.id === this.paperSel.value) ?? PAPERS[0]!; this.renderAll();
+    });
+    paperLbl.append(this.paperSel);
+
+    this.customSizeRow.className = "kr-lay-pair";
+    const cwLbl = document.createElement("label"); cwLbl.textContent = t("lay.widthMm");
+    this.customWIn.type = "number"; this.customWIn.min = "50"; this.customWIn.max = "600";
+    this.customWIn.addEventListener("change", () => { this.pushUndo(); this.customWMm = clamp(Number(this.customWIn.value) || 210, 50, 600); this.renderAll(); });
+    cwLbl.append(this.customWIn);
+    const chLbl = document.createElement("label"); chLbl.textContent = t("lay.heightMm");
+    this.customHIn.type = "number"; this.customHIn.min = "50"; this.customHIn.max = "600";
+    this.customHIn.addEventListener("change", () => { this.pushUndo(); this.customHMm = clamp(Number(this.customHIn.value) || 297, 50, 600); this.renderAll(); });
+    chLbl.append(this.customHIn);
+    this.customSizeRow.append(cwLbl, chLbl);
+
+    const oriRow = document.createElement("div"); oriRow.className = "kr-layout-row";
+    this.portBtn.type = "button"; this.landBtn.type = "button";
+    this.portBtn.textContent = t("lay.portrait"); this.landBtn.textContent = t("lay.landscape");
+    this.portBtn.addEventListener("click", () => { this.pushUndo(); this.landscape = false; this.renderAll(); });
+    this.landBtn.addEventListener("click", () => { this.pushUndo(); this.landscape = true; this.renderAll(); });
+    oriRow.append(this.portBtn, this.landBtn);
+
+    const tplLbl = document.createElement("label"); tplLbl.textContent = t("lay.template");
+    for (const [id, name] of [
+      ["cover", t("lay.tpl.cover")], ["back", t("lay.tpl.back")], ["blog", t("lay.tpl.blog")],
+      ["art", t("lay.tpl.art")], ["full", t("lay.tpl.full")], ["diptych", t("lay.tpl.diptych")],
+      ["triptych", t("lay.tpl.triptych")], ["grid2x2", t("lay.tpl.grid2x2")], ["text", t("lay.tpl.text")],
+    ] as Array<[TemplateId, string]>) this.tplSel.append(new Option(name, id));
+    this.tplSel.addEventListener("change", () => {
+      const page = this.currentPage(); if (!page) return;
       this.pushUndo();
-      this.fontFamily = this.fontSel.value as PrintFontFamily;
+      const prev = page.slotFiles.filter((x): x is number => x != null);
+      const prevMeta = [...page.slotMeta];
+      page.template = this.tplSel.value as TemplateId;
+      delete page.customSlots; delete page.textBox;
+      const spec = templateSpec(page.template);
+      page.slotFiles = spec.slots.map((_, i) => prev[i] ?? this.pool[i % Math.max(1, this.pool.length)]?.id ?? null);
+      page.slotMeta = spec.slots.map((_, i) => prevMeta[i] ? { ...prevMeta[i] } : {});
+      this.activeSlot = 0; this.selectionKind = spec.slots.length ? "slot" : "mainText";
       this.renderAll();
     });
-    fontLbl.append(this.fontSel);
+    tplLbl.append(this.tplSel);
 
-    const bleedLbl = document.createElement("label"); bleedLbl.textContent = t("lay.bleed");
-    this.bleedSel.append(new Option("0 mm", "0"), new Option("3 mm", "3"), new Option("5 mm", "5"), new Option("8 mm", "8"));
-    this.bleedSel.value = "3";
-    this.bleedSel.addEventListener("change", () => { this.pushUndo(); this.bleedMm = Number(this.bleedSel.value); this.renderAll(); });
-    bleedLbl.append(this.bleedSel);
-
-    const mgRow = document.createElement("div"); mgRow.className = "kr-lay-pair";
-    const mLbl = document.createElement("label"); mLbl.textContent = t("lay.marginMm");
-    this.marginIn.type = "number"; this.marginIn.min = "0"; this.marginIn.max = "40";
-    this.marginIn.addEventListener("change", () => {
-      this.pushUndo();
-      this.marginMm = clamp(Number(this.marginIn.value) || 0, 0, 40);
-      this.renderPreview();
+    const pageBgRow = document.createElement("div"); pageBgRow.className = "kr-lay-bg-row";
+    const bgLbl = document.createElement("span"); bgLbl.textContent = t("lay.pageBg");
+    this.pageBgIn.type = "color";
+    this.pageBgIn.addEventListener("input", () => {
+      const pg = this.currentPage(); if (!pg) return;
+      pg.paperHex = this.pageBgIn.value; this.renderPreview(); this.renderPagesList();
     });
-    mLbl.append(this.marginIn);
-    const gLbl = document.createElement("label"); gLbl.textContent = t("lay.gutterMm");
-    this.gutterIn.type = "number"; this.gutterIn.min = "0"; this.gutterIn.max = "30";
-    this.gutterIn.addEventListener("change", () => {
-      this.pushUndo();
-      this.gutterMm = clamp(Number(this.gutterIn.value) || 0, 0, 30);
-      this.renderPreview();
+    const bgReset = mkMiniBtn(t("lay.pageBgReset"), () => {
+      const pg = this.currentPage(); if (!pg) return;
+      this.pushUndo(); delete pg.paperHex; this.renderAll();
     });
-    gLbl.append(this.gutterIn);
-    mgRow.append(mLbl, gLbl);
+    bgReset.className = "kr-lay-btn"; bgReset.style.cssText = "padding:3px 7px;font-size:10px;";
+    pageBgRow.append(bgLbl, this.pageBgIn, bgReset);
 
-    const dpiLbl = document.createElement("label"); dpiLbl.textContent = t("lay.dpi");
-    this.dpiSel.append(
-      new Option(t("lay.dpi150"), "150"),
-      new Option(t("lay.dpi200"), "200"),
-      new Option(t("lay.dpi300"), "300"),
-    );
-    this.dpiSel.value = "200";
-    this.dpiSel.addEventListener("change", () => { this.targetDpi = Number(this.dpiSel.value) || 200; this.renderPreview(); });
-    dpiLbl.append(this.dpiSel);
+    const resetTplBtn = mkMiniBtn(t("lay.resetTpl"), () => this.resetPageToTemplate());
+    resetTplBtn.className = "kr-lay-btn";
+    fmtBody.append(impLbl, paperLbl, this.customSizeRow, oriRow, tplLbl, pageBgRow, resetTplBtn);
+    fmtDetails.append(fmtSum, fmtBody);
 
-    const jqRow = mkSlider(t("lay.jpegQ"), this.jpegQIn, this.jpegQVal, 70, 98, 1, () => {
-      this.jpegQuality = Number(this.jpegQIn.value) || 90;
-      this.jpegQVal.textContent = `${this.jpegQuality}`;
-    });
-
-    const fitRow = document.createElement("div"); fitRow.className = "kr-layout-row";
-    this.coverBtn.type = "button"; this.containBtn.type = "button";
-    this.coverBtn.textContent = t("lay.fitCover"); this.containBtn.textContent = t("lay.fitContain");
-    this.coverBtn.addEventListener("click", () => { this.pushUndo(); this.fit = "cover"; this.renderAll(); });
-    this.containBtn.addEventListener("click", () => { this.pushUndo(); this.fit = "contain"; this.renderAll(); });
-    fitRow.append(this.coverBtn, this.containBtn);
-
-    const bwLbl = document.createElement("label"); bwLbl.className = "kr-lay-check";
-    this.bwCb.type = "checkbox"; this.bwCb.checked = this.grayscale;
-    this.bwCb.addEventListener("change", () => { this.pushUndo(); this.grayscale = this.bwCb.checked; this.renderAll(); });
-    bwLbl.append(this.bwCb, document.createTextNode(t("lay.bwMode")));
-
-    const mkCheck = (label: string, initial: boolean, onChange: (v: boolean) => void) => {
-      const l = document.createElement("label"); l.className = "kr-lay-check";
-      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = initial;
-      cb.addEventListener("change", () => { onChange(cb.checked); this.renderAll(); });
-      l.append(cb, document.createTextNode(label));
-      return l;
-    };
-    const marksCb = mkCheck(t("lay.cropMarks"), this.cropMarks, (v) => { this.cropMarks = v; });
-    const barCb = mkCheck(t("lay.colorBar"), this.colorBar, (v) => { this.colorBar = v; });
-    const foldCb = mkCheck(t("lay.foldGuides"), this.foldGuides, (v) => { this.foldGuides = v; });
-    const safeCb = mkCheck(t("lay.safeZone"), this.showSafe, (v) => { this.showSafe = v; });
-
-    const advDetails = document.createElement("details"); advDetails.className = "kr-lay-adv";
-    const advSum = document.createElement("summary"); advSum.textContent = t("lay.advancedPrint");
-    const advBody = document.createElement("div"); advBody.className = "kr-lay-adv-body";
-    advBody.append(csRow, tintLbl, fontLbl, bleedLbl, mgRow, dpiLbl, jqRow, fitRow, bwLbl, marksCb, barCb, foldCb, safeCb);
-    advDetails.append(advSum, advBody);
-
-    // Pagination & Running Header/Footer
+    // Pagination & Print sections
     const pagDetails = document.createElement("details"); pagDetails.className = "kr-lay-adv";
     const pagSum = document.createElement("summary"); pagSum.textContent = t("lay.pagination");
     const pagBody = document.createElement("div"); pagBody.className = "kr-lay-adv-body";
@@ -1067,173 +1105,171 @@ export class LayoutModule {
     pagBody.append(pnLbl, npLbl, scLbl, rhLbl, rfLbl);
     pagDetails.append(pagSum, pagBody);
 
+    const advDetails = document.createElement("details"); advDetails.className = "kr-lay-adv";
+    const advSum = document.createElement("summary"); advSum.textContent = t("lay.propSection.print");
+    const advBody = document.createElement("div"); advBody.className = "kr-lay-adv-body";
+    const csRow = document.createElement("div"); csRow.className = "kr-layout-row";
+    this.cmykBtn.type = "button"; this.rgbBtn.type = "button";
+    this.cmykBtn.textContent = t("lay.colorCmyk"); this.rgbBtn.textContent = t("lay.colorRgb");
+    this.cmykBtn.addEventListener("click", () => { this.pushUndo(); this.colorMode = "cmyk"; this.renderAll(); });
+    this.rgbBtn.addEventListener("click", () => { this.pushUndo(); this.colorMode = "rgb"; this.renderAll(); });
+    csRow.append(this.cmykBtn, this.rgbBtn);
+    const tintLbl = document.createElement("label"); tintLbl.textContent = t("lay.paperTint");
+    this.tintSel.append(
+      new Option(t("lay.tint.white"), "#FFFFFF"), new Option(t("lay.tint.cotton"), "#F7F3EA"),
+      new Option(t("lay.tint.matte"), "#EFECE4"), new Option(t("lay.tint.cream"), "#F4F1DE"),
+      new Option(t("lay.tint.noir"), "#141416"),
+    );
+    this.tintSel.addEventListener("change", () => {
+      this.pushUndo(); this.paperHex = this.tintSel.value;
+      this.textColorHex = this.tintSel.value.toLowerCase() === "#141416" ? "#F0EFEA" : "#18181C";
+      this.renderAll();
+    });
+    tintLbl.append(this.tintSel);
+    const fontLbl = document.createElement("label"); fontLbl.textContent = t("lay.font");
+    this.fontSel.append(
+      new Option(t("lay.font.sans"), "sans"), new Option(t("lay.font.serif"), "serif"), new Option(t("lay.font.mono"), "mono"),
+    );
+    this.fontSel.addEventListener("change", () => { this.pushUndo(); this.fontFamily = this.fontSel.value as PrintFontFamily; this.renderAll(); });
+    fontLbl.append(this.fontSel);
+    const bleedLbl = document.createElement("label"); bleedLbl.textContent = t("lay.bleed");
+    this.bleedSel.append(new Option("0 mm", "0"), new Option("3 mm", "3"), new Option("5 mm", "5"), new Option("8 mm", "8"));
+    this.bleedSel.addEventListener("change", () => { this.pushUndo(); this.bleedMm = Number(this.bleedSel.value); this.renderAll(); });
+    bleedLbl.append(this.bleedSel);
+    const mgRow = document.createElement("div"); mgRow.className = "kr-lay-pair";
+    const mLbl = document.createElement("label"); mLbl.textContent = t("lay.marginMm");
+    this.marginIn.type = "number"; this.marginIn.min = "0"; this.marginIn.max = "40";
+    this.marginIn.addEventListener("change", () => { this.pushUndo(); this.marginMm = clamp(Number(this.marginIn.value) || 0, 0, 40); this.renderPreview(); });
+    mLbl.append(this.marginIn);
+    const gLbl = document.createElement("label"); gLbl.textContent = t("lay.gutterMm");
+    this.gutterIn.type = "number"; this.gutterIn.min = "0"; this.gutterIn.max = "30";
+    this.gutterIn.addEventListener("change", () => { this.pushUndo(); this.gutterMm = clamp(Number(this.gutterIn.value) || 0, 0, 30); this.renderPreview(); });
+    gLbl.append(this.gutterIn);
+    mgRow.append(mLbl, gLbl);
+    const dpiLbl = document.createElement("label"); dpiLbl.textContent = t("lay.dpi");
+    this.dpiSel.append(new Option(t("lay.dpi150"), "150"), new Option(t("lay.dpi200"), "200"), new Option(t("lay.dpi300"), "300"));
+    this.dpiSel.addEventListener("change", () => { this.targetDpi = Number(this.dpiSel.value) || 200; this.renderPreview(); });
+    dpiLbl.append(this.dpiSel);
+    const jqRow = mkSlider(t("lay.jpegQ"), this.jpegQIn, this.jpegQVal, 70, 98, 1, () => {
+      this.jpegQuality = Number(this.jpegQIn.value) || 90; this.jpegQVal.textContent = String(this.jpegQuality);
+    });
+    const fitRow = document.createElement("div"); fitRow.className = "kr-layout-row";
+    this.coverBtn.type = "button"; this.containBtn.type = "button";
+    this.coverBtn.textContent = t("lay.fitCover"); this.containBtn.textContent = t("lay.fitContain");
+    this.coverBtn.addEventListener("click", () => { this.pushUndo(); this.fit = "cover"; this.renderAll(); });
+    this.containBtn.addEventListener("click", () => { this.pushUndo(); this.fit = "contain"; this.renderAll(); });
+    fitRow.append(this.coverBtn, this.containBtn);
+    const bwLbl = document.createElement("label"); bwLbl.className = "kr-lay-check";
+    this.bwCb.type = "checkbox";
+    this.bwCb.addEventListener("change", () => { this.pushUndo(); this.grayscale = this.bwCb.checked; this.renderAll(); });
+    bwLbl.append(this.bwCb, document.createTextNode(t("lay.bwMode")));
+    const mkCheck = (label: string, initial: boolean, onChange: (v: boolean) => void) => {
+      const l = document.createElement("label"); l.className = "kr-lay-check";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = initial;
+      cb.addEventListener("change", () => { onChange(cb.checked); this.renderAll(); });
+      l.append(cb, document.createTextNode(label)); return l;
+    };
+    advBody.append(
+      csRow, tintLbl, fontLbl, bleedLbl, mgRow, dpiLbl, jqRow, fitRow, bwLbl,
+      mkCheck(t("lay.cropMarks"), this.cropMarks, (v) => { this.cropMarks = v; }),
+      mkCheck(t("lay.colorBar"), this.colorBar, (v) => { this.colorBar = v; }),
+      mkCheck(t("lay.foldGuides"), this.foldGuides, (v) => { this.foldGuides = v; }),
+      mkCheck(t("lay.safeZone"), this.showSafe, (v) => { this.showSafe = v; }),
+    );
+    advDetails.append(advSum, advBody);
+
     this.foldNote.className = "kr-layout-fold-note";
     this.preflight.className = "kr-layout-preflight";
+    pane.append(this.slotInspector, this.textInspector, txtDetails, fmtDetails, pagDetails, advDetails, this.foldNote, this.preflight);
+    return pane;
+  }
 
-    side.append(
-      impLbl, paperLbl, this.customSizeRow, oriRow, tplLbl, pageBgRow,
-      this.slotInspector,
-      this.textInspector,
-      txtHead, mainTextOpts, msRow, titleLbl, subLbl, bodyLbl,
-      pagDetails,
-      advDetails,
-      this.foldNote, this.preflight,
-    );
-
-    // CENTER STAGE + interactive canvas quick-toolbar
-    this.stage.className = "kr-layout-stage";
-    this.canvasBar.className = "kr-lay-canvas-bar";
-    const addFrameBtn = mkMiniBtn(t("lay.addFrame"), () => this.addPhotoFrame());
-    const addTextBtn = mkMiniBtn(t("lay.addTextBox"), () => this.addFreeTextBox());
-    this.gridBtn.type = "button";
-    this.gridBtn.addEventListener("click", () => {
-      this.gridDivisions = this.gridDivisions === 0 ? 8 : this.gridDivisions === 8 ? 12 : 0;
-      this.syncCanvasBar();
-      this.renderPreview();
-    });
-    this.snapBtn.type = "button";
-    this.snapBtn.textContent = t("lay.snap");
-    this.snapBtn.addEventListener("click", () => {
-      this.snapEnabled = !this.snapEnabled;
-      this.syncCanvasBar();
-    });
-    const resetTplBtn = mkMiniBtn(t("lay.resetTpl"), () => this.resetPageToTemplate());
-    this.canvasBar.append(addFrameBtn, addTextBtn, this.gridBtn, this.snapBtn, resetTplBtn);
-    this.syncCanvasBar();
-
-    this.sheetNav.className = "kr-lay-sheet-nav";
-    this.sheet.className = "kr-lay-sheet";
-    this.readerWrap.className = "kr-lay-reader";
-    this.readerWrap.hidden = true;
-    this.stage.append(this.canvasBar, this.sheetNav, this.sheet, this.readerWrap);
-
-    // RIGHT PANEL
-    const right = document.createElement("aside");
-    right.className = "kr-layout-right";
-    const pagesHead = document.createElement("div");
-    pagesHead.className = "kr-lay-sec-title"; pagesHead.textContent = t("lay.pages");
-    const pagesActs = document.createElement("div");
-    pagesActs.className = "kr-layout-row"; pagesActs.style.flexWrap = "wrap";
-    pagesActs.append(
-      mkMiniBtn(t("lay.addPage"), () => this.addInnerPage()),
-      mkMiniBtn(t("lay.dupPage"), () => this.duplicateActivePage()),
-      mkMiniBtn(t("lay.addColophon"), () => this.addColophonPage()),
-      mkMiniBtn(t("lay.newZine8"), () => {
-        this.pushUndo();
-        this.buildZinePreset(8);
-        this.imposition = "mini_zine_8";
-        this.impSel.value = "mini_zine_8";
-        this.activeSheet = 0;
-        this.viewMode = "sheet";
-        this.syncViewBtns();
-        this.renderAll();
+  private buildPagesPane(): HTMLElement {
+    const pane = document.createElement("div");
+    pane.className = "kr-lay-tab-pane";
+    const acts = document.createElement("div"); acts.className = "kr-layout-row"; acts.style.flexWrap = "wrap";
+    const mk = (txt: string, fn: () => void) => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = txt; b.addEventListener("click", fn); return b;
+    };
+    acts.append(
+      mk(t("lay.addPage"), () => this.addInnerPage()),
+      mk(t("lay.dupPage"), () => this.duplicateActivePage()),
+      mk(t("lay.addColophon"), () => this.addColophonPage()),
+      mk(t("lay.newZine8"), () => {
+        this.pushUndo(); this.buildZinePreset(8);
+        this.imposition = "mini_zine_8"; this.impSel.value = "mini_zine_8";
+        this.activeSheet = 0; this.viewMode = "sheet"; this.syncViewBtns(); this.renderAll();
       }),
     );
     this.pagesList.className = "kr-lay-pages";
+    pane.append(acts, this.pagesList);
+    return pane;
+  }
 
-    const poolHead = document.createElement("div");
-    poolHead.className = "kr-lay-sec-title"; poolHead.textContent = t("lay.photos");
+  private buildPhotosPane(): HTMLElement {
+    const pane = document.createElement("div");
+    pane.className = "kr-lay-tab-pane";
+    const top = document.createElement("div");
+    top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;";
+    const hint = document.createElement("span");
+    hint.style.cssText = "font-size:10.5px;color:#9399a8;";
+    hint.textContent = t("lay.poolDragHint");
     const autoFillBtn = document.createElement("button");
     autoFillBtn.type = "button"; autoFillBtn.className = "kr-lay-btn";
-    autoFillBtn.style.cssText = "padding:3px 7px;font-size:10px;";
+    autoFillBtn.style.cssText = "padding:4px 8px;font-size:10.5px;";
     autoFillBtn.textContent = t("lay.autoFill");
     autoFillBtn.addEventListener("click", () => { this.pushUndo(); this.autoFillPages(); });
-    poolHead.append(autoFillBtn);
-    const poolHint = document.createElement("div");
-    poolHint.style.cssText = "font-size:10px;color:#8f8fa0;margin:-4px 0 4px;";
-    poolHint.textContent = t("lay.poolDragHint");
+    top.append(hint, autoFillBtn);
     this.poolGrid.className = "kr-lay-pool";
-    right.append(pagesHead, pagesActs, this.pagesList, poolHead, poolHint, this.poolGrid);
+    pane.append(top, this.poolGrid);
+    return pane;
+  }
 
-    main.append(side, this.stage, right);
+  private setTool(tool: ToolId): void {
+    this.activeTool = tool;
+    this.syncToolbox();
+    const key =
+      tool === "text" ? "lay.toolHint.text"
+      : tool === "frame" ? "lay.toolHint.frame"
+      : tool === "edit" ? "lay.toolHint.edit"
+      : "lay.toolHint.select";
+    this.statusEl.textContent = t(key);
+    this.renderPreview();
+  }
 
-    // Footer
-    const foot = document.createElement("div");
-    foot.className = "kr-layout-foot";
-    this.statusEl.className = "kr-layout-status";
-    const acts = document.createElement("div"); acts.className = "kr-layout-actions";
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button"; closeBtn.className = "kr-lay-btn"; closeBtn.textContent = t("action.cancel");
-    closeBtn.addEventListener("click", () => this.close());
-    this.exportBtn = document.createElement("button");
-    this.exportBtn.type = "button"; this.exportBtn.className = "kr-lay-primary"; this.exportBtn.textContent = t("lay.exportPdf");
-    this.exportBtn.addEventListener("click", () => { void this.exportPdf(); });
-    acts.append(closeBtn, this.exportBtn);
-    foot.append(this.statusEl, acts);
+  private syncToolbox(): void {
+    for (const [id, b] of this.toolBtns) {
+      b.setAttribute("aria-pressed", String(this.activeTool === id));
+    }
+    this.gridToolBtn.setAttribute("aria-pressed", String(this.gridDivisions > 0));
+    this.gridToolBtn.title = this.gridDivisions === 8 ? t("lay.grid8") : this.gridDivisions === 12 ? t("lay.grid12") : t("lay.gridOff");
+    this.snapToolBtn.setAttribute("aria-pressed", String(this.snapEnabled));
+    this.rulerToolBtn.setAttribute("aria-pressed", String(this.showRulers));
+  }
 
-    this.presetsBar.className = "kr-lay-presets";
-    this.presetsBar.setAttribute("aria-label", t("lay.presets"));
-    shell.append(head, this.presetsBar, main, foot);
-    this.dialog.append(shell);
-    document.body.append(this.dialog);
+  private setRightTab(tab: RightTab): void {
+    for (const [id, b] of this.tabBtns) b.setAttribute("aria-selected", String(id === tab));
+    for (const [id, p] of this.tabPanes) p.hidden = id !== tab;
+  }
 
-    // Keyboard shortcuts (undo/redo, delete selected element, nudge arrows)
-    this.dialog.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") {
-        if (this.editingInlineExtraIdx !== null || this.editingInlineMain) {
-          this.editingInlineExtraIdx = null;
-          this.editingInlineMain = false;
-          this.renderPreview();
-          ev.stopPropagation();
-          return;
-        }
-        ev.preventDefault();
-        this.close();
-        return;
-      }
-      if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return;
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
-        ev.preventDefault();
-        if (ev.shiftKey) this.redo(); else this.undo();
-        return;
-      }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
-        ev.preventDefault(); this.redo(); return;
-      }
-      if (this.viewMode === "flip") {
-        if (ev.key === "ArrowRight" || ev.key === " ") { ev.preventDefault(); this.stepSpread(1); }
-        else if (ev.key === "ArrowLeft") { ev.preventDefault(); this.stepSpread(-1); }
-        return;
-      }
-      if (this.viewMode === "page") {
-        if (ev.key === "Delete" || ev.key === "Backspace") {
-          ev.preventDefault();
-          if (this.selectionKind === "extraText") this.deleteActiveExtraText();
-          else if (this.selectionKind === "slot") this.deleteActiveSlot();
-          return;
-        }
-        const stepMm = ev.shiftKey ? 5 : 1;
-        if (ev.key === "ArrowLeft") { ev.preventDefault(); this.nudgeSelected(-stepMm, 0); }
-        else if (ev.key === "ArrowRight") { ev.preventDefault(); this.nudgeSelected(stepMm, 0); }
-        else if (ev.key === "ArrowUp") { ev.preventDefault(); this.nudgeSelected(0, -stepMm); }
-        else if (ev.key === "ArrowDown") { ev.preventDefault(); this.nudgeSelected(0, stepMm); }
-      }
-    });
-    this.dialog.addEventListener("close", () => {
-      document.body.classList.remove("kr-layout-mode");
-      window.dispatchEvent(new CustomEvent("kornrom:layout-closed"));
-    });
+  private setZoom(next: number): void {
+    this.zoomFactor = clamp(Math.round(next * 10) / 10, 0.5, 2.5);
+    this.zoomValEl.textContent = `${Math.round(this.zoomFactor * 100)}%`;
+    this.renderPreview();
   }
 
   open(): void {
     const sel = this.host.selected();
     const all = this.host.files();
-    this.pool = sel.length > 0
-      ? [...sel, ...all.filter((f) => !sel.some((s) => s.id === f.id))]
-      : [...all];
+    this.pool = sel.length > 0 ? [...sel, ...all.filter((f) => !sel.some((s) => s.id === f.id))] : [...all];
     this.poolLimit = 120;
-    if (!this.pool.length) {
-      this.host.status(t("lay.empty"), true);
-      return;
-    }
-    if (!this.pages.length) {
-      this.applyPreset(PUBLICATION_PRESETS[2]!, false);
-    }
-    this.activePage = Math.min(this.activePage, this.pages.length - 1);
+    if (!this.pool.length) { this.host.status(t("lay.empty"), true); return; }
+    if (!this.pages.length) this.applyPreset(PUBLICATION_PRESETS[2]!, false);
+    this.activePage = clamp(this.activePage, 0, this.pages.length - 1);
     this.activeSlot = 0;
     this.selectionKind = this.effectiveSlots(this.pages[this.activePage]!).length ? "slot" : "mainText";
     this.syncViewBtns();
-    this.statusEl.textContent = t("lay.canvasTip");
+    this.statusEl.textContent = t("lay.toolHint.select");
     document.body.classList.add("kr-layout-mode");
     window.dispatchEvent(new CustomEvent("kornrom:layout-opened"));
     this.dialog.showModal();
@@ -1247,18 +1283,13 @@ export class LayoutModule {
   private effectiveSlots(p: PageState): SlotDef[] {
     return p.customSlots ?? templateSpec(p.template).slots;
   }
-
   private ensureMutableSlots(p: PageState): SlotDef[] {
-    if (!p.customSlots) {
-      p.customSlots = templateSpec(p.template).slots.map((s) => ({ ...s }));
-    }
+    if (!p.customSlots) p.customSlots = templateSpec(p.template).slots.map((s) => ({ ...s }));
     return p.customSlots;
   }
-
   private effectiveMainText(p: PageState): TextDef | null {
     return p.textBox ?? templateSpec(p.template).text;
   }
-
   private ensureMutableMainText(p: PageState): TextDef {
     if (!p.textBox) {
       const def = templateSpec(p.template).text ?? { x: 0.08, y: 0.78, w: 0.84 };
@@ -1266,92 +1297,94 @@ export class LayoutModule {
     }
     return p.textBox;
   }
-
   private currentExtraText(): ExtraTextBlock | undefined {
     const p = this.currentPage();
-    if (!p?.extraTexts?.length) return undefined;
-    return p.extraTexts[this.activeExtraTextIdx];
+    return p?.extraTexts?.[this.activeExtraTextIdx];
+  }
+  private currentPage(): PageState | undefined {
+    return this.pages[this.activePage];
   }
 
-  private syncCanvasBar(): void {
-    this.gridBtn.textContent =
-      this.gridDivisions === 8 ? t("lay.grid8")
-      : this.gridDivisions === 12 ? t("lay.grid12")
-      : t("lay.gridOff");
-    this.gridBtn.setAttribute("aria-pressed", String(this.gridDivisions > 0));
-    this.snapBtn.setAttribute("aria-pressed", String(this.snapEnabled));
-  }
-
-  private addPhotoFrame(): void {
-    const p = this.currentPage();
-    if (!p) return;
+  private alignSelected(align: TextAlign): void {
+    const p = this.currentPage(); if (!p) return;
     this.pushUndo();
-    const slots = this.ensureMutableSlots(p);
-    const offset = (slots.length % 5) * 0.03;
-    slots.push({ x: clamp(0.18 + offset, 0, 0.55), y: clamp(0.18 + offset, 0, 0.55), w: 0.42, h: 0.34 });
-    const nextFile = this.pool[(slots.length + this.activePage) % this.pool.length]?.id ?? null;
-    p.slotFiles.push(nextFile);
-    p.slotMeta.push({});
-    this.activeSlot = slots.length - 1;
-    this.selectionKind = "slot";
+    if (this.selectionKind === "slot") {
+      const sl = this.ensureMutableSlots(p)[this.activeSlot]; if (!sl) return;
+      const sz = this.pageSizeMm();
+      const mx = clamp(this.marginMm / sz.w, 0, 0.2);
+      sl.x = align === "left" ? mx : align === "center" ? (1 - sl.w) * 0.5 : 1 - mx - sl.w;
+    } else if (this.selectionKind === "mainText") {
+      p.textAlign = align;
+    } else if (this.selectionKind === "extraText") {
+      const tb = this.currentExtraText(); if (tb) tb.align = align;
+    }
     this.renderAll();
   }
 
-  private addFreeTextBox(): void {
-    const p = this.currentPage();
-    if (!p) return;
+  private deleteSelected(): void {
+    if (this.selectionKind === "extraText") this.deleteActiveExtraText();
+    else if (this.selectionKind === "slot") this.deleteActiveSlot();
+  }
+
+  private addPhotoFrame(x = 0.2, y = 0.2): void {
+    const p = this.currentPage(); if (!p) return;
+    this.pushUndo();
+    const slots = this.ensureMutableSlots(p);
+    const w = 0.42; const h = 0.34;
+    slots.push({ x: clamp(x, 0, 1 - w), y: clamp(y, 0, 1 - h), w, h });
+    p.slotFiles.push(this.pool[(slots.length + this.activePage) % this.pool.length]?.id ?? null);
+    p.slotMeta.push({});
+    this.activeSlot = slots.length - 1;
+    this.selectionKind = "slot";
+    this.activeTool = "select";
+    this.syncToolbox();
+    this.setRightTab("props");
+    this.renderAll();
+  }
+
+  private addFreeTextBox(x = 0.14, y = 0.14): void {
+    const p = this.currentPage(); if (!p) return;
     this.pushUndo();
     if (!p.extraTexts) p.extraTexts = [];
-    const offset = (p.extraTexts.length % 5) * 0.03;
+    const w = 0.46;
     p.extraTexts.push({
-      x: clamp(0.12 + offset, 0, 0.5),
-      y: clamp(0.12 + offset, 0, 0.7),
-      w: 0.45,
-      text: t("lay.newTextDefault"),
-      fontSizePt: 14,
-      bold: false,
-      align: "left",
+      x: clamp(x, 0, 1 - w), y: clamp(y, 0, 0.85), w,
+      text: t("lay.newTextDefault"), fontSizePt: 15, bold: false, align: "left",
     });
     this.activeExtraTextIdx = p.extraTexts.length - 1;
     this.selectionKind = "extraText";
     this.editingInlineExtraIdx = this.activeExtraTextIdx;
+    this.activeTool = "select";
+    this.syncToolbox();
+    this.setRightTab("props");
     this.renderAll();
   }
 
   private deleteActiveSlot(): void {
-    const p = this.currentPage();
-    if (!p) return;
+    const p = this.currentPage(); if (!p) return;
     const slots = this.ensureMutableSlots(p);
     if (!slots.length || this.activeSlot >= slots.length) return;
     this.pushUndo();
-    slots.splice(this.activeSlot, 1);
-    p.slotFiles.splice(this.activeSlot, 1);
-    p.slotMeta.splice(this.activeSlot, 1);
-    this.activeSlot = Math.max(0, Math.min(this.activeSlot, slots.length - 1));
+    slots.splice(this.activeSlot, 1); p.slotFiles.splice(this.activeSlot, 1); p.slotMeta.splice(this.activeSlot, 1);
+    this.activeSlot = clamp(this.activeSlot, 0, Math.max(0, slots.length - 1));
     if (!slots.length) this.selectionKind = "mainText";
     this.renderAll();
   }
 
   private deleteActiveExtraText(): void {
-    const p = this.currentPage();
-    if (!p?.extraTexts?.length) return;
+    const p = this.currentPage(); if (!p?.extraTexts?.length) return;
     this.pushUndo();
     p.extraTexts.splice(this.activeExtraTextIdx, 1);
     this.editingInlineExtraIdx = null;
-    if (p.extraTexts.length === 0) {
-      this.selectionKind = this.effectiveSlots(p).length ? "slot" : "mainText";
-    } else {
-      this.activeExtraTextIdx = Math.max(0, Math.min(this.activeExtraTextIdx, p.extraTexts.length - 1));
-    }
+    if (!p.extraTexts.length) this.selectionKind = this.effectiveSlots(p).length ? "slot" : "mainText";
+    else this.activeExtraTextIdx = clamp(this.activeExtraTextIdx, 0, p.extraTexts.length - 1);
     this.renderAll();
   }
 
   private reorderActiveSlot(dir: 1 | -1): void {
-    const p = this.currentPage();
-    if (!p) return;
+    const p = this.currentPage(); if (!p) return;
     const slots = this.ensureMutableSlots(p);
-    const a = this.activeSlot;
-    const b = a + dir;
+    const a = this.activeSlot; const b = a + dir;
     if (b < 0 || b >= slots.length) return;
     this.pushUndo();
     [slots[a], slots[b]] = [slots[b]!, slots[a]!];
@@ -1362,15 +1395,11 @@ export class LayoutModule {
   }
 
   private applySlotPreset(kind: "margins" | "full"): void {
-    const p = this.currentPage();
-    if (!p) return;
-    const slots = this.ensureMutableSlots(p);
-    const sl = slots[this.activeSlot];
-    if (!sl) return;
+    const p = this.currentPage(); if (!p) return;
+    const sl = this.ensureMutableSlots(p)[this.activeSlot]; if (!sl) return;
     this.pushUndo();
-    if (kind === "full") {
-      sl.x = 0; sl.y = 0; sl.w = 1; sl.h = 1;
-    } else {
+    if (kind === "full") { sl.x = 0; sl.y = 0; sl.w = 1; sl.h = 1; }
+    else {
       const sz = this.pageSizeMm();
       const mx = clamp(this.marginMm / sz.w, 0.02, 0.25);
       const my = clamp(this.marginMm / sz.h, 0.02, 0.25);
@@ -1380,13 +1409,9 @@ export class LayoutModule {
   }
 
   private resetPageToTemplate(): void {
-    const p = this.currentPage();
-    if (!p) return;
+    const p = this.currentPage(); if (!p) return;
     this.pushUndo();
-    delete p.customSlots;
-    delete p.textBox;
-    delete p.textAlign;
-    delete p.textFontScale;
+    delete p.customSlots; delete p.textBox; delete p.textAlign; delete p.textFontScale;
     const spec = templateSpec(p.template);
     while (p.slotFiles.length < spec.slots.length) p.slotFiles.push(null);
     p.slotFiles.length = spec.slots.length;
@@ -1397,35 +1422,26 @@ export class LayoutModule {
   }
 
   private nudgeSelected(dxMm: number, dyMm: number): void {
-    const p = this.currentPage();
-    if (!p) return;
+    const p = this.currentPage(); if (!p) return;
     const sz = this.pageSizeMm();
-    const dx = dxMm / sz.w;
-    const dy = dyMm / sz.h;
+    const dx = dxMm / sz.w; const dy = dyMm / sz.h;
     this.pushUndo();
     if (this.selectionKind === "slot") {
-      const slots = this.ensureMutableSlots(p);
-      const sl = slots[this.activeSlot];
-      if (!sl) return;
-      sl.x = clamp(sl.x + dx, 0, 1 - sl.w);
-      sl.y = clamp(sl.y + dy, 0, 1 - sl.h);
+      const sl = this.ensureMutableSlots(p)[this.activeSlot]; if (!sl) return;
+      sl.x = clamp(sl.x + dx, 0, 1 - sl.w); sl.y = clamp(sl.y + dy, 0, 1 - sl.h);
     } else if (this.selectionKind === "mainText") {
       const tb = this.ensureMutableMainText(p);
-      tb.x = clamp(tb.x + dx, 0, 1 - tb.w);
-      tb.y = clamp(tb.y + dy, 0, 0.96);
+      tb.x = clamp(tb.x + dx, 0, 1 - tb.w); tb.y = clamp(tb.y + dy, 0, 0.96);
     } else if (this.selectionKind === "extraText") {
-      const tb = this.currentExtraText();
-      if (!tb) return;
-      tb.x = clamp(tb.x + dx, 0, 1 - tb.w);
-      tb.y = clamp(tb.y + dy, 0, 0.96);
+      const tb = this.currentExtraText(); if (!tb) return;
+      tb.x = clamp(tb.x + dx, 0, 1 - tb.w); tb.y = clamp(tb.y + dy, 0, 0.96);
     }
     this.renderAll();
   }
 
   private snapValue(val: number, targets: number[], thresh = 0.012): { v: number; snapped: number | null } {
     if (!this.snapEnabled) return { v: val, snapped: null };
-    let best: number | null = null;
-    let bestD = thresh;
+    let best: number | null = null; let bestD = thresh;
     for (const tg of targets) {
       const d = Math.abs(val - tg);
       if (d < bestD) { bestD = d; best = tg; }
@@ -1435,15 +1451,11 @@ export class LayoutModule {
 
   private collectSnapTargets(page: PageState, skipSlotIdx: number | null): { xs: number[]; ys: number[] } {
     const sz = this.pageSizeMm();
-    const mx = this.marginMm / sz.w;
-    const my = this.marginMm / sz.h;
+    const mx = this.marginMm / sz.w; const my = this.marginMm / sz.h;
     const xs = [0, 0.5, 1, mx, 1 - mx];
     const ys = [0, 0.5, 1, my, 1 - my];
     if (this.gridDivisions > 0) {
-      for (let i = 1; i < this.gridDivisions; i++) {
-        xs.push(i / this.gridDivisions);
-        ys.push(i / this.gridDivisions);
-      }
+      for (let i = 1; i < this.gridDivisions; i++) { xs.push(i / this.gridDivisions); ys.push(i / this.gridDivisions); }
     }
     this.effectiveSlots(page).forEach((s, i) => {
       if (i === skipSlotIdx) return;
@@ -1455,64 +1467,158 @@ export class LayoutModule {
 
   private showGuides(wrap: HTMLElement, vx: number | null, hy: number | null): void {
     wrap.querySelectorAll(".kr-lay-snap-guide").forEach((n) => n.remove());
-    if (vx != null) {
-      const g = document.createElement("div");
-      g.className = "kr-lay-snap-guide is-v";
-      g.style.left = `${vx * 100}%`;
-      wrap.append(g);
+    if (vx != null) { const g = document.createElement("div"); g.className = "kr-lay-snap-guide is-v"; g.style.left = `${vx * 100}%`; wrap.append(g); }
+    if (hy != null) { const g = document.createElement("div"); g.className = "kr-lay-snap-guide is-h"; g.style.top = `${hy * 100}%`; wrap.append(g); }
+  }
+
+  /** Renders pixel-accurate top & left millimeter rulers aligned to the trim page (0,0). */
+  private renderRulers(): void {
+    if (!this.showRulers || !this.lastTrimEl || this.viewMode === "flip") {
+      this.rulerTop.querySelectorAll("svg").forEach((n) => n.remove());
+      this.rulerLeft.querySelectorAll("svg").forEach((n) => n.remove());
+      return;
     }
-    if (hy != null) {
-      const g = document.createElement("div");
-      g.className = "kr-lay-snap-guide is-h";
-      g.style.top = `${hy * 100}%`;
-      wrap.append(g);
+    const trimRect = this.lastTrimEl.getBoundingClientRect();
+    const topRect = this.rulerTop.getBoundingClientRect();
+    const leftRect = this.rulerLeft.getBoundingClientRect();
+    if (topRect.width < 10 || leftRect.height < 10) return;
+
+    const scale = this.lastScalePxPerMm;
+    const isSheet = this.viewMode === "sheet" && this.imposition !== "single";
+    const sz = isSheet ? this.sheetSizeMm() : this.pageSizeMm();
+    const ox = trimRect.left - topRect.left;
+    const oy = trimRect.top - leftRect.top;
+
+    // Highlight active selection band on rulers (in page edit mode)
+    let selX: [number, number] | null = null;
+    let selY: [number, number] | null = null;
+    const pg = this.currentPage();
+    if (!isSheet && pg) {
+      if (this.selectionKind === "slot") {
+        const sl = this.effectiveSlots(pg)[this.activeSlot];
+        if (sl) { selX = [sl.x * sz.w, (sl.x + sl.w) * sz.w]; selY = [sl.y * sz.h, (sl.y + sl.h) * sz.h]; }
+      } else if (this.selectionKind === "mainText") {
+        const tb = this.effectiveMainText(pg);
+        if (tb) { selX = [tb.x * sz.w, (tb.x + tb.w) * sz.w]; selY = [tb.y * sz.h, tb.y * sz.h + 24]; }
+      } else if (this.selectionKind === "extraText") {
+        const tb = this.currentExtraText();
+        if (tb) { selX = [tb.x * sz.w, (tb.x + tb.w) * sz.w]; selY = [tb.y * sz.h, tb.y * sz.h + 16]; }
+      }
     }
+
+    const majorStep = scale >= 3.2 ? 10 : scale >= 1.7 ? 20 : 50;
+    const minorStep = majorStep / 2;
+
+    // Top horizontal ruler
+    const sTop = document.createElementNS(SVG_NS, "svg");
+    if (selX) {
+      const band = document.createElementNS(SVG_NS, "rect");
+      band.setAttribute("x", String(ox + selX[0] * scale));
+      band.setAttribute("y", "0");
+      band.setAttribute("width", String(Math.max(1, (selX[1] - selX[0]) * scale)));
+      band.setAttribute("height", "22");
+      band.setAttribute("fill", "rgba(201,162,107,0.28)");
+      sTop.append(band);
+    }
+    const minMmX = Math.floor(-ox / scale / minorStep) * minorStep;
+    const maxMmX = Math.ceil((topRect.width - ox) / scale / minorStep) * minorStep;
+    for (let mm = minMmX; mm <= maxMmX; mm += minorStep) {
+      const x = ox + mm * scale;
+      if (x < 0 || x > topRect.width) continue;
+      const isMajor = Math.abs(mm % majorStep) < 0.01;
+      const ln = document.createElementNS(SVG_NS, "line");
+      ln.setAttribute("x1", String(x)); ln.setAttribute("x2", String(x));
+      ln.setAttribute("y1", isMajor ? "8" : "15"); ln.setAttribute("y2", "22");
+      ln.setAttribute("stroke", mm >= 0 && mm <= sz.w ? "#c8cdd8" : "#5e6472");
+      ln.setAttribute("stroke-width", "1");
+      sTop.append(ln);
+      if (isMajor) {
+        const tx = document.createElementNS(SVG_NS, "text");
+        tx.setAttribute("x", String(x + 2.5)); tx.setAttribute("y", "10");
+        tx.setAttribute("fill", mm >= 0 && mm <= sz.w ? "#b8becb" : "#676e7d");
+        tx.setAttribute("font-size", "8.5");
+        tx.setAttribute("font-family", "ui-monospace, monospace");
+        tx.textContent = String(Math.round(mm));
+        sTop.append(tx);
+      }
+    }
+    this.rulerTop.querySelectorAll("svg").forEach((n) => n.remove());
+    this.rulerTop.prepend(sTop);
+
+    // Left vertical ruler
+    const sLeft = document.createElementNS(SVG_NS, "svg");
+    if (selY) {
+      const band = document.createElementNS(SVG_NS, "rect");
+      band.setAttribute("x", "0");
+      band.setAttribute("y", String(oy + selY[0] * scale));
+      band.setAttribute("width", "22");
+      band.setAttribute("height", String(Math.max(1, (selY[1] - selY[0]) * scale)));
+      band.setAttribute("fill", "rgba(201,162,107,0.28)");
+      sLeft.append(band);
+    }
+    const minMmY = Math.floor(-oy / scale / minorStep) * minorStep;
+    const maxMmY = Math.ceil((leftRect.height - oy) / scale / minorStep) * minorStep;
+    for (let mm = minMmY; mm <= maxMmY; mm += minorStep) {
+      const y = oy + mm * scale;
+      if (y < 0 || y > leftRect.height) continue;
+      const isMajor = Math.abs(mm % majorStep) < 0.01;
+      const ln = document.createElementNS(SVG_NS, "line");
+      ln.setAttribute("x1", isMajor ? "8" : "15"); ln.setAttribute("x2", "22");
+      ln.setAttribute("y1", String(y)); ln.setAttribute("y2", String(y));
+      ln.setAttribute("stroke", mm >= 0 && mm <= sz.h ? "#c8cdd8" : "#5e6472");
+      ln.setAttribute("stroke-width", "1");
+      sLeft.append(ln);
+      if (isMajor) {
+        const tx = document.createElementNS(SVG_NS, "text");
+        tx.setAttribute("x", "9"); tx.setAttribute("y", String(y - 2));
+        tx.setAttribute("fill", mm >= 0 && mm <= sz.h ? "#b8becb" : "#676e7d");
+        tx.setAttribute("font-size", "8.5");
+        tx.setAttribute("font-family", "ui-monospace, monospace");
+        tx.setAttribute("transform", `rotate(-90 9 ${y - 2})`);
+        tx.textContent = String(Math.round(mm));
+        sLeft.append(tx);
+      }
+    }
+    this.rulerLeft.querySelectorAll("svg").forEach((n) => n.remove());
+    this.rulerLeft.prepend(sLeft);
+  }
+
+  private updateRulerCursor(ev: PointerEvent): void {
+    if (!this.showRulers || !this.lastTrimEl || this.viewMode === "flip") return;
+    const trimRect = this.lastTrimEl.getBoundingClientRect();
+    const topRect = this.rulerTop.getBoundingClientRect();
+    const leftRect = this.rulerLeft.getBoundingClientRect();
+    const cx = ev.clientX - topRect.left;
+    const cy = ev.clientY - leftRect.top;
+    this.rulerCursorX.style.display = "block";
+    this.rulerCursorX.style.left = `${cx}px`;
+    this.rulerCursorY.style.display = "block";
+    this.rulerCursorY.style.top = `${cy}px`;
+    const xMm = Math.round((ev.clientX - trimRect.left) / this.lastScalePxPerMm);
+    const yMm = Math.round((ev.clientY - trimRect.top) / this.lastScalePxPerMm);
+    this.coordsEl.textContent = `X: ${xMm} mm  Y: ${yMm} mm`;
   }
 
   private snapshotProject(): LayoutProjectFile {
     return {
-      version: 1,
-      activePresetId: this.activePresetId,
-      paperId: this.paper.id,
-      customWMm: this.customWMm,
-      customHMm: this.customHMm,
-      landscape: this.landscape,
-      imposition: this.imposition,
-      colorMode: this.colorMode,
-      paperHex: this.paperHex,
-      textColorHex: this.textColorHex,
-      accentHex: this.accentHex,
-      fontFamily: this.fontFamily,
-      styleKind: this.styleKind,
-      grayscale: this.grayscale,
-      bleedMm: this.bleedMm,
-      marginMm: this.marginMm,
-      gutterMm: this.gutterMm,
-      targetDpi: this.targetDpi,
-      jpegQuality: this.jpegQuality,
-      cropMarks: this.cropMarks,
-      colorBar: this.colorBar,
-      foldGuides: this.foldGuides,
-      showSafe: this.showSafe,
-      fit: this.fit,
-      pageNumbers: this.pageNumbers,
-      pageNumberPos: this.pageNumberPos,
-      skipCoverNumbers: this.skipCoverNumbers,
-      runningHeader: this.runningHeader,
+      version: 1, activePresetId: this.activePresetId, paperId: this.paper.id,
+      customWMm: this.customWMm, customHMm: this.customHMm, landscape: this.landscape,
+      imposition: this.imposition, colorMode: this.colorMode, paperHex: this.paperHex,
+      textColorHex: this.textColorHex, accentHex: this.accentHex, fontFamily: this.fontFamily,
+      styleKind: this.styleKind, grayscale: this.grayscale, bleedMm: this.bleedMm,
+      marginMm: this.marginMm, gutterMm: this.gutterMm, targetDpi: this.targetDpi,
+      jpegQuality: this.jpegQuality, cropMarks: this.cropMarks, colorBar: this.colorBar,
+      foldGuides: this.foldGuides, showSafe: this.showSafe, fit: this.fit,
+      pageNumbers: this.pageNumbers, pageNumberPos: this.pageNumberPos,
+      skipCoverNumbers: this.skipCoverNumbers, runningHeader: this.runningHeader,
       runningFooter: this.runningFooter,
       pages: this.pages.map((p) => ({
-        template: p.template,
-        title: p.title,
-        subtitle: p.subtitle,
-        body: p.body,
-        slotFiles: [...p.slotFiles],
-        slotMeta: p.slotMeta.map((m) => ({ ...m })),
+        template: p.template, title: p.title, subtitle: p.subtitle, body: p.body,
+        slotFiles: [...p.slotFiles], slotMeta: p.slotMeta.map((m) => ({ ...m })),
         customSlots: p.customSlots?.map((s) => ({ ...s })),
         textBox: p.textBox ? { ...p.textBox } : undefined,
-        textAlign: p.textAlign,
-        textFontScale: p.textFontScale,
-        extraTexts: p.extraTexts?.map((et) => ({ ...et })),
-        paperHex: p.paperHex,
+        textAlign: p.textAlign, textFontScale: p.textFontScale,
+        extraTexts: p.extraTexts?.map((et) => ({ ...et })), paperHex: p.paperHex,
       })),
     };
   }
@@ -1550,18 +1656,13 @@ export class LayoutModule {
       this.pages = data.pages.map((p) => {
         const count = p.customSlots?.length ?? templateSpec(p.template).slots.length;
         return {
-          template: p.template,
-          title: p.title ?? "",
-          subtitle: p.subtitle ?? "",
-          body: p.body ?? "",
+          template: p.template, title: p.title ?? "", subtitle: p.subtitle ?? "", body: p.body ?? "",
           slotFiles: Array.from({ length: count }, (_, i) => p.slotFiles?.[i] ?? null),
           slotMeta: Array.from({ length: count }, (_, i) => ({ ...(p.slotMeta?.[i] ?? {}) })),
           customSlots: p.customSlots?.map((s) => ({ ...s })),
           textBox: p.textBox ? { ...p.textBox } : undefined,
-          textAlign: p.textAlign,
-          textFontScale: p.textFontScale,
-          extraTexts: p.extraTexts?.map((et) => ({ ...et })),
-          paperHex: p.paperHex,
+          textAlign: p.textAlign, textFontScale: p.textFontScale,
+          extraTexts: p.extraTexts?.map((et) => ({ ...et })), paperHex: p.paperHex,
         };
       });
       this.activePage = clamp(this.activePage, 0, this.pages.length - 1);
@@ -1577,25 +1678,18 @@ export class LayoutModule {
     this.redoStack.length = 0;
     this.syncUndoBtns();
   }
-
   private undo(): void {
-    const prev = this.undoStack.pop();
-    if (!prev) return;
+    const prev = this.undoStack.pop(); if (!prev) return;
     this.redoStack.push(JSON.stringify(this.snapshotProject()));
     this.restoreProject(JSON.parse(prev) as LayoutProjectFile);
-    this.syncUndoBtns();
-    this.renderAll();
+    this.syncUndoBtns(); this.renderAll();
   }
-
   private redo(): void {
-    const next = this.redoStack.pop();
-    if (!next) return;
+    const next = this.redoStack.pop(); if (!next) return;
     this.undoStack.push(JSON.stringify(this.snapshotProject()));
     this.restoreProject(JSON.parse(next) as LayoutProjectFile);
-    this.syncUndoBtns();
-    this.renderAll();
+    this.syncUndoBtns(); this.renderAll();
   }
-
   private syncUndoBtns(): void {
     this.undoBtn.disabled = this.undoStack.length === 0;
     this.redoBtn.disabled = this.redoStack.length === 0;
@@ -1617,11 +1711,9 @@ export class LayoutModule {
       this.host.status(t("lay.projErr", { err: String(err) }), true);
     }
   }
-
   private async loadProject(): Promise<void> {
     const sel = await openDialog({
-      title: t("lay.loadProj"),
-      multiple: false,
+      title: t("lay.loadProj"), multiple: false,
       filters: [{ name: "Skimre Layout (.json)", extensions: ["json"] }],
     });
     if (!sel || typeof sel !== "string") return;
@@ -1629,10 +1721,8 @@ export class LayoutModule {
       const raw = await loadLayoutProject(sel);
       const parsed = JSON.parse(raw) as LayoutProjectFile;
       if (parsed.version !== 1 || !Array.isArray(parsed.pages)) throw new Error("Ukjent prosjektformat");
-      this.pushUndo();
-      this.restoreProject(parsed);
-      const name = sel.split(/[\\/]/).pop() ?? sel;
-      this.statusEl.textContent = t("lay.projLoaded", { name });
+      this.pushUndo(); this.restoreProject(parsed);
+      this.statusEl.textContent = t("lay.projLoaded", { name: sel.split(/[\\/]/).pop() ?? sel });
       this.renderAll();
     } catch (err) {
       this.statusEl.textContent = t("lay.projErr", { err: String(err) });
@@ -1640,134 +1730,91 @@ export class LayoutModule {
     }
   }
 
-  private currentPage(): PageState | undefined {
-    return this.pages[this.activePage];
-  }
-
   private ensureActiveSlotMeta(): SlotMeta | null {
-    const p = this.currentPage();
-    if (!p) return null;
-    const slots = this.effectiveSlots(p);
-    if (!slots.length) return null;
+    const p = this.currentPage(); if (!p) return null;
+    const slots = this.effectiveSlots(p); if (!slots.length) return null;
     const idx = Math.min(this.activeSlot, slots.length - 1);
     while (p.slotMeta.length < slots.length) p.slotMeta.push({});
     return p.slotMeta[idx]!;
   }
-
   private swapActiveSlotNext(): void {
-    const p = this.currentPage();
-    if (!p || p.slotFiles.length < 2) return;
+    const p = this.currentPage(); if (!p || p.slotFiles.length < 2) return;
     this.pushUndo();
     const a = Math.min(this.activeSlot, p.slotFiles.length - 1);
     const b = (a + 1) % p.slotFiles.length;
     [p.slotFiles[a], p.slotFiles[b]] = [p.slotFiles[b]!, p.slotFiles[a]!];
     [p.slotMeta[a], p.slotMeta[b]] = [p.slotMeta[b] ?? {}, p.slotMeta[a] ?? {}];
-    this.activeSlot = b;
-    this.renderAll();
+    this.activeSlot = b; this.renderAll();
   }
-
   private pageLabel(idx: number): string {
     if (idx === 0) return t("lay.cover");
     if (this.pages.length >= 2 && idx === this.pages.length - 1) return t("lay.backCover");
     return t("lay.pageShort", { i: idx + 1 });
   }
-
   private makePage(template: TemplateId, cursor: number, title = "", subtitle = "", body = ""): PageState {
     const spec = templateSpec(template);
     const slotFiles = spec.slots.map((_, i) => this.pool[(cursor + i) % this.pool.length]?.id ?? null);
     return { template, title, subtitle, body, slotFiles, slotMeta: spec.slots.map(() => ({})) };
   }
-
   private buildZinePreset(count: number): void {
-    const n = Math.max(2, count);
-    this.pages = [];
-    let cursor = 0;
+    const n = Math.max(2, count); this.pages = []; let cursor = 0;
     for (let i = 0; i < n; i++) {
-      if (i === 0) {
-        this.pages.push(this.makePage("cover", cursor, t("lay.defaultCoverTitle"), t("lay.defaultCoverSub")));
-        cursor += 1;
-      } else if (i === n - 1) {
-        this.pages.push(this.makePage("back", cursor, t("lay.defaultBackTitle"), "", t("lay.defaultBackBody")));
-        cursor += 1;
-      } else {
+      if (i === 0) { this.pages.push(this.makePage("cover", cursor, t("lay.defaultCoverTitle"), t("lay.defaultCoverSub"))); cursor += 1; }
+      else if (i === n - 1) { this.pages.push(this.makePage("back", cursor, t("lay.defaultBackTitle"), "", t("lay.defaultBackBody"))); cursor += 1; }
+      else {
         const tpl: TemplateId = i % 3 === 1 ? "art" : i % 3 === 2 ? "diptych" : "blog";
-        this.pages.push(this.makePage(tpl, cursor));
-        cursor += templateSpec(tpl).slots.length;
+        this.pages.push(this.makePage(tpl, cursor)); cursor += templateSpec(tpl).slots.length;
       }
     }
-    this.activePage = 0;
-    this.activeSlot = 0;
+    this.activePage = 0; this.activeSlot = 0;
   }
-
   private addInnerPage(): void {
     this.pushUndo();
     const insertAt = Math.max(1, this.pages.length - 1);
-    const pg = this.makePage("art", this.pages.length);
-    this.pages.splice(insertAt, 0, pg);
-    this.activePage = insertAt;
-    this.activeSlot = 0;
-    this.renderAll();
+    this.pages.splice(insertAt, 0, this.makePage("art", this.pages.length));
+    this.activePage = insertAt; this.activeSlot = 0; this.renderAll();
   }
-
   private addColophonPage(): void {
     this.pushUndo();
     const sz = this.pageSizeMm();
-    const today = new Date().toISOString().slice(0, 10);
     const body = t("lay.colophonBody", {
       w: Math.round(sz.w), h: Math.round(sz.h),
       paper: this.paper.id === "custom" ? t("lay.customSize") : this.paper.label,
       cs: this.colorMode.toUpperCase(), dpi: this.targetDpi,
-      font: this.fontFamily, bleed: this.bleedMm, date: today,
+      font: this.fontFamily, bleed: this.bleedMm, date: new Date().toISOString().slice(0, 10),
     });
     const pg: PageState = {
-      template: "text", title: t("lay.defaultBackTitle"),
-      subtitle: this.runningHeader || "Skimre Print", body,
-      slotFiles: [], slotMeta: [],
+      template: "text", title: t("lay.defaultBackTitle"), subtitle: this.runningHeader || "Skimre Print",
+      body, slotFiles: [], slotMeta: [],
     };
     const insertAt = Math.max(1, this.pages.length - 1);
     this.pages.splice(insertAt, 0, pg);
-    this.activePage = insertAt;
-    this.activeSlot = 0;
-    this.selectionKind = "mainText";
-    this.renderAll();
+    this.activePage = insertAt; this.activeSlot = 0; this.selectionKind = "mainText"; this.renderAll();
   }
-
   private duplicateActivePage(): void {
-    const p = this.currentPage();
-    if (!p) return;
+    const p = this.currentPage(); if (!p) return;
     this.pushUndo();
-    const copy: PageState = {
+    this.pages.splice(this.activePage + 1, 0, {
       template: p.template, title: p.title, subtitle: p.subtitle, body: p.body,
       slotFiles: [...p.slotFiles], slotMeta: p.slotMeta.map((m) => ({ ...m })),
       customSlots: p.customSlots?.map((s) => ({ ...s })),
       textBox: p.textBox ? { ...p.textBox } : undefined,
       textAlign: p.textAlign, textFontScale: p.textFontScale,
-      extraTexts: p.extraTexts?.map((et) => ({ ...et })),
-      paperHex: p.paperHex,
-    };
-    this.pages.splice(this.activePage + 1, 0, copy);
-    this.activePage += 1;
-    this.renderAll();
+      extraTexts: p.extraTexts?.map((et) => ({ ...et })), paperHex: p.paperHex,
+    });
+    this.activePage += 1; this.renderAll();
   }
-
   private movePage(idx: number, delta: number): void {
-    const next = idx + delta;
-    if (next < 0 || next >= this.pages.length) return;
+    const next = idx + delta; if (next < 0 || next >= this.pages.length) return;
     this.pushUndo();
-    const [item] = this.pages.splice(idx, 1);
-    this.pages.splice(next, 0, item!);
-    this.activePage = next;
-    this.renderAll();
+    const [item] = this.pages.splice(idx, 1); this.pages.splice(next, 0, item!);
+    this.activePage = next; this.renderAll();
   }
-
   private removePage(idx: number): void {
     if (this.pages.length <= 1) return;
-    this.pushUndo();
-    this.pages.splice(idx, 1);
-    this.activePage = clamp(this.activePage, 0, this.pages.length - 1);
-    this.renderAll();
+    this.pushUndo(); this.pages.splice(idx, 1);
+    this.activePage = clamp(this.activePage, 0, this.pages.length - 1); this.renderAll();
   }
-
   private autoFillPages(): void {
     let cursor = 0;
     for (const p of this.pages) {
@@ -1778,97 +1825,70 @@ export class LayoutModule {
     }
     this.renderAll();
   }
-
   private syncViewBtns(): void {
     this.viewPageBtn.setAttribute("aria-pressed", String(this.viewMode === "page"));
     this.viewSheetBtn.setAttribute("aria-pressed", String(this.viewMode === "sheet"));
     this.viewFlipBtn.setAttribute("aria-pressed", String(this.viewMode === "flip"));
-    this.canvasBar.hidden = this.viewMode !== "page";
   }
-
   private buildBookSpreads(): Array<[number | null, number | null]> {
-    const n = this.pages.length;
-    if (n <= 1) return [[null, 0]];
+    const n = this.pages.length; if (n <= 1) return [[null, 0]];
     const spreads: Array<[number | null, number | null]> = [[null, 0]];
     let i = 1;
     while (i < n) {
       if (i === n - 1) { spreads.push([i, null]); break; }
-      spreads.push([i, i + 1]);
-      i += 2;
+      spreads.push([i, i + 1]); i += 2;
     }
     return spreads;
   }
-
   private stepSpread(delta: number): void {
     const total = this.buildBookSpreads().length;
     const next = clamp(this.activeSpread + delta, 0, total - 1);
     if (next !== this.activeSpread) { this.activeSpread = next; this.renderPreview(); }
   }
-
   private applyPreset(preset: PublicationPreset, keepView = true): void {
     if (keepView) this.pushUndo();
     this.activePresetId = preset.id;
     this.paper = PAPERS.find((p) => p.id === preset.paperId) ?? PAPERS[0]!;
-    this.landscape = preset.landscape;
-    this.imposition = preset.imposition;
-    this.colorMode = preset.colorMode;
-    this.paperHex = preset.paperHex;
-    this.textColorHex = preset.textColorHex;
-    this.accentHex = preset.accentHex;
-    this.fontFamily = preset.fontFamily;
-    this.styleKind = preset.styleKind;
-    this.grayscale = preset.grayscale;
-    this.fit = preset.fit;
-    this.bleedMm = preset.bleedMm;
+    this.landscape = preset.landscape; this.imposition = preset.imposition;
+    this.colorMode = preset.colorMode; this.paperHex = preset.paperHex;
+    this.textColorHex = preset.textColorHex; this.accentHex = preset.accentHex;
+    this.fontFamily = preset.fontFamily; this.styleKind = preset.styleKind;
+    this.grayscale = preset.grayscale; this.fit = preset.fit; this.bleedMm = preset.bleedMm;
     let cursor = 0;
     this.pages = preset.pages.map((pd) => {
       const pg = this.makePage(
         pd.template, cursor,
-        pd.titleKey ? t(pd.titleKey) : "",
-        pd.subtitleKey ? t(pd.subtitleKey) : "",
-        pd.bodyKey ? t(pd.bodyKey) : "",
+        pd.titleKey ? t(pd.titleKey) : "", pd.subtitleKey ? t(pd.subtitleKey) : "", pd.bodyKey ? t(pd.bodyKey) : "",
       );
-      cursor += templateSpec(pd.template).slots.length;
-      return pg;
+      cursor += templateSpec(pd.template).slots.length; return pg;
     });
-    this.activePage = 0;
-    this.activeSlot = 0;
-    this.activeSheet = 0;
+    this.activePage = 0; this.activeSlot = 0; this.activeSheet = 0;
     if (keepView) {
       this.viewMode = preset.imposition === "mini_zine_8" ? "sheet" : "page";
-      this.syncViewBtns();
-      this.renderAll();
+      this.syncViewBtns(); this.renderAll();
     }
   }
-
   private renderPresetsBar(): void {
     const cards = PUBLICATION_PRESETS.map((pr) => {
-      const b = document.createElement("button");
-      b.type = "button";
+      const b = document.createElement("button"); b.type = "button";
       b.className = `kr-lay-preset-card${this.activePresetId === pr.id ? " is-active" : ""}`;
       b.title = t(pr.descKey);
-      const sw = document.createElement("span");
-      sw.className = "kr-lay-preset-swatch";
-      sw.style.background = pr.paperHex;
-      sw.style.setProperty("--pr-accent", pr.accentHex || "#c9a26b");
+      const sw = document.createElement("span"); sw.className = "kr-lay-preset-swatch";
+      sw.style.background = pr.paperHex; sw.style.setProperty("--pr-accent", pr.accentHex || "#c9a26b");
       const meta = document.createElement("div");
       const nm = document.createElement("strong"); nm.textContent = t(pr.nameKey);
       const ds = document.createElement("span"); ds.textContent = `${pr.pages.length} s · ${pr.grayscale ? "B&W" : pr.fontFamily}`;
-      meta.append(nm, ds);
-      b.append(sw, meta);
+      meta.append(nm, ds); b.append(sw, meta);
       b.addEventListener("click", () => this.applyPreset(pr, true));
       return b;
     });
     this.presetsBar.replaceChildren(...cards);
   }
-
   private syncEditorInputs(): void {
     this.syncUndoBtns();
-    this.impSel.value = this.imposition;
-    this.paperSel.value = this.paper.id;
+    this.impSel.value = this.imposition; this.paperSel.value = this.paper.id;
     this.customSizeRow.hidden = this.paper.id !== "custom";
-    this.customWIn.value = String(this.customWMm);
-    this.customHIn.value = String(this.customHMm);
+    this.customWIn.value = String(this.customWMm); this.customHIn.value = String(this.customHMm);
     this.portBtn.setAttribute("aria-pressed", String(!this.landscape));
     this.landBtn.setAttribute("aria-pressed", String(this.landscape));
     this.cmykBtn.setAttribute("aria-pressed", String(this.colorMode === "cmyk"));
@@ -1877,132 +1897,86 @@ export class LayoutModule {
       this.tintSel.append(new Option(this.paperHex, this.paperHex));
     }
     this.tintSel.value = Array.from(this.tintSel.options).find((o) => o.value.toLowerCase() === this.paperHex.toLowerCase())?.value ?? this.paperHex;
-    this.fontSel.value = this.fontFamily;
-    this.bleedSel.value = String(this.bleedMm);
-    this.marginIn.value = String(this.marginMm);
-    this.gutterIn.value = String(this.gutterMm);
+    this.fontSel.value = this.fontFamily; this.bleedSel.value = String(this.bleedMm);
+    this.marginIn.value = String(this.marginMm); this.gutterIn.value = String(this.gutterMm);
     this.dpiSel.value = String(this.targetDpi);
-    this.jpegQIn.value = String(this.jpegQuality);
-    this.jpegQVal.textContent = String(this.jpegQuality);
+    this.jpegQIn.value = String(this.jpegQuality); this.jpegQVal.textContent = String(this.jpegQuality);
     this.coverBtn.setAttribute("aria-pressed", String(this.fit === "cover"));
     this.containBtn.setAttribute("aria-pressed", String(this.fit === "contain"));
     this.bwCb.checked = this.grayscale;
-    this.pageNumsCb.checked = this.pageNumbers;
-    this.numPosSel.value = this.pageNumberPos;
+    this.pageNumsCb.checked = this.pageNumbers; this.numPosSel.value = this.pageNumberPos;
     this.skipCoversCb.checked = this.skipCoverNumbers;
-    this.headerIn.value = this.runningHeader;
-    this.footerIn.value = this.runningFooter;
-
-    const p = this.currentPage();
-    if (!p) return;
-    this.tplSel.value = p.template;
-    this.pageBgIn.value = p.paperHex ?? this.paperHex;
-    this.titleIn.value = p.title;
-    this.subIn.value = p.subtitle;
-    this.bodyIn.value = p.body;
+    this.headerIn.value = this.runningHeader; this.footerIn.value = this.runningFooter;
+    const p = this.currentPage(); if (!p) return;
+    this.tplSel.value = p.template; this.pageBgIn.value = p.paperHex ?? this.paperHex;
+    this.titleIn.value = p.title; this.subIn.value = p.subtitle; this.bodyIn.value = p.body;
     this.mainAlignSel.value = p.textAlign ?? "left";
     const sc = p.textFontScale ?? 1;
-    this.mainScaleIn.value = String(sc);
-    this.mainScaleVal.textContent = `${Math.round(sc * 100)}%`;
+    this.mainScaleIn.value = String(sc); this.mainScaleVal.textContent = `${Math.round(sc * 100)}%`;
 
-    // Sync slot inspector
     const slots = this.effectiveSlots(p);
     const sz = this.pageSizeMm();
-    if (!slots.length || this.selectionKind === "extraText") {
-      this.slotInspector.hidden = true;
-    } else {
+    if (!slots.length || this.selectionKind === "extraText") this.slotInspector.hidden = true;
+    else {
       this.slotInspector.hidden = false;
       const idx = Math.min(this.activeSlot, slots.length - 1);
-      const sl = slots[idx]!;
-      const m = p.slotMeta[idx] ?? {};
-      const zoom = m.zoom ?? 1;
-      const fx = m.focalX ?? 0.5;
-      const fy = m.focalY ?? 0.5;
+      const sl = slots[idx]!; const m = p.slotMeta[idx] ?? {};
+      const zoom = m.zoom ?? 1; const fx = m.focalX ?? 0.5; const fy = m.focalY ?? 0.5;
       this.slotInspTitle.textContent = t("lay.slotInspector", { n: idx + 1 });
-      this.slotXIn.value = String(Math.round(sl.x * sz.w));
-      this.slotYIn.value = String(Math.round(sl.y * sz.h));
-      this.slotWIn.value = String(Math.round(sl.w * sz.w));
-      this.slotHIn.value = String(Math.round(sl.h * sz.h));
+      this.slotXIn.value = String(Math.round(sl.x * sz.w)); this.slotYIn.value = String(Math.round(sl.y * sz.h));
+      this.slotWIn.value = String(Math.round(sl.w * sz.w)); this.slotHIn.value = String(Math.round(sl.h * sz.h));
       this.slotFitSel.value = m.fit ?? "";
-      this.slotZoomIn.value = String(zoom);
-      this.slotZoomVal.textContent = `${zoom.toFixed(1)}×`;
-      this.slotFxIn.value = String(Math.round(fx * 100));
-      this.slotFxVal.textContent = `${Math.round(fx * 100)}%`;
-      this.slotFyIn.value = String(Math.round(fy * 100));
-      this.slotFyVal.textContent = `${Math.round(fy * 100)}%`;
+      this.slotZoomIn.value = String(zoom); this.slotZoomVal.textContent = `${zoom.toFixed(1)}×`;
+      this.slotFxIn.value = String(Math.round(fx * 100)); this.slotFxVal.textContent = `${Math.round(fx * 100)}%`;
+      this.slotFyIn.value = String(Math.round(fy * 100)); this.slotFyVal.textContent = `${Math.round(fy * 100)}%`;
       this.slotBorderIn.value = String(m.borderMm ?? 0);
       this.slotBorderColIn.value = m.borderHex ?? this.textColorHex;
       this.slotCapIn.value = m.caption ?? "";
     }
-
-    // Sync freeform extra text inspector
     const tb = this.currentExtraText();
-    if (this.selectionKind !== "extraText" || !tb) {
-      this.textInspector.hidden = true;
-    } else {
+    if (this.selectionKind !== "extraText" || !tb) this.textInspector.hidden = true;
+    else {
       this.textInspector.hidden = false;
-      this.extTextIn.value = tb.text;
-      this.extSizeIn.value = String(tb.fontSizePt);
-      this.extBoldCb.checked = tb.bold;
-      this.extAlignSel.value = tb.align;
+      this.extTextIn.value = tb.text; this.extSizeIn.value = String(tb.fontSizePt);
+      this.extBoldCb.checked = tb.bold; this.extAlignSel.value = tb.align;
       this.extColorIn.value = tb.colorHex ?? this.textColorHex;
-      this.extXIn.value = String(Math.round(tb.x * sz.w));
-      this.extYIn.value = String(Math.round(tb.y * sz.h));
+      this.extXIn.value = String(Math.round(tb.x * sz.w)); this.extYIn.value = String(Math.round(tb.y * sz.h));
       this.extWIn.value = String(Math.round(tb.w * sz.w));
     }
   }
-
   private pageSizeMm(): { w: number; h: number } {
     const baseW = this.paper.id === "custom" ? this.customWMm : this.paper.wMm;
     const baseH = this.paper.id === "custom" ? this.customHMm : this.paper.hMm;
     return this.landscape ? { w: baseH, h: baseW } : { w: baseW, h: baseH };
   }
-
   private sheetSizeMm(): { w: number; h: number } {
     const { w, h } = this.pageSizeMm();
     return this.imposition === "single" ? { w, h } : { w: Math.max(w, h), h: Math.min(w, h) };
   }
-
   private renderAll(): void {
-    this.syncEditorInputs();
-    this.renderPresetsBar();
-    this.renderPagesList();
-    this.renderPool();
-    this.renderPreview();
+    this.syncEditorInputs(); this.renderPresetsBar(); this.renderPagesList(); this.renderPool(); this.renderPreview();
   }
-
   private renderPagesList(): void {
     const nodes: HTMLElement[] = [];
     this.pages.forEach((p, idx) => {
       const card = document.createElement("div");
       card.className = `kr-lay-page-item${idx === this.activePage ? " is-active" : ""}`;
       card.addEventListener("click", () => {
-        this.activePage = idx;
-        this.activeSlot = 0;
-        this.editingInlineExtraIdx = null;
-        this.editingInlineMain = false;
+        this.activePage = idx; this.activeSlot = 0;
+        this.editingInlineExtraIdx = null; this.editingInlineMain = false;
         this.selectionKind = this.effectiveSlots(p).length ? "slot" : "mainText";
-        this.viewMode = "page";
-        this.syncViewBtns();
-        this.renderAll();
+        this.viewMode = "page"; this.syncViewBtns(); this.renderAll();
       });
-      const mini = document.createElement("div");
-      mini.className = "kr-lay-page-mini";
+      const mini = document.createElement("div"); mini.className = "kr-lay-page-mini";
       mini.style.background = p.paperHex ?? this.paperHex;
       const firstId = p.slotFiles.find((x) => x != null);
       const file = this.pool.find((f) => f.id === firstId);
-      if (file) {
-        const img = document.createElement("img");
-        img.src = thumbUrl(file); img.alt = "";
-        mini.append(img);
-      } else {
-        mini.textContent = String(idx + 1);
-      }
+      if (file) { const img = document.createElement("img"); img.src = thumbUrl(file); img.alt = ""; mini.append(img); }
+      else mini.textContent = String(idx + 1);
       const meta = document.createElement("div"); meta.className = "kr-lay-page-meta";
       const lbl = document.createElement("strong"); lbl.textContent = `${idx + 1}. ${this.pageLabel(idx)}`;
       const sub = document.createElement("span"); sub.textContent = p.title || t(`lay.tpl.${p.template}` as "lay.tpl.art");
       meta.append(lbl, sub);
-
       const btns = document.createElement("div"); btns.className = "kr-lay-page-btns";
       const up = document.createElement("button"); up.type = "button"; up.textContent = "↑"; up.disabled = idx === 0;
       up.title = t("lay.moveUp"); up.addEventListener("click", (e) => { e.stopPropagation(); this.movePage(idx, -1); });
@@ -2010,43 +1984,32 @@ export class LayoutModule {
       down.title = t("lay.moveDown"); down.addEventListener("click", (e) => { e.stopPropagation(); this.movePage(idx, 1); });
       const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.disabled = this.pages.length <= 1;
       del.title = t("lay.deletePage"); del.addEventListener("click", (e) => { e.stopPropagation(); this.removePage(idx); });
-      btns.append(up, down, del);
-      card.append(mini, meta, btns);
-      nodes.push(card);
+      btns.append(up, down, del); card.append(mini, meta, btns); nodes.push(card);
     });
     this.pagesList.replaceChildren(...nodes);
   }
-
   private renderPool(): void {
     const usedCount = new Map<number, number>();
-    for (const p of this.pages) {
-      for (const id of p.slotFiles) if (id != null) usedCount.set(id, (usedCount.get(id) ?? 0) + 1);
-    }
+    for (const p of this.pages) for (const id of p.slotFiles) if (id != null) usedCount.set(id, (usedCount.get(id) ?? 0) + 1);
     const visible = this.pool.slice(0, this.poolLimit);
     const nodes: HTMLElement[] = visible.map((file) => {
-      const btn = document.createElement("button");
-      btn.type = "button"; btn.draggable = true;
+      const btn = document.createElement("button"); btn.type = "button"; btn.draggable = true;
       const count = usedCount.get(file.id) ?? 0;
       btn.className = `kr-lay-pool-item${count > 0 ? " is-used" : ""}`;
       btn.title = `${file.fileName} — ${t("lay.poolTip")}`;
-      const img = document.createElement("img");
-      img.src = thumbUrl(file); img.loading = "lazy"; img.draggable = false; img.alt = file.fileName;
+      const img = document.createElement("img"); img.src = thumbUrl(file); img.loading = "lazy"; img.draggable = false; img.alt = file.fileName;
       btn.append(img);
       if (count > 0) {
-        const badge = document.createElement("span"); badge.className = "kr-lay-pool-badge"; badge.textContent = String(count);
-        btn.append(badge);
+        const badge = document.createElement("span"); badge.className = "kr-lay-pool-badge"; badge.textContent = String(count); btn.append(badge);
       }
       btn.addEventListener("dragstart", (ev) => {
-        this.draggedFileId = file.id;
-        ev.dataTransfer?.setData("text/plain", String(file.id));
+        this.draggedFileId = file.id; ev.dataTransfer?.setData("text/plain", String(file.id));
         if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy";
       });
       btn.addEventListener("dragend", () => { this.draggedFileId = null; });
       btn.addEventListener("click", () => {
-        const p = this.currentPage();
-        if (!p) return;
-        const slots = this.effectiveSlots(p);
-        if (!slots.length) return;
+        const p = this.currentPage(); if (!p) return;
+        const slots = this.effectiveSlots(p); if (!slots.length) return;
         this.pushUndo();
         const slotIdx = Math.min(this.activeSlot, slots.length - 1);
         p.slotFiles[slotIdx] = file.id;
@@ -2057,8 +2020,7 @@ export class LayoutModule {
       return btn;
     });
     if (this.pool.length > this.poolLimit) {
-      const more = document.createElement("button");
-      more.type = "button"; more.className = "kr-lay-btn";
+      const more = document.createElement("button"); more.type = "button"; more.className = "kr-lay-btn";
       more.style.cssText = "grid-column:1 / -1;padding:6px;font-size:11px;";
       more.textContent = `+ ${Math.min(120, this.pool.length - this.poolLimit)} / ${this.pool.length - this.poolLimit}`;
       more.addEventListener("click", () => { this.poolLimit += 120; this.renderPool(); });
@@ -2067,41 +2029,28 @@ export class LayoutModule {
     this.poolGrid.replaceChildren(...nodes);
   }
 
-  private attachSlotDragAndResize(
-    box: HTMLElement,
-    wrap: HTMLElement,
-    page: PageState,
-    idx: number,
-  ): void {
+  /** Attaches drag/resize with NO destructive DOM rebuild on a plain click (keeps dblclick working 100%!). */
+  private attachSlotDragAndResize(box: HTMLElement, wrap: HTMLElement, page: PageState, idx: number): void {
     const startDrag = (ev: PointerEvent, mode: "move" | string) => {
-      if (ev.button !== 0) return;
+      if (ev.button !== 0 || this.activeTool === "text" || this.activeTool === "frame") return;
       ev.stopPropagation();
       ev.preventDefault();
-      this.activeSlot = idx;
-      this.selectionKind = "slot";
-      this.editingInlineExtraIdx = null;
-      this.editingInlineMain = false;
-
-      const rect = wrap.getBoundingClientRect();
-      if (rect.width < 10 || rect.height < 10) return;
-      const slots = this.ensureMutableSlots(page);
-      const sl = slots[idx]!;
+      const rect = wrap.getBoundingClientRect(); if (rect.width < 10 || rect.height < 10) return;
+      const slots = this.ensureMutableSlots(page); const sl = slots[idx]!;
       const start = { x: sl.x, y: sl.y, w: sl.w, h: sl.h };
-      const startX = ev.clientX;
-      const startY = ev.clientY;
+      const sx = ev.clientX; const sy = ev.clientY;
       const aspect = start.w / Math.max(0.01, start.h);
       const targets = this.collectSnapTargets(page, idx);
-      let pushed = false;
+      let moved = false;
 
-      box.setPointerCapture(ev.pointerId);
       const onMove = (m: PointerEvent) => {
-        const dx = (m.clientX - startX) / rect.width;
-        const dy = (m.clientY - startY) / rect.height;
-        if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) {
-          if (!pushed) { this.pushUndo(); pushed = true; }
+        const dx = (m.clientX - sx) / rect.width;
+        const dy = (m.clientY - sy) / rect.height;
+        if (!moved && Math.abs(m.clientX - sx) + Math.abs(m.clientY - sy) > 3) {
+          this.pushUndo(); moved = true;
         }
-        let vx: number | null = null;
-        let hy: number | null = null;
+        if (!moved) return;
+        let vx: number | null = null; let hy: number | null = null;
         if (mode === "move") {
           let nx = clamp(start.x + dx, 0, 1 - start.w);
           let ny = clamp(start.y + dy, 0, 1 - start.h);
@@ -2113,8 +2062,7 @@ export class LayoutModule {
           const sM = this.snapValue(ny + start.h * 0.5, targets.ys);
           if (sT.snapped != null) { ny = sT.v; hy = sT.snapped; }
           else if (sM.snapped != null) { ny = sM.v - start.h * 0.5; hy = sM.snapped; }
-          sl.x = clamp(nx, 0, 1 - start.w);
-          sl.y = clamp(ny, 0, 1 - start.h);
+          sl.x = clamp(nx, 0, 1 - start.w); sl.y = clamp(ny, 0, 1 - start.h);
         } else {
           let nx = start.x; let ny = start.y; let nw = start.w; let nh = start.h;
           if (mode.includes("e")) {
@@ -2141,75 +2089,74 @@ export class LayoutModule {
             if (sT.snapped != null) hy = sT.snapped;
             nh = start.y + start.h - ny;
           }
-          if (m.shiftKey && (mode.length === 2)) {
-            nh = clamp(nw / aspect, 0.05, 1 - ny);
-          }
+          if (m.shiftKey && mode.length === 2) nh = clamp(nw / aspect, 0.05, 1 - ny);
           sl.x = nx; sl.y = ny; sl.w = nw; sl.h = nh;
         }
-        box.style.left = `${sl.x * 100}%`;
-        box.style.top = `${sl.y * 100}%`;
-        box.style.width = `${sl.w * 100}%`;
-        box.style.height = `${sl.h * 100}%`;
+        box.style.left = `${sl.x * 100}%`; box.style.top = `${sl.y * 100}%`;
+        box.style.width = `${sl.w * 100}%`; box.style.height = `${sl.h * 100}%`;
         this.showGuides(wrap, vx, hy);
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         this.showGuides(wrap, null, null);
-        this.renderAll();
+        const selChanged = this.activeSlot !== idx || this.selectionKind !== "slot";
+        this.activeSlot = idx; this.selectionKind = "slot";
+        this.editingInlineExtraIdx = null; this.editingInlineMain = false;
+        if (moved || selChanged) this.renderAll();
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     };
 
     box.addEventListener("pointerdown", (ev) => {
-      const target = ev.target as HTMLElement;
-      const handle = target.dataset.handle;
-      if (handle) startDrag(ev, handle);
-      else startDrag(ev, "move");
+      const h = (ev.target as HTMLElement).dataset.handle;
+      startDrag(ev, h || "move");
     });
-
     if (idx === this.activeSlot && this.selectionKind === "slot") {
       for (const h of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
         const dot = document.createElement("div");
-        dot.className = `kr-lay-handle h-${h}`;
-        dot.dataset.handle = h;
+        dot.className = `kr-lay-handle h-${h}`; dot.dataset.handle = h;
         box.append(dot);
       }
     }
   }
 
+  /** Attaches text drag/resize without breaking dblclick or single-click Edit tool! */
   private attachTextDrag(
-    el: HTMLElement,
-    wrap: HTMLElement,
-    page: PageState,
-    kind: "mainText" | "extraText",
-    extraIdx: number,
+    el: HTMLElement, wrap: HTMLElement, page: PageState,
+    kind: "mainText" | "extraText", extraIdx: number,
   ): void {
     const startDrag = (ev: PointerEvent, mode: "move" | "e" | "w") => {
       if (ev.button !== 0) return;
-      if (ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLInputElement) return;
+      if (ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLInputElement || ev.target instanceof HTMLButtonElement) return;
+      if (this.activeTool === "text" || this.activeTool === "frame") return;
+      if (this.activeTool === "edit") {
+        // Single click in Edit tool opens inline editor right away!
+        ev.stopPropagation();
+        this.selectionKind = kind;
+        if (kind === "mainText") this.editingInlineMain = true;
+        else { this.activeExtraTextIdx = extraIdx; this.editingInlineExtraIdx = extraIdx; }
+        this.syncEditorInputs();
+        this.renderPreview();
+        return;
+      }
       ev.stopPropagation();
-      ev.preventDefault();
-      this.selectionKind = kind;
-      if (kind === "extraText") this.activeExtraTextIdx = extraIdx;
-      const rect = wrap.getBoundingClientRect();
-      if (rect.width < 10 || rect.height < 10) return;
+      const rect = wrap.getBoundingClientRect(); if (rect.width < 10 || rect.height < 10) return;
       const box = kind === "mainText" ? this.ensureMutableMainText(page) : page.extraTexts![extraIdx]!;
       const start = { x: box.x, y: box.y, w: box.w };
-      const sx = ev.clientX;
-      const sy = ev.clientY;
+      const sx = ev.clientX; const sy = ev.clientY;
       const targets = this.collectSnapTargets(page, null);
-      let pushed = false;
+      let moved = false;
 
       const onMove = (m: PointerEvent) => {
+        if (!moved && Math.abs(m.clientX - sx) + Math.abs(m.clientY - sy) > 4) {
+          this.pushUndo(); moved = true;
+        }
+        if (!moved) return;
         const dx = (m.clientX - sx) / rect.width;
         const dy = (m.clientY - sy) / rect.height;
-        if (!pushed && (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002)) {
-          this.pushUndo(); pushed = true;
-        }
-        let vx: number | null = null;
-        let hy: number | null = null;
+        let vx: number | null = null; let hy: number | null = null;
         if (mode === "move") {
           let nx = clamp(start.x + dx, 0, 1 - start.w);
           let ny = clamp(start.y + dy, 0, 0.94);
@@ -2219,35 +2166,38 @@ export class LayoutModule {
           else if (sC.snapped != null) { nx = sC.v - start.w * 0.5; vx = sC.snapped; }
           const sT = this.snapValue(ny, targets.ys);
           if (sT.snapped != null) { ny = sT.v; hy = sT.snapped; }
-          box.x = clamp(nx, 0, 1 - start.w);
-          box.y = clamp(ny, 0, 0.94);
+          box.x = clamp(nx, 0, 1 - start.w); box.y = clamp(ny, 0, 0.94);
         } else if (mode === "e") {
           box.w = clamp(start.w + dx, 0.1, 1 - start.x);
         } else {
           const nx = clamp(start.x + dx, 0, start.x + start.w - 0.1);
-          box.w = start.x + start.w - nx;
-          box.x = nx;
+          box.w = start.x + start.w - nx; box.x = nx;
         }
-        el.style.left = `${box.x * 100}%`;
-        el.style.top = `${box.y * 100}%`;
-        el.style.width = `${box.w * 100}%`;
+        el.style.left = `${box.x * 100}%`; el.style.top = `${box.y * 100}%`; el.style.width = `${box.w * 100}%`;
         this.showGuides(wrap, vx, hy);
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         this.showGuides(wrap, null, null);
-        this.renderAll();
+        const selChanged =
+          this.selectionKind !== kind || (kind === "extraText" && this.activeExtraTextIdx !== extraIdx);
+        this.selectionKind = kind;
+        if (kind === "extraText") this.activeExtraTextIdx = extraIdx;
+        if (moved) {
+          this.renderAll();
+        } else if (selChanged) {
+          // Only update inspector & selection outline lazily on next frame so dblclick still fires reliably!
+          this.syncEditorInputs();
+        }
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     };
 
     el.addEventListener("pointerdown", (ev) => {
-      const target = ev.target as HTMLElement;
-      const h = target.dataset.handle;
-      if (h === "e" || h === "w") startDrag(ev, h);
-      else startDrag(ev, "move");
+      const h = (ev.target as HTMLElement).dataset.handle;
+      startDrag(ev, h === "e" || h === "w" ? h : "move");
     });
 
     const isSelected =
@@ -2256,9 +2206,23 @@ export class LayoutModule {
     if (isSelected) {
       for (const h of ["w", "e"]) {
         const dot = document.createElement("div");
-        dot.className = `kr-lay-handle h-${h}`;
-        dot.dataset.handle = h;
+        dot.className = `kr-lay-handle h-${h}`; dot.dataset.handle = h;
         el.append(dot);
+      }
+      // Always-visible floating quick "Rediger tekst" button so editing never depends on dblclick discovery!
+      const isEditing = kind === "mainText" ? this.editingInlineMain : this.editingInlineExtraIdx === extraIdx;
+      if (!isEditing) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "kr-lay-edit-pill";
+        pill.textContent = `✎ ${t("lay.editInline")}`;
+        pill.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (kind === "mainText") this.editingInlineMain = true;
+          else this.editingInlineExtraIdx = extraIdx;
+          this.renderPreview();
+        });
+        el.append(pill);
       }
     }
   }
@@ -2266,13 +2230,23 @@ export class LayoutModule {
   private buildPageContentEl(page: PageState, pageIdx: number, interactiveSlots: boolean): HTMLElement {
     const bgHex = page.paperHex ?? this.paperHex;
     const wrap = document.createElement("div");
-    wrap.className = `kr-lay-page kr-style-${this.styleKind}`;
+    wrap.className = `kr-lay-page kr-style-${this.styleKind}${interactiveSlots ? ` tool-${this.activeTool}` : ""}`;
     wrap.style.cssText = `position:relative;width:100%;height:100%;background-color:${bgHex};overflow:hidden;`;
 
-    // Visual grid overlay when editing
+    // Click empty sheet when using Text (T) or Frame (F) tool to place directly where clicked!
+    if (interactiveSlots) {
+      wrap.addEventListener("click", (ev) => {
+        if (ev.target !== wrap && !(ev.target as HTMLElement).classList.contains("kr-lay-grid-overlay")) return;
+        const rect = wrap.getBoundingClientRect();
+        const nx = (ev.clientX - rect.left) / Math.max(1, rect.width);
+        const ny = (ev.clientY - rect.top) / Math.max(1, rect.height);
+        if (this.activeTool === "text") { this.addFreeTextBox(nx, ny); }
+        else if (this.activeTool === "frame") { this.addPhotoFrame(nx - 0.1, ny - 0.1); }
+      });
+    }
+
     if (interactiveSlots && this.gridDivisions > 0) {
-      const grid = document.createElement("div");
-      grid.className = "kr-lay-grid-overlay";
+      const grid = document.createElement("div"); grid.className = "kr-lay-grid-overlay";
       const pct = 100 / this.gridDivisions;
       grid.style.backgroundImage =
         `linear-gradient(to right, rgba(79,163,224,0.22) 1px, transparent 1px),` +
@@ -2293,43 +2267,30 @@ export class LayoutModule {
         `${this.grayscale ? " is-bw" : ""}` +
         `${interactiveSlots ? " is-interactive" : ""}` +
         `${isSelected ? " is-selected" : ""}`;
-      box.style.left = `${slot.x * 100}%`;
-      box.style.top = `${slot.y * 100}%`;
-      box.style.width = `${slot.w * 100}%`;
-      box.style.height = `${slot.h * 100}%`;
+      box.style.left = `${slot.x * 100}%`; box.style.top = `${slot.y * 100}%`;
+      box.style.width = `${slot.w * 100}%`; box.style.height = `${slot.h * 100}%`;
       if ((meta.borderMm ?? 0) > 0) {
         box.style.border = `${Math.max(1, meta.borderMm! * 1.4)}px solid ${meta.borderHex ?? this.textColorHex}`;
       }
-      if (interactiveSlots) box.title = t("lay.canvasTip");
-
       const fid = page.slotFiles[idx];
       const file = this.pool.find((f) => f.id === fid);
       if (file) {
         const img = document.createElement("img");
-        img.src = thumbUrl(file);
-        img.draggable = false;
-        img.style.objectFit = slotFit;
+        img.src = thumbUrl(file); img.draggable = false; img.style.objectFit = slotFit;
         const fx = Math.round((meta.focalX ?? 0.5) * 100);
         const fy = Math.round((meta.focalY ?? 0.5) * 100);
         img.style.objectPosition = `${fx}% ${fy}%`;
-        const zoom = meta.zoom ?? 1;
-        const rot = meta.rotateDeg ?? 0;
+        const zoom = meta.zoom ?? 1; const rot = meta.rotateDeg ?? 0;
         if (zoom !== 1 || rot !== 0) {
           img.style.transform = `scale(${zoom}) rotate(${rot}deg)`;
           img.style.transformOrigin = `${fx}% ${fy}%`;
         }
-        img.alt = file.fileName;
-        box.append(img);
+        img.alt = file.fileName; box.append(img);
       }
-
       if (meta.caption?.trim()) {
-        const cap = document.createElement("div");
-        cap.className = "kr-lay-slot-caption";
-        cap.style.color = this.textColorHex;
-        cap.textContent = meta.caption.trim();
-        box.append(cap);
+        const cap = document.createElement("div"); cap.className = "kr-lay-slot-caption";
+        cap.style.color = this.textColorHex; cap.textContent = meta.caption.trim(); box.append(cap);
       }
-
       if (interactiveSlots) {
         this.attachSlotDragAndResize(box, wrap, page, idx);
         box.addEventListener("dblclick", (ev) => {
@@ -2342,22 +2303,16 @@ export class LayoutModule {
           }
         });
         box.addEventListener("dragover", (ev) => {
-          ev.preventDefault();
-          box.classList.add("is-drop-target");
+          ev.preventDefault(); box.classList.add("is-drop-target");
           if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
         });
         box.addEventListener("dragleave", () => box.classList.remove("is-drop-target"));
         box.addEventListener("drop", (ev) => {
-          ev.preventDefault();
-          box.classList.remove("is-drop-target");
+          ev.preventDefault(); box.classList.remove("is-drop-target");
           const raw = ev.dataTransfer?.getData("text/plain");
           const id = raw ? Number(raw) : this.draggedFileId;
           if (id != null && Number.isFinite(id) && this.pool.some((f) => f.id === id)) {
-            this.pushUndo();
-            page.slotFiles[idx] = id;
-            this.activeSlot = idx;
-            this.selectionKind = "slot";
-            this.renderAll();
+            this.pushUndo(); page.slotFiles[idx] = id; this.activeSlot = idx; this.selectionKind = "slot"; this.renderAll();
           }
         });
       }
@@ -2366,8 +2321,7 @@ export class LayoutModule {
 
     if (interactiveSlots && this.showSafe) {
       const sz = this.pageSizeMm();
-      const safe = document.createElement("div");
-      safe.className = "kr-lay-safe";
+      const safe = document.createElement("div"); safe.className = "kr-lay-safe";
       if (this.marginMm > 0) {
         safe.style.inset = `${Math.min(25, (this.marginMm / sz.h) * 100)}% ${Math.min(25, (this.marginMm / sz.w) * 100)}%`;
       }
@@ -2381,7 +2335,6 @@ export class LayoutModule {
       }
     }
 
-    // Main title/subtitle/body block (draggable, width-resizable, double-click inline editable!)
     const mainBox = this.effectiveMainText(page);
     const fontCss =
       this.fontFamily === "serif" ? "Georgia, 'Times New Roman', serif"
@@ -2391,18 +2344,11 @@ export class LayoutModule {
       const txt = document.createElement("div");
       const isMainSel = interactiveSlots && this.selectionKind === "mainText";
       txt.className = `kr-lay-text${interactiveSlots ? " is-interactive" : ""}${isMainSel ? " is-selected" : ""}`;
-      txt.style.left = `${mainBox.x * 100}%`;
-      txt.style.top = `${mainBox.y * 100}%`;
-      txt.style.width = `${mainBox.w * 100}%`;
-      txt.style.color = this.textColorHex;
-      txt.style.textAlign = page.textAlign ?? "left";
-      txt.style.fontFamily = fontCss;
+      txt.style.left = `${mainBox.x * 100}%`; txt.style.top = `${mainBox.y * 100}%`; txt.style.width = `${mainBox.w * 100}%`;
+      txt.style.color = this.textColorHex; txt.style.textAlign = page.textAlign ?? "left"; txt.style.fontFamily = fontCss;
       const sc = page.textFontScale ?? 1;
-      if (sc !== 1) txt.style.fontSize = `${sc}em`;
-
       if (interactiveSlots && this.editingInlineMain) {
-        const ta = document.createElement("textarea");
-        ta.className = "kr-lay-inline-edit";
+        const ta = document.createElement("textarea"); ta.className = "kr-lay-inline-edit";
         ta.value = [page.title, page.body].filter(Boolean).join("\n");
         const commit = () => {
           const lines = ta.value.split("\n");
@@ -2413,13 +2359,14 @@ export class LayoutModule {
           this.renderAll();
         };
         ta.addEventListener("blur", commit);
+        ta.addEventListener("keydown", (ev) => {
+          if (ev.key === "Escape") { ev.stopPropagation(); this.editingInlineMain = false; this.renderPreview(); }
+        });
         txt.append(ta);
         queueMicrotask(() => ta.focus());
       } else {
         if (this.accentHex && (page.title || page.subtitle)) {
-          const bar = document.createElement("div");
-          bar.className = "kr-lay-accent-bar";
-          bar.style.background = this.accentHex;
+          const bar = document.createElement("div"); bar.className = "kr-lay-accent-bar"; bar.style.background = this.accentHex;
           if (page.textAlign === "center") bar.style.margin = "0 auto 4px";
           else if (page.textAlign === "right") bar.style.marginLeft = "auto";
           txt.append(bar);
@@ -2428,98 +2375,75 @@ export class LayoutModule {
         if (page.subtitle) { const s = document.createElement("div"); s.className = "sub"; s.textContent = page.subtitle; s.style.fontSize = `${10.5 * sc}px`; txt.append(s); }
         if (page.body) { const pEl = document.createElement("p"); pEl.textContent = page.body; pEl.style.fontSize = `${9.5 * sc}px`; txt.append(pEl); }
       }
-
       if (interactiveSlots) {
         this.attachTextDrag(txt, wrap, page, "mainText", -1);
         txt.addEventListener("dblclick", (ev) => {
           ev.stopPropagation();
-          this.selectionKind = "mainText";
-          this.editingInlineMain = true;
+          this.selectionKind = "mainText"; this.editingInlineMain = true;
           this.renderPreview();
         });
       }
       wrap.append(txt);
     }
 
-    // Freeform extra text blocks
     (page.extraTexts ?? []).forEach((tb, eIdx) => {
       const el = document.createElement("div");
       const isSel = interactiveSlots && this.selectionKind === "extraText" && this.activeExtraTextIdx === eIdx;
       el.className = `kr-lay-extra-text${interactiveSlots ? " is-interactive" : ""}${isSel ? " is-selected" : ""}`;
-      el.style.left = `${tb.x * 100}%`;
-      el.style.top = `${tb.y * 100}%`;
-      el.style.width = `${tb.w * 100}%`;
-      el.style.color = tb.colorHex ?? this.textColorHex;
-      el.style.textAlign = tb.align;
-      el.style.fontFamily = fontCss;
-      el.style.fontWeight = tb.bold ? "700" : "400";
+      el.style.left = `${tb.x * 100}%`; el.style.top = `${tb.y * 100}%`; el.style.width = `${tb.w * 100}%`;
+      el.style.color = tb.colorHex ?? this.textColorHex; el.style.textAlign = tb.align;
+      el.style.fontFamily = fontCss; el.style.fontWeight = tb.bold ? "700" : "400";
       el.style.fontSize = `${Math.max(8, tb.fontSizePt * 0.9)}px`;
-
       if (interactiveSlots && this.editingInlineExtraIdx === eIdx) {
-        const ta = document.createElement("textarea");
-        ta.className = "kr-lay-inline-edit";
-        ta.value = tb.text;
+        const ta = document.createElement("textarea"); ta.className = "kr-lay-inline-edit"; ta.value = tb.text;
         const commit = () => {
-          this.pushUndo();
-          tb.text = ta.value;
-          this.editingInlineExtraIdx = null;
-          this.renderAll();
+          this.pushUndo(); tb.text = ta.value; this.editingInlineExtraIdx = null; this.renderAll();
         };
         ta.addEventListener("blur", commit);
+        ta.addEventListener("keydown", (ev) => {
+          if (ev.key === "Escape") { ev.stopPropagation(); this.editingInlineExtraIdx = null; this.renderPreview(); }
+        });
         el.append(ta);
         queueMicrotask(() => { ta.focus(); ta.select(); });
       } else {
         el.textContent = tb.text;
       }
-
       if (interactiveSlots) {
         this.attachTextDrag(el, wrap, page, "extraText", eIdx);
         el.addEventListener("dblclick", (ev) => {
           ev.stopPropagation();
-          this.selectionKind = "extraText";
-          this.activeExtraTextIdx = eIdx;
-          this.editingInlineExtraIdx = eIdx;
+          this.selectionKind = "extraText"; this.activeExtraTextIdx = eIdx; this.editingInlineExtraIdx = eIdx;
           this.renderPreview();
         });
       }
       wrap.append(el);
     });
 
-    // Running header / footer & automatic page numbers
     const isCoverOrBack = this.pages.length >= 2 && (pageIdx === 0 || pageIdx + 1 === this.pages.length);
-    const showMeta = !(this.skipCoverNumbers && isCoverOrBack);
-    if (showMeta) {
+    if (!(this.skipCoverNumbers && isCoverOrBack)) {
       const isLeftPage = pageIdx % 2 === 1;
       const edgePct = `${Math.max(3, Math.min(12, (this.marginMm / this.pageSizeMm().w) * 100))}%`;
       if (this.runningHeader.trim()) {
-        const rh = document.createElement("span");
-        rh.className = "kr-lay-running is-header";
+        const rh = document.createElement("span"); rh.className = "kr-lay-running is-header";
         rh.style.color = this.textColorHex;
         if (isLeftPage) rh.style.left = edgePct; else rh.style.right = edgePct;
-        rh.textContent = this.runningHeader.trim();
-        wrap.append(rh);
+        rh.textContent = this.runningHeader.trim(); wrap.append(rh);
       }
       if (this.runningFooter.trim()) {
-        const rf = document.createElement("span");
-        rf.className = "kr-lay-running is-footer";
+        const rf = document.createElement("span"); rf.className = "kr-lay-running is-footer";
         rf.style.color = this.textColorHex;
         if (isLeftPage) rf.style.right = edgePct; else rf.style.left = edgePct;
-        rf.textContent = this.runningFooter.trim();
-        wrap.append(rf);
+        rf.textContent = this.runningFooter.trim(); wrap.append(rf);
       }
       if (this.pageNumbers) {
         const pn = document.createElement("span");
         pn.className = `kr-lay-running is-pnum ${this.pageNumberPos === "outer_top" ? "is-header" : "is-footer"}`;
         pn.style.color = this.textColorHex;
-        if (this.pageNumberPos === "center_bottom") {
-          pn.style.left = "50%"; pn.style.transform = "translateX(-50%)";
-        } else if (isLeftPage) pn.style.left = edgePct;
-        else pn.style.right = edgePct;
-        pn.textContent = String(pageIdx + 1);
-        wrap.append(pn);
+        if (this.pageNumberPos === "center_bottom") { pn.style.left = "50%"; pn.style.transform = "translateX(-50%)"; }
+        else if (isLeftPage) pn.style.left = edgePct; else pn.style.right = edgePct;
+        pn.textContent = String(pageIdx + 1); wrap.append(pn);
       }
     }
-
     return wrap;
   }
 
@@ -2528,18 +2452,12 @@ export class LayoutModule {
     const pfHead = document.createElement("strong");
     pfHead.textContent = `${t("lay.preflight")} · ${this.colorMode.toUpperCase()} · ${this.targetDpi} DPI · ${t("lay.sheetsSummary", { p: this.pages.length, s: sheetsCount })}`;
     pfLines.push(pfHead);
-
-    let emptySlots = 0;
-    let lowestDpi = Infinity;
-    let lowestPage = 0;
+    let emptySlots = 0; let lowestDpi = Infinity; let lowestPage = 0;
     const sz = this.pageSizeMm();
-    const minOk = Math.round(this.targetDpi * 0.9);
-    const minWarn = Math.round(this.targetDpi * 0.65);
-
+    const minOk = Math.round(this.targetDpi * 0.9); const minWarn = Math.round(this.targetDpi * 0.65);
     this.pages.forEach((pg, pidx) => {
       this.effectiveSlots(pg).forEach((slot, sidx) => {
-        const fid = pg.slotFiles[sidx];
-        const file = this.pool.find((f) => f.id === fid);
+        const file = this.pool.find((f) => f.id === pg.slotFiles[sidx]);
         if (!file) { emptySlots++; return; }
         if (file.width && file.height) {
           const z = pg.slotMeta[sidx]?.zoom ?? 1;
@@ -2548,55 +2466,30 @@ export class LayoutModule {
         }
       });
     });
-
     if (this.imposition === "booklet" && this.pages.length % 4 !== 0) {
       const s = document.createElement("span"); s.className = "kr-layout-pf-warn";
-      s.textContent = t("lay.pfPadding", { n: 4 - (this.pages.length % 4) });
-      pfLines.push(s);
+      s.textContent = t("lay.pfPadding", { n: 4 - (this.pages.length % 4) }); pfLines.push(s);
     }
     if (this.colorMode === "cmyk" && this.bleedMm === 0) {
       const s = document.createElement("span"); s.className = "kr-layout-pf-warn";
-      s.textContent = t("lay.pfBleedWarn");
-      pfLines.push(s);
+      s.textContent = t("lay.pfBleedWarn"); pfLines.push(s);
     }
     if (emptySlots > 0) {
       const s = document.createElement("span"); s.className = "kr-layout-pf-warn";
-      s.textContent = t("lay.pfEmptySlots", { n: emptySlots });
-      pfLines.push(s);
+      s.textContent = t("lay.pfEmptySlots", { n: emptySlots }); pfLines.push(s);
     }
     if (Number.isFinite(lowestDpi)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
+      const btn = document.createElement("button"); btn.type = "button";
       btn.className = `kr-lay-pf-link ${lowestDpi >= minOk ? "kr-layout-pf-ok" : lowestDpi >= minWarn ? "kr-layout-pf-warn" : "kr-layout-pf-bad"}`;
       btn.textContent = t("lay.pfLowDpi", { dpi: lowestDpi, p: lowestPage + 1 });
       btn.addEventListener("click", () => {
-        this.activePage = lowestPage; this.activeSlot = 0; this.viewMode = "page";
-        this.syncViewBtns(); this.renderAll();
+        this.activePage = lowestPage; this.activeSlot = 0; this.viewMode = "page"; this.syncViewBtns(); this.renderAll();
       });
       pfLines.push(btn);
     }
     if (emptySlots === 0 && Number.isFinite(lowestDpi) && lowestDpi >= minOk && !(this.colorMode === "cmyk" && this.bleedMm === 0)) {
       const ok = document.createElement("span"); ok.className = "kr-layout-pf-ok";
-      ok.textContent = t("lay.pfAllOk", { dpi: this.targetDpi });
-      pfLines.push(ok);
-    }
-
-    const activePg = this.currentPage();
-    if (activePg) {
-      this.effectiveSlots(activePg).forEach((slot, idx) => {
-        const file = this.pool.find((f) => f.id === activePg.slotFiles[idx]);
-        if (!file) return;
-        const line = document.createElement("span");
-        if (file.width && file.height) {
-          const z = activePg.slotMeta[idx]?.zoom ?? 1;
-          const dpi = Math.round(Math.min(file.width / z / ((slot.w * sz.w) / 25.4), file.height / z / ((slot.h * sz.h) / 25.4)));
-          line.className = dpi >= minOk ? "kr-layout-pf-ok" : dpi >= minWarn ? "kr-layout-pf-warn" : "kr-layout-pf-bad";
-          line.textContent = `#${idx + 1} ${file.fileName}: ~${dpi} DPI`;
-        } else {
-          line.className = "kr-layout-pf-ok"; line.textContent = `#${idx + 1} ${file.fileName}: OK`;
-        }
-        pfLines.push(line);
-      });
+      ok.textContent = t("lay.pfAllOk", { dpi: this.targetDpi }); pfLines.push(ok);
     }
     this.preflight.replaceChildren(...pfLines);
   }
@@ -2618,6 +2511,7 @@ export class LayoutModule {
     this.renderPreflight(sheets.length);
 
     if (isFlip) {
+      this.lastTrimEl = null;
       const spreads = this.buildBookSpreads();
       this.activeSpread = clamp(this.activeSpread, 0, spreads.length - 1);
       const [leftIdx, rightIdx] = spreads[this.activeSpread]!;
@@ -2632,22 +2526,13 @@ export class LayoutModule {
       const next = document.createElement("button"); next.type = "button"; next.textContent = "›"; next.disabled = this.activeSpread >= spreads.length - 1;
       next.addEventListener("click", () => this.stepSpread(1));
       this.sheetNav.replaceChildren(prev, lbl, next);
-      this.sheetNav.hidden = false;
-
-      const sz = this.pageSizeMm();
-      const aspect = sz.w / sz.h;
-      const isPair = leftIdx != null && rightIdx != null;
-      const maxH = 540;
-      const maxW = isPair ? 390 : 460;
-      const pw = Math.min(maxW, maxH * aspect);
-      const ph = pw / aspect;
-
+      const sz = this.pageSizeMm(); const aspect = sz.w / sz.h; const isPair = leftIdx != null && rightIdx != null;
+      const maxH = 560; const maxW = isPair ? 400 : 480;
+      const pw = Math.min(maxW, maxH * aspect); const ph = pw / aspect;
       const makeReaderPage = (idx: number, side: "left" | "right" | "solo"): HTMLElement => {
-        const box = document.createElement("div");
-        box.className = `kr-lay-reader-page is-${side}`;
+        const box = document.createElement("div"); box.className = `kr-lay-reader-page is-${side}`;
         box.style.width = `${pw}px`; box.style.height = `${ph}px`;
-        const pg = this.pages[idx];
-        box.style.background = pg?.paperHex ?? this.paperHex;
+        const pg = this.pages[idx]; box.style.background = pg?.paperHex ?? this.paperHex;
         if (pg) box.append(this.buildPageContentEl(pg, idx, false));
         box.addEventListener("click", () => this.stepSpread(side === "left" ? -1 : 1));
         return box;
@@ -2656,21 +2541,15 @@ export class LayoutModule {
       if (isPair) {
         const gutter = document.createElement("div"); gutter.className = "kr-lay-reader-gutter";
         children.push(makeReaderPage(leftIdx!, "left"), gutter, makeReaderPage(rightIdx!, "right"));
-      } else {
-        children.push(makeReaderPage(leftIdx ?? rightIdx ?? 0, "solo"));
-      }
-      this.readerWrap.style.animation = "none";
-      void this.readerWrap.offsetWidth;
-      this.readerWrap.style.animation = "";
+      } else children.push(makeReaderPage(leftIdx ?? rightIdx ?? 0, "solo"));
+      this.readerWrap.style.animation = "none"; void this.readerWrap.offsetWidth; this.readerWrap.style.animation = "";
       this.readerWrap.replaceChildren(...children);
-      this.sheet.hidden = true;
-      this.readerWrap.hidden = false;
+      this.sheet.hidden = true; this.readerWrap.hidden = false;
+      this.renderRulers();
       return;
     }
 
-    this.sheet.hidden = false;
-    this.readerWrap.hidden = true;
-
+    this.sheet.hidden = false; this.readerWrap.hidden = true;
     if (isSheet) {
       const prev = document.createElement("button"); prev.type = "button"; prev.textContent = "‹"; prev.disabled = this.activeSheet === 0;
       prev.addEventListener("click", () => { this.activeSheet--; this.renderPreview(); });
@@ -2678,7 +2557,6 @@ export class LayoutModule {
       const next = document.createElement("button"); next.type = "button"; next.textContent = "›"; next.disabled = this.activeSheet >= sheets.length - 1;
       next.addEventListener("click", () => { this.activeSheet++; this.renderPreview(); });
       this.sheetNav.replaceChildren(prev, lbl, next);
-      this.sheetNav.hidden = false;
     } else {
       const lbl = document.createElement("span"); lbl.textContent = `${this.activePage + 1}/${this.pages.length} · ${this.pageLabel(this.activePage)}`;
       const prev = document.createElement("button"); prev.type = "button"; prev.textContent = "‹"; prev.disabled = this.activePage === 0;
@@ -2686,7 +2564,6 @@ export class LayoutModule {
       const next = document.createElement("button"); next.type = "button"; next.textContent = "›"; next.disabled = this.activePage >= this.pages.length - 1;
       next.addEventListener("click", () => { this.activePage++; this.activeSlot = 0; this.renderAll(); });
       this.sheetNav.replaceChildren(prev, lbl, next);
-      this.sheetNav.hidden = false;
     }
 
     const { w: pageW, h: pageH } = isSheet ? this.sheetSizeMm() : this.pageSizeMm();
@@ -2694,27 +2571,25 @@ export class LayoutModule {
     const slug = this.cropMarks || this.colorBar ? 10 : 0;
     const totalW = pageW + 2 * (bleed + slug);
     const totalH = pageH + 2 * (bleed + slug);
-    const scale = 600 / Math.max(totalW, totalH);
+    const baseScale = 640 / Math.max(totalW, totalH);
+    const scale = baseScale * this.zoomFactor;
+    this.lastScalePxPerMm = scale;
     const px = (mmVal: number) => mmVal * scale;
 
-    this.sheet.style.width = `${px(totalW)}px`;
-    this.sheet.style.height = `${px(totalH)}px`;
-
-    const bleedEl = document.createElement("div");
-    bleedEl.className = "kr-lay-bleed";
+    this.sheet.style.width = `${px(totalW)}px`; this.sheet.style.height = `${px(totalH)}px`;
+    const bleedEl = document.createElement("div"); bleedEl.className = "kr-lay-bleed";
     bleedEl.style.left = `${px(slug)}px`; bleedEl.style.top = `${px(slug)}px`;
     bleedEl.style.width = `${px(pageW + 2 * bleed)}px`; bleedEl.style.height = `${px(pageH + 2 * bleed)}px`;
     bleedEl.style.background = isSheet ? this.paperHex : (this.currentPage()?.paperHex ?? this.paperHex);
 
-    const trimEl = document.createElement("div");
-    trimEl.className = "kr-lay-trim";
+    const trimEl = document.createElement("div"); trimEl.className = "kr-lay-trim";
     trimEl.style.left = `${px(slug + bleed)}px`; trimEl.style.top = `${px(slug + bleed)}px`;
     trimEl.style.width = `${px(pageW)}px`; trimEl.style.height = `${px(pageH)}px`;
     trimEl.style.background = isSheet ? this.paperHex : (this.currentPage()?.paperHex ?? this.paperHex);
+    this.lastTrimEl = trimEl;
 
     if (isSheet) {
-      const cwPct = 100 / sheetObj.cols;
-      const chPct = 100 / sheetObj.rows;
+      const cwPct = 100 / sheetObj.cols; const chPct = 100 / sheetObj.rows;
       for (const pl of sheetObj.placements) {
         const cell = document.createElement("div");
         cell.className = `kr-lay-panel-cell${pl.rot180 ? " is-rot180" : ""}${pl.pageIdx === this.activePage ? " is-active-panel" : ""}`;
@@ -2725,44 +2600,30 @@ export class LayoutModule {
         if (pl.pageIdx != null && this.pages[pl.pageIdx]) {
           inner.append(this.buildPageContentEl(this.pages[pl.pageIdx]!, pl.pageIdx, false));
           tag.textContent = `${pl.pageIdx + 1} · ${this.pageLabel(pl.pageIdx)}${pl.rot180 ? " ↻" : ""}`;
-          cell.addEventListener("click", () => {
-            this.activePage = pl.pageIdx!; this.viewMode = "page";
-            this.syncViewBtns(); this.renderAll();
-          });
-        } else {
-          tag.textContent = t("lay.blank");
-        }
-        cell.append(inner, tag);
-        trimEl.append(cell);
+          cell.addEventListener("click", () => { this.activePage = pl.pageIdx!; this.viewMode = "page"; this.syncViewBtns(); this.renderAll(); });
+        } else tag.textContent = t("lay.blank");
+        cell.append(inner, tag); trimEl.append(cell);
       }
     } else {
       const page = this.currentPage();
       if (page) trimEl.append(this.buildPageContentEl(page, this.activePage, true));
     }
 
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
+    const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("class", "kr-lay-marks");
     svg.setAttribute("viewBox", `0 0 ${totalW} ${totalH}`);
     const ln = (x1: number, y1: number, x2: number, y2: number, color = "#e5e5e5", sw = "0.35", dash = "") => {
-      const l = document.createElementNS(ns, "line");
+      const l = document.createElementNS(SVG_NS, "line");
       l.setAttribute("x1", String(x1)); l.setAttribute("y1", String(y1));
       l.setAttribute("x2", String(x2)); l.setAttribute("y2", String(y2));
       l.setAttribute("stroke", color); l.setAttribute("stroke-width", sw);
       if (dash) l.setAttribute("stroke-dasharray", dash);
       return l;
     };
-    const tx = slug + bleed;
-    const ty = slug + bleed;
+    const tx = slug + bleed; const ty = slug + bleed;
     if (isSheet && this.foldGuides) {
-      for (let c = 1; c < sheetObj.cols; c++) {
-        const fx = tx + (pageW / sheetObj.cols) * c;
-        svg.append(ln(fx, ty, fx, ty + pageH, "#4fa3e0", "0.55", "2.5 2"));
-      }
-      for (let r = 1; r < sheetObj.rows; r++) {
-        const fy = ty + (pageH / sheetObj.rows) * r;
-        svg.append(ln(tx, fy, tx + pageW, fy, "#4fa3e0", "0.55", "2.5 2"));
-      }
+      for (let c = 1; c < sheetObj.cols; c++) svg.append(ln(tx + (pageW / sheetObj.cols) * c, ty, tx + (pageW / sheetObj.cols) * c, ty + pageH, "#4fa3e0", "0.55", "2.5 2"));
+      for (let r = 1; r < sheetObj.rows; r++) svg.append(ln(tx, ty + (pageH / sheetObj.rows) * r, tx + pageW, ty + (pageH / sheetObj.rows) * r, "#4fa3e0", "0.55", "2.5 2"));
       if (sheetObj.cutSlitMiddle && sheetObj.cols === 4 && sheetObj.rows === 2) {
         const cw = pageW / 4; const my = ty + pageH / 2;
         svg.append(ln(tx + cw, my, tx + cw * 3, my, "#ef4444", "1.1", "3 1.5"));
@@ -2770,23 +2631,13 @@ export class LayoutModule {
     }
     if (this.cropMarks) {
       const off = bleed + 1.5; const len = 6;
-      const corners: Array<[number, number, number, number]> = [
-        [tx, ty, -1, -1], [tx + pageW, ty, 1, -1],
-        [tx, ty + pageH, -1, 1], [tx + pageW, ty + pageH, 1, 1],
-      ];
-      for (const [cx, cy, sx, sy] of corners) {
-        svg.append(ln(cx + sx * off, cy, cx + sx * (off + len), cy));
-        svg.append(ln(cx, cy + sy * off, cx, cy + sy * (off + len)));
+      for (const [cx, cy, sx, sy] of [[tx, ty, -1, -1], [tx + pageW, ty, 1, -1], [tx, ty + pageH, -1, 1], [tx + pageW, ty + pageH, 1, 1]] as Array<[number, number, number, number]>) {
+        svg.append(ln(cx + sx * off, cy, cx + sx * (off + len), cy), ln(cx, cy + sy * off, cx, cy + sy * (off + len)));
       }
-      const mids: Array<[number, number]> = [
-        [tx + pageW / 2, ty - bleed - 4.5], [tx + pageW / 2, ty + pageH + bleed + 4.5],
-        [tx - bleed - 4.5, ty + pageH / 2], [tx + pageW + bleed + 4.5, ty + pageH / 2],
-      ];
-      for (const [mx, my] of mids) {
-        const c = document.createElementNS(ns, "circle");
-        c.setAttribute("cx", String(mx)); c.setAttribute("cy", String(my));
-        c.setAttribute("r", "1.8"); c.setAttribute("fill", "none");
-        c.setAttribute("stroke", "#e5e5e5"); c.setAttribute("stroke-width", "0.3");
+      for (const [mx, my] of [[tx + pageW / 2, ty - bleed - 4.5], [tx + pageW / 2, ty + pageH + bleed + 4.5], [tx - bleed - 4.5, ty + pageH / 2], [tx + pageW + bleed + 4.5, ty + pageH / 2]] as Array<[number, number]>) {
+        const c = document.createElementNS(SVG_NS, "circle");
+        c.setAttribute("cx", String(mx)); c.setAttribute("cy", String(my)); c.setAttribute("r", "1.8");
+        c.setAttribute("fill", "none"); c.setAttribute("stroke", "#e5e5e5"); c.setAttribute("stroke-width", "0.3");
         svg.append(c, ln(mx - 2.8, my, mx + 2.8, my), ln(mx, my - 2.8, mx, my + 2.8));
       }
     }
@@ -2794,15 +2645,13 @@ export class LayoutModule {
       const colors = ["#00aeef", "#ec008c", "#fff200", "#111111", "#808080", "#cccccc", "#2e3192", "#00a651", "#ed1c24"];
       let bx = tx; const by = totalH - 5.4;
       for (const col of colors) {
-        const r = document.createElementNS(ns, "rect");
-        r.setAttribute("x", String(bx)); r.setAttribute("y", String(by));
-        r.setAttribute("width", "5"); r.setAttribute("height", "3.2");
-        r.setAttribute("fill", col);
-        svg.append(r);
-        bx += 5.8;
+        const r = document.createElementNS(SVG_NS, "rect");
+        r.setAttribute("x", String(bx)); r.setAttribute("y", String(by)); r.setAttribute("width", "5"); r.setAttribute("height", "3.2"); r.setAttribute("fill", col);
+        svg.append(r); bx += 5.8;
       }
     }
     this.sheet.replaceChildren(bleedEl, trimEl, svg);
+    requestAnimationFrame(() => this.renderRulers());
   }
 
   private async exportPdf(): Promise<void> {
@@ -2816,63 +2665,45 @@ export class LayoutModule {
     const pages: PrintPageInput[] = this.pages.map((p, i) => {
       const slotDefs = this.effectiveSlots(p);
       const slots: PrintSlotInput[] = slotDefs.flatMap((s, idx) => {
-        const fid = p.slotFiles[idx];
-        if (fid == null) return [];
+        const fid = p.slotFiles[idx]; if (fid == null) return [];
         const meta = p.slotMeta[idx] ?? {};
         return [{
-          fileId: fid,
-          xMm: s.x * pageW, yMm: s.y * pageH, wMm: s.w * pageW, hMm: s.h * pageH,
-          fit: meta.fit ?? this.fit,
-          zoom: meta.zoom ?? 1, focalX: meta.focalX ?? 0.5, focalY: meta.focalY ?? 0.5,
+          fileId: fid, xMm: s.x * pageW, yMm: s.y * pageH, wMm: s.w * pageW, hMm: s.h * pageH,
+          fit: meta.fit ?? this.fit, zoom: meta.zoom ?? 1, focalX: meta.focalX ?? 0.5, focalY: meta.focalY ?? 0.5,
           rotateDeg: meta.rotateDeg ?? 0, caption: meta.caption ?? "",
           borderMm: meta.borderMm ?? 0, borderHex: meta.borderHex ?? "",
         }];
       });
       const mainBox = this.effectiveMainText(p);
       const extraTexts: PrintTextBlockInput[] = (p.extraTexts ?? []).map((tb) => ({
-        xMm: tb.x * pageW, yMm: tb.y * pageH, wMm: tb.w * pageW,
-        text: tb.text, fontSizePt: tb.fontSizePt, bold: tb.bold,
-        align: tb.align, colorHex: tb.colorHex ?? "",
+        xMm: tb.x * pageW, yMm: tb.y * pageH, wMm: tb.w * pageW, text: tb.text,
+        fontSizePt: tb.fontSizePt, bold: tb.bold, align: tb.align, colorHex: tb.colorHex ?? "",
       }));
       return {
-        label: this.pageLabel(i),
-        title: p.title, subtitle: p.subtitle, body: p.body,
-        textXMm: (mainBox?.x ?? 0.08) * pageW,
-        textYMm: (mainBox?.y ?? 0.8) * pageH,
-        textWMm: (mainBox?.w ?? 0.84) * pageW,
-        paperHex: p.paperHex ?? "",
-        textAlign: p.textAlign ?? "left",
-        textFontScale: p.textFontScale ?? 1,
-        extraTexts,
-        slots,
+        label: this.pageLabel(i), title: p.title, subtitle: p.subtitle, body: p.body,
+        textXMm: (mainBox?.x ?? 0.08) * pageW, textYMm: (mainBox?.y ?? 0.8) * pageH, textWMm: (mainBox?.w ?? 0.84) * pageW,
+        paperHex: p.paperHex ?? "", textAlign: p.textAlign ?? "left", textFontScale: p.textFontScale ?? 1,
+        extraTexts, slots,
       };
     });
-
-    this.exportBtn.disabled = true;
-    this.statusEl.textContent = t("lay.exporting");
+    this.exportBtn.disabled = true; this.statusEl.textContent = t("lay.exporting");
     try {
       const saved = await exportPrintLayoutPdf({
-        outputPath: out, pageWMm: pageW, pageHMm: pageH,
-        bleedMm: this.bleedMm, cropMarks: this.cropMarks,
-        colorBar: this.colorBar, foldGuides: this.foldGuides,
-        colorMode: this.colorMode, imposition: this.imposition,
-        paperHex: this.paperHex, fontFamily: this.fontFamily,
-        styleKind: this.styleKind, grayscale: this.grayscale,
-        textColorHex: this.textColorHex, accentHex: this.accentHex,
-        targetDpi: this.targetDpi, jpegQuality: this.jpegQuality,
-        marginMm: this.marginMm, gutterMm: this.gutterMm,
+        outputPath: out, pageWMm: pageW, pageHMm: pageH, bleedMm: this.bleedMm,
+        cropMarks: this.cropMarks, colorBar: this.colorBar, foldGuides: this.foldGuides,
+        colorMode: this.colorMode, imposition: this.imposition, paperHex: this.paperHex,
+        fontFamily: this.fontFamily, styleKind: this.styleKind, grayscale: this.grayscale,
+        textColorHex: this.textColorHex, accentHex: this.accentHex, targetDpi: this.targetDpi,
+        jpegQuality: this.jpegQuality, marginMm: this.marginMm, gutterMm: this.gutterMm,
         pageNumbers: this.pageNumbers, pageNumberPos: this.pageNumberPos,
-        skipCoverNumbers: this.skipCoverNumbers,
-        runningHeader: this.runningHeader, runningFooter: this.runningFooter,
-        pages,
+        skipCoverNumbers: this.skipCoverNumbers, runningHeader: this.runningHeader,
+        runningFooter: this.runningFooter, pages,
       });
       this.statusEl.textContent = t("lay.exported", { path: saved });
       this.host.status(t("lay.exported", { path: saved }));
     } catch (err) {
       this.statusEl.textContent = t("lay.exportErr", { err: String(err) });
       this.host.status(t("lay.exportErr", { err: String(err) }), true);
-    } finally {
-      this.exportBtn.disabled = false;
-    }
+    } finally { this.exportBtn.disabled = false; }
   }
 }
