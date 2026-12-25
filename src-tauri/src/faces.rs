@@ -1283,6 +1283,66 @@ fn load_gray_for_detect(path: &Path) -> Option<image::GrayImage> {
     load_image_for_detect(path).map(|img| img.to_luma8())
 }
 
+/// Prøv ferdiggenerert 512 px miniatyr fra diskcache først (typisk ~1 ms vs 200–500 ms for 60 MB TIFF).
+/// Faller tilbake til originalfil hvis miniatyren mangler.
+fn load_image_for_detect_fast(
+    cache_dir: &Path,
+    path: &Path,
+    size: i64,
+    mtime: i64,
+) -> Option<image::DynamicImage> {
+    let thumb = crate::thumbs::cache_path(cache_dir, path, size, mtime);
+    if thumb.is_file() {
+        if let Ok(img) = image::open(&thumb) {
+            return Some(img);
+        }
+    }
+    load_image_for_detect(path)
+}
+
+type CachedOnnx = (PathBuf, u64, Option<std::time::SystemTime>, std::sync::Arc<crate::faces_onnx::YuNetDetector>);
+type CachedHaar = (PathBuf, u64, Option<std::time::SystemTime>, std::sync::Arc<crate::faces_ai::HaarCascade>);
+
+fn cached_onnx_detector(path: &Path) -> Result<std::sync::Arc<crate::faces_onnx::YuNetDetector>, String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedOnnx>>> = std::sync::OnceLock::new();
+    let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese ONNX-fil: {e}"))?;
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    let slot = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = slot.lock() {
+        if let Some((ref cp, clen, cmtime, ref det)) = *guard {
+            if cp == path && clen == len && cmtime == mtime {
+                return Ok(det.clone());
+            }
+        }
+    }
+    let det = std::sync::Arc::new(crate::faces_onnx::YuNetDetector::load_from_path(path)?);
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((path.to_path_buf(), len, mtime, det.clone()));
+    }
+    Ok(det)
+}
+
+fn cached_haar_detector(path: &Path) -> Result<std::sync::Arc<crate::faces_ai::HaarCascade>, String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedHaar>>> = std::sync::OnceLock::new();
+    let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese modellfil: {e}"))?;
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    let slot = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = slot.lock() {
+        if let Some((ref cp, clen, cmtime, ref det)) = *guard {
+            if cp == path && clen == len && cmtime == mtime {
+                return Ok(det.clone());
+            }
+        }
+    }
+    let det = std::sync::Arc::new(crate::faces_ai::HaarCascade::load_from_path(path)?);
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((path.to_path_buf(), len, mtime, det.clone()));
+    }
+    Ok(det)
+}
+
 #[tauri::command]
 pub async fn faces_download_yunet_model(app: AppHandle) -> Result<FaceAiStatus, String> {
     let models_dir = app
@@ -1330,18 +1390,19 @@ pub async fn faces_detect_local(
     }
 
     let (backend_name, detector) = if let Some(onnx_path) = crate::faces_onnx::find_onnx_model(&models_dir) {
-        let det = crate::faces_onnx::YuNetDetector::load_from_path(&onnx_path)?;
-        ("onnx", ActiveDetector::Onnx(std::sync::Arc::new(det)))
+        let det = cached_onnx_detector(&onnx_path)?;
+        ("onnx", ActiveDetector::Onnx(det))
     } else if let Some(model_path) = crate::faces_ai::find_haar_model(&models_dir) {
-        let det = crate::faces_ai::HaarCascade::load_from_path(&model_path)?;
-        ("haar", ActiveDetector::Haar(std::sync::Arc::new(det)))
+        let det = cached_haar_detector(&model_path)?;
+        ("haar", ActiveDetector::Haar(det))
     } else {
         return Err("Ingen lokal AI-modell funnet i models-mappen. Last ned ONNX (YuNet) eller Haar først.".into());
     };
     let batch_offset = offset.unwrap_or(0);
-    let batch_limit = limit.unwrap_or(40).clamp(1, 200);
+    let batch_limit = limit.unwrap_or(24).clamp(1, 200);
+    let cache_dir = library.cache_dir.clone();
 
-    let (total_candidates, targets): (usize, Vec<(i64, PathBuf)>) = {
+    let (total_candidates, targets): (usize, Vec<(i64, PathBuf, i64, i64)>) = {
         let conn = library.lock_db();
         let _ = ensure_descriptor_column(&conn);
         if let Some(ids) = file_ids.filter(|v| !v.is_empty()) {
@@ -1351,24 +1412,26 @@ pub async fn faces_detect_local(
             if batch_offset < slice_end {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT f.id, r.path, f.rel_path
+                        "SELECT f.id, r.path, f.rel_path, f.size, f.mtime
                          FROM files f JOIN library_roots r ON r.id = f.root_id
                          WHERE f.id = ?1",
                     )
                     .map_err(|e| e.to_string())?;
                 for &id in &ids[batch_offset..slice_end] {
-                    if let Some((fid, root, rel)) = stmt
+                    if let Some((fid, root, rel, size, mtime)) = stmt
                         .query_row([id], |r| {
                             Ok((
                                 r.get::<_, i64>(0)?,
                                 r.get::<_, String>(1)?,
                                 r.get::<_, String>(2)?,
+                                r.get::<_, i64>(3)?,
+                                r.get::<_, i64>(4)?,
                             ))
                         })
                         .optional()
                         .map_err(|e| e.to_string())?
                     {
-                        out.push((fid, db::join_rel(Path::new(&root), &rel)));
+                        out.push((fid, db::join_rel(Path::new(&root), &rel), size, mtime));
                     }
                 }
             }
@@ -1384,7 +1447,7 @@ pub async fn faces_detect_local(
                 .map_err(|e| e.to_string())?;
             let mut stmt = conn
                 .prepare(
-                    "SELECT f.id, r.path, f.rel_path
+                    "SELECT f.id, r.path, f.rel_path, f.size, f.mtime
                      FROM files f
                      JOIN library_roots r ON r.id = f.root_id
                      WHERE LOWER(f.ext) IN ('jpg','jpeg','png','webp','tif','tiff')
@@ -1398,13 +1461,15 @@ pub async fn faces_detect_local(
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
             let mut out = Vec::new();
             for row in rows {
-                let (fid, root, rel) = row.map_err(|e| e.to_string())?;
-                out.push((fid, db::join_rel(Path::new(&root), &rel)));
+                let (fid, root, rel, size, mtime) = row.map_err(|e| e.to_string())?;
+                out.push((fid, db::join_rel(Path::new(&root), &rel), size, mtime));
             }
             (total.max(0) as usize, out)
         }
@@ -1414,16 +1479,18 @@ pub async fn faces_detect_local(
     let results: Vec<(i64, Option<Vec<crate::faces_ai::DetectedFace>>)> =
         tauri::async_runtime::spawn_blocking(move || match detector {
             ActiveDetector::Onnx(yunet) => targets
-                .into_iter()
-                .map(|(fid, path)| {
-                    let faces = load_image_for_detect(&path).map(|img| yunet.detect(&img, 0.85, 0.30));
+                .into_par_iter()
+                .map(|(fid, path, size, mtime)| {
+                    let faces = load_image_for_detect_fast(&cache_dir, &path, size, mtime)
+                        .map(|img| yunet.detect(&img, 0.85, 0.30));
                     (fid, faces)
                 })
                 .collect(),
             ActiveDetector::Haar(cascade) => targets
                 .into_par_iter()
-                .map(|(fid, path)| {
-                    let gray = load_gray_for_detect(&path);
+                .map(|(fid, path, size, mtime)| {
+                    let gray = load_image_for_detect_fast(&cache_dir, &path, size, mtime)
+                        .map(|img| img.to_luma8());
                     let faces = gray.map(|g| cascade.detect(&g));
                     (fid, faces)
                 })

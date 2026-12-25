@@ -862,7 +862,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
         const res = await facesDetectLocal({
           fileIds: targetIds,
           offset,
-          limit: 40,
+          limit: 24,
         });
         usedBackend = res.backend === "onnx" ? "ONNX (YuNet)" : "Haar";
         totalScanned += res.scanned;

@@ -1,6 +1,7 @@
 //! Ren-Rust ONNX-ansiktsdeteksjon med OpenCV Zoo YuNet (`face_detection_yunet_2023mar.onnx`).
 //! Ingen C++/DLL-avhengighet og ingen skyopplasting. Nedlasting skjer kun når brukeren ber om det.
 
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ pub const YUNET_MODEL_FILE: &str = "face_detection_yunet_2023mar.onnx";
 pub const YUNET_MODEL_URL: &str =
     "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
 const MAX_ONNX_BYTES: u64 = 10 * 1024 * 1024;
+/// YuNet (`face_detection_yunet_2023mar.onnx`) er eksportert med statisk 640×640-graf.
 const INPUT_SIZE: usize = 640;
 
 type OnnxPlan = std::sync::Arc<TypedRunnableModel>;
@@ -152,36 +154,42 @@ impl YuNetDetector {
     }
 
     pub fn detect(&self, img: &DynamicImage, score_thresh: f32, nms_thresh: f32) -> Vec<DetectedFace> {
-        let rgb = img.to_rgb8();
+        let rgb: Cow<'_, RgbImage> = match img.as_rgb8() {
+            Some(r) => Cow::Borrowed(r),
+            None => Cow::Owned(img.to_rgb8()),
+        };
         let orig_w = rgb.width() as f32;
         let orig_h = rgb.height() as f32;
         if orig_w < 16.0 || orig_h < 16.0 {
             return Vec::new();
         }
-        let gray = img.to_luma8();
 
-        // Letterbox til 640×640 med bevart aspektforhold.
+        // Letterbox til INPUT_SIZE×INPUT_SIZE med bevart aspektforhold.
         let s = (INPUT_SIZE as f32 / orig_w).min(INPUT_SIZE as f32 / orig_h);
         let nw = (orig_w * s).round().clamp(1.0, INPUT_SIZE as f32) as u32;
         let nh = (orig_h * s).round().clamp(1.0, INPUT_SIZE as f32) as u32;
         let pad_x = ((INPUT_SIZE as u32).saturating_sub(nw)) / 2;
         let pad_y = ((INPUT_SIZE as u32).saturating_sub(nh)) / 2;
 
-        let resized = image::imageops::resize(&rgb, nw, nh, FilterType::Triangle);
+        // Bruk Triangle på vanlige bilder/miniatyrer, Nearest på enorme ubufrede originaler (mye raskere).
+        let filter = if orig_w.max(orig_h) > 1600.0 {
+            FilterType::Nearest
+        } else {
+            FilterType::Triangle
+        };
+        let resized = image::imageops::resize(&*rgb, nw, nh, filter);
         let mut canvas = RgbImage::new(INPUT_SIZE as u32, INPUT_SIZE as u32);
         image::imageops::replace(&mut canvas, &resized, pad_x as i64, pad_y as i64);
 
-        // NCHW BGR f32 i [0..255] iht. OpenCV YuNet.
+        // NCHW BGR f32 i [0..255] iht. OpenCV YuNet (direkte rå-buffer, unngår get_pixel).
         let plane = INPUT_SIZE * INPUT_SIZE;
         let mut data = vec![0.0_f32; 3 * plane];
-        for y in 0..INPUT_SIZE {
-            for x in 0..INPUT_SIZE {
-                let px = canvas.get_pixel(x as u32, y as u32);
-                let idx = y * INPUT_SIZE + x;
-                data[idx] = px[2] as f32;             // B
-                data[plane + idx] = px[1] as f32;     // G
-                data[2 * plane + idx] = px[0] as f32; // R
-            }
+        let (b_plane, rest) = data.split_at_mut(plane);
+        let (g_plane, r_plane) = rest.split_at_mut(plane);
+        for (i, px) in canvas.as_raw().chunks_exact(3).enumerate() {
+            b_plane[i] = px[2] as f32; // B
+            g_plane[i] = px[1] as f32; // G
+            r_plane[i] = px[0] as f32; // R
         }
 
         let input: Tensor = tract_ndarray::Array4::from_shape_vec((1, 3, INPUT_SIZE, INPUT_SIZE), data)
@@ -219,9 +227,13 @@ impl YuNetDetector {
             ) else {
                 continue;
             };
-            let cls: Vec<f32> = cls_v.iter().copied().collect();
-            let obj: Vec<f32> = obj_v.iter().copied().collect();
-            let bbox: Vec<f32> = bbox_v.iter().copied().collect();
+            let (Some(cls), Some(obj), Some(bbox)) = (
+                cls_v.as_slice(),
+                obj_v.as_slice(),
+                bbox_v.as_slice(),
+            ) else {
+                continue;
+            };
             let cols = INPUT_SIZE / stride;
             let rows = INPUT_SIZE / stride;
             let total = rows * cols;
@@ -250,6 +262,11 @@ impl YuNetDetector {
         }
 
         let kept = nms(&mut raw_boxes, nms_thresh);
+        if kept.is_empty() {
+            return Vec::new();
+        }
+        // Konverter kun utsnitt av hvert funnet ansikt til gråskala (0 ms når 0 ansikter).
+        let min_face_px = if orig_w.max(orig_h) <= 600.0 { 16.0 } else { 20.0 };
         kept.into_iter()
             .filter_map(|(x0, y0, bw, bh, score)| {
                 // Av-letterbox tilbake til normaliserte [0..1] bildekoordinater.
@@ -261,14 +278,20 @@ impl YuNetDetector {
                 let cy = ((oy0 + obh * 0.5) / orig_h).clamp(0.0, 1.0) as f64;
                 let nw = (obw / orig_w).clamp(0.015, 1.0) as f64;
                 let nh = (obh / orig_h).clamp(0.015, 1.0) as f64;
-                if nw * (orig_w as f64) < 20.0 || nh * (orig_h as f64) < 20.0 {
+                if nw * (orig_w as f64) < min_face_px || nh * (orig_h as f64) < min_face_px {
                     return None;
                 }
                 let aspect = (obw / obh.max(1e-3)) as f64;
                 if !(0.45..=2.2).contains(&aspect) {
                     return None;
                 }
-                let descriptor = compute_face_descriptor(&gray, cx, cy, nw, nh);
+                let crop_x = ((cx - nw * 0.5) * orig_w as f64).floor().clamp(0.0, orig_w as f64 - 2.0) as u32;
+                let crop_y = ((cy - nh * 0.5) * orig_h as f64).floor().clamp(0.0, orig_h as f64 - 2.0) as u32;
+                let crop_w = (nw * orig_w as f64).round().max(2.0).min(orig_w as f64 - crop_x as f64) as u32;
+                let crop_h = (nh * orig_h as f64).round().max(2.0).min(orig_h as f64 - crop_y as f64) as u32;
+                let crop_rgb = image::imageops::crop_imm(&*rgb, crop_x, crop_y, crop_w, crop_h).to_image();
+                let crop_gray = DynamicImage::ImageRgb8(crop_rgb).to_luma8();
+                let descriptor = compute_face_descriptor(&crop_gray, 0.5, 0.5, 1.0, 1.0);
                 Some(DetectedFace {
                     x: cx,
                     y: cy,
