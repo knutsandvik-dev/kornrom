@@ -3,10 +3,12 @@
 // Smart Snap Guides, Grid Overlay, Z-order, Tabbed Inspector, Save/Load, Undo/Redo, CMYK/RGB & PDF Export.
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
+  api,
   exportPrintLayoutPdf,
   loadLayoutProject,
   saveLayoutProject,
   thumbUrl,
+  type CollectionInfo,
   type FileEntry,
   type PrintFontFamily,
   type PrintImposition,
@@ -553,6 +555,18 @@ export class LayoutModule {
 
   private pool: FileEntry[] = [];
   private poolLimit = 120;
+  private collections: CollectionInfo[] = [];
+  private activeCollectionId: number | null = null;
+  private collectionFileIds: Set<number> | null = null;
+  private collectionFilesMap = new Map<number, FileEntry>();
+  private poolMinRating = 0;
+  private poolPickedOnly = false;
+  private readonly poolColSel = document.createElement("select");
+  private readonly poolCountEl = document.createElement("span");
+  private readonly poolNewColRow = document.createElement("div");
+  private readonly poolNewColInput = document.createElement("input");
+  private readonly poolFilterBtns: HTMLButtonElement[] = [];
+  private readonly poolSaveUsedBtn = document.createElement("button");
   private pages: PageState[] = [];
   private activePage = 0;
   private activeSlot = 0;
@@ -1394,20 +1408,220 @@ export class LayoutModule {
   private buildPhotosPane(): HTMLElement {
     const pane = document.createElement("div");
     pane.className = "kr-lay-tab-pane";
+
+    // Samlingsvelger + "+ Ny" + "Lagre brukte"
+    const colBar = document.createElement("div");
+    colBar.className = "kr-lay-col-bar";
+    this.poolColSel.className = "kr-lay-col-select";
+    this.poolColSel.setAttribute("aria-label", t("lay.col.label"));
+    this.poolColSel.addEventListener("change", () => {
+      const val = this.poolColSel.value;
+      void this.selectCollection(val ? Number(val) : null);
+    });
+    const newColBtn = document.createElement("button");
+    newColBtn.type = "button";
+    newColBtn.className = "kr-lay-btn kr-lay-col-btn";
+    newColBtn.textContent = t("lay.col.new");
+    newColBtn.title = t("lay.col.newTip");
+    newColBtn.addEventListener("click", () => {
+      this.poolNewColRow.hidden = !this.poolNewColRow.hidden;
+      if (!this.poolNewColRow.hidden) {
+        this.poolNewColInput.value = "";
+        this.poolNewColInput.focus();
+      }
+    });
+    colBar.append(this.poolColSel, newColBtn);
+
+    // Inline "+ Ny samling" (ingen window.prompt)
+    this.poolNewColRow.className = "kr-lay-col-new-row";
+    this.poolNewColRow.hidden = true;
+    this.poolNewColInput.type = "text";
+    this.poolNewColInput.placeholder = t("lay.col.namePh");
+    this.poolNewColInput.className = "kr-lay-col-input";
+    const createColBtn = document.createElement("button");
+    createColBtn.type = "button";
+    createColBtn.className = "kr-lay-btn is-primary kr-lay-col-btn";
+    createColBtn.textContent = t("lay.col.create");
+    const doCreateCol = async () => {
+      const name = this.poolNewColInput.value.trim();
+      if (!name) return;
+      createColBtn.disabled = true;
+      try {
+        const created = await api.createCollection(name);
+        this.poolNewColRow.hidden = true;
+        await this.refreshCollections();
+        await this.selectCollection(created.id);
+        this.statusEl.textContent = t("lay.col.created", { name: created.name });
+      } catch (err) {
+        this.statusEl.textContent = String(err);
+      } finally {
+        createColBtn.disabled = false;
+      }
+    };
+    createColBtn.addEventListener("click", () => void doCreateCol());
+    this.poolNewColInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); void doCreateCol(); }
+      else if (ev.key === "Escape") { ev.stopPropagation(); this.poolNewColRow.hidden = true; }
+    });
+    this.poolNewColRow.append(this.poolNewColInput, createColBtn);
+
+    // Filterrad: Alle · Plukket · ≥1★ · ≥3★ · ≥5★
+    const filterBar = document.createElement("div");
+    filterBar.className = "kr-lay-filter-bar";
+    this.poolFilterBtns.length = 0;
+    const mkFilter = (label: string, title: string, isActive: () => boolean, onClick: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "kr-lay-filter-pill";
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener("click", () => { onClick(); this.syncPoolFilterBtns(); this.renderPool(); });
+      b.dataset.active = String(isActive());
+      this.poolFilterBtns.push(b);
+      return b;
+    };
+    filterBar.append(
+      mkFilter(t("lay.filter.all"), t("lay.filter.all"), () => !this.poolPickedOnly && this.poolMinRating === 0, () => { this.poolPickedOnly = false; this.poolMinRating = 0; }),
+      mkFilter("⚑", t("lay.filter.picked"), () => this.poolPickedOnly, () => { this.poolPickedOnly = !this.poolPickedOnly; }),
+      mkFilter("≥1★", t("lay.filter.stars", { n: 1 }), () => this.poolMinRating === 1, () => { this.poolMinRating = this.poolMinRating === 1 ? 0 : 1; }),
+      mkFilter("≥3★", t("lay.filter.stars", { n: 3 }), () => this.poolMinRating === 3, () => { this.poolMinRating = this.poolMinRating === 3 ? 0 : 3; }),
+      mkFilter("5★", t("lay.filter.stars", { n: 5 }), () => this.poolMinRating === 5, () => { this.poolMinRating = this.poolMinRating === 5 ? 0 : 5; }),
+    );
+    this.syncPoolFilterBtns();
+
+    // Handlingsrad: antall + "Lagre brukte i samling" + "Auto-fyll"
     const top = document.createElement("div");
-    top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;";
-    const hint = document.createElement("span");
-    hint.style.cssText = "font-size:10.5px;color:var(--muted);";
-    hint.textContent = t("lay.poolDragHint");
+    top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;";
+    this.poolCountEl.style.cssText = "font-size:10.5px;color:var(--muted);";
+    this.poolCountEl.textContent = t("lay.poolDragHint");
+    const acts = document.createElement("div");
+    acts.style.cssText = "display:flex;gap:4px;";
+    this.poolSaveUsedBtn.type = "button";
+    this.poolSaveUsedBtn.className = "kr-lay-btn";
+    this.poolSaveUsedBtn.style.cssText = "padding:3px 7px;font-size:10px;";
+    this.poolSaveUsedBtn.textContent = t("lay.col.addUsed");
+    this.poolSaveUsedBtn.title = t("lay.col.addUsedTip");
+    this.poolSaveUsedBtn.addEventListener("click", () => void this.addUsedToActiveCollection());
     const autoFillBtn = document.createElement("button");
     autoFillBtn.type = "button"; autoFillBtn.className = "kr-lay-btn";
-    autoFillBtn.style.cssText = "padding:4px 8px;font-size:10.5px;";
+    autoFillBtn.style.cssText = "padding:3px 7px;font-size:10px;";
     autoFillBtn.textContent = t("lay.autoFill");
     autoFillBtn.addEventListener("click", () => { this.pushUndo(); this.autoFillPages(); });
-    top.append(hint, autoFillBtn);
+    acts.append(this.poolSaveUsedBtn, autoFillBtn);
+    top.append(this.poolCountEl, acts);
+
     this.poolGrid.className = "kr-lay-pool";
-    pane.append(top, this.poolGrid);
+    pane.append(colBar, this.poolNewColRow, filterBar, top, this.poolGrid);
     return pane;
+  }
+
+  private syncPoolFilterBtns(): void {
+    const states = [
+      !this.poolPickedOnly && this.poolMinRating === 0,
+      this.poolPickedOnly,
+      this.poolMinRating === 1,
+      this.poolMinRating === 3,
+      this.poolMinRating === 5,
+    ];
+    this.poolFilterBtns.forEach((b, i) => {
+      b.classList.toggle("is-active", Boolean(states[i]));
+    });
+  }
+
+  private async refreshCollections(): Promise<void> {
+    try {
+      this.collections = await api.listCollections();
+    } catch {
+      this.collections = [];
+    }
+    this.poolColSel.replaceChildren();
+    const allOpt = document.createElement("option");
+    allOpt.value = "";
+    allOpt.textContent = t("lay.col.allPhotos", { n: this.pool.length });
+    this.poolColSel.append(allOpt);
+    for (const c of this.collections) {
+      const opt = document.createElement("option");
+      opt.value = String(c.id);
+      opt.textContent = `${c.name} (${c.count})`;
+      this.poolColSel.append(opt);
+    }
+    this.poolColSel.value =
+      this.activeCollectionId !== null && this.collections.some((c) => c.id === this.activeCollectionId)
+        ? String(this.activeCollectionId)
+        : "";
+    this.poolSaveUsedBtn.disabled = !this.poolColSel.value;
+  }
+
+  private async selectCollection(id: number | null): Promise<void> {
+    this.activeCollectionId = id;
+    this.poolColSel.value = id !== null ? String(id) : "";
+    this.poolSaveUsedBtn.disabled = id === null;
+    if (id === null) {
+      this.collectionFileIds = null;
+      this.collectionFilesMap.clear();
+      this.renderPool();
+      return;
+    }
+    try {
+      const files = await api.listCollectionFiles(id, "name");
+      this.collectionFileIds = new Set(files.map((f) => f.id));
+      this.collectionFilesMap = new Map(files.map((f) => [f.id, f]));
+      // Sørg for at bilder fra samlingen også er slått opp i pool ved dra-og-slipp!
+      for (const f of files) {
+        if (!this.pool.some((p) => p.id === f.id)) this.pool.push(f);
+      }
+    } catch (err) {
+      this.collectionFileIds = null;
+      this.collectionFilesMap.clear();
+      this.statusEl.textContent = String(err);
+    }
+    this.poolLimit = 120;
+    this.renderPool();
+  }
+
+  private async addUsedToActiveCollection(): Promise<void> {
+    if (this.activeCollectionId === null) {
+      this.statusEl.textContent = t("lay.col.pickFirst");
+      return;
+    }
+    const ids = Array.from(new Set(this.pages.flatMap((p) => p.slotFiles.filter((x): x is number => x != null))));
+    if (!ids.length) return;
+    try {
+      const added = await api.collectionAdd(this.activeCollectionId, ids);
+      await this.refreshCollections();
+      await this.selectCollection(this.activeCollectionId);
+      this.statusEl.textContent = t("lay.col.addedCount", { n: added });
+    } catch (err) {
+      this.statusEl.textContent = String(err);
+    }
+  }
+
+  private visiblePool(): FileEntry[] {
+    let base: FileEntry[] =
+      this.collectionFileIds !== null
+        ? Array.from(this.collectionFileIds)
+            .map((id) => this.pool.find((f) => f.id === id) ?? this.collectionFilesMap.get(id))
+            .filter((f): f is FileEntry => Boolean(f))
+        : this.pool;
+    if (this.poolPickedOnly) base = base.filter((f) => f.flag === 1);
+    if (this.poolMinRating > 0) base = base.filter((f) => f.rating >= this.poolMinRating);
+    return base;
+  }
+
+  private async updateFileMark(file: FileEntry, patch: { rating?: number; flag?: number }): Promise<void> {
+    try {
+      await api.setFileMarks([file.id], patch);
+      if (patch.rating !== undefined) file.rating = patch.rating;
+      if (patch.flag !== undefined) file.flag = patch.flag;
+      const inCol = this.collectionFilesMap.get(file.id);
+      if (inCol) {
+        if (patch.rating !== undefined) inCol.rating = patch.rating;
+        if (patch.flag !== undefined) inCol.flag = patch.flag;
+      }
+      this.renderPool();
+    } catch (err) {
+      this.statusEl.textContent = String(err);
+    }
   }
 
   private setTool(tool: ToolId): void {
@@ -1459,6 +1673,12 @@ export class LayoutModule {
     window.dispatchEvent(new CustomEvent("kornrom:layout-opened"));
     this.dialog.showModal();
     this.renderAll();
+    void this.refreshCollections().then(() => {
+      if (this.activeCollectionId !== null && this.collections.some((c) => c.id === this.activeCollectionId)) {
+        return this.selectCollection(this.activeCollectionId);
+      }
+      return undefined;
+    });
   }
 
   close(): void {
@@ -2274,8 +2494,22 @@ export class LayoutModule {
   private renderPool(): void {
     const usedCount = new Map<number, number>();
     for (const p of this.pages) for (const id of p.slotFiles) if (id != null) usedCount.set(id, (usedCount.get(id) ?? 0) + 1);
-    const visible = this.pool.slice(0, this.poolLimit);
-    const nodes: HTMLElement[] = visible.map((file) => {
+    const filtered = this.visiblePool();
+    this.poolCountEl.textContent = t("lay.poolCount", { n: filtered.length });
+    const visible = filtered.slice(0, this.poolLimit);
+    const nodes: HTMLElement[] = [];
+
+    if (!visible.length) {
+      const empty = document.createElement("div");
+      empty.className = "kr-lay-pool-empty";
+      empty.textContent = t("lay.poolEmptyFiltered");
+      nodes.push(empty);
+    }
+
+    for (const file of visible) {
+      const card = document.createElement("div");
+      card.className = `kr-lay-pool-card${file.flag === 1 ? " is-picked" : file.flag === -1 ? " is-rejected" : ""}`;
+
       const btn = document.createElement("button"); btn.type = "button"; btn.draggable = true;
       const count = usedCount.get(file.id) ?? 0;
       btn.className = `kr-lay-pool-item${count > 0 ? " is-used" : ""}`;
@@ -2300,12 +2534,66 @@ export class LayoutModule {
         this.activeSlot = (slotIdx + 1) % slots.length;
         this.renderAll();
       });
-      return btn;
-    });
-    if (this.pool.length > this.poolLimit) {
+
+      // Kompakt vurderingslinje: 1–5★ + Plukk-flagg + legg i/fjern fra aktiv samling
+      const meta = document.createElement("div");
+      meta.className = "kr-lay-pool-meta";
+      const stars = document.createElement("span");
+      stars.className = "kr-lay-stars";
+      for (let s = 1; s <= 5; s++) {
+        const sb = document.createElement("button");
+        sb.type = "button";
+        sb.className = `kr-lay-star${file.rating >= s ? " is-on" : ""}`;
+        sb.textContent = "★";
+        sb.title = `${s}★`;
+        sb.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          void this.updateFileMark(file, { rating: file.rating === s ? 0 : s });
+        });
+        stars.append(sb);
+      }
+      const actions = document.createElement("span");
+      actions.className = "kr-lay-pool-acts";
+      const flagBtn = document.createElement("button");
+      flagBtn.type = "button";
+      flagBtn.className = `kr-lay-mini-act${file.flag === 1 ? " is-picked" : ""}`;
+      flagBtn.textContent = "⚑";
+      flagBtn.title = t("lay.filter.picked");
+      flagBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void this.updateFileMark(file, { flag: file.flag === 1 ? 0 : 1 });
+      });
+      actions.append(flagBtn);
+      if (this.activeCollectionId !== null) {
+        const inCol = this.collectionFileIds?.has(file.id) ?? false;
+        const colBtn = document.createElement("button");
+        colBtn.type = "button";
+        colBtn.className = `kr-lay-mini-act${inCol ? " is-on" : ""}`;
+        colBtn.textContent = inCol ? "−" : "+";
+        colBtn.title = inCol ? t("lay.col.removeOne") : t("lay.col.addOne");
+        colBtn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (this.activeCollectionId === null) return;
+          try {
+            if (inCol) await api.collectionRemove(this.activeCollectionId, [file.id]);
+            else await api.collectionAdd(this.activeCollectionId, [file.id]);
+            await this.refreshCollections();
+            await this.selectCollection(this.activeCollectionId);
+          } catch (err) {
+            this.statusEl.textContent = String(err);
+          }
+        });
+        actions.append(colBtn);
+      }
+      meta.append(stars, actions);
+      card.append(btn, meta);
+      nodes.push(card);
+    }
+
+    if (filtered.length > this.poolLimit) {
       const more = document.createElement("button"); more.type = "button"; more.className = "kr-lay-btn";
       more.style.cssText = "grid-column:1 / -1;padding:6px;font-size:11px;";
-      more.textContent = `+ ${Math.min(120, this.pool.length - this.poolLimit)} / ${this.pool.length - this.poolLimit}`;
+      more.textContent = `+ ${Math.min(120, filtered.length - this.poolLimit)} / ${filtered.length - this.poolLimit}`;
       more.addEventListener("click", () => { this.poolLimit += 120; this.renderPool(); });
       nodes.push(more);
     }
