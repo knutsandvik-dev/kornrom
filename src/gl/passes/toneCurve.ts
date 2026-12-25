@@ -5,12 +5,14 @@
 // 2. sRGB-koding.
 // 3. S-kurve rundt PIVOT (≈ mellomgrå i sRGB). Kontrast ≥ 1: potens-S med myk tå og skulder.
 //    Kontrast < 1: lineær utflating rundt pivot (løfter svart, demper hvitt).
-// RAW får litt grunnkontrast (BASE_RAW) slik at bildet ikke ser flatt ut ved 0.
+// RAW får en kamera-lik grunnkurve (BASE_RAW_EV, BASE_RAW) så bildet ikke ser mørkt og flatt ut ved 0.
 import type { PixelPass } from "../pass";
 
-const KNEE = 0.8;
+const KNEE = 0.72;
 const PIVOT = 0.46;
-const BASE_RAW = 1.15;
+const BASE_RAW = 1.24;
+/** Lett grunnlyft i EV for lineær RAW (LibRaw bruker no_auto_bright = 1). */
+const BASE_RAW_EV = 0.28;
 /** Kontrast ±100 → faktor 2^(±0.75). */
 const CONTRAST_RANGE = 0.75;
 
@@ -38,6 +40,7 @@ uniform float uFilmStrength;
 uniform float uFilmExposure;
 const float TC_KNEE = ${KNEE.toFixed(4)};
 const float TC_PIVOT = ${PIVOT.toFixed(4)};
+const float TC_RAW_GAIN = ${Math.pow(2, BASE_RAW_EV).toFixed(4)};
 
 vec3 softShoulder(vec3 c) {
   vec3 over = max(c - TC_KNEE, 0.0);
@@ -54,7 +57,7 @@ vec3 pass_tone_curve(vec3 c) {
    vec3 film = clamp(texture(uFilmTex, code * (32.0 / 33.0) + 0.5 / 33.0).rgb, 0.0, 1.0);
    if (uFilmStrength >= 0.9999) return film;
    vec3 normal = c;
-   if (uShoulder > 0.5) normal = softShoulder(normal);
+   if (uShoulder > 0.5) normal = softShoulder(normal * TC_RAW_GAIN);
    normal = srgbEncode(normal);
    if (uCurveExp < 1.0) normal = clamp(TC_PIVOT + (normal - TC_PIVOT) * uCurveExp, 0.0, 1.0);
    else {
@@ -64,7 +67,7 @@ vec3 pass_tone_curve(vec3 c) {
    }
    return mix(normal, film, uFilmStrength);
  }
-  if (uShoulder > 0.5) c = softShoulder(c);
+  if (uShoulder > 0.5) c = softShoulder(c * TC_RAW_GAIN);
   vec3 t = srgbEncode(c);
   if (uCurveExp < 1.0) {
     return clamp(TC_PIVOT + (t - TC_PIVOT) * uCurveExp, 0.0, 1.0);
