@@ -33,6 +33,7 @@ import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog
 import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
+import { maybeSendDailyPing } from "./api";
 import { openMapDialog } from "./library/mapView";
 import { openFacesDialog } from "./library/facesView";
 import { initCommandPalette } from "./ui/commandPalette";
@@ -2066,6 +2067,7 @@ void syncCatalogSettings();
   if (!maybeOpenSetupWizard(state.roots.length, () => void refreshAll(true))) {
     maybeOpenOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback"));
   }
+  void maybeSendDailyPing().catch(() => {});
 
 }
 

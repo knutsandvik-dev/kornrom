@@ -28,6 +28,8 @@ pub struct AppConfig {
     pub auto_backup_keep: usize,
     pub telemetry_opt_in: bool,
     pub telemetry_endpoint: Option<String>,
+    pub telemetry_read_token: Option<String>,
+    pub telemetry_last_ping_day: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -45,6 +47,8 @@ impl Default for AppConfig {
             auto_backup_keep: DEFAULT_AUTO_BACKUP_KEEP,
             telemetry_opt_in: false,
             telemetry_endpoint: None,
+            telemetry_read_token: None,
+            telemetry_last_ping_day: None,
         }
     }
 }
@@ -64,6 +68,7 @@ pub struct AppConfigView {
     pub auto_backup_keep: usize,
     pub telemetry_opt_in: bool,
     pub telemetry_endpoint: Option<String>,
+    pub telemetry_read_token: Option<String>,
     pub effective_backup_dir: String,
     pub default_backup_dir: String,
     pub data_dir: String,
@@ -165,6 +170,14 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
             .clamp(MIN_AUTO_BACKUP_KEEP, MAX_AUTO_BACKUP_KEEP),
         telemetry_opt_in: cfg.telemetry_opt_in,
         telemetry_endpoint,
+        telemetry_read_token: cfg
+            .telemetry_read_token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty()),
+        telemetry_last_ping_day: cfg
+            .telemetry_last_ping_day
+            .map(|d| d.trim().to_string())
+            .filter(|d| d.len() == 10),
     })
 }
 
@@ -242,6 +255,7 @@ fn to_view(data_dir: &Path, doc_dir: &Path, cfg: AppConfig) -> AppConfigView {
         auto_backup_keep: cfg.auto_backup_keep,
         telemetry_opt_in: cfg.telemetry_opt_in,
         telemetry_endpoint: cfg.telemetry_endpoint,
+        telemetry_read_token: cfg.telemetry_read_token,
         effective_backup_dir: effective.display().to_string(),
         default_backup_dir: default_dir.display().to_string(),
         data_dir: data_dir.display().to_string(),
@@ -367,6 +381,8 @@ mod tests {
             default_negative_mode: "bw".into(),
             telemetry_opt_in: false,
             telemetry_endpoint: None,
+            telemetry_read_token: None,
+            telemetry_last_ping_day: None,
         };
         let saved = save_to_dir(&data, cfg).unwrap();
         assert_eq!(saved.auto_backup_keep, MAX_AUTO_BACKUP_KEEP);

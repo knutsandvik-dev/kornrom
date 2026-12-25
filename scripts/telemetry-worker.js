@@ -1,10 +1,17 @@
 // Valgfri GDPR-vennlig teller (Cloudflare Worker + KV).
 // Lagrer ALDRI IP-adresse, bruker-ID eller cookies. Teller kun versjon, OS og grov landkode.
-// Deploy: bind et KV-navnerom som `STATS` og sett URL-en i Skimre → Innstillinger → Sikkerhetskopi og data.
+// Deploy: bind et KV-navnerom som `STATS`.
+// Valgfritt: legg til Secret `STATS_READ_TOKEN` for å beskytte GET-lesing med Bearer-token.
 
 export default {
   async fetch(request, env) {
     if (request.method === "GET") {
+      if (env.STATS_READ_TOKEN) {
+        const auth = request.headers.get("Authorization") || "";
+        if (auth !== `Bearer ${env.STATS_READ_TOKEN}`) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+      }
       const list = await env.STATS.list();
       const out = {};
       for (const k of list.keys) {

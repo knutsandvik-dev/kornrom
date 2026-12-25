@@ -410,6 +410,7 @@ export interface AppConfig {
   autoBackupKeep: number;
   telemetryOptIn: boolean;
   telemetryEndpoint: string | null;
+  telemetryReadToken?: string | null;
 }
 
 export interface AppConfigView extends AppConfig {
@@ -957,6 +958,28 @@ export function facesDetectLocal(opts?: {
   limit?: number;
 }): Promise<FaceDetectResult> {
   return invoke<FaceDetectResult>("faces_detect_local", opts ?? {});
+}
+
+export interface StatEntry {
+  key: string;
+  count: number;
+}
+
+export interface UsageStats {
+  endpoint: string;
+  totalPings: number;
+  byDay: StatEntry[];
+  byOs: StatEntry[];
+  byVersion: StatEntry[];
+  byCountry: StatEntry[];
+}
+
+export function maybeSendDailyPing(): Promise<boolean> {
+  return invoke<boolean>("maybe_send_daily_ping");
+}
+
+export function getUsageStats(): Promise<UsageStats> {
+  return invoke<UsageStats>("get_usage_stats");
 }
 
 export function facesSuggestMatches(minSimilarity?: number): Promise<FaceMatchSuggestion[]> {

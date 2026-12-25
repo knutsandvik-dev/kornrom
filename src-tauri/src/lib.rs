@@ -172,6 +172,8 @@ pub fn run() {
             update_check::open_release_url,
             update_check::get_release_downloads,
             telemetry::send_anonymous_ping,
+            telemetry::maybe_send_daily_ping,
+            telemetry::get_usage_stats,
             lensfun::lensfun_status,
             lensfun::lensfun_update_db,
             lensfun::lensfun_match_lens,

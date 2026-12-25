@@ -1,6 +1,6 @@
 // Rich, searchable Help, About & Sortable Feedback module for Skimre.
 import "./helpDialog.css";
-import { api, getReleaseDownloads, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl, type ReleaseDownloadSummary } from "../api";
+import { api, getReleaseDownloads, getUsageStats, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl, type ReleaseDownloadSummary, type StatEntry, type UsageStats } from "../api";
 import { t, getLocale, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
@@ -11,7 +11,7 @@ interface HelpSection {
   labelKey: I18nKey;
   bodyKey: I18nKey;
   tipKey?: I18nKey;
-  kind?: "normal" | "about" | "feedback";
+  kind?: "normal" | "about" | "stats" | "feedback";
   sepBefore?: boolean;
 }
 
@@ -25,6 +25,7 @@ const SECTIONS: HelpSection[] = [
   { id: "export", labelKey: "help.tab.export", bodyKey: "help.export.body" },
   { id: "safety", labelKey: "help.tab.safety", bodyKey: "help.safety.body" },
   { id: "about", labelKey: "help.tab.about", bodyKey: "help.about.moreBody", kind: "about", sepBefore: true },
+  { id: "stats", labelKey: "help.tab.stats", bodyKey: "help.stats.intro", kind: "stats" },
   { id: "feedback", labelKey: "help.fb.btn", bodyKey: "help.fb.intro", kind: "feedback" },
 ];
 
@@ -96,7 +97,7 @@ export function openHelpDialog(initialSection = "start"): void {
 
   let currentId = initialSection;
   let query = "";
-  let appVer = "0.3.0-beta.61";
+  let appVer = "0.3.0-beta.62";
   let appBuildSha = "";
   let appBuildDate = "";
   let appOs = "linux";
@@ -429,7 +430,66 @@ export function openHelpDialog(initialSection = "start"): void {
       updCard.append(errP);
     }
 
-    // Anonymous GitHub Releases download stats (fetched ONLY when clicked — zero background calls).
+
+
+    const addBlock = (titleKey: I18nKey, bodyKey: I18nKey, extra?: HTMLElement): void => {
+      const sec = document.createElement("section");
+      sec.className = "kr-help-section";
+      const h = document.createElement("h3");
+      h.textContent = t(titleKey);
+      sec.append(h, renderFormattedBody(t(bodyKey)));
+      if (extra) sec.append(extra);
+      wrap.append(sec);
+    };
+
+    const contactRow = document.createElement("div");
+    contactRow.className = "kr-help-about-btns";
+    const mailLink = document.createElement("button");
+    mailLink.type = "button";
+    mailLink.className = "kr-help-btn";
+    mailLink.textContent = `✉ ${FEEDBACK_EMAIL}`;
+    mailLink.addEventListener("click", () => openMail(`mailto:${FEEDBACK_EMAIL}`));
+    const goFb = document.createElement("button");
+    goFb.type = "button";
+    goFb.className = "kr-help-btn primary";
+    goFb.textContent = t("help.fb.title");
+    goFb.addEventListener("click", () => {
+      currentId = "feedback";
+      render();
+    });
+    const goStats = document.createElement("button");
+    goStats.type = "button";
+    goStats.className = "kr-help-btn";
+    goStats.textContent = t("help.stats.openBtn");
+    goStats.addEventListener("click", () => {
+      currentId = "stats";
+      render();
+    });
+    contactRow.append(mailLink, goFb, goStats);
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "kr-help-about-btns";
+    const dataBtn = document.createElement("button");
+    dataBtn.type = "button";
+    dataBtn.className = "kr-help-btn";
+    dataBtn.textContent = t("help.about.openData");
+    dataBtn.addEventListener("click", () => { void openDataFolder().catch(() => {}); });
+    const backupBtn = document.createElement("button");
+    backupBtn.type = "button";
+    backupBtn.className = "kr-help-btn";
+    backupBtn.textContent = t("help.about.openBackup");
+    backupBtn.addEventListener("click", () => { void openBackupFolder().catch(() => {}); });
+    btnRow.append(dataBtn, backupBtn);
+
+    wrap.append(hero, updCard);
+    addBlock("help.about.moreTitle", "help.about.moreBody", contactRow);
+    addBlock("help.about.techTitle", "help.about.techBody");
+    addBlock("help.about.licenseTitle", "help.about.licenseBody");
+    addBlock("help.about.whereTitle", "help.about.whereBody", btnRow);
+    return wrap;
+  };
+
+  const renderDownloadsCard = (): HTMLElement => {
     const dlCard = document.createElement("div");
     dlCard.className = "kr-update-card";
     const dlHead = document.createElement("div");
@@ -463,16 +523,12 @@ export function openHelpDialog(initialSection = "start"): void {
         dlBody.append(sumP);
         if (s.recent.length > 0) {
           const tbl = document.createElement("table");
-          tbl.style.width = "100%";
-          tbl.style.borderCollapse = "collapse";
-          tbl.style.fontSize = "11.5px";
+          tbl.className = "kr-stats-table";
           const hdr = document.createElement("tr");
           for (const h of [t("help.downloads.colVer"), t("help.downloads.colTotal"), "Linux", "Win", "macOS"]) {
             const th = document.createElement("th");
             th.textContent = h;
             th.style.textAlign = h === t("help.downloads.colVer") ? "left" : "right";
-            th.style.padding = "2px 4px";
-            th.style.borderBottom = "1px solid var(--border-subtle, rgba(255,255,255,0.1))";
             hdr.append(th);
           }
           tbl.append(hdr);
@@ -482,7 +538,6 @@ export function openHelpDialog(initialSection = "start"): void {
               const td = document.createElement("td");
               td.textContent = val;
               td.style.textAlign = idx === 0 ? "left" : "right";
-              td.style.padding = "2px 4px";
               tr.append(td);
             }
             tbl.append(tr);
@@ -498,59 +553,108 @@ export function openHelpDialog(initialSection = "start"): void {
     });
     dlHead.append(dlTitle, dlBtn);
     dlCard.append(dlHead, dlBody);
-    wrap.append(dlCard);
+    return dlCard;
+  };
 
-    const addBlock = (titleKey: I18nKey, bodyKey: I18nKey, extra?: HTMLElement): void => {
-      const sec = document.createElement("section");
-      sec.className = "kr-help-section";
-      const h = document.createElement("h3");
-      h.textContent = t(titleKey);
-      sec.append(h, renderFormattedBody(t(bodyKey)));
-      if (extra) sec.append(extra);
-      wrap.append(sec);
-    };
+  const renderBarBlock = (title: string, entries: StatEntry[]): HTMLElement => {
+    const block = document.createElement("div");
+    block.className = "kr-stats-block";
+    const h = document.createElement("h4");
+    h.textContent = title;
+    block.append(h);
+    if (entries.length === 0) {
+      const p = document.createElement("p");
+      p.className = "kr-stats-empty";
+      p.textContent = t("help.stats.empty");
+      block.append(p);
+      return block;
+    }
+    const max = Math.max(1, ...entries.map((e) => e.count));
+    for (const e of entries.slice(0, 14)) {
+      const row = document.createElement("div");
+      row.className = "kr-stats-bar-row";
+      const lbl = document.createElement("span");
+      lbl.className = "kr-stats-bar-key";
+      lbl.textContent = e.key;
+      const track = document.createElement("div");
+      track.className = "kr-stats-bar-track";
+      const fill = document.createElement("div");
+      fill.className = "kr-stats-bar-fill";
+      fill.style.width = `${Math.max(4, Math.round((e.count / max) * 100))}%`;
+      track.append(fill);
+      const val = document.createElement("span");
+      val.className = "kr-stats-bar-val";
+      val.textContent = String(e.count);
+      row.append(lbl, track, val);
+      block.append(row);
+    }
+    return block;
+  };
 
-    const contactRow = document.createElement("div");
-    contactRow.className = "kr-help-about-btns";
-    const mailLink = document.createElement("button");
-    mailLink.type = "button";
-    mailLink.className = "kr-help-btn";
-    mailLink.textContent = `✉ ${FEEDBACK_EMAIL}`;
-    mailLink.addEventListener("click", () => openMail(`mailto:${FEEDBACK_EMAIL}`));
-    const goFb = document.createElement("button");
-    goFb.type = "button";
-    goFb.className = "kr-help-btn primary";
-    goFb.textContent = t("help.fb.title");
-    goFb.addEventListener("click", () => {
-      currentId = "feedback";
-      render();
+  const renderStats = (): HTMLElement => {
+    const wrap = document.createElement("div");
+    wrap.className = "kr-help-section";
+    const h = document.createElement("h3");
+    h.textContent = t("help.stats.title");
+    const intro = document.createElement("p");
+    intro.textContent = t("help.stats.intro");
+
+    const usageCard = document.createElement("div");
+    usageCard.className = "kr-update-card";
+    const uHead = document.createElement("div");
+    uHead.className = "kr-update-card-head";
+    const uTitle = document.createElement("div");
+    uTitle.className = "kr-update-card-title";
+    uTitle.textContent = t("help.stats.usageTitle");
+    const uBtn = document.createElement("button");
+    uBtn.type = "button";
+    uBtn.className = "kr-help-btn primary";
+    uBtn.textContent = t("help.stats.fetch");
+    const uBody = document.createElement("div");
+    uBody.className = "kr-update-notes";
+    uBody.textContent = t("help.stats.hint");
+
+    uBtn.addEventListener("click", async () => {
+      uBtn.disabled = true;
+      uBtn.textContent = t("help.stats.loading");
+      try {
+        const s: UsageStats = await getUsageStats();
+        uBody.replaceChildren();
+        const kpi = document.createElement("div");
+        kpi.className = "kr-stats-kpi";
+        const num = document.createElement("strong");
+        num.textContent = String(s.totalPings);
+        const cap = document.createElement("span");
+        cap.textContent = `${t("help.stats.total")} · ${s.endpoint}`;
+        kpi.append(num, cap);
+        uBody.append(kpi);
+
+        const grid = document.createElement("div");
+        grid.className = "kr-stats-grid";
+        grid.append(
+          renderBarBlock(t("help.stats.byOs"), s.byOs),
+          renderBarBlock(t("help.stats.byVer"), s.byVersion),
+          renderBarBlock(t("help.stats.byCountry"), s.byCountry),
+          renderBarBlock(t("help.stats.byDay"), s.byDay),
+        );
+        uBody.append(grid);
+      } catch (err) {
+        uBody.textContent = String(err);
+      } finally {
+        uBtn.disabled = false;
+        uBtn.textContent = t("help.stats.fetch");
+      }
     });
-    contactRow.append(mailLink, goFb);
+    uHead.append(uTitle, uBtn);
+    usageCard.append(uHead, uBody);
 
-    const btnRow = document.createElement("div");
-    btnRow.className = "kr-help-about-btns";
-    const dataBtn = document.createElement("button");
-    dataBtn.type = "button";
-    dataBtn.className = "kr-help-btn";
-    dataBtn.textContent = t("help.about.openData");
-    dataBtn.addEventListener("click", () => { void openDataFolder().catch(() => {}); });
-    const backupBtn = document.createElement("button");
-    backupBtn.type = "button";
-    backupBtn.className = "kr-help-btn";
-    backupBtn.textContent = t("help.about.openBackup");
-    backupBtn.addEventListener("click", () => { void openBackupFolder().catch(() => {}); });
-    btnRow.append(dataBtn, backupBtn);
-
-    wrap.append(hero, updCard);
-    addBlock("help.about.moreTitle", "help.about.moreBody", contactRow);
-    addBlock("help.about.techTitle", "help.about.techBody");
-    addBlock("help.about.licenseTitle", "help.about.licenseBody");
-    addBlock("help.about.whereTitle", "help.about.whereBody", btnRow);
+    wrap.append(h, intro, usageCard, renderDownloadsCard());
     return wrap;
   };
 
   const renderSection = (sec: HelpSection): HTMLElement => {
     if (sec.kind === "about") return renderAbout();
+    if (sec.kind === "stats") return renderStats();
     if (sec.kind === "feedback") return renderFeedback();
     const box = document.createElement("section");
     box.className = "kr-help-section";

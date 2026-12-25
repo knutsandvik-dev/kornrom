@@ -104,6 +104,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   let autoBackupKeep = 14;
   let telemetryOptIn = false;
   let telemetryEndpoint: string | null = null;
+  let telemetryReadToken: string | null = null;
   let editorMode: "simple" | "advanced" = "simple";
   let proofingBg: "dark" | "gray" | "light" = "dark";
   let activeTab: TabId = "paths";
@@ -571,9 +572,20 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const telEndpointInput = document.createElement("input");
   telEndpointInput.type = "url";
   telEndpointInput.className = "kr-settings-path";
-  telEndpointInput.placeholder = "https://stats.eksempel.eu/ping";
+  telEndpointInput.placeholder = "https://skimre-stats.knut-sandvik.workers.dev";
   telEndpointInput.addEventListener("input", () => {
     telemetryEndpoint = telEndpointInput.value.trim() || null;
+  });
+  const telTokenLbl = document.createElement("label");
+  telTokenLbl.className = "kr-settings-hint";
+  telTokenLbl.textContent = t("settings.telemetry.readTokenLbl");
+  const telTokenInput = document.createElement("input");
+  telTokenInput.type = "password";
+  telTokenInput.className = "kr-settings-path";
+  telTokenInput.placeholder = t("settings.telemetry.readTokenPh");
+  telTokenInput.autocomplete = "off";
+  telTokenInput.addEventListener("input", () => {
+    telemetryReadToken = telTokenInput.value.trim() || null;
   });
   const telRow = document.createElement("div");
   telRow.className = "kr-settings-inline";
@@ -597,7 +609,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     }
   });
   telRow.append(telPingBtn);
-  telField.append(telLabel, telLbl, telHint, telEndpointInput, telRow, telReport);
+  telField.append(telLabel, telLbl, telHint, telEndpointInput, telTokenLbl, telTokenInput, telRow, telReport);
 
   backupPane.append(backupPicker.wrap, keepField, toolsField, telField);
 
@@ -1067,6 +1079,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     keepInput.value = String(autoBackupKeep);
     telCb.checked = telemetryOptIn;
     telEndpointInput.value = telemetryEndpoint ?? "";
+    telTokenInput.value = telemetryReadToken ?? "";
     langSeg.sync();
     modeSeg.sync();
     bgSeg.sync();
@@ -1099,6 +1112,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       autoBackupKeep = loaded.autoBackupKeep;
       telemetryOptIn = loaded.telemetryOptIn ?? false;
       telemetryEndpoint = loaded.telemetryEndpoint ?? null;
+      telemetryReadToken = loaded.telemetryReadToken ?? null;
       await loadRootsList();
       void loadLensfunStatus();
       syncUi();
@@ -1127,6 +1141,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         autoBackupKeep: Math.min(200, Math.max(1, Math.round(Number(keepInput.value) || 14))),
         telemetryOptIn,
         telemetryEndpoint,
+        telemetryReadToken,
       });
       loaded = next;
       try {

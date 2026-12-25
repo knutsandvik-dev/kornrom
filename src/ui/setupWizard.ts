@@ -358,6 +358,7 @@ export function openSetupWizard(onDone?: () => void): void {
         autoBackupKeep: loaded?.autoBackupKeep ?? 14,
         telemetryOptIn: loaded?.telemetryOptIn ?? false,
         telemetryEndpoint: loaded?.telemetryEndpoint ?? null,
+        telemetryReadToken: loaded?.telemetryReadToken ?? null,
       });
       try {
         localStorage.setItem(EDITOR_MODE_KEY, editorMode);
