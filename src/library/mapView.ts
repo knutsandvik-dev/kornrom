@@ -133,6 +133,9 @@ export function openMapDialog(opts: MapViewOptions): void {
   trackCanvas.className = "kr-map-track-canvas";
   const pinsLayer = document.createElement("div");
   pinsLayer.className = "kr-map-pins";
+  const crosshairEl = document.createElement("div");
+  crosshairEl.className = "kr-map-crosshair";
+  crosshairEl.hidden = true;
 
   const controls = document.createElement("div");
   controls.className = "kr-map-controls";
@@ -152,7 +155,7 @@ export function openMapDialog(opts: MapViewOptions): void {
   attrEl.textContent = "© OpenStreetMap contributors";
   attrEl.hidden = !useOsm;
 
-  stage.append(canvas, tilesLayer, trackCanvas, pinsLayer, controls, coordsEl, attrEl);
+  stage.append(canvas, tilesLayer, trackCanvas, pinsLayer, crosshairEl, controls, coordsEl, attrEl);
 
   const side = document.createElement("aside");
   side.className = "kr-map-side";
@@ -216,8 +219,16 @@ export function openMapDialog(opts: MapViewOptions): void {
     attrEl.hidden = !useOsm;
   };
 
+  const targetPhotoIds = (): number[] => {
+    const sel = opts.selectedIds();
+    if (sel.length > 0) return sel;
+    return selectedClusterItems.map((p) => p.id);
+  };
+
+  let pickedBySearchOrPan = false;
+
   const syncPlaceBox = (): void => {
-    const ids = opts.selectedIds();
+    const ids = targetPhotoIds();
     placeInfo.textContent = ids.length
       ? t("map.selectedCount", { n: ids.length })
       : t("map.noSelection");
@@ -227,6 +238,27 @@ export function openMapDialog(opts: MapViewOptions): void {
     coordSaveBtn.disabled = ids.length === 0;
     clearGpsBtn.disabled = ids.length === 0;
     stage.classList.toggle("is-placing", placingMode);
+    crosshairEl.hidden = !placingMode && !pickedBySearchOrPan;
+  };
+
+  const applySavedFeedback = async (ids: number[], lat: number, lon: number): Promise<void> => {
+    coordInput.value = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    centerLat = lat;
+    centerLon = lon;
+    pickedBySearchOrPan = false;
+    await reloadData(false);
+    const idSet = new Set(ids);
+    selectedClusterItems = points.filter((p) => idSet.has(p.id));
+    renderSidePhotos();
+    syncPlaceBox();
+    reverseLabel.hidden = false;
+    reverseLabel.textContent = `✓ ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    try {
+      const hit = await mapReverseGeocode(lat, lon);
+      reverseLabel.textContent = hit.offline
+        ? `✓ ${t("map.reverseOffline", { name: hit.displayName })}`
+        : `✓ ${hit.displayName}`;
+    } catch { /* keep coordinate confirmation */ }
   };
 
   const renderSidePhotos = (): void => {
@@ -495,7 +527,10 @@ export function openMapDialog(opts: MapViewOptions): void {
         b.addEventListener("click", (ev) => {
           ev.stopPropagation();
           selectedClusterItems = c.items;
+          coordInput.value = `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`;
+          pickedBySearchOrPan = false;
           renderSidePhotos();
+          syncPlaceBox();
           if (c.items.length > 1 && zoom < 13) {
             centerLat = c.lat;
             centerLon = c.lon;
@@ -567,6 +602,12 @@ export function openMapDialog(opts: MapViewOptions): void {
     if (!placingMode && moved) {
       centerLon = worldXToLon(startCx - dx, zoom);
       centerLat = worldYToLat(startCy - dy, zoom);
+      if (pickedBySearchOrPan || targetPhotoIds().length > 0) {
+        coordInput.value = `${centerLat.toFixed(5)}, ${centerLon.toFixed(5)}`;
+        pickedBySearchOrPan = true;
+        crosshairEl.hidden = false;
+        reverseLabel.hidden = true;
+      }
       renderMap();
     }
   });
@@ -581,12 +622,11 @@ export function openMapDialog(opts: MapViewOptions): void {
       const cy = latToWorldY(centerLat, zoom);
       const lat = worldYToLat(cy + (ev.clientY - rect.top - rect.height / 2), zoom);
       const lon = worldXToLon(cx + (ev.clientX - rect.left - rect.width / 2), zoom);
-      const ids = opts.selectedIds();
+      const ids = targetPhotoIds();
       if (ids.length) {
         await setFileGps(ids, lat, lon).catch(() => {});
         placingMode = false;
-        syncPlaceBox();
-        await reloadData(false);
+        await applySavedFeedback(ids, lat, lon);
       }
     }
   });
@@ -618,26 +658,26 @@ export function openMapDialog(opts: MapViewOptions): void {
   });
 
   coordSaveBtn.addEventListener("click", async () => {
-    const ids = opts.selectedIds();
+    const ids = targetPhotoIds();
     const m = coordInput.value.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
     if (!ids.length || !m) return;
     const lat = Number(m[1]);
     const lon = Number(m[2]);
     try {
       await setFileGps(ids, lat, lon);
-      centerLat = lat;
-      centerLon = lon;
       zoom = Math.max(zoom, 11);
-      await reloadData(false);
+      await applySavedFeedback(ids, lat, lon);
     } catch { /* ignore invalid */ }
   });
 
   clearGpsBtn.addEventListener("click", async () => {
-    const ids = opts.selectedIds();
+    const ids = targetPhotoIds();
     if (!ids.length) return;
     await clearFileGps(ids).catch(() => {});
     selectedClusterItems = [];
+    reverseLabel.hidden = true;
     renderSidePhotos();
+    syncPlaceBox();
     await reloadData(false);
   });
 
@@ -668,6 +708,8 @@ export function openMapDialog(opts: MapViewOptions): void {
             centerLon = hit.lon;
             zoom = Math.max(zoom, 11);
             coordInput.value = `${hit.lat.toFixed(5)}, ${hit.lon.toFixed(5)}`;
+            pickedBySearchOrPan = true;
+            crosshairEl.hidden = false;
             reverseLabel.hidden = false;
             reverseLabel.textContent = hit.offline
               ? t("map.reverseOffline", { name: hit.displayName })
