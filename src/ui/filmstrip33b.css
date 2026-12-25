@@ -37,3 +37,11 @@
 .kr-filmstrip-item:not(.active):focus-within .kr-filmstrip-marks { opacity:1; }
 .kr-filmstrip-item.active .kr-filmstrip-open span:last-child { color:#f1d2a5; }
 .kr-filmstrip-type { font-size:8px; padding:2px 3px; }
+/* Lavere filmstrip på laptop-skjermer med lav høyde (720–780 px) */
+@media (max-height: 780px) {
+  .kr-filmstrip { --kr-filmstrip-img-height: 54px; }
+  .kr-filmstrip-head { min-height: 22px; padding: 1px 8px; }
+  .kr-filmstrip-track { padding: 3px 8px 4px; gap: 5px; }
+  .kr-filmstrip-item { flex-basis: 88px; }
+  .kr-filmstrip-open > span:last-child { padding: 2px 4px 0; font-size: 9px; }
+}

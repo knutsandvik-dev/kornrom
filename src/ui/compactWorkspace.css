@@ -27,4 +27,9 @@
 #kr13-panel-buttons button[aria-pressed="true"] { background:var(--accent-soft, rgba(201,162,107,0.15)); color:var(--accent); border-color:transparent; }
 #kr13-panel-buttons button:focus-visible { outline:2px solid var(--accent); }
 @media(max-width:900px) { .kr31b .panel.right { width:100%; min-width:0; max-width:none; } }
+@media(max-width:1180px) {
+  .kr31b #app { grid-template-columns: min(var(--kr13-left-width,260px), 210px) minmax(0,1fr) min(var(--kr31b-panel-width,320px), 255px); }
+  .kr31b #app.kr13-hide-left { grid-template-columns: 0 minmax(0,1fr) min(var(--kr31b-panel-width,320px), 255px); }
+  .kr31b #app.kr13-hide-right { grid-template-columns: min(var(--kr13-left-width,260px), 210px) minmax(0,1fr) 0; }
+}
 @media(max-width:760px) { #kr13-panel-buttons button { padding-inline:6px; font-size:11px; } }

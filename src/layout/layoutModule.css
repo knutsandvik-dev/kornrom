@@ -1430,3 +1430,13 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   padding-right: 10px;
   border-right: 1px solid rgba(255, 255, 255, 0.1);
 }
+
+/* Småskjerm-optimalisering for Layout DTP-studio */
+@media (max-width: 1180px) {
+  .kr-layout-main { grid-template-columns: 42px 1fr 258px; }
+  .kr-lay-tool-btn { width: 32px; height: 32px; }
+  .kr-lay-pasteboard { padding: 14px 16px 28px; }
+  .kr-lay-ribbon { gap: 5px; padding: 5px 10px; }
+  .kr-lay-rbtn { padding: 0 6px; font-size: 10.5px; }
+  .kr-lay-presets { padding: 5px 10px; }
+}

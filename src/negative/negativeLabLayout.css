@@ -283,6 +283,10 @@ button.kr-neg-step[aria-current="step"] {
   margin-bottom: 4px;
 }
 
+@media (max-width: 1120px) {
+  #kr-negative-dialog.kr-negative-lab { padding: 8px 10px 8px; gap: 6px; }
+  #kr-negative-dialog.kr-negative-lab .kr-negative-lab-main { grid-template-columns: minmax(235px, 260px) minmax(0, 1fr); gap: 8px 10px; }
+}
 @media (max-width: 780px) {
   #kr-negative-dialog.kr-negative-lab { display: block; height: auto; overflow-y: auto; }
   #kr-negative-dialog.kr-negative-lab .kr-negative-lab-main { display: block; overflow: visible; }

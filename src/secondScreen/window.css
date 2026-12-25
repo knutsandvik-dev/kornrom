@@ -241,3 +241,19 @@ body.kr-ss-body {
 }
 
 [hidden] { display: none !important; }
+
+/* Responsiv 2. skjerm-linje på smale / portrett-skjermer */
+@media (max-width: 960px) {
+  .kr-ss-bar {
+    gap: 6px;
+    padding: 5px 8px;
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+  }
+  .kr-ss-bar-name { max-width: 140px; font-size: 11px; }
+  .kr-ss-btn { padding: 4px 6px; font-size: 10.5px; }
+}
+@media (max-width: 680px) {
+  .kr-ss-bar-name { display: none; }
+  .kr-ss-hud { left: 10px; bottom: 10px; max-width: calc(100vw - 20px); padding: 6px 10px; }
+}
