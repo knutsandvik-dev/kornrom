@@ -8,6 +8,8 @@ export const LANG_STORAGE_KEY = "kornrom.lang.v1";
 const NB = {
   // App / topbar / modes
   "splash.opening": "Åpner biblioteket…",
+  "splash.feedback": "Funnet en feil eller har du ideer? Klikk «Hjelp → Tilbakemelding» (e-post eller GitHub Issues).",
+  "feedback.shortBtn": "Tilbakemelding",
   "mode.library": "Bibliotek",
   "mode.develop": "Rediger",
   "mode.negative": "Negativ",
@@ -2370,6 +2372,8 @@ export type I18nKey = keyof typeof NB;
 const EN: Record<I18nKey, string> = {
   // App / topbar / modes
   "splash.opening": "Opening library…",
+  "splash.feedback": "Found a bug or have an idea? Click “Help → Feedback” (email or GitHub Issues).",
+  "feedback.shortBtn": "Feedback",
   "mode.library": "Library",
   "mode.develop": "Develop",
   "mode.negative": "Negatives",
@@ -4732,6 +4736,8 @@ const EN: Record<I18nKey, string> = {
 const SE: Partial<Record<I18nKey, string>> = {
   // App / topbar / modes
   "splash.opening": "Rahpá girjeráju…",
+  "splash.feedback": "Gávdnetgo meattáhusa dahje jurdaga? Coahkkal «Veahkki → Diehtu» (e-poasta dahje GitHub Issues).",
+  "feedback.shortBtn": "Diehtu",
   "mode.library": "Girjerádju",
   "mode.develop": "Rievdadit",
   "mode.negative": "Negatiiva",

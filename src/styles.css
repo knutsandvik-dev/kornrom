@@ -463,6 +463,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 #lumora-splash img.skimre-splash-logo { width: min(360px, 72vw); height: auto; object-fit: contain; border-radius: 12px; }
 #lumora-splash span.skimre-splash-tagline { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: #c9a26b; opacity: .88; }
 #lumora-splash p { color: #a6a6a6; font-size: 13px; max-width: 340px; }
+#lumora-splash p.skimre-splash-feedback { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(201, 162, 107, 0.2); font-size: 12px; color: #b8ad9d; max-width: 380px; line-height: 1.45; }
 
 
 /* UI-25A: Venstrepanel */

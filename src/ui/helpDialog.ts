@@ -96,7 +96,7 @@ export function openHelpDialog(initialSection = "start"): void {
 
   let currentId = initialSection;
   let query = "";
-  let appVer = "0.3.0-beta.49";
+  let appVer = "0.3.0-beta.50";
   let appBuildSha = "";
   let appBuildDate = "";
   let appOs = "linux";
@@ -570,14 +570,23 @@ export function initHelpButton(): void {
   btn.title = t("help.btnTip");
   btn.addEventListener("click", () => openHelpDialog());
 
+  const fbBtn = document.createElement("button");
+  fbBtn.id = "kr-feedback-btn";
+  fbBtn.type = "button";
+  fbBtn.dataset.i18n = "feedback.shortBtn";
+  fbBtn.textContent = t("feedback.shortBtn");
+  fbBtn.title = t("welcome.feedbackBtn");
+  fbBtn.addEventListener("click", () => openHelpDialog("feedback"));
+
   const mount = (): void => {
     if (btn.isConnected) return;
     const panelButtons = document.getElementById("kr13-panel-buttons");
     if (panelButtons) {
+      panelButtons.prepend(fbBtn);
       panelButtons.prepend(btn);
       return;
     }
-    document.querySelector(".topbar")?.append(btn);
+    document.querySelector(".topbar")?.append(btn, fbBtn);
   };
   mount();
   queueMicrotask(mount);
