@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.34"
+version = "0.3.0-beta.35"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"

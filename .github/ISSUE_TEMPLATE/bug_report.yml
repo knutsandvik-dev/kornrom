@@ -1,0 +1,65 @@
+name: Feilrapport / Bug report
+description: Rapporter en feil eller et problem i Skimre
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Takk for at du hjelper til med å forbedre Skimre!
+        Ikke legg ved personlige bilder eller private stier som du ikke vil dele offentlig.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Hva skjedde?
+      description: Beskriv feilen kort og tydelig.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steg for å gjenskape
+      placeholder: |
+        1. Åpne modulen …
+        2. Klikk på …
+        3. Se feilen …
+  - type: textarea
+    id: expected
+    attributes:
+      label: Forventet oppførsel
+      description: Hva forventet du skulle skje?
+  - type: input
+    id: version
+    attributes:
+      label: Skimre-versjon
+      placeholder: f.eks. 0.3.0-beta.35
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operativsystem
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: Modul / område
+      options:
+        - Bibliotek / Import
+        - Fremkalling / Redigering
+        - Negativlab
+        - Layout & Zine / PDF
+        - Lysbildeserie / Video
+        - Eksport
+        - Lightroom-import
+        - Oversettelse
+        - Annet
+  - type: input
+    id: format
+    attributes:
+      label: Filformat (valgfritt)
+      placeholder: f.eks. ARW, CR3, DNG, TIFF, JPEG

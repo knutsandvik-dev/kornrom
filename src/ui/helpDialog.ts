@@ -1,6 +1,6 @@
 // Rich, searchable Help, About & Sortable Feedback module for Skimre.
 import "./helpDialog.css";
-import { api, openBackupFolder, openDataFolder, openFeedbackMailto } from "../api";
+import { api, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto } from "../api";
 import { t, getLocale, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
@@ -28,6 +28,15 @@ const SECTIONS: HelpSection[] = [
 ];
 
 const FEEDBACK_EMAIL = "knut@sandvik.bz";
+const GITHUB_ISSUES_URL = "https://github.com/knutsandvik-dev/kornrom/issues/new";
+const FEEDBACK_LABELS: Record<string, string> = {
+  Bug: "bug",
+  Feature: "enhancement",
+  Layout: "layout",
+  Negative: "negative",
+  Translation: "translation",
+  Other: "feedback",
+};
 const FEEDBACK_CATS: Array<{ code: string; labelKey: I18nKey }> = [
   { code: "Bug", labelKey: "help.fb.catBug" },
   { code: "Feature", labelKey: "help.fb.catFeature" },
@@ -86,7 +95,7 @@ export function openHelpDialog(initialSection = "start"): void {
 
   let currentId = initialSection;
   let query = "";
-  let appVer = "0.3.0-beta.34";
+  let appVer = "0.3.0-beta.35";
   let appOs = "linux";
   let appLibraw = "";
 
@@ -255,6 +264,41 @@ export function openHelpDialog(initialSection = "start"): void {
       const url = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       openMail(url, statusLine);
     });
+    const ghBtn = document.createElement("button");
+    ghBtn.type = "button";
+    ghBtn.className = "kr-help-btn";
+    ghBtn.textContent = t("help.fb.sendGithub");
+    ghBtn.addEventListener("click", () => {
+      const cat = catSel.value || "Other";
+      const label = FEEDBACK_LABELS[cat] ?? "feedback";
+      const { subject, body } = buildMailParts();
+      const buildGhUrl = (b: string): string =>
+        `${GITHUB_ISSUES_URL}?title=${encodeURIComponent(subject)}&labels=${encodeURIComponent(label)}&body=${encodeURIComponent(b)}`;
+      let url = buildGhUrl(body);
+      let truncated = false;
+      if (url.length > 3950) {
+        truncated = true;
+        let lo = 0;
+        let hi = body.length;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (buildGhUrl(`${body.slice(0, mid)}\n…`).length <= 3950) lo = mid;
+          else hi = mid - 1;
+        }
+        url = buildGhUrl(`${body.slice(0, lo)}\n…`);
+      }
+      void openFeedbackGithubIssue(url)
+        .then(() => {
+          statusLine.classList.remove("is-err");
+          statusLine.textContent = truncated
+            ? `${t("help.fb.githubOpened")} ${t("help.fb.githubTruncated")}`
+            : t("help.fb.githubOpened");
+        })
+        .catch((err) => {
+          statusLine.classList.add("is-err");
+          statusLine.textContent = `${String(err)} — bruk «${t("help.fb.copy")}».`;
+        });
+    });
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "kr-help-btn";
@@ -269,7 +313,7 @@ export function openHelpDialog(initialSection = "start"): void {
         window.setTimeout(() => { copyBtn.textContent = t("help.fb.copy"); }, 1800);
       }).catch(() => {});
     });
-    fbBtns.append(sendBtn, copyBtn);
+    fbBtns.append(sendBtn, ghBtn, copyBtn);
 
     const toLine = document.createElement("p");
     toLine.className = "kr-help-about-ver";

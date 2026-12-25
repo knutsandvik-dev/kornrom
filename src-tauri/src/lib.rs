@@ -154,6 +154,7 @@ pub fn run() {
             print_pdf::save_layout_project,
             print_pdf::load_layout_project,
             library::commands::open_feedback_mailto,
+            library::commands::open_feedback_github_issue,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

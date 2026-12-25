@@ -587,3 +587,7 @@ export function loadLayoutProject(path: string): Promise<string> {
 export function openFeedbackMailto(url: string): Promise<void> {
   return invoke<void>("open_feedback_mailto", { url });
 }
+
+export function openFeedbackGithubIssue(url: string): Promise<void> {
+  return invoke<void>("open_feedback_github_issue", { url });
+}

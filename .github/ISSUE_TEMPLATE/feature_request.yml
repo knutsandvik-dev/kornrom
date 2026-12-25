@@ -1,0 +1,40 @@
+name: Forslag / Feature request
+description: Foreslå en ny funksjon eller forbedring i Skimre
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Del idéer til hvordan Skimre kan bli enklere, raskere eller bedre å bruke.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Hvilket behov eller problem løser dette?
+      description: Beskriv situasjonen eller arbeidsflyten din.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Ønsket løsning
+      description: Hvordan ser du for deg at funksjonen skal fungere?
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: Modul / område
+      options:
+        - Bibliotek / Import
+        - Fremkalling / Redigering
+        - Negativlab
+        - Layout & Zine / PDF
+        - Lysbildeserie / Video
+        - Eksport
+        - Brukergrensesnitt / Ytelse
+        - Annet
+  - type: textarea
+    id: extra
+    attributes:
+      label: Tilleggsinformasjon (valgfritt)
+      description: Eksempler, sammenligninger eller skjermbilder.

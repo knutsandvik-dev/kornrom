@@ -240,7 +240,7 @@ pub(crate) fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn validate_feedback_mailto(raw: &str) -> Result<(), String> {
+fn validate_feedback_mailto(raw: &str) -> Result<&str, String> {
     let trimmed = raw.trim();
     if trimmed.len() > 4096 {
         return Err("E-postlenken er for lang.".into());
@@ -258,32 +258,65 @@ fn validate_feedback_mailto(raw: &str) -> Result<(), String> {
     if !after.is_empty() && !after.starts_with('?') {
         return Err("Ugyldig mottaker for tilbakemelding.".into());
     }
+    Ok(trimmed)
+}
+
+const GITHUB_ISSUES_NEW_URL: &str = "https://github.com/knutsandvik-dev/kornrom/issues/new";
+
+fn validate_feedback_github_url(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() > 4096 {
+        return Err("GitHub-lenken er for lang.".into());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '|' | '<' | '>' | '^'))
+    {
+        return Err("Ugyldige tegn i GitHub-lenken.".into());
+    }
+    if !trimmed.starts_with(GITHUB_ISSUES_NEW_URL) {
+        return Err("Ugyldig mål for GitHub Issue.".into());
+    }
+    let after = &trimmed[GITHUB_ISSUES_NEW_URL.len()..];
+    if !after.is_empty() && !after.starts_with('?') {
+        return Err("Ugyldig mål for GitHub Issue.".into());
+    }
+    Ok(trimmed)
+}
+
+fn open_external_url(url: &str, err_label: &str) -> CmdResult<()> {
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(url);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Kunne ikke åpne {err_label}: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 
 #[tauri::command]
 pub async fn open_feedback_mailto(url: String) -> CmdResult<()> {
-    validate_feedback_mailto(&url)?;
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler").arg(&url);
-        c
-    } else if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
-        c.arg(&url);
-        c
-    } else {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(&url);
-        c
-    };
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Kunne ikke åpne e-postklienten: {e}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    let validated = validate_feedback_mailto(&url)?;
+    open_external_url(validated, "e-postklienten")
+}
+
+#[tauri::command]
+pub async fn open_feedback_github_issue(url: String) -> CmdResult<()> {
+    let validated = validate_feedback_github_url(&url)?;
+    open_external_url(validated, "nettleseren")
 }
 
 #[tauri::command]
@@ -369,5 +402,27 @@ mod tests {
         assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a<b").is_err());
         assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a>b").is_err());
         assert!(super::validate_feedback_mailto("mailto:knut@sandvik.bz?subject=a^b").is_err());
+    }
+
+    #[test]
+    fn validates_feedback_github_url_strictly() {
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new").is_ok());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=Test&labels=bug&body=Hei").is_ok());
+        assert!(super::validate_feedback_github_url("https://github.com/other/repo/issues/new").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new.evil").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new/extra").is_err());
+        assert!(super::validate_feedback_github_url("http://github.com/knutsandvik-dev/kornrom/issues/new").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a\nb").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a\tb").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a\"b").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a|b").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a<b").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a>b").is_err());
+        assert!(super::validate_feedback_github_url("https://github.com/knutsandvik-dev/kornrom/issues/new?title=a^b").is_err());
+        let too_long = format!(
+            "https://github.com/knutsandvik-dev/kornrom/issues/new?body={}",
+            "a".repeat(4100)
+        );
+        assert!(super::validate_feedback_github_url(&too_long).is_err());
     }
 }

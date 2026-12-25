@@ -319,10 +319,14 @@ turnRow.append(ccw, cw, this.flipBtn);
   }
 
   rotateGuide(): void {
-    if (!guideSupportsOrientation(this.guide)) return;
+    if (!guideSupportsOrientation(this.guide)) {
+      this.host.status(t("comp.flipTip"));
+      return;
+    }
     this.guideOrient = (this.guideOrient + 1) % 4;
     saveGuideOrientation(this.guideOrient);
     this.layout();
+    this.host.status(t("comp.status", { name: t(`comp.opt.${this.guide}` as Parameters<typeof t>[0]) }));
   }
 
   get pinnedOverlay(): boolean {

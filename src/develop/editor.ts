@@ -129,6 +129,7 @@ export class Editor {
   /** Gjeldende forhåndsvisning (beholdes så korntesten kan bytte tilbake uten ny lasting). */
   private preview: PreviewImage | null = null;
   private grainTest = false;
+  private compBtn: HTMLButtonElement | null = null;
   private bypass = false;
   /** Redigeringene kunne ikke leses – ikke lagre (ville overskrevet filen). */
   private editsLocked = true;
@@ -242,6 +243,7 @@ export class Editor {
     el.before.addEventListener("click", () => this.toggleBypass());
     el.grainTest.addEventListener("click", () => this.toggleGrainTest());
     const compBtn = document.createElement("button");
+    this.compBtn = compBtn;
     compBtn.type = "button";
     compBtn.className = "small";
     compBtn.textContent = "⊞";
@@ -742,11 +744,14 @@ export class Editor {
       case "o":
       case "O":
         ev.preventDefault();
-        if (this.crop.active) {
+        if (this.crop.active || this.crop.pinnedOverlay) {
           if (ev.shiftKey) this.crop.rotateGuide();
           else this.crop.cycleGuide();
         } else {
-          this.local.toggleOverlay();
+          const on = this.crop.togglePinnedOverlay();
+          this.compBtn?.setAttribute("aria-pressed", String(on));
+          this.compBtn?.classList.toggle("active", on);
+          if (ev.shiftKey) this.crop.rotateGuide();
         }
         return;
       case "m":
