@@ -867,6 +867,10 @@ export function facesDeleteRegion(regionId: number): Promise<void> {
   return invoke<void>("faces_delete_region", { regionId });
 }
 
+export function facesClearUnassignedAi(): Promise<number> {
+  return invoke<number>("faces_clear_unassigned_ai");
+}
+
 export function facesRenamePerson(personId: number, newName: string): Promise<void> {
   return invoke<void>("faces_rename_person", { personId, newName });
 }

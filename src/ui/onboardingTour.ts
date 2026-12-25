@@ -84,7 +84,7 @@ function spotlightTarget(id: string | null): void {
 
 let activeDialog: HTMLDialogElement | null = null;
 
-export function openOnboardingTour(onOpenHelp?: () => void): void {
+export function openOnboardingTour(onOpenHelp?: () => void, onOpenFeedback?: () => void): void {
   if (activeDialog?.open) return;
 
   // Step 0 = welcome hero (user can click any module pill to spotlight it right here!)
@@ -232,7 +232,17 @@ export function openOnboardingTour(onOpenHelp?: () => void): void {
     }
   });
 
-  actions.append(helpBtn, prevBtn, nextBtn);
+  const fbBtn = document.createElement("button");
+  fbBtn.type = "button";
+  fbBtn.className = "kr-tour-btn";
+  fbBtn.textContent = t("feedback.shortBtn");
+  fbBtn.hidden = !onOpenFeedback;
+  fbBtn.addEventListener("click", () => {
+    dlg.close();
+    onOpenFeedback?.();
+  });
+
+  actions.append(fbBtn, helpBtn, prevBtn, nextBtn);
   foot.append(checkLbl, actions);
   dlg.append(hero, body, foot);
 
@@ -301,8 +311,8 @@ export function openOnboardingTour(onOpenHelp?: () => void): void {
   dlg.showModal();
 }
 
-export function maybeOpenOnboardingTour(onOpenHelp?: () => void): void {
+export function maybeOpenOnboardingTour(onOpenHelp?: () => void, onOpenFeedback?: () => void): void {
   if (!isOnboardingDismissed()) {
-    openOnboardingTour(onOpenHelp);
+    openOnboardingTour(onOpenHelp, onOpenFeedback);
   }
 }

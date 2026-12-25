@@ -4,6 +4,7 @@ import {
   facesAddRegion,
   facesAiStatus,
   facesAssignRegion,
+  facesClearUnassignedAi,
   facesDeletePerson,
   facesDeleteRegion,
   facesDetectLocal,
@@ -441,6 +442,23 @@ export function openFacesDialog(opts: FacesViewOptions): void {
       }
     });
     toolbar.append(suggestBtn);
+    if (unassignedRegions.some((r) => r.source === "ai")) {
+      const clearAiBtn = el("button", "kr-faces-btn danger", t("faces.clearUnassignedAi"));
+      clearAiBtn.type = "button";
+      clearAiBtn.addEventListener("click", async () => {
+        clearAiBtn.disabled = true;
+        try {
+          const count = await facesClearUnassignedAi();
+          suggestions.clear();
+          await refreshAll();
+          setStatus(t("faces.clearedUnassignedAi", { count }));
+        } catch (err) {
+          setStatus(String(err));
+          clearAiBtn.disabled = false;
+        }
+      });
+      toolbar.append(clearAiBtn);
+    }
     if (unassignedRegions.length === 0) {
       content.append(el("div", "kr-faces-empty", t("faces.noUnassigned")));
       return;

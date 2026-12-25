@@ -261,7 +261,11 @@ impl YuNetDetector {
                 let cy = ((oy0 + obh * 0.5) / orig_h).clamp(0.0, 1.0) as f64;
                 let nw = (obw / orig_w).clamp(0.015, 1.0) as f64;
                 let nh = (obh / orig_h).clamp(0.015, 1.0) as f64;
-                if nw * (orig_w as f64) < 12.0 || nh * (orig_h as f64) < 12.0 {
+                if nw * (orig_w as f64) < 20.0 || nh * (orig_h as f64) < 20.0 {
+                    return None;
+                }
+                let aspect = (obw / obh.max(1e-3)) as f64;
+                if !(0.45..=2.2).contains(&aspect) {
                     return None;
                 }
                 let descriptor = compute_face_descriptor(&gray, cx, cy, nw, nh);
@@ -337,7 +341,13 @@ mod tests {
         let det = YuNetDetector::load_from_path(p).expect("load real YuNet ONNX");
         assert_eq!(det.output_names.len(), 12, "outputs: {:?}", det.output_names);
         let blank = DynamicImage::ImageRgb8(RgbImage::new(640, 480));
-        let hits = det.detect(&blank, 0.6, 0.3);
+        let hits = det.detect(&blank, 0.85, 0.3);
         assert!(hits.is_empty(), "blank image should have 0 faces");
+        let sample = Path::new("/home/knutsandvik/.gemini/antigravity/brain/57220e2c-849f-45bb-8cb3-a3bdf1c15300/.user_uploaded/media_1798196878719_0b3693c3.jpg");
+        if sample.is_file() {
+            let img = image::open(sample).expect("open sample");
+            let hits = det.detect(&img, 0.85, 0.3);
+            assert!(hits.is_empty(), "landscape photo should have 0 false positives, got {}", hits.len());
+        }
     }
 }

@@ -1071,6 +1071,20 @@ pub async fn faces_delete_region(
 }
 
 #[tauri::command]
+pub async fn faces_clear_unassigned_ai(
+    library: State<'_, LibraryState>,
+) -> Result<usize, String> {
+    let conn = library.lock_db();
+    let deleted = conn
+        .execute(
+            "DELETE FROM face_regions WHERE person_id IS NULL AND source = 'ai'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(deleted)
+}
+
+#[tauri::command]
 pub async fn faces_rename_person(
     library: State<'_, LibraryState>,
     person_id: i64,
@@ -1402,7 +1416,7 @@ pub async fn faces_detect_local(
             ActiveDetector::Onnx(yunet) => targets
                 .into_iter()
                 .map(|(fid, path)| {
-                    let faces = load_image_for_detect(&path).map(|img| yunet.detect(&img, 0.58, 0.30));
+                    let faces = load_image_for_detect(&path).map(|img| yunet.detect(&img, 0.85, 0.30));
                     (fid, faces)
                 })
                 .collect(),

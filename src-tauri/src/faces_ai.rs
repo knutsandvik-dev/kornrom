@@ -367,13 +367,7 @@ impl HaarCascade {
             scale *= 1.09;
         }
 
-        let mut grouped = group_detections(&raw_hits, 2);
-        if grouped.is_empty() && !raw_hits.is_empty() {
-            grouped = group_detections(&raw_hits, 1)
-                .into_iter()
-                .filter(|g| g.4 >= 0.56)
-                .collect();
-        }
+        let grouped = group_detections(&raw_hits, 3);
         grouped
             .into_iter()
             .map(|(x, y, bw, bh, score)| {

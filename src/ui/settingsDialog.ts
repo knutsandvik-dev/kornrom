@@ -1,5 +1,6 @@
 // Sentral Innstillinger-dialog (Ctrl+,): mapper for import/eksport, sikkerhetskopi og redigeringsvalg.
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
+import { isOnboardingDismissed, setOnboardingDismissed } from "./onboardingTour";
 import {
   api,
   applyRelocatedFiles,
@@ -672,7 +673,25 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     (v) => { language = v; },
   );
 
-  editorPane.append(langSeg.field, modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
+  const tourLbl = document.createElement("label");
+  tourLbl.className = "kr-settings-hint";
+  tourLbl.style.display = "flex";
+  tourLbl.style.alignItems = "center";
+  tourLbl.style.gap = "6px";
+  tourLbl.style.color = "var(--text, #e6e6ea)";
+  const tourCb = document.createElement("input");
+  tourCb.type = "checkbox";
+  tourCb.checked = !isOnboardingDismissed();
+  tourCb.addEventListener("change", () => setOnboardingDismissed(!tourCb.checked));
+  tourLbl.append(tourCb, document.createTextNode(t("settings.showTourOnStartup")));
+  const tourField = document.createElement("div");
+  tourField.className = "kr-settings-field";
+  const tourHint = document.createElement("p");
+  tourHint.className = "kr-settings-hint";
+  tourHint.textContent = t("settings.showTourHint");
+  tourField.append(tourLbl, tourHint);
+
+  editorPane.append(langSeg.field, tourField, modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
 
   // --- Pane 4: Lightroom ---
   const lrPane = document.createElement("div");

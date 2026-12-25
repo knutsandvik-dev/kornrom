@@ -1845,7 +1845,7 @@ initCommandPalette(() => [
   { id: "fs", label: t("cmd.goFullscreen"), category: t("cmd.cat.action"), run: () => { void toggleFullscreen(); } },
   { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
   { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
-  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog()) },
+  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")) },
   { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
   {
     id: "map",
@@ -1881,7 +1881,7 @@ window.addEventListener("kornrom:lightroom-presets-imported", () => { void edito
 void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());
-  document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog()));
+  document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")));
   document.getElementById("welcome-settings")?.addEventListener("click", () => settingsCtrl.open());
   document.getElementById("welcome-feedback")?.addEventListener("click", () => openHelpDialog("feedback"));
 
@@ -2064,7 +2064,7 @@ void syncCatalogSettings();
     }
   }
   if (!maybeOpenSetupWizard(state.roots.length, () => void refreshAll(true))) {
-    maybeOpenOnboardingTour(() => openHelpDialog());
+    maybeOpenOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback"));
   }
 
 }
