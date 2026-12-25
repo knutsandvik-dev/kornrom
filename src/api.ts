@@ -1005,3 +1005,29 @@ export function getUsageStats(): Promise<UsageStats> {
 export function facesSuggestMatches(minSimilarity?: number): Promise<FaceMatchSuggestion[]> {
   return invoke<FaceMatchSuggestion[]>("faces_suggest_matches", { minSimilarity });
 }
+
+export interface SegStatus {
+  available: boolean;
+  modelsDir: string;
+  modelFile: string;
+}
+
+export interface SubjectMaskResult {
+  fileId: number;
+  width: number;
+  height: number;
+  dataB64: string;
+  cached: boolean;
+}
+
+export function segStatus(): Promise<SegStatus> {
+  return invoke<SegStatus>("seg_status");
+}
+
+export function segDownloadModel(): Promise<SegStatus> {
+  return invoke<SegStatus>("seg_download_model");
+}
+
+export function segComputeSubjectMask(fileId: number): Promise<SubjectMaskResult> {
+  return invoke<SubjectMaskResult>("seg_compute_subject_mask", { fileId });
+}

@@ -8,7 +8,10 @@
 // Overlegget fanger bare musen på håndtakene (eller hele bildet mens du maler).
 import "./localTool.css";
 
+import { segDownloadModel, segStatus } from "../api";
 import { getLocale, t } from "../i18n";
+import { darkConfirm } from "../ui/darkDialogs";
+import { ensureAiMask, getCachedAiMask } from "./aiMaskCache";
 import { mapPoint, type Affine, type Geometry } from "./geometry";
 import {
   MASK_SLIDERS,
@@ -31,6 +34,8 @@ export interface LocalHost {
   view(): { scale: number; offsetX: number; offsetY: number; dpr: number };
   locked(): boolean;
   cropActive(): boolean;
+  /** Gjeldende katalog-id (brukes for lokal AI motiv-/bakgrunnsmaske). */
+  fileId?(): number | null;
   update(patch: { masks: LocalMask[] }): void;
   /** Tegn bildet på nytt uten å endre innstillinger (maskevisning). */
   redraw?(): void;
@@ -77,17 +82,21 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
 }
 
 const fmtDec = (s: string): string => (getLocale() === "en" ? s : s.replace(".", ","));
-const typeName = (type: LocalMask["type"]): string =>
-  type === "linear"
+const typeName = (m: LocalMask): string =>
+  m.type === "linear"
     ? t("loc.type.linear")
-    : type === "radial"
+    : m.type === "radial"
       ? t("loc.type.radial")
-      : type === "brush"
+      : m.type === "brush"
         ? t("loc.type.brush")
-        : type === "luminance"
+        : m.type === "luminance"
           ? t("loc.type.luminance")
-          : t("loc.type.color");
-const label = (m: LocalMask, i: number): string => `${typeName(m.type)} ${i + 1}`;
+          : m.type === "color"
+            ? t("loc.type.color")
+            : m.invert
+              ? t("loc.type.background")
+              : t("loc.type.subject");
+const label = (m: LocalMask, i: number): string => `${typeName(m)} ${i + 1}`;
 
 function loadBrush(): BrushSettings {
   const def: BrushSettings = { size: 0.05, feather: 0.5, flow: 0.6, erase: false };
@@ -180,6 +189,19 @@ export class LocalTool {
       b.textContent = text;
       b.title = title;
       b.addEventListener("click", () => this.addMask(type));
+      this.addButtons.push(b);
+      add.append(b);
+    }
+    for (const [invert, text, title] of [
+      [0, t("loc.add.subject"), t("loc.add.subjectTip")],
+      [1, t("loc.add.background"), t("loc.add.backgroundTip")],
+    ] as const) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "small";
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener("click", () => void this.addSubjectMask(invert));
       this.addButtons.push(b);
       add.append(b);
     }
@@ -318,6 +340,13 @@ export class LocalTool {
     const locked = this.host.locked();
     this.lastLocked = locked;
     for (const b of this.addButtons) b.disabled = locked || masks.length >= MAX_MASKS;
+
+    // Last inn eventuelle lagrede AI-masker asynkront fra lokal diskcache/modell.
+    for (const m of masks) {
+      if (m.type === "subject" && m.aiFileId && !getCachedAiMask(m.aiFileId)) {
+        void ensureAiMask(m.aiFileId, () => this.host.redraw?.());
+      }
+    }
 
     this.list.replaceChildren(
       ...masks.map((m, i) => {
@@ -666,6 +695,68 @@ export class LocalTool {
         mk("loc-col-wid", t("loc.range.width"), 2, 50, 1, Math.round(sel.y1 * 100), (v) => `${Math.round(v)} %`, (v) => this.patchSelected({ y1: v / 100 })),
         mk("loc-col-sat", t("loc.range.minSat"), 0, 100, 1, Math.round(sel.x2 * 100), (v) => `${Math.round(v)} %`, (v) => this.patchSelected({ x2: v / 100 })),
       );
+    }
+  }
+
+  /** Lokal AI motiv- eller bakgrunnsmaske via opt-in U2-Netp (4,4 MB, 100 % lokalt). */
+  private async addSubjectMask(invert: 0 | 1): Promise<void> {
+    const fileId = this.host.fileId?.() ?? null;
+    if (!fileId || !this.host.source() || this.host.locked()) {
+      this.host.status(t("loc.openFirst"), true);
+      return;
+    }
+    const masks = cloneMasks(this.host.settings().masks);
+    if (masks.length >= MAX_MASKS) {
+      this.host.status(t("loc.maxLimit", { max: MAX_MASKS }), true);
+      return;
+    }
+    for (const b of this.addButtons) b.disabled = true;
+    try {
+      const st = await segStatus();
+      if (!st.available) {
+        const ok = await darkConfirm(
+          t("loc.aiDlTitle"),
+          t("loc.aiDlBody"),
+          { confirmLabel: t("loc.aiDlConfirm"), cancelLabel: t("action.cancel") },
+        );
+        if (!ok) return;
+        this.host.status(t("loc.aiDownloading"));
+        await segDownloadModel();
+      }
+      this.host.status(t("loc.aiComputing"));
+      const bmp = await ensureAiMask(
+        fileId,
+        () => this.host.redraw?.(),
+        (err) => this.host.status(String(err), true),
+      );
+      if (!bmp) return;
+      const nextMasks = cloneMasks(this.host.settings().masks);
+      if (nextMasks.length >= MAX_MASKS) return;
+      const mask: LocalMask = {
+        id: newMaskId(),
+        type: "subject",
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 0,
+        feather: 0,
+        invert,
+        exposure: invert ? -0.45 : 0.3,
+        contrast: 0,
+        temperature: 0,
+        saturation: 0,
+        aiFileId: fileId,
+      };
+      nextMasks.push(mask);
+      this.selectedId = mask.id;
+      this.show = true;
+      this.showBox.checked = true;
+      this.commit(nextMasks);
+      this.host.status(invert ? t("loc.aiBgDone") : t("loc.aiSubjDone"));
+    } catch (err) {
+      this.host.status(String(err), true);
+    } finally {
+      this.sync();
     }
   }
 

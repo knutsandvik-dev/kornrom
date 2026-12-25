@@ -448,6 +448,7 @@ export class Editor {
       }),
       locked: () => this.editsLocked || !this.pipeline?.hasImage,
       cropActive: () => this.crop?.active ?? false,
+      fileId: () => this.currentFile?.id ?? null,
       redraw: () => this.requestRender(),
       update: (patch) => {
         this.hoverSettings = null;

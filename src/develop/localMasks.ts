@@ -7,8 +7,9 @@
 //   pensel:    strokes = penselstrøk (punkter i kildekoordinater, størrelse som andel av lengste side)
 //   lysstyrke: x1 = fra (0–1), y1 = til (0–1), feather = myk kant (0–100)
 //   farge:     x1 = fargetone (0–1 = 0–360°), y1 = bredde (0.02–0.5), x2 = min. metning (0–1), feather = myk kant
+//   motiv:     aiFileId = katalog-id til bilde for lokal U2-Netp-maske (bakgrunn = invert: 1)
 
-export type MaskType = "linear" | "radial" | "brush" | "luminance" | "color";
+export type MaskType = "linear" | "radial" | "brush" | "luminance" | "color" | "subject";
 
 export interface BrushStroke {
   /** Radius som andel av kildebildets lengste side. */
@@ -45,6 +46,8 @@ export interface LocalMask {
   saturation: number;
   /** Bare for pensel. */
   strokes?: BrushStroke[];
+  /** Bare for lokal AI-motiv-/bakgrunnsmaske (`type: "subject"`). */
+  aiFileId?: number;
 }
 
 export type MaskAdjustKey = "exposure" | "highlights" | "shadows" | "contrast" | "temperature" | "saturation" | "feather";
@@ -143,7 +146,15 @@ export function sanitizeMasks(input: unknown): LocalMask[] {
     if (out.length >= MAX_MASKS) break;
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
-    if (r.type !== "linear" && r.type !== "radial" && r.type !== "brush" && r.type !== "luminance" && r.type !== "color") continue;
+    if (
+      r.type !== "linear" &&
+      r.type !== "radial" &&
+      r.type !== "brush" &&
+      r.type !== "luminance" &&
+      r.type !== "color" &&
+      r.type !== "subject"
+    )
+      continue;
     const radial = r.type === "radial";
     const isLum = r.type === "luminance";
     const isCol = r.type === "color";
@@ -164,6 +175,9 @@ export function sanitizeMasks(input: unknown): LocalMask[] {
       saturation: clamp(r.saturation, -100, 100, 0),
     };
     if (r.type === "brush") mask.strokes = sanitizeStrokes(r.strokes);
+    if (r.type === "subject" && typeof r.aiFileId === "number" && Number.isFinite(r.aiFileId)) {
+      mask.aiFileId = Math.round(r.aiFileId);
+    }
     out.push(mask);
   }
   return out;

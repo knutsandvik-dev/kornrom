@@ -4,6 +4,7 @@
 // Maskevekten regnes ut én gang per piksel i local_linear og gjenbrukes (gLocW).
 // Posisjonen er gSrcPx (kildebildet), så maskene følger motivet ved beskjæring og eksport.
 // Penselmasker tegnes til en 2D-tekstur-array (én lag per maske) på teksturenhet 4.
+import { getCachedAiMask, resampleMaskR8 } from "../../develop/aiMaskCache";
 import { brushSize, rasterizeBrush } from "../../develop/brushRaster";
 import { MAX_MASKS } from "../../develop/localMasks";
 import type { PixelPass } from "../pass";
@@ -178,6 +179,23 @@ vec3 pass_local_linear(vec3 c) {
           const key = strokesKey(m.strokes ?? []);
           if (state.keys[layer] !== key) {
             const data = rasterizeBrush(m.strokes ?? [], w, h);
+            gl.activeTexture(gl.TEXTURE0 + UNIT_BRUSH);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, state.tex);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, w, h, 1, gl.RED, gl.UNSIGNED_BYTE, data);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+            state.keys[layer] = key;
+          }
+        }
+        layer++;
+      } else if (m.type === "subject") {
+        types[i] = 2;
+        geo.set([layer, 0, 0, 0], i * 4);
+        if (state) {
+          const bmp = m.aiFileId ? getCachedAiMask(m.aiFileId) : null;
+          const key = bmp ? `ai:${m.aiFileId}` : `ai-wait:${m.aiFileId ?? 0}`;
+          if (state.keys[layer] !== key) {
+            const data = bmp ? resampleMaskR8(bmp, w, h) : new Uint8Array(w * h);
             gl.activeTexture(gl.TEXTURE0 + UNIT_BRUSH);
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, state.tex);
             gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);

@@ -151,19 +151,32 @@ jobs:
       - name: Node-avhengigheter
         run: npm ci
 
+      - name: Klargjør valgfri kodesignering (kun når secrets er satt)
+        shell: bash
+        env:
+          AC: ${{ secrets.APPLE_CERTIFICATE }}
+          ACP: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          ASI: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          AID: ${{ secrets.APPLE_ID }}
+          APW: ${{ secrets.APPLE_PASSWORD }}
+          ATID: ${{ secrets.APPLE_TEAM_ID }}
+          WC: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WCP: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          [ -n "$AC" ]   && echo "APPLE_CERTIFICATE=$AC" >> "$GITHUB_ENV"
+          [ -n "$ACP" ]  && echo "APPLE_CERTIFICATE_PASSWORD=$ACP" >> "$GITHUB_ENV"
+          [ -n "$ASI" ]  && echo "APPLE_SIGNING_IDENTITY=$ASI" >> "$GITHUB_ENV"
+          [ -n "$AID" ]  && echo "APPLE_ID=$AID" >> "$GITHUB_ENV"
+          [ -n "$APW" ]  && echo "APPLE_PASSWORD=$APW" >> "$GITHUB_ENV"
+          [ -n "$ATID" ] && echo "APPLE_TEAM_ID=$ATID" >> "$GITHUB_ENV"
+          [ -n "$WC" ]   && echo "WINDOWS_CERTIFICATE=$WC" >> "$GITHUB_ENV"
+          [ -n "$WCP" ]  && echo "WINDOWS_CERTIFICATE_PASSWORD=$WCP" >> "$GITHUB_ENV"
+          true
+
       - name: Bygg og last opp til GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Valgfri kodesignering og notarisering — aktiveres automatisk når secrets legges inn i repoet.
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: "Skimre v__VERSION__"
@@ -207,16 +220,28 @@ jobs:
       - name: Node-avhengigheter
         run: npm ci
 
+      - name: Klargjør valgfri macOS-signering (kun når secrets er satt)
+        shell: bash
+        env:
+          AC: ${{ secrets.APPLE_CERTIFICATE }}
+          ACP: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          ASI: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          AID: ${{ secrets.APPLE_ID }}
+          APW: ${{ secrets.APPLE_PASSWORD }}
+          ATID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          [ -n "$AC" ]   && echo "APPLE_CERTIFICATE=$AC" >> "$GITHUB_ENV"
+          [ -n "$ACP" ]  && echo "APPLE_CERTIFICATE_PASSWORD=$ACP" >> "$GITHUB_ENV"
+          [ -n "$ASI" ]  && echo "APPLE_SIGNING_IDENTITY=$ASI" >> "$GITHUB_ENV"
+          [ -n "$AID" ]  && echo "APPLE_ID=$AID" >> "$GITHUB_ENV"
+          [ -n "$APW" ]  && echo "APPLE_PASSWORD=$APW" >> "$GITHUB_ENV"
+          [ -n "$ATID" ] && echo "APPLE_TEAM_ID=$ATID" >> "$GITHUB_ENV"
+          true
+
       - name: Bygg og last opp til GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: v__VERSION__
           releaseName: "Skimre v__VERSION__"

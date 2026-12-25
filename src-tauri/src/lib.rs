@@ -33,6 +33,7 @@ pub mod map_gpx;
 pub mod faces;
 pub mod faces_ai;
 pub mod faces_onnx;
+pub mod seg_onnx;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -207,6 +208,9 @@ pub fn run() {
             faces::faces_download_sface_model,
             faces::faces_detect_local,
             faces::faces_suggest_matches,
+            seg_onnx::seg_status,
+            seg_onnx::seg_download_model,
+            seg_onnx::seg_compute_subject_mask,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,
