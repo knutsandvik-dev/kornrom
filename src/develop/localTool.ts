@@ -291,7 +291,14 @@ export class LocalTool {
       };
       input.addEventListener("input", () => set(Number(input.value)));
       input.addEventListener("dblclick", () => set(def.def));
-      input.addEventListener("pointerdown", () => this.setSliderActive(true));
+      input.addEventListener("pointerdown", () => {
+        if (def.key === "feather") {
+          this.setSliderActive(true);
+        } else if (this.overlayOn || this.sliderActive) {
+          this.sliderActive = false;
+          this.setOverlay(false);
+        }
+      });
       input.addEventListener("pointerup", () => this.setSliderActive(false));
       input.addEventListener("pointercancel", () => this.setSliderActive(false));
       lab.addEventListener("dblclick", () => set(def.def));
@@ -361,6 +368,10 @@ export class LocalTool {
         pick.textContent = label(m, i);
         pick.addEventListener("click", () => {
           this.selectedId = m.id;
+          if (m.type === "subject") {
+            this.overlayOn = true;
+            this.overlayBox.checked = true;
+          }
           this.sync();
           this.host.redraw?.();
         });
@@ -751,6 +762,8 @@ export class LocalTool {
       this.selectedId = mask.id;
       this.show = true;
       this.showBox.checked = true;
+      this.overlayOn = true;
+      this.overlayBox.checked = true;
       this.commit(nextMasks);
       this.host.status(invert ? t("loc.aiBgDone") : t("loc.aiSubjDone"));
     } catch (err) {
