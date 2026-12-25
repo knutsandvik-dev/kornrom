@@ -889,6 +889,9 @@ export interface FaceDetectResult {
   facesFound: number;
   facesAdded: number;
   skipped: number;
+  totalCandidates: number;
+  nextOffset: number;
+  done: boolean;
 }
 
 export interface FaceMatchSuggestion {
@@ -904,6 +907,7 @@ export function facesDownloadHaarModel(): Promise<FaceAiStatus> {
 
 export function facesDetectLocal(opts?: {
   fileIds?: number[];
+  offset?: number;
   limit?: number;
 }): Promise<FaceDetectResult> {
   return invoke<FaceDetectResult>("faces_detect_local", opts ?? {});

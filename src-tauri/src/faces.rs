@@ -1233,6 +1233,9 @@ pub struct FaceDetectResult {
     pub faces_found: usize,
     pub faces_added: usize,
     pub skipped: usize,
+    pub total_candidates: usize,
+    pub next_offset: usize,
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1277,6 +1280,7 @@ pub async fn faces_detect_local(
     app: AppHandle,
     library: State<'_, LibraryState>,
     file_ids: Option<Vec<i64>>,
+    offset: Option<usize>,
     limit: Option<usize>,
 ) -> Result<FaceDetectResult, String> {
     let models_dir = app
@@ -1288,50 +1292,62 @@ pub async fn faces_detect_local(
         return Err("Ingen lokal Haar-modell funnet i models-mappen. Last ned modellen først.".into());
     };
     let cascade = std::sync::Arc::new(crate::faces_ai::HaarCascade::load_from_path(&model_path)?);
+    let batch_offset = offset.unwrap_or(0);
+    let batch_limit = limit.unwrap_or(40).clamp(1, 200);
 
-    let targets: Vec<(i64, PathBuf)> = {
+    let (total_candidates, targets): (usize, Vec<(i64, PathBuf)>) = {
         let conn = library.lock_db();
         let _ = ensure_descriptor_column(&conn);
         if let Some(ids) = file_ids.filter(|v| !v.is_empty()) {
+            let total = ids.len();
+            let slice_end = (batch_offset + batch_limit).min(total);
             let mut out = Vec::new();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT f.id, r.path, f.rel_path
-                     FROM files f JOIN library_roots r ON r.id = f.root_id
-                     WHERE f.id = ?1",
-                )
-                .map_err(|e| e.to_string())?;
-            for id in ids.into_iter().take(200) {
-                if let Some((fid, root, rel)) = stmt
-                    .query_row([id], |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                        ))
-                    })
-                    .optional()
-                    .map_err(|e| e.to_string())?
-                {
-                    out.push((fid, db::join_rel(Path::new(&root), &rel)));
+            if batch_offset < slice_end {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT f.id, r.path, f.rel_path
+                         FROM files f JOIN library_roots r ON r.id = f.root_id
+                         WHERE f.id = ?1",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for &id in &ids[batch_offset..slice_end] {
+                    if let Some((fid, root, rel)) = stmt
+                        .query_row([id], |r| {
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                            ))
+                        })
+                        .optional()
+                        .map_err(|e| e.to_string())?
+                    {
+                        out.push((fid, db::join_rel(Path::new(&root), &rel)));
+                    }
                 }
             }
-            out
+            (total, out)
         } else {
-            let batch_limit = limit.unwrap_or(40).clamp(1, 200);
+            let total: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM files
+                     WHERE LOWER(ext) IN ('jpg','jpeg','png','webp','tif','tiff')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
             let mut stmt = conn
                 .prepare(
                     "SELECT f.id, r.path, f.rel_path
                      FROM files f
                      JOIN library_roots r ON r.id = f.root_id
                      WHERE LOWER(f.ext) IN ('jpg','jpeg','png','webp','tif','tiff')
-                       AND NOT EXISTS (SELECT 1 FROM face_regions fr WHERE fr.file_id = f.id)
-                     ORDER BY COALESCE(f.captured_at, f.mtime) DESC
-                     LIMIT ?1",
+                     ORDER BY f.id ASC
+                     LIMIT ?1 OFFSET ?2",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map([batch_limit as i64], |r| {
+                .query_map(params![batch_limit as i64, batch_offset as i64], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
@@ -1344,7 +1360,7 @@ pub async fn faces_detect_local(
                 let (fid, root, rel) = row.map_err(|e| e.to_string())?;
                 out.push((fid, db::join_rel(Path::new(&root), &rel)));
             }
-            out
+            (total.max(0) as usize, out)
         }
     };
 
@@ -1407,11 +1423,16 @@ pub async fn faces_detect_local(
     }
     tx.commit().map_err(|e| e.to_string())?;
 
+    let next_offset = batch_offset + scanned;
+    let done = scanned == 0 || next_offset >= total_candidates;
     Ok(FaceDetectResult {
         scanned,
         faces_found,
         faces_added,
         skipped,
+        total_candidates,
+        next_offset,
+        done,
     })
 }
 

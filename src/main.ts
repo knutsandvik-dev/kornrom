@@ -1862,6 +1862,7 @@ initCommandPalette(() => [
     category: t("cmd.cat.action"),
     run: () => openFacesDialog({
       selectedIds: () => grid.selectedIds(),
+      folderIds: () => state.files.map((f) => f.id),
       onOpenPhoto: openPhotoById,
     }),
   },
@@ -2192,6 +2193,7 @@ initHelpButton();
   facesBtn.addEventListener("click", () => {
     openFacesDialog({
       selectedIds: () => grid.selectedIds(),
+      folderIds: () => state.files.map((f) => f.id),
       onOpenPhoto: openPhotoById,
     });
   });

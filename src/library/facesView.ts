@@ -30,6 +30,7 @@ import "./facesView.css";
 
 export interface FacesViewOptions {
   selectedIds: () => number[];
+  folderIds: () => number[];
   onOpenPhoto: (fileId: number) => void;
 }
 
@@ -74,6 +75,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   let selectedRegionId: number | null = null;
   let scanning = false;
   let detecting = false;
+  let cancelDetect = false;
   let scanOffset = 0;
   let suggestions = new Map<number, FaceMatchSuggestion>();
 
@@ -93,6 +95,18 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   const actions = el("div", "kr-faces-actions");
   const scanBtn = el("button", "kr-faces-btn primary", t("faces.scanXmp"));
   scanBtn.type = "button";
+  const scopeSel = el("select", "kr-faces-select");
+  scopeSel.setAttribute("aria-label", t("faces.scopeLabel"));
+  const selCount = opts.selectedIds().length;
+  const folderCount = opts.folderIds().length;
+  const optSel = el("option", undefined, t("faces.scopeSelected", { n: selCount }));
+  optSel.value = "selected";
+  const optFolder = el("option", undefined, t("faces.scopeFolder", { n: folderCount }));
+  optFolder.value = "folder";
+  const optAll = el("option", undefined, t("faces.scopeCatalog"));
+  optAll.value = "catalog";
+  scopeSel.append(optSel, optFolder, optAll);
+  scopeSel.value = selCount > 0 ? "selected" : folderCount > 0 ? "folder" : "catalog";
   const detectBtn = el("button", "kr-faces-btn", t("faces.detectBtn"));
   detectBtn.type = "button";
   const tagSelectedBtn = el("button", "kr-faces-btn", t("faces.tagSelected"));
@@ -101,7 +115,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   exportBtn.type = "button";
   const closeBtn = el("button", "kr-faces-btn", t("faces.close"));
   closeBtn.type = "button";
-  actions.append(scanBtn, detectBtn, tagSelectedBtn, exportBtn, closeBtn);
+  actions.append(scanBtn, scopeSel, detectBtn, tagSelectedBtn, exportBtn, closeBtn);
   header.append(titleEl, statsEl, actions);
 
   // Hovedinnhold
@@ -760,33 +774,87 @@ export function openFacesDialog(opts: FacesViewOptions): void {
   });
 
   detectBtn.addEventListener("click", async () => {
-    if (detecting) return;
+    if (detecting) {
+      cancelDetect = true;
+      detectBtn.disabled = true;
+      detectBtn.textContent = t("faces.stopping");
+      return;
+    }
     if (!aiStatus?.available) {
       setStatus(t("faces.aiNeedModel"));
       return;
     }
+    const scope = scopeSel.value;
+    let targetIds: number[] | undefined;
+    if (scope === "selected") {
+      targetIds = opts.selectedIds();
+      if (targetIds.length === 0) {
+        setStatus(t("faces.noSelection"));
+        return;
+      }
+    } else if (scope === "folder") {
+      targetIds = opts.folderIds();
+      if (targetIds.length === 0) {
+        setStatus(t("faces.emptyFolder"));
+        return;
+      }
+    }
+
     detecting = true;
-    detectBtn.disabled = true;
-    detectBtn.textContent = t("faces.detecting");
+    cancelDetect = false;
+    scopeSel.disabled = true;
+    detectBtn.textContent = t("faces.stopBtn");
+
+    let offset = 0;
+    let totalScanned = 0;
+    let totalFound = 0;
+    let totalAdded = 0;
     try {
-      const ids = opts.selectedIds();
-      const res = await facesDetectLocal({
-        fileIds: ids.length > 0 ? ids : undefined,
-        limit: 40,
-      });
-      setStatus(
-        t("faces.detectDone", {
-          added: res.facesAdded,
-          found: res.facesFound,
-          scanned: res.scanned,
-        }),
-      );
-      if (res.facesAdded > 0) mode = "unassigned";
+      while (!cancelDetect) {
+        const res = await facesDetectLocal({
+          fileIds: targetIds,
+          offset,
+          limit: 40,
+        });
+        totalScanned += res.scanned;
+        totalFound += res.facesFound;
+        totalAdded += res.facesAdded;
+        offset = res.nextOffset;
+        const progress = `${Math.min(offset, res.totalCandidates)}/${res.totalCandidates}`;
+        setStatus(
+          t("faces.detectProgress", {
+            progress,
+            added: totalAdded,
+            found: totalFound,
+          }),
+        );
+        if (res.done || cancelDetect) break;
+      }
+      if (cancelDetect) {
+        setStatus(
+          t("faces.detectStopped", {
+            scanned: totalScanned,
+            added: totalAdded,
+            found: totalFound,
+          }),
+        );
+      } else {
+        setStatus(
+          t("faces.detectDone", {
+            added: totalAdded,
+            found: totalFound,
+            scanned: totalScanned,
+          }),
+        );
+      }
+      if (totalAdded > 0) mode = "unassigned";
       await refreshAll();
     } catch (err) {
       setStatus(String(err));
     } finally {
       detecting = false;
+      cancelDetect = false;
+      scopeSel.disabled = false;
       detectBtn.disabled = false;
       detectBtn.textContent = t("faces.detectBtn");
     }
@@ -821,6 +889,7 @@ export function openFacesDialog(opts: FacesViewOptions): void {
 
   closeBtn.addEventListener("click", () => dlg.close());
   dlg.addEventListener("close", () => {
+    cancelDetect = true;
     activeFacesDlg = null;
     dlg.remove();
   });
