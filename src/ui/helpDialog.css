@@ -3,10 +3,10 @@ dialog.kr-help-dlg {
   height: min(86vh, 760px);
   max-height: min(86vh, 760px);
   padding: 0;
-  border: 1px solid #35312a;
-  border-radius: 14px;
-  background: #171614;
-  color: #ece6dc;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-lg, 14px);
+  background: var(--surface-2, #1e1e1e);
+  color: var(--text, #dedede);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
   overflow: hidden;
 }
@@ -27,15 +27,15 @@ dialog.kr-help-dlg::backdrop {
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  background: #131313;
-  border-bottom: 1px solid #282622;
+  background: var(--surface-1, #161616);
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
 }
 
 .kr-help-head h2 {
   margin: 0;
   font-size: 16px;
-  font-weight: 650;
-  color: #f3ede3;
+  font-weight: 600;
+  color: var(--text, #dedede);
 }
 
 .kr-help-search-row {
@@ -43,8 +43,8 @@ dialog.kr-help-dlg::backdrop {
   align-items: center;
   gap: 8px;
   padding: 10px 20px;
-  border-bottom: 1px solid #24221e;
-  background: #151412;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
+  background: var(--surface-1, #161616);
   flex-wrap: wrap;
 }
 
@@ -54,10 +54,10 @@ dialog.kr-help-dlg::backdrop {
   min-height: 32px;
   box-sizing: border-box;
   padding: 6px 10px;
-  border-radius: 7px;
-  border: 1px solid #35312a;
-  background: #201f1c;
-  color: #ece6dc;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
   font: inherit;
   font-size: 13px;
 }
@@ -74,31 +74,31 @@ dialog.kr-help-dlg::backdrop {
   flex-direction: column;
   gap: 3px;
   padding: 12px 10px;
-  border-right: 1px solid #262420;
-  background: #151412;
+  border-right: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
+  background: var(--surface-1, #161616);
   overflow: auto;
 }
 
 .kr-help-tab {
   text-align: left;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm, 6px);
   border: 1px solid transparent;
   background: transparent;
-  color: #b7afa3;
+  color: var(--muted, #969696);
   font-size: 13px;
   cursor: pointer;
 }
 
 .kr-help-tab:hover {
-  background: #201e1b;
-  color: #ece6dc;
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
 }
 
 .kr-help-tab[aria-selected="true"] {
-  background: #2b241c;
-  border-color: rgba(201, 162, 107, 0.45);
-  color: #e6c696;
+  background: var(--accent-soft, rgba(201, 162, 107, 0.15));
+  border-color: var(--accent-ring, rgba(201, 162, 107, 0.42));
+  color: var(--accent-text, #f0d7ae);
   font-weight: 600;
 }
 
@@ -107,7 +107,7 @@ dialog.kr-help-dlg::backdrop {
   overflow: auto;
   font-size: 13.5px;
   line-height: 1.55;
-  color: #e2dbd0;
+  color: var(--text, #dedede);
 }
 
 .kr-help-section {
@@ -117,7 +117,7 @@ dialog.kr-help-dlg::backdrop {
 .kr-help-section h3 {
   margin: 0 0 8px;
   font-size: 15px;
-  color: #c9a26b;
+  color: var(--accent, #c9a26b);
 }
 
 .kr-help-section p {
@@ -127,10 +127,10 @@ dialog.kr-help-dlg::backdrop {
 
 .kr-help-tip {
   padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(201, 162, 107, 0.1);
-  border: 1px solid rgba(201, 162, 107, 0.28);
-  color: #e9d9be;
+  border-radius: var(--radius-md, 10px);
+  background: var(--accent-soft, rgba(201, 162, 107, 0.12));
+  border: 1px solid var(--accent-ring, rgba(201, 162, 107, 0.32));
+  color: var(--accent-text, #f0d7ae);
   font-size: 13px;
 }
 
@@ -142,9 +142,9 @@ dialog.kr-help-dlg::backdrop {
   gap: 5px;
   padding: 12px 16px 18px;
   margin-bottom: 16px;
-  border-radius: 10px;
-  background: #131313;
-  border: 1px solid #282622;
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-1, #161616);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
 }
 
 .kr-help-about-hero img {
@@ -155,13 +155,13 @@ dialog.kr-help-dlg::backdrop {
 
 .kr-help-about-tag {
   font-size: 12.5px;
-  color: #c9a26b;
+  color: var(--accent, #c9a26b);
   letter-spacing: 0.06em;
 }
 
 .kr-help-about-ver {
   font-size: 12px;
-  color: #a39b8e;
+  color: var(--muted, #969696);
 }
 
 .kr-help-about-btns {
@@ -180,10 +180,10 @@ dialog.kr-help-dlg button.kr-help-btn {
   padding: 6px 12px;
   min-height: 32px;
   box-sizing: border-box;
-  border-radius: 6px;
-  border: 1px solid #35312a;
-  background: #23211d;
-  color: #ece6dc;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1.2;
@@ -192,24 +192,25 @@ dialog.kr-help-dlg button.kr-help-btn {
 }
 
 dialog.kr-help-dlg button.kr-help-btn:hover {
-  border-color: #c9a26b;
+  border-color: var(--accent, #c9a26b);
+  background: var(--surface-4, #303030);
 }
 
 .kr-help-contact-link {
-  color: #e6c696;
+  color: var(--accent-text, #f0d7ae);
   text-decoration: none;
-  border-bottom: 1px dotted rgba(201, 162, 107, 0.6);
+  border-bottom: 1px dotted var(--accent-ring, rgba(201, 162, 107, 0.55));
 }
-.kr-help-contact-link:hover { color: #f8e7c8; border-bottom-style: solid; }
+.kr-help-contact-link:hover { color: var(--accent-hover, #d8b47f); border-bottom-style: solid; }
 
 .kr-help-feedback {
   display: grid;
   gap: 8px;
   margin-top: 8px;
   padding: 12px;
-  border-radius: 9px;
-  background: #141311;
-  border: 1px solid #2e2a23;
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-1, #161616);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
 }
 .kr-help-fb-row {
   display: grid;
@@ -219,10 +220,10 @@ dialog.kr-help-dlg button.kr-help-btn:hover {
 .kr-help-feedback select,
 .kr-help-feedback input[type="text"],
 .kr-help-feedback textarea {
-  background: #1f1e1b;
-  color: #ece6dc;
-  border: 1px solid #35312a;
-  border-radius: 6px;
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-sm, 6px);
   padding: 6px 9px;
   font: inherit;
   font-size: 12.5px;
@@ -231,10 +232,10 @@ dialog.kr-help-dlg button.kr-help-btn:hover {
 .kr-help-fb-subj {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  color: #c9a26b;
-  background: rgba(201, 162, 107, 0.08);
-  border: 1px solid rgba(201, 162, 107, 0.22);
-  border-radius: 6px;
+  color: var(--accent, #c9a26b);
+  background: var(--accent-soft, rgba(201, 162, 107, 0.1));
+  border: 1px solid var(--accent-ring, rgba(201, 162, 107, 0.28));
+  border-radius: var(--radius-sm, 6px);
   padding: 5px 8px;
   word-break: break-word;
 }
@@ -244,13 +245,13 @@ dialog.kr-help-dlg button.kr-help-btn.primary {
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.2;
-  background: #c9a26b;
-  border: 1px solid #c9a26b;
-  color: #171512;
+  background: var(--accent, #c9a26b);
+  border: 1px solid var(--accent, #c9a26b);
+  color: var(--on-accent, #161616);
 }
 dialog.kr-help-dlg button.kr-help-btn.primary:hover {
-  background: #d8b47f;
-  border-color: #d8b47f;
+  background: var(--accent-hover, #d8b47f);
+  border-color: var(--accent-hover, #d8b47f);
 }
 
 .kr-help-cards {
@@ -260,15 +261,15 @@ dialog.kr-help-dlg button.kr-help-btn.primary:hover {
 }
 .kr-help-card {
   padding: 10px 13px;
-  border-radius: 8px;
-  background: #1d1c19;
-  border: 1px solid #2c2924;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-3, #262626);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
   line-height: 1.5;
   font-size: 13px;
 }
 .kr-help-card strong {
-  color: #e6c696;
-  font-weight: 650;
+  color: var(--accent-text, #f0d7ae);
+  font-weight: 600;
 }
 .kr-help-fb-status {
   margin: 0;
@@ -276,10 +277,10 @@ dialog.kr-help-dlg button.kr-help-btn.primary:hover {
   color: #8ad3a4;
   min-height: 16px;
 }
-.kr-help-fb-status.is-err { color: #ee8c7a; }
+.kr-help-fb-status.is-err { color: var(--error, #e07a6a); }
 .kr-help-tab-sep {
   height: 1px;
-  background: #2b2823;
+  background: var(--border-subtle, rgba(255, 255, 255, 0.08));
   margin: 6px 6px;
 }
 
@@ -294,23 +295,23 @@ button.kr-help-ctx-btn {
   padding: 0;
   margin: 0;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.16));
   background: rgba(255, 255, 255, 0.04);
-  color: #c9a26b;
+  color: var(--accent, #c9a26b);
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
   flex: none;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background var(--ease, 140ms ease), border-color var(--ease, 140ms ease), color var(--ease, 140ms ease);
 }
 button.kr-help-ctx-btn:hover {
-  background: rgba(201, 162, 107, 0.16);
-  border-color: #c9a26b;
-  color: #f6e3be;
+  background: var(--accent-soft, rgba(201, 162, 107, 0.16));
+  border-color: var(--accent, #c9a26b);
+  color: var(--accent-text, #f0d7ae);
 }
 button.kr-help-ctx-btn:focus-visible {
-  outline: 2px solid #c9a26b;
+  outline: 2px solid var(--accent, #c9a26b);
   outline-offset: 2px;
 }
 
@@ -323,6 +324,6 @@ button.kr-help-ctx-btn:focus-visible {
     flex-direction: row;
     overflow-x: auto;
     border-right: 0;
-    border-bottom: 1px solid #262420;
+    border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
   }
 }

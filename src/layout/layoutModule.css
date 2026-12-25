@@ -70,7 +70,7 @@
 .kr-lay-preset-card span {
   display: block;
   font-size: 9.5px;
-  color: #9696a4;
+  color: var(--muted, #969696);
   line-height: 1.2;
 }
 .kr-layout-head {
@@ -164,7 +164,7 @@
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #8f8f99;
+  color: var(--muted, #969696);
   font-weight: 600;
   margin-top: 4px;
   display: flex;
@@ -175,21 +175,21 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  color: #b4b4bc;
+  color: var(--muted, #b0b0b0);
 }
 .kr-layout-side label.kr-lay-check {
   flex-direction: row;
   align-items: center;
   gap: 7px;
-  color: #dedee4;
+  color: var(--text, #dedede);
   cursor: pointer;
 }
 .kr-layout-side select,
 .kr-layout-side input[type="text"],
 .kr-layout-side textarea {
-  background: #25252a;
-  color: #ececf0;
-  border: 1px solid #3c3c44;
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
   border-radius: 5px;
   padding: 5px 8px;
   font: inherit;
@@ -200,9 +200,9 @@
   flex: 1;
   padding: 5px 7px;
   border-radius: 5px;
-  border: 1px solid #3c3c44;
-  background: #25252a;
-  color: #e4e4ea;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
   font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
@@ -211,23 +211,23 @@
 .kr-layout-row button:disabled { opacity: 0.4; cursor: default; }
 .kr-layout-row button[aria-pressed="true"] {
   background: var(--accent, #c9a26b);
-  color: #161618;
+  color: var(--surface-1, #161616);
   border-color: transparent;
   font-weight: 600;
 }
 .kr-layout-preflight {
   padding: 8px 10px;
   border-radius: 6px;
-  background: #222227;
-  border: 1px solid #34343c;
+  background: var(--surface-3, #262626);
+  border: 1px solid var(--surface-4, #303030);
   display: flex;
   flex-direction: column;
   gap: 3px;
   font-size: 11px;
 }
 .kr-layout-pf-ok { color: #7ad3a4; }
-.kr-layout-pf-warn { color: #f0c06d; }
-.kr-layout-pf-bad { color: #ee8272; }
+.kr-layout-pf-warn { color: var(--accent-text, #f0d7ae); }
+.kr-layout-pf-bad { color: var(--error, #e07a6a); }
 .kr-layout-fold-note {
   font-size: 11px;
   line-height: 1.35;
@@ -254,11 +254,11 @@
   gap: 7px;
   padding: 5px 6px;
   border-radius: 6px;
-  border: 1px solid #2e2e36;
-  background: #222227;
+  border: 1px solid var(--surface-4, #303030);
+  background: var(--surface-3, #262626);
   cursor: pointer;
 }
-.kr-lay-page-item:hover { border-color: #545460; }
+.kr-lay-page-item:hover { border-color: var(--border-strong, rgba(255, 255, 255, 0.22)); }
 .kr-lay-page-item.is-active {
   border-color: var(--accent, #c9a26b);
   background: rgba(201, 162, 107, 0.12);
@@ -289,7 +289,7 @@
 .kr-lay-page-meta span {
   display: block;
   font-size: 10px;
-  color: #93939f;
+  color: var(--muted, #969696);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -304,9 +304,9 @@
   font-size: 10px;
   line-height: 1.2;
   border-radius: 3px;
-  border: 1px solid #3c3c44;
-  background: #2b2b32;
-  color: #dedee6;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-4, #303030);
+  color: var(--text, #dedede);
   cursor: pointer;
 }
 .kr-lay-page-btns button:disabled { opacity: 0.35; cursor: default; }
@@ -326,8 +326,8 @@
   aspect-ratio: 1;
   border-radius: 4px;
   overflow: hidden;
-  border: 1px solid #33333b;
-  background: #232328;
+  border: 1px solid var(--surface-4, #303030);
+  background: var(--surface-3, #262626);
   cursor: pointer;
   padding: 0;
 }
@@ -370,13 +370,13 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #cccce0;
+  color: var(--text, #dedede);
 }
 .kr-lay-sheet-nav button {
   padding: 3px 9px;
   border-radius: 4px;
-  border: 1px solid #3e3e46;
-  background: #232328;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-3, #262626);
   color: #eee;
   cursor: pointer;
 }
@@ -384,7 +384,7 @@
 
 .kr-lay-sheet {
   position: relative;
-  background: #26262b;
+  background: var(--surface-3, #262626);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
   flex-shrink: 0;
 }
@@ -434,7 +434,7 @@
 }
 .kr-lay-text {
   position: absolute;
-  color: #18181c;
+  color: var(--surface-1, #161616);
   pointer-events: none;
   overflow: hidden;
 }
@@ -472,7 +472,7 @@
   left: 3px;
   z-index: 6;
   background: rgba(18, 18, 22, 0.78);
-  color: #f3f3f6;
+  color: var(--text, #dedede);
   font-size: 9px;
   font-weight: 600;
   padding: 1px 5px;
@@ -542,11 +542,11 @@
   border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
   background: var(--surface-2, #1e1e1e);
 }
-.kr-layout-status { font-size: 12px; color: #a8a8b2; margin: 0; }
+.kr-layout-status { font-size: 12px; color: var(--muted, #969696); margin: 0; }
 .kr-layout-actions { display: flex; gap: 8px; }
 dialog.kr-layout-dlg button.kr-lay-primary {
   background: var(--accent, #c9a26b);
-  color: #171719;
+  color: var(--surface-1, #161616);
   border: 0;
   border-radius: 6px;
   padding: 7px 14px;
@@ -556,9 +556,9 @@ dialog.kr-layout-dlg button.kr-lay-primary {
   cursor: pointer;
 }
 dialog.kr-layout-dlg button.kr-lay-btn {
-  background: #2b2b31;
+  background: var(--surface-4, #303030);
   color: #eee;
-  border: 1px solid #44444d;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.18));
   border-radius: 6px;
   padding: 7px 12px;
   font-size: 12px;
@@ -579,8 +579,8 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   background-size: 100% 100%, 100% 100%, 12px 12px;
 }
 .kr-style-punk .kr-lay-slot {
-  border: 2px solid #111113;
-  box-shadow: 4px 4px 0 #111113;
+  border: 2px solid var(--surface-0, #111111);
+  box-shadow: 4px 4px 0 var(--surface-0, #111111);
   overflow: visible;
   transform: rotate(-1.6deg);
 }
@@ -612,7 +612,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-style-punk .kr-lay-accent-bar { display: none; }
 .kr-style-punk .kr-lay-text h3 {
   display: inline-block;
-  background: #111113;
+  background: var(--surface-0, #111111);
   color: #f6f6f0;
   padding: 4px 10px;
   font-family: "Courier New", ui-monospace, monospace;
@@ -639,7 +639,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 }
 .kr-style-punk .kr-lay-text p {
   background: rgba(255, 255, 255, 0.86);
-  border-left: 3px solid #111113;
+  border-left: 3px solid var(--surface-0, #111111);
   padding: 4px 7px;
   margin-top: 4px;
   font-family: "Courier New", ui-monospace, monospace;
@@ -649,7 +649,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-style-bw {
   background-image:
     repeating-linear-gradient(180deg, transparent 0 12px, #f7f7f7 12px 20px, transparent 20px 30px),
-    linear-gradient(90deg, #141416 0 4.5%, transparent 4.5% 95.5%, #141416 95.5% 100%);
+    linear-gradient(90deg, var(--surface-0, #111111) 0 4.5%, transparent 4.5% 95.5%, var(--surface-0, #111111) 95.5% 100%);
   background-size: 2.2% 100%, 100% 100%;
   background-position: 1.15% 0, 0 0;
   background-repeat: repeat-y, no-repeat;
@@ -666,7 +666,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   z-index: 2;
 }
 .kr-style-bw .kr-lay-slot {
-  border: 1.5px solid #111113;
+  border: 1.5px solid var(--surface-0, #111111);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 .kr-style-bw .kr-lay-text h3 {
@@ -805,7 +805,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   background-size: 18px 18px;
 }
 .kr-style-exhibition .kr-lay-slot {
-  border: 1.5px solid #202026;
+  border: 1.5px solid var(--surface-2, #1e1e1e);
   overflow: visible;
 }
 .kr-style-exhibition .kr-lay-slot.kr-slot-idx-0::after {
@@ -863,7 +863,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   gap: 6px;
 }
 .kr-lay-slot-inspector {
-  border: 1px solid #34343e;
+  border: 1px solid var(--surface-4, #303030);
   border-radius: 6px;
   padding: 8px 9px;
   background: rgba(255, 255, 255, 0.025);
@@ -882,7 +882,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   align-items: center;
   gap: 6px;
   font-size: 10.5px;
-  color: #c2c2cf;
+  color: var(--text, #dedede);
 }
 .kr-lay-slider-row input[type="range"] {
   width: 100%;
@@ -891,7 +891,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-lay-slider-row span:last-child {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  color: #9e9eb0;
+  color: var(--muted, #969696);
 }
 
 /* Drag-and-drop highlight on target photo slot */
@@ -976,9 +976,9 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-lay-canvas-bar button {
   padding: 4px 8px;
   border-radius: 5px;
-  border: 1px solid #3c3c46;
-  background: #25252c;
-  color: #e4e4ec;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-3, #262626);
+  color: var(--text, #dedede);
   font-size: 11px;
   cursor: pointer;
 }
@@ -1004,7 +1004,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   height: 9px;
   border-radius: 2px;
   background: #fff;
-  border: 1.5px solid #18181c;
+  border: 1.5px solid var(--surface-1, #161616);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
   z-index: 25;
   touch-action: none;
@@ -1058,7 +1058,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   min-height: 44px;
   box-sizing: border-box;
   background: rgba(16, 16, 20, 0.88);
-  color: #f4f4f8;
+  color: var(--text, #dedede);
   border: 1.5px solid #4fa3e0;
   border-radius: 4px;
   padding: 4px 6px;
@@ -1101,7 +1101,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   flex-direction: column;
   gap: 2px;
   font-size: 9.5px;
-  color: #a8a8b8;
+  color: var(--muted, #969696);
 }
 .kr-lay-mm4 input {
   width: 100%;
@@ -1132,13 +1132,13 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   width: min(1560px, 99vw);
   height: min(960px, 97vh);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #141518;
+  background: var(--surface-1, #161616);
 }
 .kr-layout-shell {
   display: grid;
   grid-template-rows: auto auto auto 1fr auto;
   height: 100%;
-  background: #141518;
+  background: var(--surface-1, #161616);
 }
 
 /* Command Ribbon (horizontal grouped button bar) */
@@ -1148,7 +1148,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   flex-wrap: wrap;
   gap: 8px;
   padding: 6px 14px;
-  background: linear-gradient(180deg, #212329 0%, #1b1d22 100%);
+  background: linear-gradient(180deg, var(--surface-3, #262626) 0%, var(--surface-2, #1e1e1e) 100%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .kr-lay-rgroup {
@@ -1172,7 +1172,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
-  color: #d8dae2;
+  color: var(--text, #dedede);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -1209,7 +1209,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   text-align: center;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: #a8adba;
+  color: var(--muted, #969696);
 }
 
 /* 3-column DTP workspace: 50px Toolbox | Ruler+Canvas | 320px Tabbed Inspector */
@@ -1226,7 +1226,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   align-items: center;
   gap: 4px;
   padding: 10px 4px;
-  background: #181a1f;
+  background: var(--surface-1, #161616);
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 .kr-lay-tool-sep {
@@ -1241,7 +1241,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
-  color: #b4b9c6;
+  color: var(--muted, #b0b0b0);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -1255,7 +1255,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-lay-tool-btn[aria-pressed="true"] {
   background: rgba(201, 162, 107, 0.2);
   border-color: rgba(201, 162, 107, 0.72);
-  color: #f3d499;
+  color: var(--accent-text, #f0d7ae);
   box-shadow: inset 0 0 0 1px rgba(201, 162, 107, 0.2);
 }
 
@@ -1267,19 +1267,19 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   padding: 0;
   gap: 0;
   overflow: hidden;
-  background: #0e0f12;
+  background: var(--surface-0, #111111);
   position: relative;
 }
 .kr-lay-ruler-corner {
   grid-row: 1;
   grid-column: 1;
-  background: #1c1e24;
+  background: var(--surface-2, #1e1e1e);
   border-right: 1px solid rgba(255, 255, 255, 0.12);
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   font-size: 8.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #8f96a6;
+  color: var(--muted, #969696);
   display: grid;
   place-items: center;
   user-select: none;
@@ -1287,7 +1287,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-lay-ruler-top {
   grid-row: 1;
   grid-column: 2;
-  background: #1c1e24;
+  background: var(--surface-2, #1e1e1e);
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   position: relative;
   overflow: hidden;
@@ -1296,7 +1296,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-lay-ruler-left {
   grid-row: 2;
   grid-column: 1;
-  background: #1c1e24;
+  background: var(--surface-2, #1e1e1e);
   border-right: 1px solid rgba(255, 255, 255, 0.12);
   position: relative;
   overflow: hidden;
@@ -1344,7 +1344,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   justify-content: flex-start;
   gap: 14px;
   padding: 26px 32px 44px;
-  background-color: #101216;
+  background-color: var(--surface-0, #111111);
   background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
   background-size: 20px 20px;
 }
@@ -1370,8 +1370,8 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   padding: 0 7px;
   border-radius: 4px;
   border: 1px solid rgba(201, 162, 107, 0.7);
-  background: #1b1d22;
-  color: #f3d499;
+  background: var(--surface-2, #1e1e1e);
+  color: var(--accent-text, #f0d7ae);
   font-size: 9.5px;
   font-weight: 600;
   cursor: pointer;
@@ -1379,13 +1379,13 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   white-space: nowrap;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
 }
-.kr-lay-edit-pill:hover { background: #c9a26b; color: #141416; }
+.kr-lay-edit-pill:hover { background: #c9a26b; color: var(--surface-0, #111111); }
 
 /* Right Panel: Sleek 3-Tab Inspector */
 .kr-layout-right {
   padding: 0;
   gap: 0;
-  background: #191b20;
+  background: var(--surface-2, #1e1e1e);
   border-left: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
@@ -1395,7 +1395,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-  background: #15171b;
+  background: var(--surface-1, #161616);
   flex-shrink: 0;
 }
 .kr-lay-tab {
@@ -1403,18 +1403,18 @@ dialog.kr-layout-dlg button.kr-lay-btn {
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #969cae;
+  color: var(--muted, #969696);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   cursor: pointer;
   transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
 }
-.kr-lay-tab:hover { color: #e6e8f0; background: rgba(255, 255, 255, 0.03); }
+.kr-lay-tab:hover { color: var(--text, #dedede); background: rgba(255, 255, 255, 0.03); }
 .kr-lay-tab[aria-selected="true"] {
-  color: #f0cf95;
+  color: var(--accent-text, #f0d7ae);
   border-bottom-color: #c9a26b;
-  background: #191b20;
+  background: var(--surface-2, #1e1e1e);
 }
 .kr-lay-tab-pane {
   flex: 1;
@@ -1431,7 +1431,7 @@ dialog.kr-layout-dlg button.kr-lay-btn {
 .kr-lay-coords {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: #9aa2b2;
+  color: var(--muted, #969696);
   white-space: nowrap;
   padding-right: 10px;
   border-right: 1px solid rgba(255, 255, 255, 0.1);

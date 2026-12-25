@@ -143,6 +143,8 @@ export class LibraryTree {
     row.classList.toggle("selected", isSelected);
     if (isRoot) {
       row.classList.toggle("offline", !root.online);
+      if (!root.online) row.dataset.offlineLabel = t("tree.offlineTag");
+      else delete row.dataset.offlineLabel;
       row.title = root.online
         ? t("tree.rootOnline", { path: root.path })
         : t("tree.rootOffline", { path: root.path });

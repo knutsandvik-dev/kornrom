@@ -332,6 +332,8 @@ const NB = {
   "tree.showSub": "Vis undermapper",
   "tree.rootOnline": "{path}\nHøyreklikk for flere valg",
   "tree.rootOffline": "{path} – frakoblet (viser bufrede miniatyrer)",
+  "tree.offlineTag": " · frakoblet",
+  "grid.thumbFailed": "Kan ikke vise",
   "tree.missingTip": "{n} bilde(r) mangler på disk – høyreklikk for å koble på nytt",
 
   // Film Looks panel
@@ -2554,6 +2556,8 @@ const EN: Record<I18nKey, string> = {
   "tree.showSub": "Show subfolders",
   "tree.rootOnline": "{path}\nRight-click for more options",
   "tree.rootOffline": "{path} — offline (showing cached thumbnails)",
+  "tree.offlineTag": " · offline",
+  "grid.thumbFailed": "Cannot display",
   "tree.missingTip": "{n} photo(s) missing on disk — right-click to relink",
 
   // Film Looks panel
@@ -4917,6 +4921,8 @@ const SE: Partial<Record<I18nKey, string>> = {
   "tree.showSub": "Čájet vuollamáhpaid",
   "tree.rootOnline": "{path}\nOlgešcoahkkal eambbo válljemiidda",
   "tree.rootOffline": "{path} – ii gávdno (čájeha vurkejuvvon miniatyragovaid)",
+  "tree.offlineTag": " · ii gávdno",
+  "grid.thumbFailed": "Ii sáhte čájehit",
   "tree.missingTip": "{n} govva váilu diskkas – olgešcoahkkal čatnat ođđasit",
   "looks.strength": "Gievrravuohta",
   "looks.strengthFor": "Gievrravuohta · {name}",

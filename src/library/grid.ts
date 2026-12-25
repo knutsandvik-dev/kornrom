@@ -399,9 +399,13 @@ export class VirtualGrid {
     img.alt = "";
     img.decoding = "async";
     img.draggable = false;
-    img.addEventListener("load", () => cell.classList.remove("loading", "failed"));
+    img.addEventListener("load", () => {
+      cell.classList.remove("loading", "failed");
+      delete cell.dataset.failedLabel;
+    });
     img.addEventListener("error", () => {
       cell.classList.remove("loading");
+      cell.dataset.failedLabel = t("grid.thumbFailed");
       cell.classList.add("failed");
     });
     const name = document.createElement("div");
