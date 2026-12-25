@@ -28,6 +28,7 @@ pub mod timeutil;
 pub mod update_check;
 pub mod lensfun;
 pub mod map_geo;
+pub mod faces;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -174,6 +175,19 @@ pub fn run() {
             map_geo::map_scan_exif_gps,
             map_geo::set_file_gps,
             map_geo::clear_file_gps,
+            faces::faces_stats,
+            faces::faces_list_people,
+            faces::faces_list_regions,
+            faces::faces_list_files_for_person,
+            faces::faces_scan_xmp,
+            faces::faces_add_region,
+            faces::faces_assign_region,
+            faces::faces_delete_region,
+            faces::faces_rename_person,
+            faces::faces_merge_people,
+            faces::faces_delete_person,
+            faces::faces_export_xmp,
+            faces::faces_ai_status,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

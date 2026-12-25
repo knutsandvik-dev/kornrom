@@ -721,3 +721,134 @@ export function setFileGps(fileIds: number[], lat: number, lon: number): Promise
 export function clearFileGps(fileIds: number[]): Promise<number> {
   return invoke<number>("clear_file_gps", { fileIds });
 }
+
+export interface FaceStats {
+  totalFiles: number;
+  peopleCount: number;
+  regionCount: number;
+  namedRegionCount: number;
+  unnamedRegionCount: number;
+  taggedFiles: number;
+}
+
+export interface PersonSummary {
+  id: number;
+  name: string;
+  faceCount: number;
+  fileCount: number;
+  coverFileId: number | null;
+}
+
+export interface FaceRegionDto {
+  id: number;
+  fileId: number;
+  fileName: string;
+  personId: number | null;
+  personName: string | null;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  regionType: string;
+  source: string;
+  confidence: number | null;
+}
+
+export interface FaceFileItem {
+  id: number;
+  fileName: string;
+  faceCount: number;
+  capturedAt: number | null;
+  rating: number;
+}
+
+export interface FaceScanResult {
+  scanned: number;
+  filesWithRegions: number;
+  regionsImported: number;
+  nextOffset: number;
+  totalCandidates: number;
+  done: boolean;
+}
+
+export interface FaceExportResult {
+  filesWritten: number;
+  regionsWritten: number;
+  skipped: number;
+}
+
+export interface FaceAiStatus {
+  available: boolean;
+  modelsDir: string;
+  detectedModels: string[];
+}
+
+export function facesStats(): Promise<FaceStats> {
+  return invoke<FaceStats>("faces_stats");
+}
+
+export function facesListPeople(): Promise<PersonSummary[]> {
+  return invoke<PersonSummary[]>("faces_list_people");
+}
+
+export function facesListRegions(opts?: {
+  fileId?: number;
+  personId?: number;
+  unassignedOnly?: boolean;
+  limit?: number;
+}): Promise<FaceRegionDto[]> {
+  return invoke<FaceRegionDto[]>("faces_list_regions", opts ?? {});
+}
+
+export function facesListFilesForPerson(personId: number): Promise<FaceFileItem[]> {
+  return invoke<FaceFileItem[]>("faces_list_files_for_person", { personId });
+}
+
+export function facesScanXmp(opts?: {
+  offset?: number;
+  limit?: number;
+  fileIds?: number[];
+}): Promise<FaceScanResult> {
+  return invoke<FaceScanResult>("faces_scan_xmp", opts ?? {});
+}
+
+export function facesAddRegion(opts: {
+  fileId: number;
+  name?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}): Promise<FaceRegionDto> {
+  return invoke<FaceRegionDto>("faces_add_region", opts);
+}
+
+export function facesAssignRegion(regionId: number, name: string | null): Promise<void> {
+  return invoke<void>("faces_assign_region", { regionId, name });
+}
+
+export function facesDeleteRegion(regionId: number): Promise<void> {
+  return invoke<void>("faces_delete_region", { regionId });
+}
+
+export function facesRenamePerson(personId: number, newName: string): Promise<void> {
+  return invoke<void>("faces_rename_person", { personId, newName });
+}
+
+export function facesMergePeople(sourceId: number, targetId: number): Promise<void> {
+  return invoke<void>("faces_merge_people", { sourceId, targetId });
+}
+
+export function facesDeletePerson(personId: number): Promise<void> {
+  return invoke<void>("faces_delete_person", { personId });
+}
+
+export function facesExportXmp(fileIds?: number[]): Promise<FaceExportResult> {
+  return invoke<FaceExportResult>("faces_export_xmp", { fileIds });
+}
+
+export function facesAiStatus(): Promise<FaceAiStatus> {
+  return invoke<FaceAiStatus>("faces_ai_status");
+}

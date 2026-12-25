@@ -91,6 +91,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 7 {
         crate::map_geo::migrate_v7(conn)?;
     }
+    if version < 8 {
+        crate::faces::migrate_v8(conn)?;
+    }
     Ok(())
 }
 

@@ -34,6 +34,7 @@ import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
 import { openMapDialog } from "./library/mapView";
+import { openFacesDialog } from "./library/facesView";
 import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
@@ -1851,6 +1852,18 @@ initCommandPalette(() => [
       },
     }),
   },
+  {
+    id: "faces",
+    label: t("faces.title"),
+    category: t("cmd.cat.action"),
+    run: () => openFacesDialog({
+      selectedIds: () => grid.selectedIds(),
+      onOpenPhoto: (id) => {
+        const f = state.files.find((x) => x.id === id);
+        if (f) editor.open(f);
+      },
+    }),
+  },
 ]);
 const expTitleEl = document.getElementById("export-title");
 if (expTitleEl) {
@@ -2172,6 +2185,22 @@ initHelpButton();
     });
   });
   document.querySelector(".topbar .modes")?.append(mapBtn);
+  const facesBtn = document.createElement("button");
+  facesBtn.id = "kr-faces-btn";
+  facesBtn.type = "button";
+  facesBtn.className = "mode";
+  facesBtn.textContent = t("faces.btn");
+  facesBtn.title = t("faces.title");
+  facesBtn.addEventListener("click", () => {
+    openFacesDialog({
+      selectedIds: () => grid.selectedIds(),
+      onOpenPhoto: (id) => {
+        const f = state.files.find((x) => x.id === id);
+        if (f) editor.open(f);
+      },
+    });
+  });
+  document.querySelector(".topbar .modes")?.append(facesBtn);
 }
 
 // Trinn 31B-2: filmstripe, kun i redigeringsvisningen.
