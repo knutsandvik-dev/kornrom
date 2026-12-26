@@ -1,6 +1,7 @@
 import { getNegativeRoll, getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
 import { applyLookToRollSidecars } from './negativeSidecarBatch';
 import { getAppConfig } from '../api';
+import { openNegativeBatchExport } from './negativeBatchExport';
 import { t } from '../i18n';
 import { applyHealSpots } from './negativeHeal';
 import { createHealPanel } from './negativeHealUi';
@@ -156,6 +157,13 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const readinessEl = document.createElement('div');
   readinessEl.className = 'kr-neg-readiness';
   readinessEl.setAttribute('role', 'status');
+  const defaultPosLbl = document.createElement('label');
+  defaultPosLbl.className = 'kr-neg-default-pos';
+  const defaultPosCb = document.createElement('input');
+  defaultPosCb.type = 'checkbox';
+  defaultPosCb.checked = localStorage.getItem('kornrom.negative.defaultOriginalView.v1') !== '1';
+  defaultPosLbl.title = t('neg.allPosTip');
+  defaultPosLbl.append(defaultPosCb, document.createTextNode(t('neg.allPosLabel')));
   const updateReadiness = (): void => {
     const hasImg = Boolean(source);
     const hasBase = colorMode.value === 'bw' || colorMode.value === 'slide' || !(base[0] === 255 && base[1] === 255 && base[2] === 255);
@@ -187,7 +195,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       dots.append(chip);
     }
     readinessEl.classList.toggle('is-complete', done === steps.length);
-    readinessEl.replaceChildren(label, dots);
+    readinessEl.replaceChildren(label, dots, defaultPosLbl);
   };
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
   input.setAttribute('aria-label', t('neg.fileAria'));
@@ -1320,6 +1328,8 @@ cropMode = 'auto';
       showOriginalNegative = false;
       negativeViewButton.textContent = t('neg.viewOrig');
       try { localStorage.setItem(defaultNegativeKey, '0'); } catch { /* ignore */ }
+      defaultPosCb.checked = true;
+      updateDefaultViewLabel();
       schedule();
       status.textContent = res.failed === 0
         ? t('neg.rollApplyOk', { n: res.saved })
@@ -1331,7 +1341,44 @@ cropMode = 'auto';
     }
   });
 
-  presetBox.append(presetSelect, presetDesc, presetActions, clipRow);
+  const saveRollCopiesBtn = document.createElement('button');
+  saveRollCopiesBtn.type = 'button';
+  saveRollCopiesBtn.className = 'kr-neg-save-roll-copies';
+  saveRollCopiesBtn.textContent = t('neg.saveRollCopies');
+  saveRollCopiesBtn.title = t('neg.saveRollCopiesTip');
+  const saveRollHint = document.createElement('p');
+  saveRollHint.className = 'kr-neg-save-roll-hint';
+  saveRollHint.textContent = t('neg.saveRollCopiesHint');
+  saveRollCopiesBtn.addEventListener('click', async () => {
+    const roll = getNegativeRoll();
+    const targets = roll.length > 0
+      ? roll.map((f) => ({ id: f.id, fileName: f.fileName }))
+      : raw
+        ? [{ id: raw.fileId, fileName: raw.fileName }]
+        : [];
+    if (!targets.length) {
+      status.textContent = t('neg.openFirst');
+      return;
+    }
+    saveRollCopiesBtn.disabled = true;
+    try {
+      await flushNegativeSidecarBeforeNavigate();
+      openNegativeBatchExport(targets, targets, async (savedCount) => {
+        if (savedCount < 1) return;
+        const roots = await api.libraryOverview().catch(() => []);
+        await Promise.allSettled(
+          roots.map((r) => api.rescanRoot(r.id)),
+        );
+        window.dispatchEvent(new CustomEvent('kornrom:lightroom-imported'));
+      });
+    } catch (err) {
+      status.textContent = String(err);
+    } finally {
+      saveRollCopiesBtn.disabled = false;
+    }
+  });
+
+  presetBox.append(presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
@@ -2545,11 +2592,19 @@ canvas.addEventListener('click', ev => {
   const allNegativeButton = document.createElement('button');
 allNegativeButton.type = 'button';
 const updateDefaultViewLabel = () => {
-  allNegativeButton.textContent = localStorage.getItem(defaultNegativeKey) === '1'
-    ? t('neg.allOpenPos')
-    : t('neg.allOpenNeg');
+  const isNeg = localStorage.getItem(defaultNegativeKey) === '1';
+  allNegativeButton.textContent = isNeg ? t('neg.allOpenPos') : t('neg.allOpenNeg');
+  defaultPosCb.checked = !isNeg;
 };
 updateDefaultViewLabel();
+defaultPosCb.addEventListener('change', () => {
+  const wantPos = defaultPosCb.checked;
+  localStorage.setItem(defaultNegativeKey, wantPos ? '0' : '1');
+  showOriginalNegative = !wantPos;
+  negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('neg.viewOrig');
+  updateDefaultViewLabel();
+  if (source) render();
+});
 allNegativeButton.addEventListener('click', () => {
   const newNegativeDefault = localStorage.getItem(defaultNegativeKey) !== '1';
   localStorage.setItem(defaultNegativeKey, newNegativeDefault ? '1' : '0');
