@@ -3,7 +3,15 @@
 type Pair = { wrapper: HTMLSpanElement; field: HTMLInputElement };
 const pairs = new WeakMap<HTMLInputElement, Pair>();
 function attachNumber(slider: HTMLInputElement): void {
-  if (!slider.isConnected || !slider.closest('dialog')) return;
+  if (!slider.isConnected || !slider.closest('#kr-negative-dialog')) return;
+  // Skjul eventuell gammel <output>-leseverdi ved siden av glidebryteren for å unngå doble tall.
+  const label = slider.parentElement;
+  if (label) {
+    label.querySelectorAll<HTMLElement>(':scope > output').forEach((o) => {
+      o.style.display = 'none';
+      o.setAttribute('aria-hidden', 'true');
+    });
+  }
   let pair = pairs.get(slider);
   if (!pair) {
     const wrapper = document.createElement('span');
@@ -11,20 +19,21 @@ function attachNumber(slider: HTMLInputElement): void {
     wrapper.style.setProperty('display', 'inline-flex', 'important');
     wrapper.style.setProperty('align-items', 'center');
     wrapper.style.setProperty('flex', '0 0 auto');
-    wrapper.style.setProperty('margin', '2px 6px');
+    wrapper.style.setProperty('margin', '0 0 0 6px');
     const field = document.createElement('input');
     field.type = 'text'; field.inputMode = 'decimal';
     field.className = 'kr-numeric-value';
     field.setAttribute('aria-label', `${slider.getAttribute('aria-label') || slider.id || 'Glidebryter'}: skriv verdi`);
+    field.title = 'Klikk for å skrive tallverdi (Enter bekrefter)';
     field.style.setProperty('display', 'inline-block', 'important');
     field.style.setProperty('visibility', 'visible', 'important');
     field.style.setProperty('opacity', '1', 'important');
-    field.style.setProperty('width', '70px', 'important');
-    field.style.setProperty('min-width', '70px', 'important');
-    field.style.setProperty('height', '28px', 'important');
+    field.style.setProperty('width', '58px', 'important');
+    field.style.setProperty('min-width', '58px', 'important');
+    field.style.setProperty('height', '24px', 'important');
     field.style.setProperty('position', 'static', 'important');
     field.style.setProperty('pointer-events', 'auto', 'important');
-    field.style.cssText += ';box-sizing:border-box;padding:4px 6px;border:1px solid #999;border-radius:4px;background:#242424;color:#fff;';
+    field.style.cssText += ';box-sizing:border-box;padding:2px 6px;border:1px solid rgba(255,255,255,0.22);border-radius:5px;background:#1a1a1a;color:#f0f0f0;text-align:right;font-variant-numeric:tabular-nums;font-size:11.5px;cursor:text;';
     const sync = () => { if (document.activeElement !== field) field.value = slider.value.replace('.', ','); };
     let skipBlur = false;
     const commit = () => {
@@ -65,11 +74,9 @@ function attachNumber(slider: HTMLInputElement): void {
   if (document.activeElement !== pair.field) pair.field.value = slider.value.replace('.', ',');
 }
 function scanNumeric(): void {
-  const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
-  if (dialogs.length === 0) return;
-  for (const dialog of dialogs) {
-    dialog.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(attachNumber);
-  }
+  const dlg = document.querySelector<HTMLDialogElement>('#kr-negative-dialog[open]');
+  if (!dlg) return;
+  dlg.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(attachNumber);
 }
 if (typeof document !== 'undefined') {
   let scheduled = false;

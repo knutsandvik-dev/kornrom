@@ -218,13 +218,20 @@ for (const [value, name] of [['classic', t('neg.mode.classic')], ['natural', t('
   colorMode.append(option);
 }
 colorMode.value = 'classic';
+  const advColorDetails = document.createElement('details');
+  advColorDetails.className = 'kr-neg-adv-sub';
+  const advColorSum = document.createElement('summary');
+  advColorSum.textContent = t('neg.advColor');
+  const advColorBody = document.createElement('div');
+  advColorBody.className = 'kr-neg-adv-sub-body';
+  advColorDetails.append(advColorSum, advColorBody);
 // NEGATIVLAB7C-ROI: off preserves original 7B output exactly.
 const rawRoiLabel = document.createElement('label');
 const rawRoiCheck = document.createElement('input'); rawRoiCheck.type = 'checkbox';
 rawRoiLabel.append(rawRoiCheck, document.createTextNode(t('neg.rawRoi')));
 rawRoiCheck.checked = false;
 rawRoiCheck.addEventListener('change', () => schedule());
-controls.append(rawRoiLabel);
+advColorBody.append(rawRoiLabel);
 // NEGATIVLAB7D-TONE: av = samme resultat som 7C.
 const rawToneLabel = document.createElement('label');
 const rawToneCheck = document.createElement('input'); rawToneCheck.type = 'checkbox';
@@ -232,10 +239,12 @@ rawToneCheck.checked = false;
 rawToneLabel.append(rawToneCheck, document.createTextNode(t('neg.rawTone')));
 rawToneLabel.title = t('neg.rawToneTip');
 rawToneCheck.addEventListener('change', () => schedule());
-controls.append(rawToneLabel);
+advColorBody.append(rawToneLabel);
 // NEGATIVLAB7E-TONESTRENGTH: 0% = 7C, 100% = 7D. Default 50%.
 const rawToneStrength = slider(t('neg.rawToneStrength'), '0', '100', '5', '50');
 const rawChannelBalance = slider(t('neg.rawChannelBalance'), '0', '100', '5', '0'); // NEGATIVLAB7F-CHANNEL
+if (rawToneStrength.parentElement) advColorBody.append(rawToneStrength.parentElement);
+if (rawChannelBalance.parentElement) advColorBody.append(rawChannelBalance.parentElement);
 // NEGATIVLAB7G-REFERENCE: learn per-channel curves from a reference positive (e.g. an NLP export).
 const refRow = document.createElement('div'); refRow.className = 'kr-negative-reference';
 const refInput = document.createElement('input');
@@ -297,7 +306,7 @@ refReset.addEventListener('click', async () => {
   schedule();
 });
 refRow.append(refButton, refReset, refLabel, refInput);
-controls.append(refRow);
+advColorBody.append(refRow);
 // NEGATIVLAB8E-ROLL: fixed UltraMax roll curve with per-frame balance (RAW lineaer only).
 const rollLabel = document.createElement('label');
 const rollCheck = document.createElement('input'); rollCheck.type = 'checkbox'; rollCheck.checked = false;
@@ -310,7 +319,7 @@ rollCheck.addEventListener('change', () => {
     try { localStorage.removeItem('kornrom.negative.ultramaxPreset'); } catch { /* ignore */ }
   schedule();
 });
-controls.append(rollLabel);
+advColorBody.append(rollLabel);
 // NEGATIVLAB8F-PRESET: one click sets every option the roll profile was learned with.
 const applyUltramaxPreset = (): void => {
   const setRange = (r: HTMLInputElement, v: string): void => { r.value = v; r.dispatchEvent(new Event('input')); };
@@ -331,7 +340,7 @@ const rollPreset = document.createElement('button'); rollPreset.type = 'button';
 rollPreset.textContent = t('neg.rollPreset');
 rollPreset.title = t('neg.tip.rollPreset');
 rollPreset.addEventListener('click', applyUltramaxPreset);
-controls.append(rollPreset);
+advColorBody.append(rollPreset);
 try {
   if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') queueMicrotask(applyUltramaxPreset);
 } catch { /* ignore */ }
@@ -395,7 +404,7 @@ updateDensityControls();
   excludeTop.append(excludeTopBox, document.createTextNode(t('neg.excludeTop')));
   excludeTop.title = t('neg.excludeTopTip');
   excludeTopBox.addEventListener('change', () => schedule());
-  controls.append(excludeTop);
+  advColorBody.append(excludeTop);
   // NEGATIVLAB5B-ROI: compare original balancing with motif-only analysis.
   const useMotif = document.createElement('label');
   const useMotifBox = document.createElement('input'); useMotifBox.type = 'checkbox';
@@ -403,7 +412,8 @@ updateDensityControls();
   useMotif.append(useMotifBox, document.createTextNode(t('neg.useMotif')));
   useMotif.title = t('neg.useMotifTip');
   useMotifBox.addEventListener('change', () => schedule());
-  controls.append(useMotif);
+  advColorBody.append(useMotif);
+  controls.append(advColorDetails);
   const rgbShifts: RGBShift = [0, 0, 0];
   const rgbGroup = document.createElement('fieldset');
   rgbGroup.className = 'kr-negative-rgb';
@@ -1028,16 +1038,45 @@ smartConvertButton.addEventListener('click', async () => {
     };
     const rollBase = getRollFilmBase();
     const proposedBase = rollBase ?? proposeBase();
-    if (!proposedBase) return;
     // KR-GEOMETRY-V2: detect the frame in untouched source pixels, never in rotated canvas.
     // KR-SMART-AUTOCROP-FIX-V2: Same crop path as the working Auto beskjær button.
-const frame = analyzeFilmFrame(source!);
-if (!frame || frame.confidence < 0.30) {
-  status.textContent = t('neg.status.uncertainFrameOrig');
-  return;
-}
-const proposedAngle = Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10;
-if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) return;
+    const frame = analyzeFilmFrame(source!);
+    const hasGoodFrame = Boolean(frame && frame.confidence >= 0.30);
+    const rawAngle = hasGoodFrame ? Math.round(frame!.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10 : 0;
+    const proposedAngle = Number.isFinite(rawAngle) && Math.abs(rawAngle) <= 8 ? rawAngle : 0;
+
+    if (!proposedBase) {
+      const goMeasure = await ask(t('neg.smartNoBaseAsk'), { title: t('neg.smartNoBaseTitle'), kind: 'info' });
+      if (goMeasure) {
+        measureBaseButton.click();
+        return;
+      }
+      // Konverter så mye som mulig uansett (retting, utsnitt og positivvisning).
+      if (hasGoodFrame) {
+        geometry.straighten = proposedAngle;
+        straighten.value = String(geometry.straighten);
+        straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`;
+        visualRect = null;
+        cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
+        autoCrop = null;
+        cropMode = 'auto';
+      }
+      showOriginalNegative = false;
+      negativeViewButton.textContent = t('neg.viewOrig');
+      try { localStorage.setItem(defaultNegativeKey, '0'); } catch { /* ignore */ }
+      if (Number(balanceStrength.value) === 0) {
+        balanceStrength.value = '35';
+        balanceStrength.dispatchEvent(new Event('input'));
+      }
+      schedule();
+      status.textContent = t('neg.smartPartialOk');
+      return;
+    }
+
+    if (!hasGoodFrame) {
+      status.textContent = t('neg.status.uncertainFrameOrig');
+      return;
+    }
 
     if (!(await ask(t('neg.smartConfirm', { base: proposedBase.join(' / '), deg: proposedAngle.toFixed(1) }), { title: t('neg.smartConvert'), kind: 'info' }))) return;
     // Commit only after all independent analyses succeed and user accepts.
@@ -1278,6 +1317,10 @@ cropMode = 'auto';
         look,
         (done, total) => { status.textContent = t('neg.status.rollUpdating', { done, total }); },
       );
+      showOriginalNegative = false;
+      negativeViewButton.textContent = t('neg.viewOrig');
+      try { localStorage.setItem(defaultNegativeKey, '0'); } catch { /* ignore */ }
+      schedule();
       status.textContent = res.failed === 0
         ? t('neg.rollApplyOk', { n: res.saved })
         : t('neg.rollApplyPartial', { saved: res.saved, failed: res.failed });

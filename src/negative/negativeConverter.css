@@ -91,3 +91,32 @@
   background: rgba(111, 211, 167, 0.12);
   color: #a4e8c7;
 }
+
+/* Sammenleggbare avanserte fargevalg i 3. Lys og farge */
+.kr-neg-adv-sub {
+  margin: 6px 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.kr-neg-adv-sub > summary {
+  padding: 6px 9px;
+  font-size: 11.5px;
+  color: var(--muted, #a0a0a0);
+  cursor: pointer;
+  user-select: none;
+}
+.kr-neg-adv-sub[open] > summary {
+  color: var(--text, #e4e4e4);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.kr-neg-adv-sub-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+}
+.kr-numeric-value:focus {
+  outline: 1px solid var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b) !important;
+}
