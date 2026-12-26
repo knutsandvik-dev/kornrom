@@ -370,11 +370,17 @@ button.kr-neg-step[aria-current="step"] {
 
 /* v0.3.0-beta.79: Auto / Filmprofil (D-logE) / Kalibrert */
 .kr-neg-conv-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
   margin-bottom: 2px;
 }
 .kr-neg-conv-switch button {
   font-size: 11px;
-  padding: 4px 6px;
+  padding: 5px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .kr-neg-profile-src {
   margin: 0;
