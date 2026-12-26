@@ -1,5 +1,7 @@
 // Lightroom-style welcome tour with slimmer controls and interactive module spotlight.
 import "./onboardingTour.css";
+import { getAppConfig, saveAppConfig } from "../api";
+import { openHelpDialog } from "./helpDialog";
 import { t, type I18nKey } from "../i18n";
 
 export const ONBOARDING_DISMISSED_KEY = "kornrom.onboarding.dismissed.v1";
@@ -195,6 +197,29 @@ export function openOnboardingTour(onOpenHelp?: () => void, onOpenFeedback?: () 
   check.addEventListener("change", () => setOnboardingDismissed(check.checked));
   checkLbl.append(check, document.createTextNode(t("tour.dontShow")));
 
+  const statsLbl = document.createElement("label");
+  statsLbl.className = "kr-tour-check kr-tour-stats-check";
+  const statsCb = document.createElement("input");
+  statsCb.type = "checkbox";
+  statsCb.checked = false;
+  statsLbl.title = t("setup.telemetryHint");
+  statsLbl.append(statsCb, document.createTextNode(t("settings.telemetry.optIn")));
+  void getAppConfig().then((cfg) => {
+    statsCb.checked = Boolean(cfg.telemetryOptIn);
+    statsCb.addEventListener("change", async () => {
+      try {
+        await saveAppConfig({ ...cfg, telemetryOptIn: statsCb.checked });
+        cfg.telemetryOptIn = statsCb.checked;
+      } catch {
+        statsCb.checked = Boolean(cfg.telemetryOptIn);
+      }
+    });
+  }).catch(() => { /* ignore */ });
+
+  const checksWrap = document.createElement("div");
+  checksWrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+  checksWrap.append(checkLbl, statsLbl);
+
   const actions = document.createElement("div");
   actions.className = "kr-tour-actions";
   const helpBtn = document.createElement("button");
@@ -242,8 +267,17 @@ export function openOnboardingTour(onOpenHelp?: () => void, onOpenFeedback?: () 
     onOpenFeedback?.();
   });
 
-  actions.append(fbBtn, helpBtn, prevBtn, nextBtn);
-  foot.append(checkLbl, actions);
+  const statsBtn = document.createElement("button");
+  statsBtn.type = "button";
+  statsBtn.className = "kr-tour-btn";
+  statsBtn.textContent = t("help.tab.stats");
+  statsBtn.addEventListener("click", () => {
+    dlg.close();
+    openHelpDialog("stats");
+  });
+
+  actions.append(statsBtn, fbBtn, helpBtn, prevBtn, nextBtn);
+  foot.append(checksWrap, actions);
   dlg.append(hero, body, foot);
 
   const render = (): void => {

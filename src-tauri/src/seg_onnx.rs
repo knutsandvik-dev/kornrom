@@ -74,6 +74,7 @@ pub struct SubjectMaskResult {
     pub cached: bool,
 }
 
+#[cfg(test)]
 fn validate_u2netp_url(url: &str) -> Result<(), String> {
     if url != U2NETP_MODEL_URL {
         return Err("Ukjent segmenteringsmodell-URL avvist.".into());

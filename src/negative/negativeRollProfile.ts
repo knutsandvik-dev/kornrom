@@ -66,5 +66,5 @@ export function applyRollProfile(img: ImageData, roi: ImageData): { image: Image
     for (let c = 0; c < 3; c++) out[k + c] = Math.round(balOut[c][Math.min(BINS - 1, Math.round(tmp[c] * Q))]);
     out[k + 3] = src[k + 3];
   }
-  return { image: new ImageData(out, img.width, img.height), info: ' \u00b7 UltraMax-rullprofil (test, 5 bilder)' };
+  return { image: new ImageData(out, img.width, img.height), info: ' \u00b7 UltraMax-rullprofil' };
 }

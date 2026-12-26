@@ -153,6 +153,42 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const rollMeta = getNegativeRollMeta();
   heading.textContent = rollMeta ? t('neg.titleRoll', { meta: rollMeta }) : t('neg.title');
   const info = document.createElement('p'); info.textContent = t('neg.info');
+  const readinessEl = document.createElement('div');
+  readinessEl.className = 'kr-neg-readiness';
+  readinessEl.setAttribute('role', 'status');
+  const updateReadiness = (): void => {
+    const hasImg = Boolean(source);
+    const hasBase = colorMode.value === 'bw' || colorMode.value === 'slide' || !(base[0] === 255 && base[1] === 255 && base[2] === 255);
+    const hasCrop = Boolean(activeCrop || (visualRect && visualRect.w >= 0.02 && visualRect.h >= 0.02));
+    const hasTone =
+      Math.abs(Number(exposure.value)) > 0.01 ||
+      Math.abs(Number(gamma.value) - 1) > 0.01 ||
+      Number(balanceStrength.value) !== 35 ||
+      colorMode.value !== 'classic' ||
+      Math.abs(rgbShifts[0]) > 0.001 ||
+      Math.abs(rgbShifts[1]) > 0.001 ||
+      Math.abs(rgbShifts[2]) > 0.001;
+    const steps: [boolean, string][] = [
+      [hasImg, t('neg.ready.img')],
+      [hasBase, t('neg.ready.base')],
+      [hasCrop, t('neg.ready.crop')],
+      [hasTone, t('neg.ready.tone')],
+    ];
+    const done = steps.filter(([ok]) => ok).length;
+    const pct = Math.round((done / steps.length) * 100);
+    const label = document.createElement('strong');
+    label.textContent = t('neg.ready.label', { pct });
+    const dots = document.createElement('div');
+    dots.className = 'kr-neg-ready-dots';
+    for (const [ok, name] of steps) {
+      const chip = document.createElement('span');
+      chip.className = `kr-neg-ready-chip${ok ? ' is-done' : ''}`;
+      chip.textContent = `${ok ? '✓' : '○'} ${name}`;
+      dots.append(chip);
+    }
+    readinessEl.classList.toggle('is-complete', done === steps.length);
+    readinessEl.replaceChildren(label, dots);
+  };
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
   input.setAttribute('aria-label', t('neg.fileAria'));
   const canvas = document.createElement('canvas'); canvas.title = t('neg.canvasTip');
@@ -1346,7 +1382,8 @@ cropMode = 'auto';
   historyList.setAttribute('aria-label', t('neg.histAria'));
   let renderNegHistory: () => void = () => {};
 
-  dialog.append(heading, info, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
+  dialog.append(heading, info, readinessEl, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
+  updateReadiness();
   installNegativeLabLayout(dialog, {
     presets: presetBox,
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar, heal: healPanel.root, history: historyList,
@@ -1367,7 +1404,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   let base: RGB = [255, 255, 255];
   // SMARTANALYSE-TEST-1: Explicit, non-destructive geometry suggestion.
  // Never guesses film base and never runs during library scanning.
- const smartAnalyse = geoButton('Smart analyse (test)', () => {
+ const smartAnalyse = geoButton(t('neg.smartAnalyse'), () => {
    if (!source) { status.textContent = t('neg.openFirst'); return; }
    const frame = analyzeFilmFrame(source);
    if (!frame || frame.confidence < 0.65) {
@@ -1861,6 +1898,7 @@ if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
       showSelection();
       status.textContent = t('neg.converted', { w: source.width, h: source.height });
 balanceDiagnostic.textContent = diagnosticText + linearInfo;
+updateReadiness();
 renderHealOverlay();
     } catch (err) { status.textContent = t('neg.status.convertErr', { err: String(err) }); }
   };
@@ -2046,7 +2084,7 @@ renderHealOverlay();
   }
   input.addEventListener('change', async () => {
     const file = input.files?.[0]; if (!file) return;
-    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { status.textContent = 'Bruk JPEG, PNG eller WebP.'; return; }
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { status.textContent = t('neg.useRaster'); return; }
     try {
       const bitmap = await createImageBitmap(file);
       const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
