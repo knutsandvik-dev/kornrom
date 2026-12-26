@@ -23,6 +23,8 @@ import { getRollFilmBase, pasteRollFilmBase } from './negative/negativeRollFilmB
 import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
 import { SeriesPicker } from "./library/seriesPicker";
 import { ReviewMode } from "./library/reviewMode";
+import { openCullingDialog } from "./library/cullingDialog";
+import { openSmartCollectionsDialog } from "./library/smartCollectionsDialog";
 import { Slideshow } from "./library/slideshow";
 import { LayoutModule } from "./layout/layoutModule";
 import { installUiZoomGuard, toggleFullscreen } from "./ui/fullscreen";
@@ -2296,6 +2298,41 @@ slideshowButton.textContent = t('slide.btn');
 slideshowButton.title = t('slide.btnTip');
 slideshowButton.addEventListener('click', () => slideshow.open());
 el('library-view').querySelector('.toolbar')?.append(slideshowButton);
+
+const smartBtn = document.createElement('button');
+smartBtn.type = 'button';
+smartBtn.className = 'small';
+smartBtn.textContent = t('smart.btn');
+smartBtn.title = t('smart.btnTip');
+smartBtn.addEventListener('click', () => {
+  void openSmartCollectionsDialog({
+    currentQuery: () => filterBar.queryText,
+    applyQuery: (q) => {
+      filterBar.setScopeAll(true, true);
+      filterBar.setQuery(q);
+    },
+    status: (text, error) => setStatus(text, error),
+  });
+});
+el('library-view').querySelector('.toolbar')?.append(smartBtn);
+
+const cullBtn = document.createElement('button');
+cullBtn.type = 'button';
+cullBtn.className = 'small';
+cullBtn.textContent = t('cull.btn');
+cullBtn.title = t('cull.btnTip');
+cullBtn.addEventListener('click', () => {
+  void openCullingDialog({
+    files: () => state.files,
+    updated: (file) => {
+      syncFileMarks(file);
+      grid.setFiles(state.files, false);
+    },
+    compare: (a, b) => compareView.open([a, b]),
+    status: (text, error) => setStatus(text, error),
+  });
+});
+el('library-view').querySelector('.toolbar')?.append(cullBtn);
 
 const layoutModule = new LayoutModule({
   files: () => state.files.length ? state.files : state.allFiles,

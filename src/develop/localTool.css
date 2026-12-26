@@ -87,6 +87,28 @@
 }
 .brush-box .slider-row { margin-bottom: 4px; }
 .brush-paint.active { background: var(--accent, #c9a26b); color: #1a1a1a; border-color: var(--accent, #c9a26b); }
+.brush-preset-title {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted, #8a8a8a);
+  letter-spacing: 0.02em;
+}
+.brush-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.brush-preset-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brush-preset-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .local-editor { display: flex; flex-direction: column; }
 .local-editor[hidden], .brush-box[hidden], .local-editor .slider-row[hidden], .local-check[hidden] { display: none !important; }
 .local-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #8a8a8a); }

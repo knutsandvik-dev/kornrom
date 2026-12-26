@@ -4,12 +4,17 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  deleteLayoutProjectDb,
   exportPrintLayoutPdf,
+  listLayoutProjects,
   loadLayoutProject,
+  loadLayoutProjectDb,
   saveLayoutProject,
+  saveLayoutProjectDb,
   thumbUrl,
   type CollectionInfo,
   type FileEntry,
+  type LayoutProjectSummary,
   type PrintFontFamily,
   type PrintImposition,
   type PrintPageInput,
@@ -583,6 +588,8 @@ export class LayoutModule {
 
   private undoStack: string[] = [];
   private redoStack: string[] = [];
+  private activeCatalogProjectId: number | null = null;
+  private activeCatalogProjectName = "";
 
   constructor(private readonly host: LayoutHost) {
     this.dialog.className = "kr-layout-dlg";
@@ -658,6 +665,7 @@ export class LayoutModule {
     };
 
     const gProj = mkGroup(
+      mkRBtn(ICONS.open, t("lay.cat.btn"), () => { void this.openCatalogProjectsDialog(); }),
       mkRBtn(ICONS.open, t("lay.loadProj"), () => { void this.loadProject(); }),
       mkRBtn(ICONS.save, t("lay.saveProj"), () => { void this.saveProject(); }),
       mkRBtn(ICONS.undo, "", () => this.undo(), "", this.undoBtn),
@@ -2128,6 +2136,148 @@ export class LayoutModule {
   private syncUndoBtns(): void {
     this.undoBtn.disabled = this.undoStack.length === 0;
     this.redoBtn.disabled = this.redoStack.length === 0;
+  }
+
+  private async openCatalogProjectsDialog(): Promise<void> {
+    const dlg = document.createElement("dialog");
+    dlg.className = "kr-lay-cat-dlg";
+    dlg.setAttribute("aria-label", t("lay.cat.title"));
+
+    const head = document.createElement("div");
+    head.className = "kr-lay-cat-head";
+    const h3 = document.createElement("h3");
+    h3.textContent = t("lay.cat.title");
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "kr-lay-btn";
+    closeBtn.textContent = t("lay.close");
+    closeBtn.addEventListener("click", () => dlg.close());
+    head.append(h3, closeBtn);
+
+    const saveRow = document.createElement("div");
+    saveRow.className = "kr-lay-cat-save";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.maxLength = 100;
+    nameInput.placeholder = t("lay.cat.namePh");
+    nameInput.value = this.activeCatalogProjectName || this.pages[0]?.title || "";
+    const saveNewBtn = document.createElement("button");
+    saveNewBtn.type = "button";
+    saveNewBtn.className = "kr-lay-btn is-accent";
+    saveNewBtn.textContent = t("lay.cat.saveNew");
+    const updateBtn = document.createElement("button");
+    updateBtn.type = "button";
+    updateBtn.className = "kr-lay-btn";
+    updateBtn.textContent = t("lay.cat.update");
+    updateBtn.hidden = this.activeCatalogProjectId === null;
+    saveRow.append(nameInput, updateBtn, saveNewBtn);
+
+    const listEl = document.createElement("div");
+    listEl.className = "kr-lay-cat-list";
+    const msgEl = document.createElement("div");
+    msgEl.className = "kr-lay-cat-msg";
+
+    const renderList = async (): Promise<void> => {
+      try {
+        const items: LayoutProjectSummary[] = await listLayoutProjects();
+        if (!items.length) {
+          const empty = document.createElement("p");
+          empty.className = "kr-lay-cat-empty";
+          empty.textContent = t("lay.cat.empty");
+          listEl.replaceChildren(empty);
+          return;
+        }
+        listEl.replaceChildren(
+          ...items.map((item) => {
+            const row = document.createElement("div");
+            row.className = `kr-lay-cat-row${item.id === this.activeCatalogProjectId ? " is-active" : ""}`;
+            const meta = document.createElement("div");
+            meta.className = "kr-lay-cat-meta";
+            const nm = document.createElement("strong");
+            nm.textContent = item.name;
+            const sub = document.createElement("span");
+            const dt = new Date(item.updatedAt * 1000).toLocaleDateString();
+            sub.textContent = `${item.pageCount} s · ${item.presetId || "—"} · ${dt}`;
+            meta.append(nm, sub);
+            const openB = document.createElement("button");
+            openB.type = "button";
+            openB.className = "kr-lay-btn";
+            openB.textContent = t("lay.cat.open");
+            openB.addEventListener("click", async () => {
+              try {
+                const rec = await loadLayoutProjectDb(item.id);
+                const parsed = JSON.parse(rec.jsonData) as LayoutProjectFile;
+                if (parsed.version !== 1 || !Array.isArray(parsed.pages)) throw new Error("Ukjent prosjektformat");
+                this.pushUndo();
+                this.restoreProject(parsed);
+                this.activeCatalogProjectId = rec.id;
+                this.activeCatalogProjectName = rec.name;
+                this.statusEl.textContent = t("lay.projLoaded", { name: rec.name });
+                this.renderAll();
+                dlg.close();
+              } catch (err) {
+                msgEl.textContent = String(err);
+              }
+            });
+            const delB = document.createElement("button");
+            delB.type = "button";
+            delB.className = "kr-lay-btn is-danger";
+            delB.textContent = t("lay.cat.delete");
+            delB.addEventListener("click", async () => {
+              const ok = await darkConfirm(t("lay.cat.title"), t("lay.cat.confirmDel", { name: item.name }), { danger: true });
+              if (!ok) return;
+              try {
+                await deleteLayoutProjectDb(item.id);
+                if (this.activeCatalogProjectId === item.id) {
+                  this.activeCatalogProjectId = null;
+                  this.activeCatalogProjectName = "";
+                  updateBtn.hidden = true;
+                }
+                await renderList();
+              } catch (err) {
+                msgEl.textContent = String(err);
+              }
+            });
+            row.append(meta, openB, delB);
+            return row;
+          }),
+        );
+      } catch (err) {
+        msgEl.textContent = String(err);
+      }
+    };
+
+    const doSave = async (existingId: number | null): Promise<void> => {
+      const name = nameInput.value.trim();
+      if (!name) {
+        msgEl.textContent = t("lay.cat.needName");
+        return;
+      }
+      try {
+        const saved = await saveLayoutProjectDb({
+          id: existingId,
+          name,
+          presetId: this.activePresetId,
+          jsonData: JSON.stringify(this.snapshotProject()),
+        });
+        this.activeCatalogProjectId = saved.id;
+        this.activeCatalogProjectName = saved.name;
+        updateBtn.hidden = false;
+        msgEl.textContent = t("lay.cat.saved", { name: saved.name });
+        this.statusEl.textContent = t("lay.cat.saved", { name: saved.name });
+        await renderList();
+      } catch (err) {
+        msgEl.textContent = String(err);
+      }
+    };
+
+    saveNewBtn.addEventListener("click", () => { void doSave(null); });
+    updateBtn.addEventListener("click", () => { void doSave(this.activeCatalogProjectId); });
+    dlg.addEventListener("close", () => dlg.remove(), { once: true });
+    dlg.append(head, saveRow, msgEl, listEl);
+    this.dialog.append(dlg);
+    dlg.showModal();
+    await renderList();
   }
 
   private async saveProject(): Promise<void> {

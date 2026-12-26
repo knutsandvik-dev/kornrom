@@ -45,6 +45,7 @@ export function openSetupWizard(onDone?: () => void): void {
   let importDestDir: string | null = null;
   let exportDestDir: string | null = null;
   let backupDir: string | null = null;
+  let telemetryOptIn = false;
   let roots: RootInfo[] = [];
   let errText = "";
 
@@ -328,7 +329,22 @@ export function openSetupWizard(onDone?: () => void): void {
         openHelpDialog("feedback");
       });
       fbNote.append(fbSpan, fbBtn);
-      nodes.push(intro, summary, fbNote);
+      const telRow = document.createElement("label");
+      telRow.className = "kr-setup-check";
+      const telBox = document.createElement("input");
+      telBox.type = "checkbox";
+      telBox.checked = telemetryOptIn;
+      telBox.addEventListener("change", () => {
+        telemetryOptIn = telBox.checked;
+      });
+      const telCopy = document.createElement("span");
+      telCopy.textContent = t("settings.telemetry.optIn");
+      telRow.append(telBox, telCopy);
+      const telHint = document.createElement("p");
+      telHint.className = "kr-setup-intro";
+      telHint.textContent = t("setup.telemetryHint");
+
+      nodes.push(intro, summary, telRow, telHint, fbNote);
     }
 
     if (errText) {
@@ -356,7 +372,7 @@ export function openSetupWizard(onDone?: () => void): void {
         defaultNegativeMode: loaded?.defaultNegativeMode ?? "color",
         backupDir,
         autoBackupKeep: loaded?.autoBackupKeep ?? 14,
-        telemetryOptIn: loaded?.telemetryOptIn ?? false,
+        telemetryOptIn,
         telemetryEndpoint: loaded?.telemetryEndpoint ?? null,
         telemetryReadToken: loaded?.telemetryReadToken ?? null,
       });
@@ -415,6 +431,7 @@ export function openSetupWizard(onDone?: () => void): void {
       importDestDir = cfg.importDestDir;
       exportDestDir = cfg.exportDestDir;
       backupDir = cfg.backupDir;
+      telemetryOptIn = Boolean(cfg.telemetryOptIn);
     }).catch(() => {}),
     api.libraryOverview().then((r) => { roots = r; }).catch(() => {}),
   ]).then(() => {

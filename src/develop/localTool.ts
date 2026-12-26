@@ -117,6 +117,22 @@ function loadBrush(): BrushSettings {
   }
 }
 
+const BRUSH_PRESETS: readonly {
+  key: "loc.bp.skin" | "loc.bp.eyes" | "loc.bp.teeth" | "loc.bp.sky" | "loc.bp.shadows" | "loc.bp.warm" | "loc.bp.burn";
+  size: number;
+  feather: number;
+  flow: number;
+  patch: Partial<Record<MaskAdjustKey, number>>;
+}[] = [
+  { key: "loc.bp.skin", size: 0.045, feather: 0.78, flow: 0.45, patch: { exposure: 0.12, highlights: -12, shadows: 14, contrast: -18, temperature: 6, saturation: -8 } },
+  { key: "loc.bp.eyes", size: 0.018, feather: 0.45, flow: 0.65, patch: { exposure: 0.35, highlights: 16, shadows: 18, contrast: 28, saturation: 18, temperature: 0 } },
+  { key: "loc.bp.teeth", size: 0.016, feather: 0.45, flow: 0.55, patch: { exposure: 0.32, highlights: 10, shadows: 0, contrast: 6, temperature: -28, saturation: -35 } },
+  { key: "loc.bp.sky", size: 0.14, feather: 0.85, flow: 0.65, patch: { exposure: -0.55, highlights: -42, shadows: 0, contrast: 20, temperature: -12, saturation: 22 } },
+  { key: "loc.bp.shadows", size: 0.09, feather: 0.8, flow: 0.55, patch: { exposure: 0.48, highlights: 0, shadows: 52, contrast: -8, temperature: 4, saturation: 8 } },
+  { key: "loc.bp.warm", size: 0.11, feather: 0.85, flow: 0.5, patch: { exposure: 0.25, highlights: 10, shadows: 16, contrast: 4, temperature: 34, saturation: 16 } },
+  { key: "loc.bp.burn", size: 0.12, feather: 0.9, flow: 0.45, patch: { exposure: -0.45, highlights: -18, shadows: -12, contrast: 14, temperature: 0, saturation: -6 } },
+];
+
 export class LocalTool {
   private selectedId: string | null = null;
   private show = true;
@@ -205,6 +221,14 @@ export class LocalTool {
       this.addButtons.push(b);
       add.append(b);
     }
+    const skyBtn = document.createElement("button");
+    skyBtn.type = "button";
+    skyBtn.className = "small";
+    skyBtn.textContent = t("loc.add.sky");
+    skyBtn.title = t("loc.add.skyTip");
+    skyBtn.addEventListener("click", () => this.addSkyPresetMask());
+    this.addButtons.push(skyBtn);
+    add.append(skyBtn);
 
     this.list = document.createElement("div");
     this.list.className = "local-list";
@@ -218,7 +242,39 @@ export class LocalTool {
     this.paintButton.type = "button";
     this.paintButton.className = "small brush-paint";
     this.paintButton.addEventListener("click", () => this.togglePaint());
-    this.brushBox.append(this.paintButton);
+    const presetLabel = document.createElement("div");
+    presetLabel.className = "brush-preset-title";
+    presetLabel.textContent = t("loc.bp.title");
+    const presetGrid = document.createElement("div");
+    presetGrid.className = "brush-presets";
+    for (const pr of BRUSH_PRESETS) {
+      const pb = document.createElement("button");
+      pb.type = "button";
+      pb.className = "small brush-preset-btn";
+      pb.textContent = t(pr.key);
+      pb.title = t("loc.bp.tip", { name: t(pr.key) });
+      pb.addEventListener("click", () => {
+        this.brush.size = pr.size;
+        this.brush.feather = pr.feather;
+        this.brush.flow = pr.flow;
+        this.brush.erase = false;
+        this.saveBrush();
+        this.patchSelected({
+          exposure: pr.patch.exposure ?? 0,
+          highlights: pr.patch.highlights ?? 0,
+          shadows: pr.patch.shadows ?? 0,
+          contrast: pr.patch.contrast ?? 0,
+          temperature: pr.patch.temperature ?? 0,
+          saturation: pr.patch.saturation ?? 0,
+        });
+        this.setOverlay(false);
+        this.setPaint(true);
+        this.sync();
+        this.host.status(t("loc.bp.applied", { name: t(pr.key) }));
+      });
+      presetGrid.append(pb);
+    }
+    this.brushBox.append(this.paintButton, presetLabel, presetGrid);
     const brushDefs = [
       { key: "size", label: t("loc.brush.size"), min: BRUSH_MIN * 100, max: BRUSH_MAX * 100, step: 0.1, get: () => this.brush.size * 100, set: (v: number) => (this.brush.size = v / 100), fmt: (v: number) => `${fmtDec(v.toFixed(1))} %` },
       { key: "feather", label: t("loc.brush.feather"), min: 0, max: 100, step: 1, get: () => this.brush.feather * 100, set: (v: number) => (this.brush.feather = v / 100), fmt: (v: number) => String(Math.round(v)) },
@@ -709,7 +765,39 @@ export class LocalTool {
     }
   }
 
-  /** Lokal AI motiv- eller bakgrunnsmaske via opt-in U2-Netp (4,4 MB, 100 % lokalt). */
+  /** Rask himmelmaske (GPU fargeområde for blå/cyan himmel, 0 MB ekstra nedlasting). */
+  private addSkyPresetMask(): void {
+    if (this.host.locked() || !this.host.source()) return;
+    const masks = cloneMasks(this.host.settings().masks);
+    if (masks.length >= MAX_MASKS) {
+      this.host.status(t("loc.maxLimit", { max: MAX_MASKS }), true);
+      return;
+    }
+    const m: LocalMask = {
+      id: newMaskId(),
+      type: "color",
+      x1: 0.58,
+      y1: 0.16,
+      x2: 0.14,
+      y2: 0.5,
+      feather: 55,
+      invert: 0,
+      exposure: -0.35,
+      highlights: -25,
+      shadows: 0,
+      contrast: 12,
+      temperature: -6,
+      saturation: 14,
+    };
+    masks.push(m);
+    this.selectedId = m.id;
+    this.overlayOn = true;
+    this.overlayBox.checked = true;
+    this.commit(masks);
+    this.host.status(t("loc.skyAdded"));
+  }
+
+  /** Lokal AI motiv- eller bakgrunnsmaske via opt-in U2-Netp (4,4 MB) eller Silueta HD (43 MB). */
   private async addSubjectMask(invert: 0 | 1): Promise<void> {
     const fileId = this.host.fileId?.() ?? null;
     if (!fileId || !this.host.source() || this.host.locked()) {

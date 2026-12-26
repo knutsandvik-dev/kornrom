@@ -30,13 +30,17 @@ export interface CompiledQuery {
   empty: boolean;
 }
 
-type Field = "text" | "name" | "folder" | "keyword" | "camera" | "year" | "date" | "rating" | "is" | "label" | "type" | "orient";
+type Field = "text" | "name" | "folder" | "keyword" | "camera" | "lens" | "iso" | "aperture" | "focal" | "year" | "date" | "rating" | "is" | "label" | "type" | "orient";
 
 const FIELDS: Record<string, Field> = {
   fil: "name", navn: "name", name: "name", file: "name",
   mappe: "folder", folder: "folder",
   ord: "keyword", "nøkkelord": "keyword", nokkelord: "keyword", kw: "keyword", keyword: "keyword", tag: "keyword",
   kamera: "camera", camera: "camera",
+  objektiv: "lens", lens: "lens",
+  iso: "iso",
+  blender: "aperture", f: "aperture", aperture: "aperture",
+  brennvidde: "focal", focal: "focal",
   "år": "year", ar: "year", year: "year",
   dato: "date", date: "date",
   stjerner: "rating", stjerne: "rating", rating: "rating", "★": "rating",
@@ -67,7 +71,7 @@ const LABEL_NAMES: Record<string, string> = {
   lilla: "purple", purple: "purple",
 };
 
-const TOKEN = /(-)?(?:([\p{L}★]+):)?(?:"([^"]*)"?|(\S+))/gu;
+const TOKEN = /(-)?(?:([\p{L}★]+)(?::|(?=>=|<=|>|<|=)))?(?:"([^"]*)"?|(\S+))/gu;
 
 export function tokenize(query: string): Term[] {
   const out: Term[] = [];
@@ -77,7 +81,7 @@ export function tokenize(query: string): Term[] {
     const value = (m[3] ?? m[4] ?? "").trim();
     if (rawField && !(rawField in FIELDS)) {
       // Ukjent felt: hele «felt:verdi» behandles som tekst.
-      out.push({ neg, field: null, value: `${m[2]}:${value}` });
+      out.push({ neg, field: null, value: m[0].replace(/^-/, "") });
       continue;
     }
     if (!value || value === "-") continue;
@@ -130,6 +134,37 @@ function numberTest(v: string, plain: (n: number) => NumTest): NumTest | null {
   return null;
 }
 
+/** «>=3», «<2.8», «=5», «2019-2021», «2019..2021». `plain` bestemmer hva et rent tall betyr. */
+function floatTest(v: string, plain: (n: number) => NumTest): NumTest | null {
+  const norm = v.replace(",", ".");
+  const cmp = /^(>=|<=|>|<|=)\s*(\d+(?:\.\d+)?)$/.exec(norm);
+  if (cmp) {
+    const n = Number(cmp[2]);
+    switch (cmp[1]) {
+      case ">=": return (x) => x >= n;
+      case "<=": return (x) => x <= n;
+      case ">": return (x) => x > n;
+      case "<": return (x) => x < n;
+      default: return (x) => Math.abs(x - n) < 1e-3;
+    }
+  }
+  const range = /^(\d+(?:\.\d+)?)\s*(?:-|\.\.)\s*(\d+(?:\.\d+)?)$/.exec(norm);
+  if (range) {
+    const a = Number(range[1]);
+    const b = Number(range[2]);
+    return (x) => x >= Math.min(a, b) && x <= Math.max(a, b);
+  }
+  if (/^\d+(?:\.\d+)?$/.test(norm)) return plain(Number(norm));
+  return null;
+}
+
+const parseNum = (raw: string | number | null | undefined): number | null => {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  const m = /\d+(?:[.,]\d+)?/.exec(raw);
+  return m ? Number(m[0].replace(",", ".")) : null;
+};
+
 type Pred = (f: FileEntry) => boolean;
 
 function compileTerm(t: Term, warnings: string[]): Pred | null {
@@ -154,6 +189,20 @@ function compileTerm(t: Term, warnings: string[]): Pred | null {
       return (f) => (f.keywords ?? []).some((k) => k.toLowerCase().includes(v));
     case "camera":
       return (f) => (f.camera ?? "").toLowerCase().includes(v);
+    case "lens":
+      return (f) => (f.lens ?? "").toLowerCase().includes(v);
+    case "iso": {
+      const test = numberTest(v, (n) => (x) => x >= n);
+      return test ? (f) => { const n = parseNum(f.iso); return n !== null && test(n); } : warn();
+    }
+    case "aperture": {
+      const test = floatTest(v.replace(/^f\/?/, ""), (n) => (x) => Math.abs(x - n) < 0.15);
+      return test ? (f) => { const n = parseNum(f.aperture); return n !== null && test(n); } : warn();
+    }
+    case "focal": {
+      const test = floatTest(v.replace(/mm$/, ""), (n) => (x) => Math.abs(x - n) < 1.0);
+      return test ? (f) => { const n = parseNum(f.focalLength); return n !== null && test(n); } : warn();
+    }
     case "year": {
       const test = numberTest(v, (n) => (x) => x === n);
       return test ? (f) => test(new Date(time(f)).getUTCFullYear()) : warn();

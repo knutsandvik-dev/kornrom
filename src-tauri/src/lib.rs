@@ -34,6 +34,8 @@ pub mod faces;
 pub mod faces_ai;
 pub mod faces_onnx;
 pub mod seg_onnx;
+pub mod layout_store;
+pub mod culling;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -210,8 +212,17 @@ pub fn run() {
             faces::faces_suggest_matches,
             seg_onnx::seg_status,
             seg_onnx::seg_download_model,
+            seg_onnx::seg_download_hd_model,
             seg_onnx::seg_compute_subject_mask,
             seg_onnx::seg_clear_mask_cache,
+            layout_store::list_layout_projects,
+            layout_store::save_layout_project_db,
+            layout_store::load_layout_project_db,
+            layout_store::delete_layout_project_db,
+            culling::culling_analyze_files,
+            organize::list_smart_collections,
+            organize::create_smart_collection,
+            organize::delete_smart_collection,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

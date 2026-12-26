@@ -97,6 +97,14 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 9 {
         crate::faces::ensure_descriptor_column(conn)?;
     }
+    if version < 10 {
+        conn.execute_batch(&format!(
+            "BEGIN; {} {} {} PRAGMA user_version = 10; COMMIT;",
+            crate::layout_store::SCHEMA_V10_LAYOUT,
+            crate::culling::SCHEMA_V10_CULLING,
+            crate::organize::SCHEMA_V10_SMART,
+        ))?;
+    }
     Ok(())
 }
 

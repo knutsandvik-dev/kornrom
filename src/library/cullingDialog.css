@@ -1,0 +1,54 @@
+dialog.kr-cull-dlg {
+  width: min(920px, 95vw);
+  max-height: 86vh;
+  padding: 16px;
+  border-radius: var(--radius-lg, 12px);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-2, #1e1e1e);
+  color: var(--text, #dedede);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.72);
+}
+dialog.kr-cull-dlg[open] { display: flex; flex-direction: column; gap: 10px; }
+dialog.kr-cull-dlg::backdrop { background: rgba(0, 0, 0, 0.72); }
+.kr-cull-head { display: flex; align-items: center; gap: 10px; }
+.kr-cull-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.kr-cull-summary { margin-right: auto; font-size: 12px; color: var(--muted, #9a9a9a); }
+.kr-cull-tabs { display: flex; gap: 6px; }
+.kr-cull-tabs .small.is-active {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.18));
+  border-color: var(--accent, #c9a26b);
+  color: var(--accent-text, #f0d7ae);
+}
+.kr-cull-body { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1 1 auto; min-height: 120px; }
+.kr-cull-group {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  background: var(--surface-1, #141414);
+}
+.kr-cull-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.kr-cull-group-head strong { margin-right: auto; font-size: 12.5px; }
+.kr-cull-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+.kr-cull-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #1b1b1b;
+}
+.kr-cull-card.is-best { border-color: var(--accent, #c9a26b); background: rgba(201, 162, 107, 0.12); }
+.kr-cull-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; }
+.kr-cull-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 10.5px; }
+.kr-cull-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kr-cull-badge {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted, #bdbdbd);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kr-cull-badge.is-best { background: rgba(201, 162, 107, 0.25); color: var(--accent-text, #f0d7ae); font-weight: 600; }
+.kr-cull-note { font-size: 12.5px; color: var(--muted, #9a9a9a); margin: 16px 0; text-align: center; }

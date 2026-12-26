@@ -24,7 +24,13 @@ pub const U2NETP_MODEL_URL: &str =
     "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx";
 pub const U2NETP_SHA256: &str =
     "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
+pub const SILUETA_MODEL_FILE: &str = "silueta.onnx";
+pub const SILUETA_MODEL_URL: &str =
+    "https://github.com/danielgatis/rembg/releases/download/v0.0.0/silueta.onnx";
+pub const SILUETA_SHA256: &str =
+    "75da6c8d2f8096ec743d071951be73b4a8bc7b3e51d9a6625d63644f90ffeedb";
 const MAX_U2NETP_BYTES: u64 = 12 * 1024 * 1024;
+const MAX_SILUETA_BYTES: u64 = 55 * 1024 * 1024;
 const MAX_MASK_CACHE_BYTES: u64 = 200 * 1024 * 1024;
 const U2NETP_INPUT_SIZE: usize = 320;
 const MAX_OUT_MASK_DIM: u32 = 512;
@@ -53,6 +59,7 @@ pub struct U2NetpSegmenter {
 #[serde(rename_all = "camelCase")]
 pub struct SegStatus {
     pub available: bool,
+    pub has_hd: bool,
     pub models_dir: String,
     pub model_file: String,
 }
@@ -78,6 +85,15 @@ pub fn u2netp_model_path(models_dir: &Path) -> PathBuf {
     models_dir.join(U2NETP_MODEL_FILE)
 }
 
+pub fn silueta_model_path(models_dir: &Path) -> PathBuf {
+    models_dir.join(SILUETA_MODEL_FILE)
+}
+
+pub fn find_silueta_model(models_dir: &Path) -> Option<PathBuf> {
+    let p = silueta_model_path(models_dir);
+    if p.is_file() { Some(p) } else { None }
+}
+
 pub fn find_u2netp_model(models_dir: &Path) -> Option<PathBuf> {
     let p = u2netp_model_path(models_dir);
     if p.is_file() {
@@ -87,12 +103,28 @@ pub fn find_u2netp_model(models_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-pub fn download_u2netp_model(models_dir: &Path) -> Result<PathBuf, String> {
-    validate_u2netp_url(U2NETP_MODEL_URL)?;
+pub fn find_best_seg_model(models_dir: &Path) -> Option<(&'static str, PathBuf)> {
+    if let Some(p) = find_silueta_model(models_dir) {
+        return Some(("sil", p));
+    }
+    find_u2netp_model(models_dir).map(|p| ("u2p", p))
+}
+
+fn download_verified_model(
+    models_dir: &Path,
+    file_name: &str,
+    url: &str,
+    expected_sha256: &str,
+    max_bytes: u64,
+    label: &str,
+) -> Result<PathBuf, String> {
+    if url != U2NETP_MODEL_URL && url != SILUETA_MODEL_URL {
+        return Err("Ukjent segmenteringsmodell-URL avvist.".into());
+    }
     fs::create_dir_all(models_dir).map_err(|e| format!("Kunne ikke opprette modellmappe: {e}"))?;
 
-    let target = u2netp_model_path(models_dir);
-    let tmp = models_dir.join(format!("{U2NETP_MODEL_FILE}.tmp"));
+    let target = models_dir.join(file_name);
+    let tmp = models_dir.join(format!("{file_name}.tmp"));
     let _ = fs::remove_file(&tmp);
 
     #[cfg(target_os = "windows")]
@@ -115,51 +147,73 @@ pub fn download_u2netp_model(models_dir: &Path) -> Result<PathBuf, String> {
         "--max-redirs",
         "6",
         "--max-time",
-        "120",
+        "180",
         "--max-filesize",
-        "12582912",
+        &max_bytes.to_string(),
         "-H",
         "User-Agent: Skimre",
         "-o",
     ])
     .arg(&tmp)
-    .arg(U2NETP_MODEL_URL);
+    .arg(url);
 
     let out = cmd
         .output()
         .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
     if !out.status.success() {
         let _ = fs::remove_file(&tmp);
-        return Err("Nedlasting av U2-Netp-modell feilet.".into());
+        return Err(format!("Nedlasting av {label}-modell feilet."));
     }
     let meta = fs::metadata(&tmp).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("Kunne ikke lese nedlastet modell: {e}")
     })?;
-    if meta.len() < 1024 || meta.len() > MAX_U2NETP_BYTES {
+    if meta.len() < 1024 || meta.len() > max_bytes {
         let _ = fs::remove_file(&tmp);
-        return Err("Ugyldig størrelse på nedlastet U2-Netp-modell.".into());
+        return Err(format!("Ugyldig størrelse på nedlastet {label}-modell."));
     }
-    if let Err(e) = verify_file_sha256(&tmp, U2NETP_SHA256) {
+    if let Err(e) = verify_file_sha256(&tmp, expected_sha256) {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
     if let Err(e) = U2NetpSegmenter::load_from_path(&tmp) {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("U2-Netp-modell kunne ikke valideres: {e}"));
+        return Err(format!("{label}-modell kunne ikke valideres: {e}"));
     }
     fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("Kunne ikke flytte U2-Netp-modell på plass: {e}")
+        format!("Kunne ikke flytte {label}-modell på plass: {e}")
     })?;
     Ok(target)
 }
 
+pub fn download_u2netp_model(models_dir: &Path) -> Result<PathBuf, String> {
+    download_verified_model(
+        models_dir,
+        U2NETP_MODEL_FILE,
+        U2NETP_MODEL_URL,
+        U2NETP_SHA256,
+        MAX_U2NETP_BYTES,
+        "U2-Netp",
+    )
+}
+
+pub fn download_silueta_model(models_dir: &Path) -> Result<PathBuf, String> {
+    download_verified_model(
+        models_dir,
+        SILUETA_MODEL_FILE,
+        SILUETA_MODEL_URL,
+        SILUETA_SHA256,
+        MAX_SILUETA_BYTES,
+        "Silueta",
+    )
+}
+
 impl U2NetpSegmenter {
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
-        let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese U2-Netp-fil: {e}"))?;
-        if meta.len() > MAX_U2NETP_BYTES {
-            return Err("U2-Netp-filen er større enn maksgrensen (12 MB).".into());
+        let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese segmenteringsfil: {e}"))?;
+        if meta.len() > MAX_SILUETA_BYTES {
+            return Err("Modellfilen er større enn maksgrensen (55 MB).".into());
         }
         let mut model = tract_onnx::onnx()
             .model_for_path(path)
@@ -327,10 +381,10 @@ fn cached_segmenter(path: &Path) -> Result<Arc<U2NetpSegmenter>, String> {
     Ok(seg)
 }
 
-fn mask_cache_path(cache_dir: &Path, file_id: i64, size: i64, mtime: i64) -> PathBuf {
+fn mask_cache_path(cache_dir: &Path, tag: &str, file_id: i64, size: i64, mtime: i64) -> PathBuf {
     cache_dir
         .join("ai_masks")
-        .join(format!("subj_{file_id}_{size}_{mtime}.r8"))
+        .join(format!("subj_{tag}_{file_id}_{size}_{mtime}.r8"))
 }
 
 fn read_cached_mask(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
@@ -459,11 +513,17 @@ pub async fn seg_status(app: AppHandle) -> Result<SegStatus, String> {
         .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("models");
-    let available = find_u2netp_model(&models_dir).is_some();
+    let has_hd = find_silueta_model(&models_dir).is_some();
+    let best = find_best_seg_model(&models_dir);
     Ok(SegStatus {
-        available,
+        available: best.is_some(),
+        has_hd,
         models_dir: models_dir.to_string_lossy().into_owned(),
-        model_file: U2NETP_MODEL_FILE.to_string(),
+        model_file: if has_hd {
+            SILUETA_MODEL_FILE.to_string()
+        } else {
+            U2NETP_MODEL_FILE.to_string()
+        },
     })
 }
 
@@ -476,6 +536,20 @@ pub async fn seg_download_model(app: AppHandle) -> Result<SegStatus, String> {
         .join("models");
     let dir_clone = models_dir.clone();
     tauri::async_runtime::spawn_blocking(move || download_u2netp_model(&dir_clone))
+        .await
+        .map_err(|e| format!("Modellnedlasting avbrutt: {e}"))??;
+    seg_status(app).await
+}
+
+#[tauri::command]
+pub async fn seg_download_hd_model(app: AppHandle) -> Result<SegStatus, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let dir_clone = models_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || download_silueta_model(&dir_clone))
         .await
         .map_err(|e| format!("Modellnedlasting avbrutt: {e}"))??;
     seg_status(app).await
@@ -505,8 +579,16 @@ pub async fn seg_compute_subject_mask(
         (db::join_rel(Path::new(&root), &rel), size, mtime)
     };
 
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let Some((model_tag, model_path)) = find_best_seg_model(&models_dir) else {
+        return Err("Lokal segmenteringsmodell (U2-Netp 4,4 MB eller Silueta 43 MB) er ikke lastet ned ennå.".into());
+    };
     let cache_dir = library.cache_dir.clone();
-    let cache_file = mask_cache_path(&cache_dir, file_id, size, mtime);
+    let cache_file = mask_cache_path(&cache_dir, model_tag, file_id, size, mtime);
     if let Some((w, h, data)) = read_cached_mask(&cache_file) {
         return Ok(SubjectMaskResult {
             file_id,
@@ -516,15 +598,6 @@ pub async fn seg_compute_subject_mask(
             cached: true,
         });
     }
-
-    let models_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models");
-    let Some(model_path) = find_u2netp_model(&models_dir) else {
-        return Err("Lokal U2-Netp-modell (4,4 MB) er ikke lastet ned ennå.".into());
-    };
     let seg = cached_segmenter(&model_path)?;
 
     let (w, h, data) = tauri::async_runtime::spawn_blocking(move || -> Result<(u32, u32, Vec<u8>), String> {

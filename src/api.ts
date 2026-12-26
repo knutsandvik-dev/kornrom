@@ -122,6 +122,11 @@ export interface FileEntry {
   label: string;
   /** Trinn 24: nøkkelord. */
   keywords: string[];
+  /** Valgfrie EXIF-felt for utvidet søkespråk (iso:, f:, lens:, focal:). */
+  lens?: string | null;
+  iso?: string | number | null;
+  aperture?: string | number | null;
+  focalLength?: string | number | null;
   /** Frontend-only: satt når raden er en virtuell kopi side ved side med originalen. */
   virtualCopyId?: number;
   virtualCopyName?: string;
@@ -1008,6 +1013,7 @@ export function facesSuggestMatches(minSimilarity?: number): Promise<FaceMatchSu
 
 export interface SegStatus {
   available: boolean;
+  hasHd: boolean;
   modelsDir: string;
   modelFile: string;
 }
@@ -1028,6 +1034,10 @@ export function segDownloadModel(): Promise<SegStatus> {
   return invoke<SegStatus>("seg_download_model");
 }
 
+export function segDownloadHdModel(): Promise<SegStatus> {
+  return invoke<SegStatus>("seg_download_hd_model");
+}
+
 export function segComputeSubjectMask(fileId: number): Promise<SubjectMaskResult> {
   return invoke<SubjectMaskResult>("seg_compute_subject_mask", { fileId });
 }
@@ -1039,4 +1049,97 @@ export interface MaskCacheClearResult {
 
 export function segClearMaskCache(): Promise<MaskCacheClearResult> {
   return invoke<MaskCacheClearResult>("seg_clear_mask_cache");
+}
+
+export interface LayoutProjectSummary {
+  id: number;
+  name: string;
+  presetId: string;
+  pageCount: number;
+  updatedAt: number;
+}
+
+export interface LayoutProjectRecord extends LayoutProjectSummary {
+  jsonData: string;
+}
+
+export function listLayoutProjects(): Promise<LayoutProjectSummary[]> {
+  return invoke<LayoutProjectSummary[]>("list_layout_projects");
+}
+
+export function saveLayoutProjectDb(opts: {
+  id?: number | null;
+  name: string;
+  presetId: string;
+  jsonData: string;
+}): Promise<LayoutProjectSummary> {
+  return invoke<LayoutProjectSummary>("save_layout_project_db", {
+    id: opts.id ?? null,
+    name: opts.name,
+    presetId: opts.presetId,
+    jsonData: opts.jsonData,
+  });
+}
+
+export function loadLayoutProjectDb(id: number): Promise<LayoutProjectRecord> {
+  return invoke<LayoutProjectRecord>("load_layout_project_db", { id });
+}
+
+export function deleteLayoutProjectDb(id: number): Promise<void> {
+  return invoke<void>("delete_layout_project_db", { id });
+}
+
+export interface SmartCollectionInfo {
+  id: number;
+  name: string;
+  query: string;
+  sortKey: string;
+}
+
+export function listSmartCollections(): Promise<SmartCollectionInfo[]> {
+  return invoke<SmartCollectionInfo[]>("list_smart_collections");
+}
+
+export function createSmartCollection(name: string, query: string, sortKey?: string): Promise<SmartCollectionInfo> {
+  return invoke<SmartCollectionInfo>("create_smart_collection", { name, query, sortKey });
+}
+
+export function deleteSmartCollection(id: number): Promise<void> {
+  return invoke<void>("delete_smart_collection", { id });
+}
+
+export interface CullingScore {
+  fileId: number;
+  sharpness: number;
+  dhashHex: string;
+}
+
+export interface DuplicateGroup {
+  fileIds: number[];
+  maxDistance: number;
+}
+
+export interface BurstGroup {
+  fileIds: number[];
+  spanSeconds: number;
+  sharpestId: number;
+}
+
+export interface CullingAnalysisResult {
+  scores: CullingScore[];
+  duplicates: DuplicateGroup[];
+  bursts: BurstGroup[];
+  analyzedNow: number;
+}
+
+export function cullingAnalyzeFiles(
+  fileIds: number[],
+  burstSecs = 2,
+  maxHamming = 6,
+): Promise<CullingAnalysisResult> {
+  return invoke<CullingAnalysisResult>("culling_analyze_files", {
+    fileIds,
+    burstSecs,
+    maxHamming,
+  });
 }

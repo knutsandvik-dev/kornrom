@@ -327,6 +327,88 @@ pub async fn collection_remove(library: State<'_, LibraryState>, id: i64, file_i
     remove_from_collection(&mut conn, id, &file_ids).map_err(db_err)
 }
 
+pub const SCHEMA_V10_SMART: &str = r#"
+CREATE TABLE IF NOT EXISTS smart_collections (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    query      TEXT    NOT NULL DEFAULT '',
+    sort_key   TEXT    NOT NULL DEFAULT 'date-desc',
+    created_at INTEGER NOT NULL
+);
+"#;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartCollectionInfo {
+    pub id: i64,
+    pub name: String,
+    pub query: String,
+    pub sort_key: String,
+}
+
+#[tauri::command]
+pub async fn list_smart_collections(library: State<'_, LibraryState>) -> Result<Vec<SmartCollectionInfo>, String> {
+    let conn = library.lock_db();
+    let mut stmt = conn
+        .prepare("SELECT id, name, query, sort_key FROM smart_collections ORDER BY name COLLATE NOCASE")
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(SmartCollectionInfo {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                query: r.get(2)?,
+                sort_key: r.get(3)?,
+            })
+        })
+        .map_err(db_err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)
+}
+
+#[tauri::command]
+pub async fn create_smart_collection(
+    library: State<'_, LibraryState>,
+    name: String,
+    query: String,
+    sort_key: Option<String>,
+) -> Result<SmartCollectionInfo, String> {
+    let name = normalize_name(&name).ok_or_else(|| "Navn kan ikke være tomt.".to_string())?;
+    let q: String = query.chars().filter(|c| !c.is_control()).take(300).collect();
+    let sort = sort_key
+        .unwrap_or_else(|| "date-desc".into())
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(32)
+        .collect::<String>();
+    let sort = if sort.is_empty() { "date-desc".into() } else { sort };
+    let conn = library.lock_db();
+    conn.execute(
+        "INSERT INTO smart_collections (name, query, sort_key, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![name, q.trim(), sort, now_unix()],
+    )
+    .map_err(|e| {
+        if is_unique_violation(&e) {
+            "Det finnes allerede en smart samling med det navnet.".into()
+        } else {
+            db_err(e)
+        }
+    })?;
+    Ok(SmartCollectionInfo {
+        id: conn.last_insert_rowid(),
+        name,
+        query: q.trim().to_string(),
+        sort_key: sort,
+    })
+}
+
+#[tauri::command]
+pub async fn delete_smart_collection(library: State<'_, LibraryState>, id: i64) -> Result<(), String> {
+    let conn = library.lock_db();
+    conn.execute("DELETE FROM smart_collections WHERE id = ?1", [id])
+        .map_err(db_err)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn list_collection_files(
     library: State<'_, LibraryState>,

@@ -395,6 +395,17 @@ export class FilterBar {
     this.text.select();
   }
 
+  get queryText(): string {
+    return this.text.value;
+  }
+
+  setQuery(q: string): void {
+    this.text.value = q;
+    this.state.text = q;
+    this.compiled = compileQuery(q);
+    this.changed();
+  }
+
   /** Filtrerer (hvis filter/søk er aktivt) og sorterer. Returnerer alltid en ny liste. */
   apply(files: FileEntry[]): FileEntry[] {
     const s = this.state;

@@ -3,8 +3,11 @@
 .kr-review header,.kr-review footer { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:6px; }
 .kr-review header strong { margin-right:auto; }
 .kr-review header span { color:#aaa; font-size:12px; }
-.kr-review-stage { height:min(70vh,760px); display:flex; justify-content:center; align-items:center; background:#0d0d0d; overflow:hidden; }
+.kr-review-stage { position:relative; height:min(70vh,760px); display:flex; justify-content:center; align-items:center; background:#0d0d0d; overflow:hidden; }
 .kr-review-stage img { max-width:100%; max-height:100%; object-fit:contain; }
+.kr-review-peak { position:absolute; pointer-events:none; }
+.kr-review-sharp { padding:2px 8px; border-radius:999px; background:rgba(201,162,107,.16); border:1px solid rgba(201,162,107,.38); color:#f0d7ae !important; font-variant-numeric:tabular-nums; }
+.kr-review button.is-active { background:#23442e; border-color:#3dff7f; color:#c8ffda; }
 .kr-review button { background:#303030; border:1px solid #555; border-radius:5px; padding:7px 10px; color:#eee; cursor:pointer; }
 .kr-review button:focus-visible { outline:2px solid #d7a858; }
 .kr-review footer span { color:#e7bc66; letter-spacing:2px; font-size:19px; margin-inline:auto; }

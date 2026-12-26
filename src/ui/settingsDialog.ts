@@ -18,6 +18,8 @@ import {
   scanLightroomXmp,
   scanRelocatedFiles,
   segClearMaskCache,
+  segDownloadHdModel,
+  segStatus,
   sendAnonymousPing,
   type AppConfigView,
   type DefaultExportFormat,
@@ -568,7 +570,32 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       clearAiCacheBtn.disabled = false;
     }
   });
-  toolsRow.append(openBackupBtn, openDataBtn, checkDbBtn, clearAiCacheBtn);
+  const hdAiBtn = btn(t("settings.tools.downloadHdSeg"));
+  hdAiBtn.addEventListener("click", async () => {
+    hdAiBtn.disabled = true;
+    try {
+      const st = await segStatus();
+      if (st.hasHd) {
+        healthEl.hidden = false;
+        healthEl.className = "kr-settings-health is-ok";
+        healthEl.textContent = t("settings.tools.hdSegReady");
+        return;
+      }
+      healthEl.hidden = false;
+      healthEl.className = "kr-settings-health is-ok";
+      healthEl.textContent = t("settings.tools.hdSegDownloading");
+      const updated = await segDownloadHdModel();
+      clearAiMaskMemoryCache();
+      healthEl.textContent = updated.hasHd ? t("settings.tools.hdSegReady") : t("settings.tools.hdSegDownloading");
+    } catch (err) {
+      healthEl.hidden = false;
+      healthEl.className = "kr-settings-health is-err";
+      healthEl.textContent = String(err);
+    } finally {
+      hdAiBtn.disabled = false;
+    }
+  });
+  toolsRow.append(openBackupBtn, openDataBtn, checkDbBtn, hdAiBtn, clearAiCacheBtn);
   toolsField.append(toolsLabel, toolsRow, healthEl);
 
   // --- GDPR opt-in anonym bruksstatistikk (AV som standard) ---
