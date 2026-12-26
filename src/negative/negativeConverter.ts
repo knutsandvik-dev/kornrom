@@ -28,7 +28,7 @@ import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
 import { darkConfirm, darkPrompt } from '../ui/darkDialogs';
 const ask = (message: string, opts?: { title?: string; kind?: string }): Promise<boolean> =>
   darkConfirm(opts?.title ?? t('mode.negative'), message, { danger: opts?.kind === 'warning' });
-import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeColorMode, type NegativeSettings } from './negativeBatch';
+import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeColorMode, type NegativeConversionMode, type NegativeSettings } from './negativeBatch';
 import {
   BUILTIN_FILM_PRESETS,
   deleteUserFilmPreset,
@@ -44,6 +44,11 @@ import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 import { FILM_STOCK_CATALOG } from './filmStocks';
 import { inferFilmStockFromMeta } from './negativeRollMode';
 import { readFilmEdgeFromImage } from './filmEdgeReader';
+import {
+  convertWithFilmProfile,
+  getFilmProfileById,
+  getFilmProfileForPreset,
+} from './filmProfileEngine';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -1186,6 +1191,75 @@ cropMode = 'auto';
 
   const presetBox = document.createElement('div');
   presetBox.className = 'kr-neg-presets';
+  let activeConversionMode: NegativeConversionMode = 'auto';
+  let activeFilmProfileId: string | undefined;
+  const convModeBar = document.createElement('div');
+  convModeBar.className = 'kr-mode-switch kr-neg-conv-switch';
+  convModeBar.setAttribute('role', 'group');
+  convModeBar.setAttribute('aria-label', t('neg.convModeAria'));
+  const convModeBtns: Array<[NegativeConversionMode, HTMLButtonElement]> = [];
+  const profileSourceEl = document.createElement('p');
+  profileSourceEl.className = 'kr-neg-profile-src';
+  profileSourceEl.hidden = true;
+  const syncConvModeUi = (): void => {
+    for (const [m, btn] of convModeBtns) {
+      btn.setAttribute('aria-pressed', String(m === activeConversionMode));
+    }
+    const prof = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
+    if (activeConversionMode === 'profile' && prof) {
+      profileSourceEl.hidden = false;
+      profileSourceEl.textContent = t('neg.profileSource', { name: `${prof.brand} ${prof.name}`, process: prof.process });
+    } else if (activeConversionMode === 'calibrated') {
+      profileSourceEl.hidden = false;
+      profileSourceEl.textContent = t('neg.calibratedHint');
+    } else {
+      profileSourceEl.hidden = true;
+    }
+  };
+  for (const [m, labelKey, tipKey] of [
+    ['auto', 'neg.convAuto', 'neg.convAutoTip'],
+    ['profile', 'neg.convProfile', 'neg.convProfileTip'],
+    ['calibrated', 'neg.convCalibrated', 'neg.convCalibratedTip'],
+  ] as const) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = t(labelKey);
+    b.title = t(tipKey);
+    b.addEventListener('click', () => {
+      activeConversionMode = m;
+      if (m === 'profile') {
+        const chosenProf = getFilmProfileForPreset(presetSelect.value) ?? getFilmProfileById(activeFilmProfileId ?? '') ?? getFilmProfileForPreset('builtin:portra-400');
+        if (chosenProf) activeFilmProfileId = chosenProf.id;
+        rollCheck.checked = false;
+        colorMode.value = 'rawlinear';
+        rawRoiCheck.checked = true;
+        useMotifBox.checked = true;
+        balanceStrength.value = '0';
+      } else if (m === 'calibrated') {
+        rollCheck.checked = true;
+        colorMode.value = 'rawlinear';
+        rawRoiCheck.checked = true;
+        useMotifBox.checked = true;
+        rawToneCheck.checked = false;
+        rawToneStrength.value = '0';
+        rawChannelBalance.value = '0';
+        balanceStrength.value = '0';
+      } else {
+        rollCheck.checked = false;
+        colorMode.value = 'rawlinear';
+        rawRoiCheck.checked = true;
+        useMotifBox.checked = true;
+      }
+      updateDensityControls();
+      syncConvModeUi();
+      showOriginalNegative = false;
+      negativeViewButton.textContent = t('neg.viewOrig');
+      schedule();
+    });
+    convModeBtns.push([m, b]);
+    convModeBar.append(b);
+  }
+  syncConvModeUi();
   const filmRecEl = document.createElement('p');
   filmRecEl.className = 'kr-neg-film-rec is-calibrated';
   filmRecEl.textContent = t('neg.filmRecDefault');
@@ -1303,8 +1377,25 @@ cropMode = 'auto';
             status.textContent = t('neg.openFirst');
             return;
           }
-          if (p.id === 'builtin:ultramax-400') applyUltramaxPreset();
-          else applyPresetValues(p.values);
+          const matchedProf = getFilmProfileForPreset(p.id);
+          if (p.id === 'builtin:ultramax-400') {
+            activeConversionMode = 'calibrated';
+            activeFilmProfileId = matchedProf?.id;
+            applyUltramaxPreset();
+          } else if (matchedProf && p.values.colorMode === 'rawlinear') {
+            activeConversionMode = 'profile';
+            activeFilmProfileId = matchedProf.id;
+            applyPresetValues(p.values);
+            balanceStrength.value = '0';
+            rawRoiCheck.checked = true;
+            useMotifBox.checked = true;
+            rollCheck.checked = false;
+          } else {
+            activeConversionMode = 'auto';
+            activeFilmProfileId = undefined;
+            applyPresetValues(p.values);
+          }
+          syncConvModeUi();
           showOriginalNegative = false;
           negativeViewButton.textContent = t('neg.viewOrig');
           status.textContent = t('neg.status.presetApplied', { name: p.name });
@@ -1540,7 +1631,7 @@ cropMode = 'auto';
     }
   });
 
-  presetBox.append(filmRecEl, filmGrid, edgeBar, presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
+  presetBox.append(convModeBar, profileSourceEl, filmRecEl, filmGrid, edgeBar, presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
@@ -1823,6 +1914,8 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     useMotifBox: useMotifBox.checked,
     excludeTopBox: excludeTopBox.checked,
     rollCheck: rollCheck.checked,
+    conversionMode: activeConversionMode,
+    ...(activeFilmProfileId ? { filmProfileId: activeFilmProfileId } : {}),
     ...(healPanel.getSpots().length > 0 ? { healSpots: healPanel.getSpots() } : {}),
   });
   // KR-ROLL-BASE-V1: Separate from copying all negative settings.
@@ -1859,6 +1952,10 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     if (v.useMotifBox !== undefined) useMotifBox.checked = v.useMotifBox;
     if (v.excludeTopBox !== undefined) excludeTopBox.checked = v.excludeTopBox;
     if (v.rollCheck !== undefined) rollCheck.checked = v.rollCheck;
+    if (v.conversionMode !== undefined) activeConversionMode = v.conversionMode;
+    else activeConversionMode = v.rollCheck ? 'calibrated' : 'auto';
+    activeFilmProfileId = v.filmProfileId;
+    syncConvModeUi();
     healPanel.setSpots(v.healSpots);
     controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(input => {
       const output = input.parentElement?.querySelector('output');
@@ -1978,21 +2075,42 @@ let linearResult: { image: ImageData; info: string } | null = null;
 const isBwMode = colorMode.value === 'bw';
 const isSlideMode = colorMode.value === 'slide';
 if (colorMode.value === 'rawlinear') {
-  linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
-    ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
-        rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-          ? (() => {
-              const scratchRoi = document.createElement('canvas');
-              scratchRoi.width = rawLinear.width; scratchRoi.height = rawLinear.height;
-              const transformed = document.createElement('canvas');
-              const roiCtx = transformed.getContext('2d');
-              if (!roiCtx) return undefined;
-              const matrix = drawGeometry(roiCtx, scratchRoi, geometry);
-              return { rect: { ...visualRect }, matrix,
-                outputWidth: transformed.width, outputHeight: transformed.height };
-            })()
-          : undefined)
+  const activeProf = activeConversionMode === 'profile' && activeFilmProfileId
+    ? getFilmProfileById(activeFilmProfileId)
     : null;
+  if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
+    const roi = useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+      ? (geometry.quarterTurns % 4 === 0
+          ? { x: visualRect.x, y: visualRect.y, w: visualRect.w, h: visualRect.h }
+          : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
+      : null;
+    const profImg = convertWithFilmProfile(rawLinear, base, activeProf, {
+      exposure: Number(exposure.value),
+      gamma: Number(gamma.value),
+      channelBalance: Math.max(0.2, Number(rawChannelBalance.value) / 100 || 0.6),
+      roi,
+    });
+    linearResult = {
+      image: profImg,
+      info: ` · D-logE ${activeProf.brand} ${activeProf.name} (${activeProf.license})`,
+    };
+  } else {
+    linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
+      ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
+          rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+            ? (() => {
+                const scratchRoi = document.createElement('canvas');
+                scratchRoi.width = rawLinear.width; scratchRoi.height = rawLinear.height;
+                const transformed = document.createElement('canvas');
+                const roiCtx = transformed.getContext('2d');
+                if (!roiCtx) return undefined;
+                const matrix = drawGeometry(roiCtx, scratchRoi, geometry);
+                return { rect: { ...visualRect }, matrix,
+                  outputWidth: transformed.width, outputHeight: transformed.height };
+              })()
+            : undefined)
+      : null;
+  }
   linearInfo = linearResult ? linearResult.info : t('neg.rawLinearFallback');
 } else linearInfo = isBwMode ? ' · Svart-hvitt luminansmodus (ingen fargestikk)' : isSlideMode ? ' · Dias / Positiv-modus (ingen invertering)' : '';
 const classicConverted = isBwMode
@@ -2932,15 +3050,32 @@ negativeViewButton.addEventListener('click', () => {
       const isSlide = colorMode.value === 'slide';
       const ev = Number(exposure.value);
       const gam = Number(gamma.value);
+      const activeProfFull = activeConversionMode === 'profile' && activeFilmProfileId
+        ? getFilmProfileById(activeFilmProfileId)
+        : null;
       const linearRes = (!isBw && !isSlide && colorMode.value === 'rawlinear')
-        ? convertLinearNegativeToneBalanced(
-            Number(rawChannelBalance.value) / 100,
-            rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0,
-            fullLin,
-            base,
-            ev,
-            gam,
-          )
+        ? activeProfFull
+          ? {
+              image: convertWithFilmProfile(fullLin, base, activeProfFull, {
+                exposure: ev,
+                gamma: gam,
+                channelBalance: Math.max(0.2, Number(rawChannelBalance.value) / 100 || 0.6),
+                roi: useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+                  ? (geometry.quarterTurns % 4 === 0
+                      ? { x: visualRect.x, y: visualRect.y, w: visualRect.w, h: visualRect.h }
+                      : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
+                  : null,
+              }),
+              info: '',
+            }
+          : convertLinearNegativeToneBalanced(
+              Number(rawChannelBalance.value) / 100,
+              rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0,
+              fullLin,
+              base,
+              ev,
+              gam,
+            )
         : null;
       const basePos = isBw
         ? convertBwNegative(fullSrc, fullLin, ev, gam)

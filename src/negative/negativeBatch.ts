@@ -2,6 +2,7 @@
  * Stored per file ID, and applied when each negative opens.
  */
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
+export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
 import { t } from '../i18n';
 
@@ -27,6 +28,8 @@ export interface NegativeSettings {
   useMotifBox?: boolean;
   excludeTopBox?: boolean;
   rollCheck?: boolean;
+  conversionMode?: NegativeConversionMode;
+  filmProfileId?: string;
   healSpots?: HealSpot[];
 }
 const PREFIX = 'kornrom.negative.settings.v1.';
@@ -67,6 +70,12 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     ...(typeof o.useMotifBox === 'boolean' ? { useMotifBox: o.useMotifBox } : {}),
     ...(typeof o.excludeTopBox === 'boolean' ? { excludeTopBox: o.excludeTopBox } : {}),
     ...(typeof o.rollCheck === 'boolean' ? { rollCheck: o.rollCheck } : {}),
+    ...(o.conversionMode === 'auto' || o.conversionMode === 'profile' || o.conversionMode === 'calibrated'
+      ? { conversionMode: o.conversionMode }
+      : {}),
+    ...(typeof o.filmProfileId === 'string' && o.filmProfileId.length > 0 && o.filmProfileId.length <= 64
+      ? { filmProfileId: o.filmProfileId }
+      : {}),
     ...(Array.isArray(o.healSpots) && o.healSpots.length > 0 ? { healSpots: sanitizeHealSpots(o.healSpots) } : {}),
   };
 }
