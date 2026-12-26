@@ -371,6 +371,7 @@ const rollPreset = document.createElement('button'); rollPreset.type = 'button';
 rollPreset.textContent = t('neg.rollPreset');
 rollPreset.title = t('neg.tip.rollPreset');
 rollPreset.addEventListener('click', applyUltramaxPreset);
+rollPreset.hidden = true; // UltraMax 400 velges nå side om side med Portra, Gold, Ektar m.fl. i filmtype-velgeren.
 advColorBody.append(rollPreset);
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = t('neg.tip.colorMode');
@@ -1171,6 +1172,45 @@ cropMode = 'auto';
 
   const presetBox = document.createElement('div');
   presetBox.className = 'kr-neg-presets';
+  const filmGrid = document.createElement('div');
+  filmGrid.className = 'kr-neg-film-grid';
+  filmGrid.setAttribute('role', 'group');
+  filmGrid.setAttribute('aria-label', t('neg.presetAria'));
+  const filmColorDot = (id: string): string => {
+    if (id.includes('portra-160')) return '#e8c99b';
+    if (id.includes('portra-400')) return '#dfb476';
+    if (id.includes('portra-800')) return '#d59f56';
+    if (id.includes('gold')) return '#e6b843';
+    if (id.includes('ultramax')) return '#f09537';
+    if (id.includes('ektar')) return '#d94d3a';
+    if (id.includes('cinestill-400d')) return '#e87f5a';
+    if (id.includes('cinestill')) return '#55a8d4';
+    if (id.includes('superia')) return '#54b072';
+    if (id.includes('pro400h')) return '#7ac7b4';
+    if (id.includes('hp5')) return '#b5b5b5';
+    if (id.includes('trix')) return '#7c7c7c';
+    if (id.includes('slide')) return '#9d7be0';
+    return '#c9a26b';
+  };
+  const shortFilmLabel = (id: string, fallback: string): string => {
+    const map: Record<string, string> = {
+      'builtin:classic': 'Nøytral',
+      'builtin:portra-160': 'Portra 160',
+      'builtin:portra-400': 'Portra 400',
+      'builtin:portra-800': 'Portra 800',
+      'builtin:gold-200': 'Gold 200',
+      'builtin:ultramax-400': 'UltraMax 400',
+      'builtin:ektar-100': 'Ektar 100',
+      'builtin:cinestill-400d': 'CineStill 400D',
+      'builtin:cinestill-800t': 'CineStill 800T',
+      'builtin:fuji-superia': 'Fuji Superia',
+      'builtin:fuji-pro400h': 'Fuji Pro 400H',
+      'builtin:ilford-hp5': 'HP5+ (S/H)',
+      'builtin:kodak-trix': 'Tri-X (S/H)',
+      'builtin:e6-slide': 'E-6 Dias',
+    };
+    return map[id] ?? fallback;
+  };
   const presetSelect = document.createElement('select');
   presetSelect.setAttribute('aria-label', t('neg.presetAria'));
   const presetDesc = document.createElement('p');
@@ -1232,6 +1272,41 @@ cropMode = 'auto';
     presetSelect.value = chosen.id;
     presetDesc.textContent = chosen.description;
     presetDeleteBtn.disabled = chosen.builtin;
+    filmGrid.replaceChildren(
+      ...BUILTIN_FILM_PRESETS.map((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `kr-neg-film-btn${p.id === chosen.id ? ' is-active' : ''}`;
+        b.setAttribute('aria-pressed', String(p.id === chosen.id));
+        b.title = p.description;
+        const dot = document.createElement('span');
+        dot.className = 'kr-neg-film-dot';
+        dot.style.backgroundColor = filmColorDot(p.id);
+        const lbl = document.createElement('span');
+        lbl.textContent = shortFilmLabel(p.id, p.name);
+        b.append(dot, lbl);
+        b.addEventListener('click', () => {
+          presetSelect.value = p.id;
+          presetDesc.textContent = p.description;
+          presetDeleteBtn.disabled = true;
+          filmGrid.querySelectorAll('.kr-neg-film-btn').forEach((el) => {
+            const on = el === b;
+            el.classList.toggle('is-active', on);
+            el.setAttribute('aria-pressed', String(on));
+          });
+          if (!source) {
+            status.textContent = t('neg.openFirst');
+            return;
+          }
+          if (p.id === 'builtin:ultramax-400') applyUltramaxPreset();
+          else applyPresetValues(p.values);
+          showOriginalNegative = false;
+          negativeViewButton.textContent = t('neg.viewOrig');
+          status.textContent = t('neg.status.presetApplied', { name: p.name });
+        });
+        return b;
+      }),
+    );
   };
   updatePresetUi();
 
@@ -1239,6 +1314,11 @@ cropMode = 'auto';
     const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
     presetDesc.textContent = chosen?.description ?? '';
     presetDeleteBtn.disabled = !chosen || chosen.builtin;
+    filmGrid.querySelectorAll('.kr-neg-film-btn').forEach((el, idx) => {
+      const on = BUILTIN_FILM_PRESETS[idx]?.id === presetSelect.value;
+      el.classList.toggle('is-active', on);
+      el.setAttribute('aria-pressed', String(on));
+    });
   });
 
   presetApplyBtn.addEventListener('click', () => {
@@ -1406,7 +1486,7 @@ cropMode = 'auto';
     }
   });
 
-  presetBox.append(presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
+  presetBox.append(filmGrid, presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
