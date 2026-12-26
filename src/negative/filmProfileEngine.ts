@@ -169,16 +169,25 @@ export function convertWithFilmProfile(
   dSamples[2].sort((a, b) => a - b);
   dAll.sort((a, b) => a - b);
 
-  // Stram hvitpunktet til 98.5 % slik at støvkorn og sort kant ikke drar ned lysstyrken på himmel/motiv.
+  // Ignorer isolerte sorte støvkorn/filmkant-spiker i toppen (f.eks. 1.5–4 % med D >> 1.8)
+  // som ellers drar himmelen og hele bildet ned til ~100/255.
+  const robustWhite = (sorted: readonly number[]): number => {
+    const p94 = percentile(sorted, 0.94);
+    const p96 = percentile(sorted, 0.96);
+    const p985 = percentile(sorted, 0.985);
+    const p99 = percentile(sorted, 0.99);
+    // Hvis halen hopper bratt over 96 %, er den trolig sort filmkant/støv i negativet.
+    if (p99 - p96 > 0.35 || p985 - p94 > 0.5) return Math.min(p985, p96 + 0.08);
+    return p985;
+  };
   const pBlack = 0.01;
-  const pWhite = 0.985;
   const sharedDLo = percentile(dAll, pBlack);
-  const sharedDHi = Math.max(sharedDLo + 0.05, percentile(dAll, pWhite));
+  const sharedDHi = Math.max(sharedDLo + 0.08, robustWhite(dAll));
   const sharedDMid = percentile(dAll, 0.5);
 
   const bal = Math.max(0, Math.min(1, opts.channelBalance ?? 0.9));
   const dLoC = [0, 1, 2].map((c) => sharedDLo + bal * (percentile(dSamples[c]!, pBlack) - sharedDLo));
-  const dHiC = [0, 1, 2].map((c) => Math.max(dLoC[c]! + 0.05, sharedDHi + bal * (percentile(dSamples[c]!, pWhite) - sharedDHi)));
+  const dHiC = [0, 1, 2].map((c) => Math.max(dLoC[c]! + 0.08, sharedDHi + bal * (robustWhite(dSamples[c]!) - sharedDHi)));
 
   // Steg 2: skaler skannens 1–99 % inn på filmkurvens aktive område (12 % .. 88 % av D-max)
   // slik at filmens ekte kontrastform brukes uten å havne i den flate tåen.
@@ -227,10 +236,11 @@ export function convertWithFilmProfile(
   });
 
   // Steg 3: fargemetnings-/krysstale-gjenoppretting (tilpasset hvit LED-lysplate)
-  const satBoost = 1.42;
+  const satBoost = 1.38;
   const lR = luts[0]!, lG = luts[1]!, lB = luts[2]!;
   const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
   const out = new Uint8ClampedArray(nPx * 4);
+  const outHist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
   for (let i = 0; i < nPx; i++) {
     const s = i * 3;
     const o = i * 4;
@@ -244,10 +254,44 @@ export function convertWithFilmProfile(
     const g = lG[(dG * dScale + 0.5) | 0]!;
     const b = lB[(dB * dScale + 0.5) | 0]!;
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    out[o] = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * satBoost)));
-    out[o + 1] = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * satBoost)));
-    out[o + 2] = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * satBoost)));
+    const oR = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * satBoost)));
+    const oG = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * satBoost)));
+    const oB = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * satBoost)));
+    out[o] = oR;
+    out[o + 1] = oG;
+    out[o + 2] = oB;
     out[o + 3] = 255;
+    outHist[0]![oR]++;
+    outHist[1]![oG]++;
+    outHist[2]![oB]++;
+  }
+
+  // Steg 4: sluttforankring av svart-/hvitpunkt (1–99 % -> 4..245) som i Kalibrert,
+  // slik at himmel og mellomtoner alltid utnytter hele dynamikkområdet.
+  const histPct = (h: Uint32Array, frac: number): number => {
+    const target = Math.max(1, Math.ceil(nPx * frac));
+    let sum = 0;
+    for (let v = 0; v < 256; v++) {
+      sum += h[v]!;
+      if (sum >= target) return v;
+    }
+    return 255;
+  };
+  const outLuts = [0, 1, 2].map((c) => {
+    const lo = histPct(outHist[c]!, 0.01);
+    const hi = Math.max(lo + 32, histPct(outHist[c]!, 0.99));
+    const scale = 241 / (hi - lo);
+    const u8 = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      u8[v] = Math.max(0, Math.min(255, Math.round(4 + (v - lo) * scale)));
+    }
+    return u8;
+  });
+  const fR = outLuts[0]!, fG = outLuts[1]!, fB = outLuts[2]!;
+  for (let o = 0; o < out.length; o += 4) {
+    out[o] = fR[out[o]!]!;
+    out[o + 1] = fG[out[o + 1]!]!;
+    out[o + 2] = fB[out[o + 2]!]!;
   }
   return new ImageData(out, width, height);
 }

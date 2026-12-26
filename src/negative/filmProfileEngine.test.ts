@@ -78,4 +78,22 @@ describe('filmProfileEngine (CC BY 4.0 D-logE profiles)', () => {
       expect(Number.isFinite(img.data[i]!)).toBe(true);
     }
   });
+
+  it('keeps bright sky luminous even with 3% dark border/dust spikes', () => {
+    const p = getFilmProfileForPreset('builtin:ultramax-400')!;
+    const w = 100;
+    const h = 10;
+    const data = new Float32Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) {
+      const k = i * 3;
+      if (i < 650) { data[k] = 0.42; data[k + 1] = 0.25; data[k + 2] = 0.12; } // dark trees
+      else if (i < 870) { data[k] = 0.18; data[k + 1] = 0.10; data[k + 2] = 0.05; } // road
+      else if (i < 970) { data[k] = 0.065; data[k + 1] = 0.036; data[k + 2] = 0.018; } // bright sky
+      else { data[k] = 0.002; data[k + 1] = 0.001; data[k + 2] = 0.0005; } // 3% dark border/dust
+    }
+    const img = convertWithFilmProfile({ width: w, height: h, data }, [215, 162, 118], p);
+    const skyIdx = 920 * 4;
+    const skyLum = (img.data[skyIdx]! + img.data[skyIdx + 1]! + img.data[skyIdx + 2]!) / 3;
+    expect(skyLum).toBeGreaterThan(200);
+  });
 });
