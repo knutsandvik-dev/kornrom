@@ -211,6 +211,7 @@ pub fn run() {
             seg_onnx::seg_status,
             seg_onnx::seg_download_model,
             seg_onnx::seg_compute_subject_mask,
+            seg_onnx::seg_clear_mask_cache,
             app_config::get_app_config,
             app_config::save_app_config,
             app_config::open_data_folder,

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use image::{imageops::FilterType, DynamicImage, RgbImage};
+use sha2::{Digest, Sha256};
 use tract_onnx::prelude::*;
 
 use crate::faces_ai::{compute_face_descriptor, DetectedFace};
@@ -15,9 +16,32 @@ use crate::faces_ai::{compute_face_descriptor, DetectedFace};
 pub const YUNET_MODEL_FILE: &str = "face_detection_yunet_2023mar.onnx";
 pub const YUNET_MODEL_URL: &str =
     "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx";
+pub const YUNET_SHA256: &str =
+    "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4";
 pub const SFACE_MODEL_FILE: &str = "face_recognition_sface_2021dec.onnx";
 pub const SFACE_MODEL_URL: &str =
     "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx";
+pub const SFACE_SHA256: &str =
+    "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn verify_file_sha256(path: &Path, expected: &str) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| format!("Kunne ikke lese modell for sjekksum: {e}"))?;
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        return Err("SHA-256-sjekksum samsvarer ikke — nedlastet modell avvist.".into());
+    }
+    Ok(())
+}
 const MAX_ONNX_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_SFACE_BYTES: u64 = 50 * 1024 * 1024;
 /// YuNet (`face_detection_yunet_2023mar.onnx`) er eksportert med statisk 640×640-graf.
@@ -132,6 +156,9 @@ pub fn download_yunet_model(models_dir: &Path) -> Result<PathBuf, String> {
     if out.stdout.is_empty() || out.stdout.len() as u64 > MAX_ONNX_BYTES {
         return Err("Ugyldig størrelse på nedlastet ONNX-modell.".into());
     }
+    if sha256_hex(&out.stdout) != YUNET_SHA256 {
+        return Err("SHA-256-sjekksum for YuNet samsvarer ikke — nedlastingen ble avvist.".into());
+    }
 
     let target = yunet_model_path(models_dir);
     let tmp = models_dir.join(format!("{YUNET_MODEL_FILE}.tmp"));
@@ -211,6 +238,10 @@ pub fn download_sface_model(models_dir: &Path) -> Result<PathBuf, String> {
     if meta.len() < 1024 || meta.len() > MAX_SFACE_BYTES {
         let _ = fs::remove_file(&tmp);
         return Err("Ugyldig størrelse på nedlastet SFace-modell.".into());
+    }
+    if let Err(e) = verify_file_sha256(&tmp, SFACE_SHA256) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
     if let Err(e) = SFaceEmbedder::load_from_path(&tmp) {
         let _ = fs::remove_file(&tmp);
@@ -751,6 +782,10 @@ mod tests {
         assert!(validate_yunet_url("https://evil.example/yunet.onnx").is_err());
         assert!(validate_sface_url(SFACE_MODEL_URL).is_ok());
         assert!(validate_sface_url("https://evil.example/sface.onnx").is_err());
+        assert_eq!(
+            sha256_hex(b"Skimre"),
+            "db950de94b748c8e90ea3bfefa160b357130bca30bcf587ac8b704a8cb978e7d"
+        );
     }
 
     #[test]

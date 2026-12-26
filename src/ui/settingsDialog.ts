@@ -17,6 +17,7 @@ import {
   scanLightroomLrcat,
   scanLightroomXmp,
   scanRelocatedFiles,
+  segClearMaskCache,
   sendAnonymousPing,
   type AppConfigView,
   type DefaultExportFormat,
@@ -24,6 +25,7 @@ import {
   type ImportSubfolderMode,
   type RootInfo,
 } from "../api";
+import { clearAiMaskMemoryCache } from "../develop/aiMaskCache";
 import { persistCatalogSetting } from "../util/catalogSettings";
 import { applyHtmlTranslations, getLocale, setLocale, t, type Locale } from "../i18n";
 import { createHelpBadge } from "./helpDialog";
@@ -546,7 +548,27 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       checkDbBtn.disabled = false;
     }
   });
-  toolsRow.append(openBackupBtn, openDataBtn, checkDbBtn);
+  const clearAiCacheBtn = btn(t("settings.tools.clearAiCache"));
+  clearAiCacheBtn.addEventListener("click", async () => {
+    clearAiCacheBtn.disabled = true;
+    try {
+      const res = await segClearMaskCache();
+      clearAiMaskMemoryCache();
+      healthEl.hidden = false;
+      healthEl.className = "kr-settings-health is-ok";
+      healthEl.textContent = t("settings.tools.aiCacheCleared", {
+        files: res.filesRemoved,
+        size: formatMb(res.bytesFreed),
+      });
+    } catch (err) {
+      healthEl.hidden = false;
+      healthEl.className = "kr-settings-health is-err";
+      healthEl.textContent = String(err);
+    } finally {
+      clearAiCacheBtn.disabled = false;
+    }
+  });
+  toolsRow.append(openBackupBtn, openDataBtn, checkDbBtn, clearAiCacheBtn);
   toolsField.append(toolsLabel, toolsRow, healthEl);
 
   // --- GDPR opt-in anonym bruksstatistikk (AV som standard) ---

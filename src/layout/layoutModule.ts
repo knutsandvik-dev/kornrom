@@ -554,6 +554,7 @@ export class LayoutModule {
   private activeSpread = 0;
 
   private pool: FileEntry[] = [];
+  private poolMap = new Map<number, FileEntry>();
   private poolLimit = 120;
   private collections: CollectionInfo[] = [];
   private activeCollectionId: number | null = null;
@@ -1568,7 +1569,10 @@ export class LayoutModule {
       this.collectionFilesMap = new Map(files.map((f) => [f.id, f]));
       // Sørg for at bilder fra samlingen også er slått opp i pool ved dra-og-slipp!
       for (const f of files) {
-        if (!this.pool.some((p) => p.id === f.id)) this.pool.push(f);
+        if (!this.poolMap.has(f.id)) {
+          this.pool.push(f);
+          this.poolMap.set(f.id, f);
+        }
       }
     } catch (err) {
       this.collectionFileIds = null;
@@ -1600,7 +1604,7 @@ export class LayoutModule {
     let base: FileEntry[] =
       this.collectionFileIds !== null
         ? Array.from(this.collectionFileIds)
-            .map((id) => this.pool.find((f) => f.id === id) ?? this.collectionFilesMap.get(id))
+            .map((id) => this.poolMap.get(id) ?? this.collectionFilesMap.get(id))
             .filter((f): f is FileEntry => Boolean(f))
         : this.pool;
     if (this.poolPickedOnly) base = base.filter((f) => f.flag === 1);
@@ -1661,6 +1665,7 @@ export class LayoutModule {
     const sel = this.host.selected();
     const all = this.host.files();
     this.pool = sel.length > 0 ? [...sel, ...all.filter((f) => !sel.some((s) => s.id === f.id))] : [...all];
+    this.poolMap = new Map(this.pool.map((f) => [f.id, f]));
     this.poolLimit = 120;
     if (!this.pool.length) { this.host.status(t("lay.empty"), true); return; }
     if (!this.pages.length) this.applyPreset(PUBLICATION_PRESETS[2]!, false);
@@ -2473,7 +2478,7 @@ export class LayoutModule {
       const mini = document.createElement("div"); mini.className = "kr-lay-page-mini";
       mini.style.background = p.paperHex ?? this.paperHex;
       const firstId = p.slotFiles.find((x) => x != null);
-      const file = this.pool.find((f) => f.id === firstId);
+      const file = firstId != null ? this.poolMap.get(firstId) : undefined;
       if (file) { const img = document.createElement("img"); img.src = thumbUrl(file); img.alt = ""; mini.append(img); }
       else mini.textContent = String(idx + 1);
       const meta = document.createElement("div"); meta.className = "kr-lay-page-meta";
@@ -2845,6 +2850,26 @@ export class LayoutModule {
         if (this.activeTool === "text") { this.addFreeTextBox(nx, ny); }
         else if (this.activeTool === "frame") { this.addPhotoFrame(nx - 0.1, ny - 0.1); }
       });
+      // Fallback: dropping a photo anywhere on the page fills the first empty frame (or active slot).
+      wrap.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+      });
+      wrap.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        const pageSlots = this.effectiveSlots(page);
+        if (!pageSlots.length) return;
+        const raw = ev.dataTransfer?.getData("text/plain");
+        const id = raw ? Number(raw) : this.draggedFileId;
+        if (id == null || !Number.isFinite(id) || !this.poolMap.has(id)) return;
+        const emptyIdx = page.slotFiles.findIndex((fid, i) => i < pageSlots.length && (fid == null || !this.poolMap.has(fid)));
+        const targetIdx = emptyIdx >= 0 ? emptyIdx : (page.slotFiles.length < pageSlots.length ? page.slotFiles.length : clamp(this.activeSlot, 0, pageSlots.length - 1));
+        this.pushUndo();
+        page.slotFiles[targetIdx] = id;
+        this.activeSlot = targetIdx;
+        this.selectionKind = "slot";
+        this.renderAll();
+      });
     }
 
     if (interactiveSlots && this.gridDivisions > 0) {
@@ -2864,7 +2889,7 @@ export class LayoutModule {
       const slotFit = meta.fit ?? this.fit;
       const isSelected = interactiveSlots && this.selectionKind === "slot" && idx === this.activeSlot;
       const fid = page.slotFiles[idx];
-      const file = this.pool.find((f) => f.id === fid);
+      const file = fid != null ? this.poolMap.get(fid) : undefined;
       const szMm = this.pageSizeMm();
       const defaultPadMm = this.styleKind === "diary" || this.styleKind === "coffee" || this.styleKind === "elegant" ? 5 : 0;
       const framePadMm = meta.framePadMm ?? defaultPadMm;
@@ -2946,15 +2971,15 @@ export class LayoutModule {
           }
         });
         box.addEventListener("dragover", (ev) => {
-          ev.preventDefault(); box.classList.add("is-drop-target");
+          ev.preventDefault(); ev.stopPropagation(); box.classList.add("is-drop-target");
           if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
         });
         box.addEventListener("dragleave", () => box.classList.remove("is-drop-target"));
         box.addEventListener("drop", (ev) => {
-          ev.preventDefault(); box.classList.remove("is-drop-target");
+          ev.preventDefault(); ev.stopPropagation(); box.classList.remove("is-drop-target");
           const raw = ev.dataTransfer?.getData("text/plain");
           const id = raw ? Number(raw) : this.draggedFileId;
-          if (id != null && Number.isFinite(id) && this.pool.some((f) => f.id === id)) {
+          if (id != null && Number.isFinite(id) && this.poolMap.has(id)) {
             this.pushUndo(); page.slotFiles[idx] = id; this.activeSlot = idx; this.selectionKind = "slot"; this.renderAll();
           }
         });
@@ -3125,7 +3150,8 @@ export class LayoutModule {
     const minOk = Math.round(this.targetDpi * 0.9); const minWarn = Math.round(this.targetDpi * 0.65);
     this.pages.forEach((pg, pidx) => {
       this.effectiveSlots(pg).forEach((slot, sidx) => {
-        const file = this.pool.find((f) => f.id === pg.slotFiles[sidx]);
+        const sFid = pg.slotFiles[sidx];
+        const file = sFid != null ? this.poolMap.get(sFid) : undefined;
         if (!file) { emptySlots++; return; }
         if (file.width && file.height) {
           const z = pg.slotMeta[sidx]?.zoom ?? 1;

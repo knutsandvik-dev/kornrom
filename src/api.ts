@@ -1031,3 +1031,12 @@ export function segDownloadModel(): Promise<SegStatus> {
 export function segComputeSubjectMask(fileId: number): Promise<SubjectMaskResult> {
   return invoke<SubjectMaskResult>("seg_compute_subject_mask", { fileId });
 }
+
+export interface MaskCacheClearResult {
+  filesRemoved: number;
+  bytesFreed: number;
+}
+
+export function segClearMaskCache(): Promise<MaskCacheClearResult> {
+  return invoke<MaskCacheClearResult>("seg_clear_mask_cache");
+}

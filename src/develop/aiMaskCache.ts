@@ -8,8 +8,23 @@ export interface AiMaskBitmap {
   data: Uint8Array;
 }
 
+const MAX_MEM_MASKS = 40;
 const cache = new Map<number, AiMaskBitmap>();
 const pending = new Map<number, Promise<AiMaskBitmap | null>>();
+
+function setCached(fileId: number, bmp: AiMaskBitmap): void {
+  if (cache.has(fileId)) cache.delete(fileId);
+  cache.set(fileId, bmp);
+  while (cache.size > MAX_MEM_MASKS) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+export function clearAiMaskMemoryCache(): void {
+  cache.clear();
+}
 
 function decodeBase64(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -19,7 +34,13 @@ function decodeBase64(b64: string): Uint8Array {
 }
 
 export function getCachedAiMask(fileId: number): AiMaskBitmap | null {
-  return cache.get(fileId) ?? null;
+  const hit = cache.get(fileId) ?? null;
+  if (hit) {
+    // LRU-touch: flytt sist så de mest brukte maskene blir liggende.
+    cache.delete(fileId);
+    cache.set(fileId, hit);
+  }
+  return hit;
 }
 
 export function ensureAiMask(
@@ -39,7 +60,7 @@ export function ensureAiMask(
         h: res.height,
         data: decodeBase64(res.dataB64),
       };
-      cache.set(fileId, bmp);
+      setCached(fileId, bmp);
       pending.delete(fileId);
       onReady(bmp);
       return bmp;

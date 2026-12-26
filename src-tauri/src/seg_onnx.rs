@@ -13,6 +13,7 @@ use std::time::SystemTime;
 use image::{imageops::FilterType, DynamicImage, RgbImage};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 use tract_onnx::prelude::*;
 
@@ -21,9 +22,26 @@ use crate::library::{db, LibraryState};
 pub const U2NETP_MODEL_FILE: &str = "u2netp.onnx";
 pub const U2NETP_MODEL_URL: &str =
     "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx";
+pub const U2NETP_SHA256: &str =
+    "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
 const MAX_U2NETP_BYTES: u64 = 12 * 1024 * 1024;
+const MAX_MASK_CACHE_BYTES: u64 = 200 * 1024 * 1024;
 const U2NETP_INPUT_SIZE: usize = 320;
 const MAX_OUT_MASK_DIM: u32 = 512;
+
+fn verify_file_sha256(path: &Path, expected: &str) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| format!("Kunne ikke lese modell for sjekksum: {e}"))?;
+    let digest = Sha256::digest(&bytes);
+    let mut actual = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut actual, "{b:02x}");
+    }
+    if actual != expected {
+        return Err("SHA-256-sjekksum for U2-Netp samsvarer ikke — nedlastingen ble avvist.".into());
+    }
+    Ok(())
+}
 
 type OnnxPlan = Arc<TypedRunnableModel>;
 
@@ -121,6 +139,10 @@ pub fn download_u2netp_model(models_dir: &Path) -> Result<PathBuf, String> {
     if meta.len() < 1024 || meta.len() > MAX_U2NETP_BYTES {
         let _ = fs::remove_file(&tmp);
         return Err("Ugyldig størrelse på nedlastet U2-Netp-modell.".into());
+    }
+    if let Err(e) = verify_file_sha256(&tmp, U2NETP_SHA256) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
     if let Err(e) = U2NetpSegmenter::load_from_path(&tmp) {
         let _ = fs::remove_file(&tmp);
@@ -337,10 +359,73 @@ fn write_cached_mask(path: &Path, w: u32, h: u32, data: &[u8]) {
     if let Ok(mut f) = File::create(&tmp) {
         if f.write_all(&buf).is_ok() {
             let _ = fs::rename(&tmp, path);
+            if let Some(parent) = path.parent() {
+                prune_mask_cache(parent, MAX_MASK_CACHE_BYTES);
+            }
             return;
         }
     }
     let _ = fs::remove_file(&tmp);
+}
+
+fn prune_mask_cache(dir: &Path, max_bytes: u64) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("r8") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            let len = meta.len();
+            let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            total += len;
+            files.push((mtime, len, p));
+        }
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(m, _, _)| *m);
+    for (_, len, p) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaskCacheClearResult {
+    pub files_removed: usize,
+    pub bytes_freed: u64,
+}
+
+#[tauri::command]
+pub async fn seg_clear_mask_cache(library: State<'_, LibraryState>) -> Result<MaskCacheClearResult, String> {
+    let dir = library.cache_dir.join("ai_masks");
+    let mut files_removed = 0usize;
+    let mut bytes_freed = 0u64;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                if fs::remove_file(&p).is_ok() {
+                    files_removed += 1;
+                    bytes_freed += len;
+                }
+            }
+        }
+    }
+    Ok(MaskCacheClearResult {
+        files_removed,
+        bytes_freed,
+    })
 }
 
 fn base64_encode(input: &[u8]) -> String {
