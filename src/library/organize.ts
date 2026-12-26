@@ -11,6 +11,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type CollectionInfo, type FileEntry } from "../api";
 import { getLocale, intlLocale, t } from "../i18n";
 import { showContextMenu } from "./contextMenu";
+import { filmKeywordSuggestions } from "../negative/filmStocks";
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -139,14 +140,21 @@ export class KeywordEditor {
     if (this.suggestionsLoaded && !force) return;
     try {
       const all = await api.getAllKeywords();
-      this.datalist.replaceChildren(
-        ...all.map((k) => {
-          const o = document.createElement("option");
-          o.value = k.keyword;
-          o.label = `${k.keyword} (${k.count})`;
-          return o;
-        }),
-      );
+      const seen = new Set(all.map((k) => k.keyword.toLowerCase()));
+      const opts = all.map((k) => {
+        const o = document.createElement("option");
+        o.value = k.keyword;
+        o.label = `${k.keyword} (${k.count})`;
+        return o;
+      });
+      for (const stock of filmKeywordSuggestions()) {
+        if (seen.has(stock.toLowerCase())) continue;
+        const o = document.createElement("option");
+        o.value = stock;
+        o.label = `${stock} · film`;
+        opts.push(o);
+      }
+      this.datalist.replaceChildren(...opts);
       this.suggestionsLoaded = true;
     } catch {
       /* forslag er bare en bonus */

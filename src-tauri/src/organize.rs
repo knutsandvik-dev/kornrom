@@ -267,6 +267,90 @@ pub async fn set_file_keywords(
     change_keywords(&mut conn, &file_ids, &add, &remove).map_err(db_err)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileFilmMeta {
+    pub keywords: Vec<String>,
+    pub roll_name: Option<String>,
+    pub roll_stock: Option<String>,
+    pub roll_dev_method: Option<String>,
+}
+
+/// Henter nøkkelord og eventuell tilknyttet filmrull for ett bilde (brukes av Negativmodulen).
+#[tauri::command]
+pub async fn get_file_film_meta(
+    library: State<'_, LibraryState>,
+    file_id: i64,
+) -> Result<FileFilmMeta, String> {
+    let conn = library.lock_db();
+    let keywords = keywords_for(&conn, file_id).map_err(db_err)?;
+    let roll: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT r.name, r.film_stock, r.dev_method
+             FROM film_roll_files fr
+             JOIN film_rolls r ON r.id = fr.roll_id
+             WHERE fr.file_id = ?1
+             ORDER BY fr.added_at DESC
+             LIMIT 1",
+            [file_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .ok();
+    let (roll_name, roll_stock, roll_dev_method) = match roll {
+        Some((n, s, d)) => (
+            if n.trim().is_empty() { None } else { Some(n) },
+            if s.trim().is_empty() { None } else { Some(s) },
+            if d.trim().is_empty() { None } else { Some(d) },
+        ),
+        None => (None, None, None),
+    };
+    Ok(FileFilmMeta { keywords, roll_name, roll_stock, roll_dev_method })
+}
+
+/// Legger til nøkkelord (f.eks. produsent + filmtype) på nyimporterte filer ut fra rotmappe og relative stier.
+#[tauri::command]
+pub async fn add_keywords_by_paths(
+    library: State<'_, LibraryState>,
+    destination: String,
+    relative_paths: Vec<String>,
+    add: Vec<String>,
+) -> Result<usize, String> {
+    if relative_paths.len() > MAX_IDS {
+        return Err("For mange bilder på én gang".into());
+    }
+    let add = clean_list(&add);
+    if add.is_empty() || relative_paths.is_empty() {
+        return Ok(0);
+    }
+    let dest = std::fs::canonicalize(&destination)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or(destination);
+    let mut conn = library.lock_db();
+    let root_id: Option<i64> = conn
+        .query_row("SELECT id FROM library_roots WHERE path = ?1", [&dest], |r| r.get(0))
+        .ok();
+    let Some(root_id) = root_id else {
+        return Ok(0);
+    };
+    let mut file_ids = Vec::with_capacity(relative_paths.len());
+    {
+        let mut st = conn
+            .prepare_cached("SELECT id FROM files WHERE root_id = ?1 AND rel_path = ?2")
+            .map_err(db_err)?;
+        for rel in &relative_paths {
+            let norm = rel.replace('\\', "/");
+            if let Ok(id) = st.query_row(params![root_id, norm], |r| r.get::<_, i64>(0)) {
+                file_ids.push(id);
+            }
+        }
+    }
+    if file_ids.is_empty() {
+        return Ok(0);
+    }
+    change_keywords(&mut conn, &file_ids, &add, &[]).map_err(db_err)?;
+    Ok(file_ids.len())
+}
+
 #[tauri::command]
 pub async fn list_collections_cmd(library: State<'_, LibraryState>) -> Result<Vec<CollectionInfo>, String> {
     let conn = library.lock_db();

@@ -4,13 +4,14 @@ import { t } from '../i18n';
 import { createHelpBadge } from '../ui/helpDialog';
 
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
+  baseStatus?: HTMLElement;
   presets?: HTMLElement;
   controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
-  crop: HTMLElement; heal?: HTMLElement; history?: HTMLElement; actions: HTMLElement; image: HTMLElement;
+  crop: HTMLElement; advColor?: HTMLElement; heal?: HTMLElement; history?: HTMLElement; actions: HTMLElement; image: HTMLElement;
   advanced?: HTMLElement[];
 }): void {
   dialog.classList.add('kr-negative-lab');
-  const key = 'kornrom.negativeLab.open.v3';
+  const key = 'kornrom.negativeLab.open.v4';
   let saved: Record<string, boolean> = {};
   try { saved = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, boolean>; } catch { /* defaults */ }
 
@@ -76,19 +77,29 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   proxySmartBtn.textContent = t('neg.smartConvert');
   step1Quick.append(proxySampleBtn, proxySmartBtn);
 
-  // 1. Filmbase & filmtype (alltid øverst — der brukeren starter!)
-  const step1Nodes = sections.presets ? [step1Quick, sections.presets] : [step1Quick];
-  group('base', `1. ${t('nlab.group.presets')}`, true, step1Nodes);
+  // 1. Mål filmbase
+  const step1Nodes = sections.baseStatus ? [step1Quick, sections.baseStatus] : [step1Quick];
+  group('base', `1. ${t('nlab.step1')}`, true, step1Nodes);
 
-  // 2. Rotasjon, speiling og beskjæring (fjern filmkant og rett opp FØR fargejustering!)
+  // 2. Rotasjon og utsnitt
   group('crop', `2. ${t('nlab.step2')} · ${t('nlab.group.geometry')}`, true, [sections.geometry, sections.crop]);
 
-  // 3. Lys og farge (lukket ved oppstart for rolig første inntrykk)
-  group('color', `3. ${t('nlab.group.color')}`, false, [sections.controls, sections.rgb]);
+  // 3. Velg filmtype (UltraMax 400 + automatisk forslag fra filmrull/tag + filmkantlesing)
+  if (sections.presets) {
+    group('film', `3. ${t('nlab.group.film')}`, true, [sections.presets]);
+  }
 
-  // 4. Støv og flekkfjerning
+  // 4. Finjuster lys og farge
+  group('color', `4. ${t('nlab.group.color')}`, false, [sections.controls, sections.rgb]);
+
+  // 5. Avanserte fargevalg (ryddet ned til det som faktisk trengs)
+  if (sections.advColor) {
+    group('advColor', `5. ${t('nlab.group.advColor')}`, false, [sections.advColor]);
+  }
+
+  // 6. Støv og flekkfjerning
   if (sections.heal) {
-    group('heal', `4. ${t('nlab.group.heal')}`, false, [sections.heal]);
+    group('heal', `6. ${t('nlab.group.heal')}`, false, [sections.heal]);
   }
   if (sections.history) {
     group('history', t('nlab.group.history'), false, [sections.history]);
@@ -100,12 +111,14 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     group('advanced', t('nlab.group.advanced'), false, [advBox]);
   }
 
-  // Bygg klikkbar steglinje øverst
+  // Bygg klikkbar steglinje øverst (matcher sidepanelet 1:1)
   const stepDefs: Array<{ id: string; label: string }> = [
     { id: 'base', label: t('nlab.step1') },
     { id: 'crop', label: t('nlab.step2') },
-    { id: 'color', label: t('nlab.step3') },
   ];
+  if (sections.presets) stepDefs.push({ id: 'film', label: t('nlab.group.film') });
+  stepDefs.push({ id: 'color', label: t('nlab.group.color') });
+  if (sections.advColor) stepDefs.push({ id: 'advColor', label: t('nlab.stepAdv') });
   if (sections.heal) stepDefs.push({ id: 'heal', label: t('nlab.group.heal') });
   stepDefs.forEach((def, idx) => {
     const btn = document.createElement('button');

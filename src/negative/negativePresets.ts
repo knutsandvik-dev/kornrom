@@ -52,6 +52,18 @@ const BASE_VALUES: FilmPresetValues = {
 /** Built-in starting points per film type on a clean RAW-linear base (not lab-calibrated ICC profiles). */
 export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
   {
+    id: 'builtin:ultramax-400',
+    get name() { return t('np.ultramax.name'); },
+    get description() { return t('np.ultramax.desc'); },
+    builtin: true,
+    values: {
+      ...BASE_VALUES,
+      rawToneCheck: false,
+      rawChannelBalance: 0,
+      rollCheck: true,
+    },
+  },
+  {
     id: 'builtin:classic',
     get name() { return t('np.classic.name'); },
     get description() { return t('np.classic.desc'); },
@@ -112,18 +124,6 @@ export const BUILTIN_FILM_PRESETS: FilmPreset[] = [
       rgbMidtones: [0.05, 0.02, -0.04],
       rawToneStrength: 45,
       rawChannelBalance: 25,
-    },
-  },
-  {
-    id: 'builtin:ultramax-400',
-    get name() { return t('np.ultramax.name'); },
-    get description() { return t('np.ultramax.desc'); },
-    builtin: true,
-    values: {
-      ...BASE_VALUES,
-      rawToneCheck: false,
-      rawChannelBalance: 0,
-      rollCheck: true,
     },
   },
   {

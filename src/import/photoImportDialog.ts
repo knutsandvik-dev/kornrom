@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getAppConfig } from "../api";
 import { t } from "../i18n";
+import { FILM_STOCK_CATALOG, filmStockTags } from "../negative/filmStocks";
 import "./photoImportDialog.css";
 
 type Candidate = { relativePath: string; size: number };
@@ -69,9 +70,42 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   newRollStock.maxLength = 120;
   newRollStock.placeholder = t("import.newRollStock");
   newRollWrap.append(newRollName, newRollStock);
+  const filmTagRow = document.createElement("div");
+  filmTagRow.className = "kr22-roll-row";
+  const filmTagLabel = document.createElement("label");
+  filmTagLabel.htmlFor = "kr22-film-tag-input";
+  filmTagLabel.textContent = t("import.filmTagLabel");
+  const filmTagList = document.createElement("datalist");
+  filmTagList.id = "kr22-film-tag-list";
+  filmTagList.replaceChildren(
+    ...FILM_STOCK_CATALOG.map((s) => {
+      const o = document.createElement("option");
+      o.value = s.label;
+      return o;
+    }),
+  );
+  const filmTagInput = document.createElement("input");
+  filmTagInput.id = "kr22-film-tag-input";
+  filmTagInput.type = "text";
+  filmTagInput.maxLength = 80;
+  filmTagInput.setAttribute("list", filmTagList.id);
+  filmTagInput.placeholder = t("import.filmTagPh");
+  filmTagInput.title = t("import.filmTagTip");
+  newRollStock.setAttribute("list", filmTagList.id);
+  filmTagInput.addEventListener("change", () => {
+    if (!newRollStock.value.trim() && filmTagInput.value.trim()) {
+      newRollStock.value = filmTagInput.value.trim();
+    }
+  });
+  filmTagRow.append(filmTagLabel, filmTagInput, filmTagList);
   rollSelect.addEventListener("change", () => {
     newRollWrap.hidden = rollSelect.value !== "__new__";
-    if (!newRollWrap.hidden) newRollName.focus();
+    if (!newRollWrap.hidden) {
+      if (!newRollStock.value.trim() && filmTagInput.value.trim()) {
+        newRollStock.value = filmTagInput.value.trim();
+      }
+      newRollName.focus();
+    }
   });
   rollRow.append(rollLabel, rollSelect, newRollWrap);
 
@@ -124,7 +158,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   foot.className = "kr22-actions";
   foot.append(copy, close);
 
-  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, choose, list, summary, foot);
+  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, filmTagRow, choose, list, summary, foot);
   document.body.append(dialog);
 
   let source = "";
@@ -394,6 +428,20 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       const copied = copiedItems.length;
       if (copied) await register(destination);
       let rollNote = "";
+      const rels = copiedItems.map((r) => r.destRelativePath || r.relativePath);
+      const tagSource = filmTagInput.value.trim() || (rollSelect.value === "__new__" ? newRollStock.value.trim() : "");
+      if (copied && tagSource) {
+        try {
+          const tags = filmStockTags(tagSource);
+          if (tags.length > 0) {
+            let tagged = await invoke<number>("add_keywords_by_paths", { destination, relativePaths: rels, add: tags });
+            if (tagged === 0) {
+              await new Promise((r) => window.setTimeout(r, 900));
+              tagged = await invoke<number>("add_keywords_by_paths", { destination, relativePaths: rels, add: tags });
+            }
+          }
+        } catch { /* best-effort tagging */ }
+      }
       if (copied && rollSelect.value) {
         try {
           let rollId: number | null = null;
@@ -401,7 +449,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
             const name = newRollName.value.trim();
             if (name) {
               const created = await invoke<RollOption>("create_film_roll", {
-                input: { name, filmStock: newRollStock.value.trim() },
+                input: { name, filmStock: newRollStock.value.trim() || filmTagInput.value.trim() },
               });
               rollId = created.id;
               newRollName.value = "";
@@ -413,7 +461,6 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
             if (Number.isInteger(parsed) && parsed > 0) rollId = parsed;
           }
           if (rollId !== null) {
-            const rels = copiedItems.map((r) => r.destRelativePath || r.relativePath);
             // Gi skanneren et kort øyeblikk hvis mappen er helt ny.
             let linked = await invoke<number>("film_roll_add_by_paths", { rollId, destination, relativePaths: rels });
             if (linked === 0) {

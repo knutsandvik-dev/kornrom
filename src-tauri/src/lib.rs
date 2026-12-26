@@ -37,6 +37,7 @@ pub mod seg_onnx;
 pub mod ort_ai;
 pub mod layout_store;
 pub mod culling;
+pub mod film_edge;
 
 /// Enkel info om appen – brukes som røyktest for IPC.
 #[derive(Debug, Serialize)]
@@ -276,6 +277,9 @@ pub fn run() {
             marks::set_file_marks,
             organize::get_all_keywords,
             organize::set_file_keywords,
+            organize::get_file_film_meta,
+            organize::add_keywords_by_paths,
+            film_edge::read_film_edge_text,
             organize::list_collections_cmd,
             organize::create_collection,
             organize::rename_collection,

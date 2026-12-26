@@ -41,6 +41,9 @@ import {
 import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
 import { CROP_ASPECTS, fitAspectInRect, populateAspectSelect } from '../develop/cropAspects';
 import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
+import { FILM_STOCK_CATALOG } from './filmStocks';
+import { inferFilmStockFromMeta } from './negativeRollMode';
+import { readFilmEdgeFromImage } from './filmEdgeReader';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -256,23 +259,28 @@ colorMode.value = 'rawlinear';
   const advColorBody = document.createElement('div');
   advColorBody.className = 'kr-neg-adv-sub-body';
   advColorDetails.append(advColorSum, advColorBody);
-// NEGATIVLAB7C-ROI: off preserves original 7B output exactly.
+// NEGATIVLAB7C-ROI: skjult — styres samlet via «Analyser bare markert filmrute».
 const rawRoiLabel = document.createElement('label');
 const rawRoiCheck = document.createElement('input'); rawRoiCheck.type = 'checkbox';
 rawRoiLabel.append(rawRoiCheck, document.createTextNode(t('neg.rawRoi')));
 rawRoiCheck.checked = false;
+rawRoiLabel.hidden = true;
 rawRoiCheck.addEventListener('change', () => schedule());
 advColorBody.append(rawRoiLabel);
-// NEGATIVLAB7D-TONE: av = samme resultat som 7C.
+// NEGATIVLAB7D-TONE: skjult — 0 % på tonekurve-slideren = av.
 const rawToneLabel = document.createElement('label');
 const rawToneCheck = document.createElement('input'); rawToneCheck.type = 'checkbox';
 rawToneCheck.checked = false;
 rawToneLabel.append(rawToneCheck, document.createTextNode(t('neg.rawTone')));
 rawToneLabel.title = t('neg.rawToneTip');
+rawToneLabel.hidden = true;
 rawToneCheck.addEventListener('change', () => schedule());
 advColorBody.append(rawToneLabel);
-// NEGATIVLAB7E-TONESTRENGTH: 0% = 7C, 100% = 7D. Default 50%.
+// Samlet slider: 0 % = tonekurve av, > 0 % = tonekurve på.
 const rawToneStrength = slider(t('neg.rawToneStrength'), '0', '100', '5', '50');
+rawToneStrength.addEventListener('input', () => {
+  rawToneCheck.checked = Number(rawToneStrength.value) > 0;
+});
 const rawChannelBalance = slider(t('neg.rawChannelBalance'), '0', '100', '5', '0'); // NEGATIVLAB7F-CHANNEL
 if (rawToneStrength.parentElement) advColorBody.append(rawToneStrength.parentElement);
 if (rawChannelBalance.parentElement) advColorBody.append(rawChannelBalance.parentElement);
@@ -350,6 +358,8 @@ rollCheck.addEventListener('change', () => {
     try { localStorage.removeItem('kornrom.negative.ultramaxPreset'); } catch { /* ignore */ }
   schedule();
 });
+// UltraMax-rullprofil velges direkte i steg 3 («Velg filmtype») – skjul duplikat-sjekkboks.
+rollLabel.hidden = true;
 advColorBody.append(rollLabel);
 // NEGATIVLAB8F-PRESET: one click sets every option the roll profile was learned with.
 const applyUltramaxPreset = (): void => {
@@ -358,7 +368,7 @@ const applyUltramaxPreset = (): void => {
     if (c.checked !== v && !c.disabled) { c.checked = v; c.dispatchEvent(new Event('change')); }
   };
   if (colorMode.value !== 'rawlinear') { colorMode.value = 'rawlinear'; colorMode.dispatchEvent(new Event('change')); }
-  setRange(exposure, '0'); setRange(gamma, '1'); setRange(balanceStrength, '0'); setRange(rawChannelBalance, '0');
+  setRange(exposure, '0'); setRange(gamma, '1'); setRange(balanceStrength, '0'); setRange(rawChannelBalance, '0'); setRange(rawToneStrength, '0');
   setCheck(rawRoiCheck, true); setCheck(useMotifBox, true); setCheck(rawToneCheck, false); setCheck(refCheck, false);
   rollCheck.checked = true;
   try { localStorage.setItem('kornrom.negative.ultramaxPreset', '1'); } catch { /* ignore */ }
@@ -426,23 +436,27 @@ advColorBody.append(densityControls);
 const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; syncNegTypeBar(); };
 colorMode.addEventListener('change', updateDensityControls);
 updateDensityControls();
-  // NEGATIVLAB5-RESET-BALANCE: optional analysis exclusion, no change to film-base sampling.
+  // Legacy 8-bit kontroll beholdes internt for gamle sidecars, men skjules i UI.
   const excludeTop = document.createElement('label');
   const excludeTopBox = document.createElement('input'); excludeTopBox.type = 'checkbox';
   excludeTopBox.checked = false;
   excludeTop.append(excludeTopBox, document.createTextNode(t('neg.excludeTop')));
   excludeTop.title = t('neg.excludeTopTip');
+  excludeTop.hidden = true;
   excludeTopBox.addEventListener('change', () => schedule());
   advColorBody.append(excludeTop);
-  // NEGATIVLAB5B-ROI: compare original balancing with motif-only analysis.
+  // Én samlet ROI-sjekkboks (styrer både rawRoiCheck og useMotifBox sammen).
   const useMotif = document.createElement('label');
   const useMotifBox = document.createElement('input'); useMotifBox.type = 'checkbox';
-  useMotifBox.checked = false;
+  useMotifBox.checked = true;
   useMotif.append(useMotifBox, document.createTextNode(t('neg.useMotif')));
   useMotif.title = t('neg.useMotifTip');
-  useMotifBox.addEventListener('change', () => schedule());
+  useMotifBox.addEventListener('change', () => {
+    rawRoiCheck.checked = useMotifBox.checked;
+    schedule();
+  });
   advColorBody.append(useMotif);
-  controls.append(advColorDetails);
+  advColorBody.classList.add('kr-neg-adv-clean');
   const rgbShifts: RGBShift = [0, 0, 0];
   const rgbGroup = document.createElement('fieldset');
   rgbGroup.className = 'kr-negative-rgb';
@@ -1172,45 +1186,25 @@ cropMode = 'auto';
 
   const presetBox = document.createElement('div');
   presetBox.className = 'kr-neg-presets';
+  const filmRecEl = document.createElement('p');
+  filmRecEl.className = 'kr-neg-film-rec is-calibrated';
+  filmRecEl.textContent = t('neg.filmRecDefault');
+  const edgeBar = document.createElement('div');
+  edgeBar.className = 'kr-neg-edge-bar';
+  const readEdgeBtn = document.createElement('button');
+  readEdgeBtn.type = 'button';
+  readEdgeBtn.textContent = t('neg.readEdgeBtn');
+  readEdgeBtn.title = t('neg.readEdgeTip');
+  const edgeResultBox = document.createElement('div');
+  edgeResultBox.hidden = true;
+  edgeBar.append(readEdgeBtn, edgeResultBox);
   const filmGrid = document.createElement('div');
   filmGrid.className = 'kr-neg-film-grid';
   filmGrid.setAttribute('role', 'group');
   filmGrid.setAttribute('aria-label', t('neg.presetAria'));
-  const filmColorDot = (id: string): string => {
-    if (id.includes('portra-160')) return '#e8c99b';
-    if (id.includes('portra-400')) return '#dfb476';
-    if (id.includes('portra-800')) return '#d59f56';
-    if (id.includes('gold')) return '#e6b843';
-    if (id.includes('ultramax')) return '#f09537';
-    if (id.includes('ektar')) return '#d94d3a';
-    if (id.includes('cinestill-400d')) return '#e87f5a';
-    if (id.includes('cinestill')) return '#55a8d4';
-    if (id.includes('superia')) return '#54b072';
-    if (id.includes('pro400h')) return '#7ac7b4';
-    if (id.includes('hp5')) return '#b5b5b5';
-    if (id.includes('trix')) return '#7c7c7c';
-    if (id.includes('slide')) return '#9d7be0';
-    return '#c9a26b';
-  };
-  const shortFilmLabel = (id: string, fallback: string): string => {
-    const map: Record<string, string> = {
-      'builtin:classic': 'Nøytral',
-      'builtin:portra-160': 'Portra 160',
-      'builtin:portra-400': 'Portra 400',
-      'builtin:portra-800': 'Portra 800',
-      'builtin:gold-200': 'Gold 200',
-      'builtin:ultramax-400': 'UltraMax 400',
-      'builtin:ektar-100': 'Ektar 100',
-      'builtin:cinestill-400d': 'CineStill 400D',
-      'builtin:cinestill-800t': 'CineStill 800T',
-      'builtin:fuji-superia': 'Fuji Superia',
-      'builtin:fuji-pro400h': 'Fuji Pro 400H',
-      'builtin:ilford-hp5': 'HP5+ (S/H)',
-      'builtin:kodak-trix': 'Tri-X (S/H)',
-      'builtin:e6-slide': 'E-6 Dias',
-    };
-    return map[id] ?? fallback;
-  };
+  const catalogByPreset = new Map(FILM_STOCK_CATALOG.map((s) => [s.presetId, s]));
+  const filmColorDot = (id: string): string => catalogByPreset.get(id)?.dotColor ?? '#c9a26b';
+  const shortFilmLabel = (id: string, fallback: string): string => catalogByPreset.get(id)?.shortLabel ?? (id === 'builtin:classic' ? t('neg.neutralShort') : fallback);
   const presetSelect = document.createElement('select');
   presetSelect.setAttribute('aria-label', t('neg.presetAria'));
   const presetDesc = document.createElement('p');
@@ -1274,17 +1268,24 @@ cropMode = 'auto';
     presetDeleteBtn.disabled = chosen.builtin;
     filmGrid.replaceChildren(
       ...BUILTIN_FILM_PRESETS.map((p) => {
+        const meta = catalogByPreset.get(p.id);
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = `kr-neg-film-btn${p.id === chosen.id ? ' is-active' : ''}`;
+        b.className = `kr-neg-film-btn${p.id === chosen.id ? ' is-active' : ''}${meta?.calibrated ? ' is-calibrated' : ''}`;
         b.setAttribute('aria-pressed', String(p.id === chosen.id));
-        b.title = p.description;
+        b.title = meta?.calibrated ? `${p.description} (${t('neg.filmCalibratedTip')})` : p.description;
         const dot = document.createElement('span');
         dot.className = 'kr-neg-film-dot';
         dot.style.backgroundColor = filmColorDot(p.id);
         const lbl = document.createElement('span');
         lbl.textContent = shortFilmLabel(p.id, p.name);
         b.append(dot, lbl);
+        if (meta?.calibrated) {
+          const badge = document.createElement('span');
+          badge.className = 'kr-neg-film-badge';
+          badge.textContent = t('neg.filmBadgeRec');
+          b.append(badge);
+        }
         b.addEventListener('click', () => {
           presetSelect.value = p.id;
           presetDesc.textContent = p.description;
@@ -1294,6 +1295,10 @@ cropMode = 'auto';
             el.classList.toggle('is-active', on);
             el.setAttribute('aria-pressed', String(on));
           });
+          filmRecEl.classList.toggle('is-calibrated', Boolean(meta?.calibrated));
+          filmRecEl.textContent = meta?.calibrated
+            ? t('neg.filmRecUltraActive')
+            : t('neg.filmRecManual', { name: p.name, motor: t(p.values.colorMode === 'bw' ? 'neg.mode.bw' : p.values.colorMode === 'slide' ? 'neg.mode.slide' : 'neg.mode.rawlinear') });
           if (!source) {
             status.textContent = t('neg.openFirst');
             return;
@@ -1486,7 +1491,56 @@ cropMode = 'auto';
     }
   });
 
-  presetBox.append(filmGrid, presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
+  readEdgeBtn.addEventListener('click', async () => {
+    if (!source) { status.textContent = t('neg.openFirst'); return; }
+    readEdgeBtn.disabled = true;
+    edgeResultBox.hidden = false;
+    edgeResultBox.className = 'kr-neg-preset-desc';
+    edgeResultBox.textContent = t('neg.readEdgeWorking');
+    try {
+      const res = await readFilmEdgeFromImage(source);
+      if (res.status === 'no-ocr') {
+        edgeResultBox.textContent = res.message;
+      } else if (res.status === 'no-match') {
+        edgeResultBox.textContent = res.rawText
+          ? t('neg.readEdgeNoMatch', { text: res.rawText.slice(0, 80) })
+          : t('neg.readEdgeEmpty');
+      } else {
+        const hit = res.match.stock;
+        edgeResultBox.className = 'kr-neg-edge-suggestion';
+        const msg = document.createElement('span');
+        msg.textContent = t('neg.readEdgeFound', { term: res.match.matchedTerm, stock: hit.label });
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.className = 'is-primary';
+        useBtn.textContent = t('neg.readEdgeApply');
+        useBtn.addEventListener('click', () => {
+          const preset = BUILTIN_FILM_PRESETS.find((x) => x.id === hit.presetId);
+          if (preset) {
+            updatePresetUi(preset.id);
+            if (preset.id === 'builtin:ultramax-400') applyUltramaxPreset();
+            else applyPresetValues(preset.values);
+            showOriginalNegative = false;
+            negativeViewButton.textContent = t('neg.viewOrig');
+            filmRecEl.classList.toggle('is-calibrated', hit.calibrated);
+            filmRecEl.textContent = t('neg.filmRecEdge', { stock: hit.label });
+          }
+          edgeResultBox.hidden = true;
+        });
+        const ignoreBtn = document.createElement('button');
+        ignoreBtn.type = 'button';
+        ignoreBtn.textContent = t('neg.readEdgeIgnore');
+        ignoreBtn.addEventListener('click', () => { edgeResultBox.hidden = true; });
+        edgeResultBox.replaceChildren(msg, useBtn, ignoreBtn);
+      }
+    } catch (err) {
+      edgeResultBox.textContent = t('neg.readEdgeErr', { err: String(err) });
+    } finally {
+      readEdgeBtn.disabled = false;
+    }
+  });
+
+  presetBox.append(filmRecEl, filmGrid, edgeBar, presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
@@ -1580,10 +1634,14 @@ cropMode = 'auto';
   historyList.setAttribute('aria-label', t('neg.histAria'));
   let renderNegHistory: () => void = () => {};
 
-  dialog.append(heading, info, readinessEl, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
+  baseText.classList.add('kr-neg-base-inline');
+  dialog.append(heading, info, readinessEl, input, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
+    baseStatus: baseText,
     presets: presetBox,
-    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar, heal: healPanel.root, history: historyList,
+    controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
+    advColor: advColorBody,
+    heal: healPanel.root, history: historyList,
     actions, image: cropWrap,
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
@@ -2232,6 +2290,19 @@ renderHealOverlay();
             if (stored) applySettings(stored);
             else if (source) {
               let effectiveInitialMode = opts?.initialMode;
+              let filmMetaSuggestion: ReturnType<typeof inferFilmStockFromMeta> = null;
+              try {
+                const fm = await invoke<{
+                  keywords: string[];
+                  rollName: string | null;
+                  rollStock: string | null;
+                  rollDevMethod: string | null;
+                }>('get_file_film_meta', { fileId: raw.fileId });
+                filmMetaSuggestion = inferFilmStockFromMeta(fm);
+              } catch { /* metadata er valgfritt */ }
+              if (!effectiveInitialMode && filmMetaSuggestion) {
+                effectiveInitialMode = filmMetaSuggestion.match.stock.colorMode;
+              }
               if (!effectiveInitialMode) {
                 try {
                   const cfg = await getAppConfig();
@@ -2240,7 +2311,21 @@ renderHealOverlay();
                   }
                 } catch { /* fallback til standard */ }
               }
-              if (effectiveInitialMode) {
+              if (filmMetaSuggestion) {
+                const hit = filmMetaSuggestion.match.stock;
+                const matchedPreset = BUILTIN_FILM_PRESETS.find((x) => x.id === hit.presetId);
+                if (matchedPreset) {
+                  updatePresetUi(matchedPreset.id);
+                  applyPresetValues(matchedPreset.values);
+                  filmRecEl.classList.toggle('is-calibrated', hit.calibrated);
+                  filmRecEl.textContent = t(
+                    filmMetaSuggestion.source === 'roll' ? 'neg.filmRecRoll' : 'neg.filmRecTag',
+                    { stock: hit.label },
+                  );
+                } else if (effectiveInitialMode) {
+                  colorMode.value = effectiveInitialMode;
+                }
+              } else if (effectiveInitialMode) {
                 colorMode.value = effectiveInitialMode;
               } else {
                 // Ren lineær RAW-standard uten dobbelt-normalisering for fargenegativer.
@@ -2251,6 +2336,7 @@ renderHealOverlay();
                 rawChannelBalance.value = '35';
                 useMotifBox.checked = true;
                 balanceStrength.value = '0';
+                updatePresetUi('builtin:classic');
               }
               updateDensityControls();
               const autoBase = measureInitialBase(source);

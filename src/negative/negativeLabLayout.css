@@ -308,3 +308,62 @@ button.kr-neg-step[aria-current="step"] {
   color: #7ad38c;
 }
 .kr-neg-step.is-done { color: #b8ccb8; }
+
+/* v0.3.0-beta.78: Filmtype-anbefaling, kalibrert merke og filmkantleser */
+.kr-neg-film-rec {
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(201, 162, 107, 0.35);
+  background: rgba(201, 162, 107, 0.1);
+  color: var(--accent-text, #f0d7ae);
+  margin: 0;
+}
+.kr-neg-film-rec.is-calibrated {
+  border-color: rgba(240, 149, 55, 0.55);
+  background: rgba(240, 149, 55, 0.12);
+}
+.kr-neg-film-btn.is-calibrated {
+  border-color: rgba(240, 149, 55, 0.55);
+}
+.kr-neg-film-badge {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(240, 149, 55, 0.2);
+  color: #f6ba77;
+  font-weight: 600;
+}
+.kr-neg-edge-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.kr-neg-edge-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(122, 211, 140, 0.4);
+  background: rgba(95, 179, 106, 0.12);
+  font-size: 11.5px;
+}
+.kr-neg-edge-suggestion button {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.kr-neg-base-inline {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted, #b3b2af);
+  line-height: 1.35;
+}
+.kr-neg-adv-clean {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

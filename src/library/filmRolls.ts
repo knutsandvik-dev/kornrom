@@ -8,6 +8,7 @@ import { thumbUrl, type FileEntry } from "../api";
 import { intlLocale, t } from "../i18n";
 import { openNegativeConverter, openNegativeConverterFromArw } from "../negative/negativeConverter";
 import { inferColorModeFromRoll } from "../negative/negativeRollMode";
+import { FILM_STOCK_CATALOG } from "../negative/filmStocks";
 import { setNegativeRoll } from "../negative/negativeRoll";
 import { showContextMenu } from "./contextMenu";
 
@@ -46,20 +47,7 @@ export interface FilmRollsHost {
   status(text: string, isError?: boolean): void;
 }
 
-const FILM_SUGGESTIONS = [
-  "Kodak Portra 160",
-  "Kodak Portra 400",
-  "Kodak Portra 800",
-  "Kodak Gold 200",
-  "Kodak UltraMax 400",
-  "Kodak Ektar 100",
-  "Kodak Tri-X 400",
-  "Ilford HP5 Plus",
-  "Ilford FP4 Plus",
-  "Fujifilm Pro 400H",
-  "Fujifilm Superia 400",
-  "CineStill 800T",
-];
+const FILM_SUGGESTIONS = FILM_STOCK_CATALOG.map((s) => s.label);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
