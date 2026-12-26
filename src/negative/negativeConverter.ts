@@ -25,8 +25,9 @@ import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
 import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
 import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
-import { ask } from '@tauri-apps/plugin-dialog';
-import { darkPrompt } from '../ui/darkDialogs';
+import { darkConfirm, darkPrompt } from '../ui/darkDialogs';
+const ask = (message: string, opts?: { title?: string; kind?: string }): Promise<boolean> =>
+  darkConfirm(opts?.title ?? t('mode.negative'), message, { danger: opts?.kind === 'warning' });
 import { copyNegativeSettings, getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeColorMode, type NegativeSettings } from './negativeBatch';
 import {
   BUILTIN_FILM_PRESETS,
@@ -72,6 +73,28 @@ export function sampleBase(data: Uint8ClampedArray, width: number, height: numbe
   return values.map(v => {
     v.sort((a, b) => a - b);
     return v.length ? Math.max(8, v[Math.floor(v.length / 2)]) : 255;
+  }) as RGB;
+}
+
+/** Float32 lineær median-sampling av filmbase for RAW-negativer (unngår 8-bit kvantisering). */
+function sampleBaseLinear(lin: LinearRgb, x: number, y: number): RGB {
+  const values: number[][] = [[], [], []];
+  const radius = 4;
+  for (let yy = Math.max(0, y - radius); yy <= Math.min(lin.height - 1, y + radius); yy++) {
+    for (let xx = Math.max(0, x - radius); xx <= Math.min(lin.width - 1, x + radius); xx++) {
+      const k = (yy * lin.width + xx) * 3;
+      for (let c = 0; c < 3; c++) {
+        const v = lin.data[k + c] ?? 0;
+        if (Number.isFinite(v) && v > 0) values[c].push(v);
+      }
+    }
+  }
+  return values.map((arr) => {
+    if (!arr.length) return 255;
+    arr.sort((a, b) => a - b);
+    const med = Math.min(1, Math.max(0, arr[Math.floor(arr.length / 2)]!));
+    const srgb = med <= 0.0031308 ? med * 12.92 : 1.055 * Math.pow(med, 1 / 2.4) - 0.055;
+    return Math.max(8, Math.min(255, Math.round(srgb * 255)));
   }) as RGB;
 }
 
@@ -218,14 +241,14 @@ balanceDiagnostic.textContent = t('neg.diagWait');
   };
   const exposure = slider(t('neg.exposure'), '-3', '3', '0.1', '0');
   const gamma = slider(t('neg.gamma'), '0.4', '2.5', '0.05', '1');
-  const balanceStrength = slider(t('neg.autoBalance'), '0', '100', '5', '35');
+  const balanceStrength = slider(t('neg.autoBalance'), '0', '100', '5', '0');
 const modeLabel = document.createElement('label'); modeLabel.textContent = t('neg.colorModeLabel');
 const colorMode = document.createElement('select');
 for (const [value, name] of [['classic', t('neg.mode.classic')], ['natural', t('neg.mode.natural')], ['density', t('neg.mode.density')], ['rawlinear', t('neg.mode.rawlinear')], ['bw', t('neg.mode.bw')], ['slide', t('neg.mode.slide')]]) {
   const option = document.createElement('option'); option.value = value; option.textContent = name;
   colorMode.append(option);
 }
-colorMode.value = 'classic';
+colorMode.value = 'rawlinear';
   const advColorDetails = document.createElement('details');
   advColorDetails.className = 'kr-neg-adv-sub';
   const advColorSum = document.createElement('summary');
@@ -349,12 +372,9 @@ rollPreset.textContent = t('neg.rollPreset');
 rollPreset.title = t('neg.tip.rollPreset');
 rollPreset.addEventListener('click', applyUltramaxPreset);
 advColorBody.append(rollPreset);
-try {
-  if (localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') queueMicrotask(applyUltramaxPreset);
-} catch { /* ignore */ }
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = t('neg.tip.colorMode');
-let lastColorMotor: 'classic' | 'natural' | 'density' | 'rawlinear' = 'classic';
+let lastColorMotor: 'classic' | 'natural' | 'density' | 'rawlinear' = 'rawlinear';
 const negTypeBar = document.createElement('div');
 negTypeBar.className = 'kr-mode-switch kr-neg-mode-switch';
 negTypeBar.setAttribute('role', 'group');
@@ -394,14 +414,14 @@ const syncNegTypeBar = () => {
 syncNegTypeBar();
 controls.prepend(negTypeBar);
 colorMode.addEventListener('change', () => { syncNegTypeBar(); schedule(); });
-modeLabel.append(colorMode); controls.append(modeLabel);
+modeLabel.append(colorMode); advColorBody.append(modeLabel);
 // NEGATIVLAB6C-CONTROLS: only enabled in experimental density mode.
 const densityControls = document.createElement('div');
 const densityStrength = slider(t('neg.densityStrength'), '0', '100', '5', '100');
 const densityHighlights = slider(t('neg.densityHighlights'), '0', '100', '5', '100');
 const densityColor = slider(t('neg.densityColor'), '0', '100', '5', '0'); // NEGATIVLAB6D-COLOR
 densityControls.append(densityStrength.parentElement!, densityHighlights.parentElement!, densityColor.parentElement!);
-controls.append(densityControls);
+advColorBody.append(densityControls);
 const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; syncNegTypeBar(); };
 colorMode.addEventListener('change', updateDensityControls);
 updateDensityControls();
@@ -997,52 +1017,60 @@ smartConvertButton.addEventListener('click', async () => {
       return null;
     }
     type Patch = { rgb: RGB; spread: number };
-    const upper: Patch[] = [], lower: Patch[] = [];
+    const upper: Patch[] = [], lower: Patch[] = [], left: Patch[] = [], right: Patch[] = [];
     const w = img.width, h = img.height;
-    for (const t of [0.25, 0.375, 0.5, 0.625, 0.75]) {
-      for (const d of [0.115, 0.135, 0.155, 0.175]) {
-        for (const side of [0, 1]) {
-          const x = Math.round(frame.x + frame.w * t);
-          const y = Math.round(side === 0 ? frame.y - h * d : frame.y + frame.h + h * d);
-          if (x < 5 || y < 5 || x >= w - 5 || y >= h - 5) continue;
-          const values: number[][] = [[], [], []];
-          for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-            const i = ((y + dy) * w + x + dx) * 4;
-            if (img.data[i + 3] < 128) continue;
-            for (let c = 0; c < 3; c++) values[c].push(img.data[i + c]);
-          }
-          if (values.some(v => v.length < 60)) continue;
-          const spread = Math.max(...values.map(v => {
-            const a = [...v].sort((a,b) => a-b);
-            return a[Math.floor(a.length * 0.9)] - a[Math.floor(a.length * 0.1)];
-          }));
-          if (spread > 8) continue;
-          const rgb = sampleBase(img.data, w, h, x, y);
-          // Exclude black holder, pale reflections and clearly non-orange samples.
-          if (rgb[0] < 55 || rgb[0] > 235 || rgb[1] < 30 || rgb[2] < 20 ||
-              rgb[0] < rgb[1] + 15 || rgb[1] < rgb[2] + 3) continue;
-          (side === 0 ? upper : lower).push({ rgb, spread });
-        }
+    const probeAt = (x: number, y: number, bucket: Patch[]): void => {
+      if (x < 5 || y < 5 || x >= w - 5 || y >= h - 5) return;
+      const values: number[][] = [[], [], []];
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const i = ((y + dy) * w + x + dx) * 4;
+        if (img.data[i + 3] < 128) continue;
+        for (let c = 0; c < 3; c++) values[c].push(img.data[i + c]);
+      }
+      if (values.some(v => v.length < 60)) return;
+      const spread = Math.max(...values.map(v => {
+        const a = [...v].sort((a, b) => a - b);
+        return a[Math.floor(a.length * 0.9)] - a[Math.floor(a.length * 0.1)];
+      }));
+      if (spread > 9) return;
+      const rgb = rawLinear ? sampleBaseLinear(rawLinear, x, y) : sampleBase(img.data, w, h, x, y);
+      // Exclude black holder, pale reflections and clearly non-orange samples.
+      if (rgb[0] < 55 || rgb[0] > 235 || rgb[1] < 30 || rgb[2] < 20 ||
+          rgb[0] < rgb[1] + 12 || rgb[1] < rgb[2] + 3) return;
+      bucket.push({ rgb, spread });
+    };
+    for (const frac of [0.25, 0.375, 0.5, 0.625, 0.75]) {
+      for (const d of [0.06, 0.09, 0.115, 0.145, 0.175]) {
+        probeAt(Math.round(frame.x + frame.w * frac), Math.round(frame.y - h * d), upper);
+        probeAt(Math.round(frame.x + frame.w * frac), Math.round(frame.y + frame.h + h * d), lower);
+        probeAt(Math.round(frame.x - w * d), Math.round(frame.y + frame.h * frac), left);
+        probeAt(Math.round(frame.x + frame.w + w * d), Math.round(frame.y + frame.h * frac), right);
       }
     }
     const median = (v: number[]): number => {
-      const a = [...v].sort((a,b) => a-b);
+      const a = [...v].sort((a, b) => a - b);
       return a[Math.floor(a.length / 2)];
     };
-    const summarize = (arr: Patch[]): RGB | null => {
-      if (arr.length < 4) return null;
-      const center = [0,1,2].map(c => median(arr.map(p => p.rgb[c]))) as RGB;
-      const consistent = arr.filter(p => p.rgb.every((v,c) => Math.abs(v - center[c]) <= 9));
-      if (consistent.length < 4 || consistent.length < Math.ceil(arr.length * 0.6)) return null;
-      return [0,1,2].map(c => median(consistent.map(p => p.rgb[c]))) as RGB;
+    const summarize = (arr: Patch[], minCount = 4): RGB | null => {
+      if (arr.length < minCount) return null;
+      const center = [0, 1, 2].map(c => median(arr.map(p => p.rgb[c]))) as RGB;
+      const consistent = arr.filter(p => p.rgb.every((v, c) => Math.abs(v - center[c]) <= 9));
+      if (consistent.length < minCount || consistent.length < Math.ceil(arr.length * 0.6)) return null;
+      return [0, 1, 2].map(c => median(consistent.map(p => p.rgb[c]))) as RGB;
     };
     const top = summarize(upper), bottom = summarize(lower);
-    if (!top || !bottom || top.some((v,c) => Math.abs(v - bottom[c]) > 9)) {
-      status.textContent = t('neg.v6NoBase', { upper: upper.length, lower: lower.length });
-      return null;
+    const lSide = summarize(left), rSide = summarize(right);
+    if (top && bottom && top.every((v, c) => Math.abs(v - bottom[c]) <= 10)) {
+      return [0, 1, 2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
     }
-    const proposed = [0,1,2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
-      return proposed;
+    if (lSide && rSide && lSide.every((v, c) => Math.abs(v - rSide[c]) <= 10)) {
+      return [0, 1, 2].map(c => Math.round((lSide[c] + rSide[c]) / 2)) as RGB;
+    }
+    // Enkelt-kants fallback (f.eks. 120-rull / vertikalt skann / tett beskjært ene siden).
+    const single = summarize([...upper, ...lower, ...left, ...right], 5);
+    if (single) return single;
+    status.textContent = t('neg.v6NoBase', { upper: upper.length + left.length, lower: lower.length + right.length });
+    return null;
     };
     const rollBase = getRollFilmBase();
     const proposedBase = rollBase ?? proposeBase();
@@ -1099,7 +1127,7 @@ autoCrop = null;
 cropMode = 'auto';
     showOriginalNegative = false;
     negativeViewButton.textContent = t('neg.viewOrig');
-    applyUltramaxPreset();
+    // Behold filmtypen brukeren valgte (ingen hardkodet UltraMax-overstyring).
     schedule();
     status.textContent = t('neg.status.smartApplied');
   });
@@ -1276,7 +1304,7 @@ cropMode = 'auto';
     const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
     if (!chosen || chosen.builtin) return;
     const confirmed = await ask(t('neg.status.presetDeleteAsk', { name: chosen.name }), {
-      title: 'Slett preset',
+      title: t('lay.cat.delete'),
       kind: 'warning',
     });
     if (!confirmed) return;
@@ -2134,8 +2162,17 @@ renderHealOverlay();
               }
               if (effectiveInitialMode) {
                 colorMode.value = effectiveInitialMode;
-                updateDensityControls();
+              } else {
+                // Ren lineær RAW-standard uten dobbelt-normalisering for fargenegativer.
+                colorMode.value = 'rawlinear';
+                rawRoiCheck.checked = true;
+                rawToneCheck.checked = true;
+                rawToneStrength.value = '50';
+                rawChannelBalance.value = '35';
+                useMotifBox.checked = true;
+                balanceStrength.value = '0';
               }
+              updateDensityControls();
               const autoBase = measureInitialBase(source);
               if (autoBase && effectiveInitialMode !== 'slide') {
                 base = autoBase;
@@ -2150,10 +2187,6 @@ renderHealOverlay();
                 baseText.textContent = t('neg.baseNoAuto');
               }
             }
-              // NEGATIVLAB8G-RESET: stored EV/gamma must not override a remembered UltraMax preset (men ikke overstyr arvet S/H eller Dias fra filmrull).
-              try {
-                if (!opts?.initialMode && colorMode.value !== 'bw' && colorMode.value !== 'slide' && localStorage.getItem('kornrom.negative.ultramaxPreset') === '1') applyUltramaxPreset();
-              } catch { /* ignore */ }
             sidecarStatus.textContent = sidecar ? t('neg.sidecarLoaded') : t('neg.sidecarReady');
             sidecarEnabled = true;
           } catch (err) {
