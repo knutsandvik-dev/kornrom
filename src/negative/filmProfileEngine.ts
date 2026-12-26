@@ -1,5 +1,7 @@
 // Fysisk fundert D-logE filmprofil-motor (CC BY 4.0-data fra OwlMightyCh/film-scan-calibration).
-// Skiller nøytral negativkonvertering (base + D-logE) fra valgfri kreativ filmlook (alternativ C).
+// Inverterer filmens ekte R/G/B D-logE-kurve, og bruker deretter samme stramme svart-/hvitpunkt,
+// mellomtoneforankring og myke høylys-skulder som RAW lineær (Auto), slik at resultatet blir
+// rikt og ferdig balansert i stedet for flatt og log-aktig.
 import type { LinearRgb } from './negativeLinear';
 import ultramax400 from './profiles/kodak-ultramax-400.json';
 import portra160 from './profiles/kodak-portra-160.json';
@@ -64,15 +66,13 @@ export function getFilmProfileById(id: string): FilmProfileData | null {
   return PROFILE_BY_ID.get(id) ?? null;
 }
 
+const D_MAX = 3.5;
+const LUT_N = 1024;
+const NEG_INV_LN10 = -1 / Math.LN10;
+
 const srgbToLin = (v: number): number => {
   const s = Math.max(0, Math.min(1, v / 255));
   return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-};
-
-const linToSrgbByte = (v: number): number => {
-  const c = Math.max(0, Math.min(1, v));
-  const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-  return Math.max(0, Math.min(255, Math.round(s * 255)));
 };
 
 /** Stykkevis lineær interpolering av nettotetthet ΔD → relativ log-eksponering (log H). */
@@ -82,7 +82,6 @@ export function lookupLogExposure(curve: readonly [number, number][], netDensity
   if (netDensity <= curve[0]![0]) return curve[0]![1];
   const last = curve[n - 1]!;
   if (netDensity >= last[0]) {
-    // Myk ekstrapolering med siste segmentets helling hvis svært tett høylys
     if (n >= 2) {
       const prev = curve[n - 2]!;
       const dx = last[0] - prev[0];
@@ -110,8 +109,8 @@ function percentile(sorted: readonly number[], p: number): number {
 }
 
 /**
- * Konverterer et lineært RAW-negativ til en nøytral, scene-proporsjonal positiv ved å
- * invertere filmens virkelige R/G/B D-logE-kurve (CC BY 4.0) og normalisere fra markert filmrute.
+ * Konverterer et lineært RAW-negativ via filmens virkelige R/G/B D-logE-kurve (CC BY 4.0)
+ * med samme kontrast-, svart-/hvitpunkt- og mellomtoneforankring som RAW lineær (Auto).
  */
 export function convertWithFilmProfile(
   lin: LinearRgb,
@@ -131,6 +130,7 @@ export function convertWithFilmProfile(
     Math.max(1e-4, srgbToLin(filmBaseSrgb[1])),
     Math.max(1e-4, srgbToLin(filmBaseSrgb[2])),
   ] as const;
+  const invBase = [1 / baseLin[0], 1 / baseLin[1], 1 / baseLin[2]] as const;
   const curves = [profile.invDLogE.r, profile.invDLogE.g, profile.invDLogE.b] as const;
 
   const rx0 = opts.roi ? Math.max(0, Math.min(width - 1, Math.floor(opts.roi.x * width))) : 0;
@@ -144,58 +144,94 @@ export function convertWithFilmProfile(
   const sR: number[] = [];
   const sG: number[] = [];
   const sB: number[] = [];
+  const sAll: number[] = [];
   for (let y = ry0; y < ry1; y += step) {
     for (let x = rx0; x < rx1; x += step) {
       const k = (y * width + x) * 3;
-      const dR = Math.max(0, -Math.log10(Math.max(1e-5, (data[k] ?? 0) / baseLin[0])));
-      const dG = Math.max(0, -Math.log10(Math.max(1e-5, (data[k + 1] ?? 0) / baseLin[1])));
-      const dB = Math.max(0, -Math.log10(Math.max(1e-5, (data[k + 2] ?? 0) / baseLin[2])));
-      sR.push(lookupLogExposure(curves[0], dR));
-      sG.push(lookupLogExposure(curves[1], dG));
-      sB.push(lookupLogExposure(curves[2], dB));
+      const tR = (data[k] ?? 0) * invBase[0];
+      const tG = (data[k + 1] ?? 0) * invBase[1];
+      const tB = (data[k + 2] ?? 0) * invBase[2];
+      const dR = tR <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tR) * NEG_INV_LN10));
+      const dG = tG <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tG) * NEG_INV_LN10));
+      const dB = tB <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tB) * NEG_INV_LN10));
+      const hR = lookupLogExposure(curves[0], dR);
+      const hG = lookupLogExposure(curves[1], dG);
+      const hB = lookupLogExposure(curves[2], dB);
+      sR.push(hR);
+      sG.push(hG);
+      sB.push(hB);
+      sAll.push((hR + hG + hB) / 3);
     }
   }
   sR.sort((a, b) => a - b);
   sG.sort((a, b) => a - b);
   sB.sort((a, b) => a - b);
+  sAll.sort((a, b) => a - b);
 
-  const pLo = [percentile(sR, 0.005), percentile(sG, 0.005), percentile(sB, 0.005)];
-  const pMid = [percentile(sR, 0.5), percentile(sG, 0.5), percentile(sB, 0.5)];
-  const pHi = [percentile(sR, 0.995), percentile(sG, 0.995), percentile(sB, 0.995)];
-  const sharedLo = (pLo[0] + pLo[1] + pLo[2]) / 3;
-  const sharedHi = Math.max(sharedLo + 0.35, (pHi[0] + pHi[1] + pHi[2]) / 3);
-  const bal = Math.max(0, Math.min(1, opts.channelBalance ?? 0.6));
+  // Bruk strammere persentiler når markert filmrute er aktiv (samme prinsipp som negativeLinear.ts).
+  const pBlack = opts.roi ? 0.01 : 0.005;
+  const pWhite = opts.roi ? 0.99 : 0.995;
+  const sharedLo = percentile(sAll, pBlack);
+  const sharedHi = Math.max(sharedLo + 0.08, percentile(sAll, pWhite));
+  const sharedMid = percentile(sAll, 0.5);
 
-  const lo = pLo.map((v) => sharedLo * (1 - bal) + v * bal);
-  const hi = pHi.map((v, i) => Math.max(lo[i]! + 0.35, sharedHi * (1 - bal) + v * bal));
-  const invSpan = hi.map((v, i) => 1 / (v - lo[i]!));
+  const bal = Math.max(0, Math.min(1, opts.channelBalance ?? 0.85));
+  const loC = [
+    sharedLo + bal * (percentile(sR, pBlack) - sharedLo),
+    sharedLo + bal * (percentile(sG, pBlack) - sharedLo),
+    sharedLo + bal * (percentile(sB, pBlack) - sharedLo),
+  ];
+  const hiC = [
+    Math.max(loC[0]! + 0.08, sharedHi + bal * (percentile(sR, pWhite) - sharedHi)),
+    Math.max(loC[1]! + 0.08, sharedHi + bal * (percentile(sG, pWhite) - sharedHi)),
+    Math.max(loC[2]! + 0.08, sharedHi + bal * (percentile(sB, pWhite) - sharedHi)),
+  ];
 
-  // Myk mellomtoneforankring ut fra grønn referanse (bevarer naturlig filmkontrast)
-  const evGain = Math.pow(2, Math.max(-3, Math.min(3, opts.exposure ?? 0)));
+  // Mellomtoneforankring (løfter skygger/mellomtoner til naturlig balanse ≈ 0.45 som i Auto).
+  const midNorm = Math.max(0.15, Math.min(0.85, (sharedMid - sharedLo) / (sharedHi - sharedLo)));
+  const toneP = Math.max(0.55, Math.min(1.65, Math.log(0.45) / Math.log(midNorm)));
+  const gain = Math.pow(2, Math.max(-3, Math.min(3, opts.exposure ?? 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, opts.gamma ?? 1));
-  const midNormG = Math.max(0.15, Math.min(0.85, (pMid[1]! - lo[1]!) * invSpan[1]!));
-  const autoMidGamma = Math.log(0.46) / Math.log(midNormG);
-  const effGamma = Math.max(0.45, Math.min(2.2, autoMidGamma * 0.55 + 1.0 * 0.45)) * invGamma;
 
+  // Rask 1024-trinns LUT per kanal (nettotetthet ΔD -> 8-bit skjermpositiv).
+  const dScale = (LUT_N - 1) / D_MAX;
+  const luts = [0, 1, 2].map((c) => {
+    const lut = new Uint8Array(LUT_N);
+    const lo = loC[c]!;
+    const invRange = 1 / (hiC[c]! - lo);
+    for (let k = 0; k < LUT_N; k++) {
+      const d = (k / (LUT_N - 1)) * D_MAX;
+      const logH = lookupLogExposure(curves[c]!, d);
+      let x = Math.max(0, (logH - lo) * invRange * gain);
+      x = Math.pow(x, toneP);
+      // Myk høylys-skulder (0.7 → 1.0) identisk med RAW lineær (Auto)
+      if (x > 0.7) {
+        x = 0.7 + 0.3 * (1 - Math.exp(-(x - 0.7) / 0.3));
+      }
+      // Subtil filmkontrast (S-kurve) så svartpunkt sitter og mellomtoner får dybde
+      const cVal = Math.min(1, x);
+      const sCurve = cVal * cVal * (3 - 2 * cVal);
+      const blended = cVal * 0.8 + sCurve * 0.2;
+      lut[k] = Math.round(255 * Math.pow(blended, invGamma));
+    }
+    return lut;
+  });
+
+  const lR = luts[0]!, lG = luts[1]!, lB = luts[2]!;
+  const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
   const out = new Uint8ClampedArray(nPx * 4);
   for (let i = 0; i < nPx; i++) {
-    const k = i * 3;
+    const s = i * 3;
     const o = i * 4;
-    for (let c = 0; c < 3; c++) {
-      const v = Math.max(1e-5, (data[k + c] ?? 0) / baseLin[c]!);
-      const netD = Math.max(0, -Math.log10(v));
-      const logH = lookupLogExposure(curves[c]!, netD);
-      let norm = (logH - lo[c]!) * invSpan[c]!;
-      norm = Math.max(0, norm);
-      // Myk høylys-avrulling over 0.92 for å bevare skannens eksponeringsomfang
-      if (norm > 0.92) {
-        const over = norm - 0.92;
-        norm = 0.92 + (over / (over + 0.16)) * 0.08;
-      }
-      const exposed = Math.max(0, Math.min(1, Math.pow(Math.min(1, norm), effGamma) * evGain));
-      // Konverter tilbake via sRGB for riktig skjermvisning
-      out[o + c] = linToSrgbByte(Math.pow(exposed, 2.2));
-    }
+    const tR = data[s]! * ibR;
+    const tG = data[s + 1]! * ibG;
+    const tB = data[s + 2]! * ibB;
+    const dR = tR <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tR) * NEG_INV_LN10));
+    const dG = tG <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tG) * NEG_INV_LN10));
+    const dB = tB <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tB) * NEG_INV_LN10));
+    out[o] = lR[(dR * dScale + 0.5) | 0]!;
+    out[o + 1] = lG[(dG * dScale + 0.5) | 0]!;
+    out[o + 2] = lB[(dB * dScale + 0.5) | 0]!;
     out[o + 3] = 255;
   }
   return new ImageData(out, width, height);

@@ -69,10 +69,11 @@ describe('filmProfileEngine (CC BY 4.0 D-logE profiles)', () => {
       p,
       { channelBalance: 0.6 },
     );
-    const leftLum = img.data[0]! + img.data[1]! + img.data[2]!;
+    const leftLum = (img.data[0]! + img.data[1]! + img.data[2]!) / 3;
     const rightIdx = (w - 1) * 4;
-    const rightLum = img.data[rightIdx]! + img.data[rightIdx + 1]! + img.data[rightIdx + 2]!;
-    expect(leftLum).toBeGreaterThan(rightLum);
+    const rightLum = (img.data[rightIdx]! + img.data[rightIdx + 1]! + img.data[rightIdx + 2]!) / 3;
+    expect(leftLum).toBeGreaterThan(210);
+    expect(rightLum).toBeLessThan(30);
     for (let i = 0; i < img.data.length; i++) {
       expect(Number.isFinite(img.data[i]!)).toBe(true);
     }
