@@ -92,3 +92,15 @@
 .develop-left .develop-group { padding-bottom:8px; }
 .develop-left .preset-apply { padding-block:6px; }
 .kr12-star { min-width:21px; }
+
+.kr12-cat-head {
+  margin: 8px 6px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted, #8e8e8e);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding-bottom: 2px;
+}
+.kr12-cat-head:first-child { margin-top: 2px; }

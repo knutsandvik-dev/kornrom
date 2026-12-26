@@ -1836,6 +1836,12 @@ const NB = {
   "curve.matteTip": "Løftet svart og dempet hvitt (filmlook)",
   "curve.aria": "Tonekurve – klikk for å legge til punkt, dra for å flytte, dobbeltklikk for å fjerne",
   "leftLib.searchPh": "Søk i presets og LUT-er",
+  "leftLib.none": "Ingen",
+  "leftLib.cat.fav": "Favoritter",
+  "leftLib.cat.color": "Fargefilm",
+  "leftLib.cat.cine": "Kino",
+  "leftLib.cat.bw": "Sorthvitt",
+  "leftLib.cat.custom": "Egne",
 
   // Remaining editor & negativeConverter strings
   "ed.linuxHint": "Linux: prøv å starte med WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev\n",
@@ -4440,6 +4446,12 @@ const EN: Record<I18nKey, string> = {
   "curve.matteTip": "Lifted blacks and soft whites (film look)",
   "curve.aria": "Tone curve — click to add point, drag to move, double-click to remove",
   "leftLib.searchPh": "Search presets and LUTs",
+  "leftLib.none": "None",
+  "leftLib.cat.fav": "Favorites",
+  "leftLib.cat.color": "Color film",
+  "leftLib.cat.cine": "Cinema",
+  "leftLib.cat.bw": "Black & white",
+  "leftLib.cat.custom": "Custom",
 
   // Remaining editor & negativeConverter strings
   "ed.linuxHint": "Linux: try launching with WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev\n",
@@ -5894,6 +5906,12 @@ const SE: Partial<Record<I18nKey, string>> = {
   "curve.matteTip": "Lokten čáhppat ja láddan vilges (filbmalook)",
   "curve.aria": "Tonagárrá – coahkkal lasihit čuoggá, gease sirdit, duppalcoahkkal sihkkut",
   "leftLib.searchPh": "Oza ovdaheivehusaid ja LUT:aid",
+  "leftLib.none": "Ii oktage",
+  "leftLib.cat.fav": "Suosikkát",
+  "leftLib.cat.color": "Ivdnefilbma",
+  "leftLib.cat.cine": "Kino",
+  "leftLib.cat.bw": "Čáhppat ja vilges",
+  "leftLib.cat.custom": "Iežas",
   "ss.err": "Ii sáhttán rahpat 2. šearpma: {err}",
   "tour.s1.b1": "Organisere stuorra arkiivvaid jierpmálaš ohcamiin, čoakkáldagain, virtuála kopiijaiguin ja Lightroom-importtain",
   "tour.s1.b2": "Rievdadit duohtaáiggis WebGL2:in, filbmasimulašuvnnaiguin, .cube-LUT:aiguin, halationiin ja filbmagornain",

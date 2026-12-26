@@ -1383,7 +1383,6 @@ cropMode = 'auto';
   let renderNegHistory: () => void = () => {};
 
   dialog.append(heading, info, readinessEl, input, baseText, controls, rgbGroup, geomControls, cropBar, cropWrap, status, actions);
-  updateReadiness();
   installNegativeLabLayout(dialog, {
     presets: presetBox,
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar, heal: healPanel.root, history: historyList,
@@ -1647,6 +1646,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   negHistory.onChange = renderNegHistory;
   let imageTransform = new DOMMatrix();
   let activeCrop: CropRect | null = null;
+  updateReadiness();
   const scratch = document.createElement('canvas');
   const render = () => {
     updateCursorForPick();

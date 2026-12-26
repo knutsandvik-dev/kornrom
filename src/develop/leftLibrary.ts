@@ -98,6 +98,53 @@ function initLibraryCollapse(attempt = 0): void {
   }
 }
 
+type LookCategory = "fav" | "color" | "cine" | "bw" | "custom";
+
+function classifyPreset(id: string, isFav: boolean): LookCategory {
+  if (isFav) return "fav";
+  const lower = id.toLowerCase();
+  if (lower.startsWith("cine-")) return "cine";
+  if (lower.startsWith("sh-") || lower.startsWith("bw-")) return "bw";
+  if (
+    lower.startsWith("portrett-") ||
+    lower.startsWith("hverdag-") ||
+    lower.startsWith("kunstlys-") ||
+    lower.startsWith("dias-")
+  ) {
+    return "color";
+  }
+  return "custom";
+}
+
+function classifyLut(id: string, name: string, isFav: boolean): LookCategory {
+  if (isFav) return "fav";
+  const key = `${id} ${name}`.toLowerCase();
+  if (key.includes("cine") || key.includes("kino") || key.includes("teal")) return "cine";
+  if (key.includes("s/h") || key.includes("noir") || key.includes("bw") || key.includes("mono") || key.includes("sorthvitt")) return "bw";
+  if (id.startsWith("builtin:") || key.includes("portrett") || key.includes("hverdag") || key.includes("kunstlys") || key.includes("dias")) return "color";
+  return "custom";
+}
+
+const CAT_ORDER: readonly LookCategory[] = ["fav", "color", "cine", "bw", "custom"];
+const catLabel = (cat: LookCategory): string =>
+  cat === "fav"
+    ? t("leftLib.cat.fav")
+    : cat === "color"
+      ? t("leftLib.cat.color")
+      : cat === "cine"
+        ? t("leftLib.cat.cine")
+        : cat === "bw"
+          ? t("leftLib.cat.bw")
+          : t("leftLib.cat.custom");
+
+function makeCatHeading(cat: LookCategory): HTMLDivElement {
+  const d = document.createElement("div");
+  d.className = "kr12-cat-head";
+  d.dataset.cat = cat;
+  d.textContent = catLabel(cat);
+  return d;
+}
+
 export class LeftLibrary {
   private favs: Favs;
   private query = "";
@@ -182,10 +229,21 @@ export class LeftLibrary {
       entries.push({ id: selected, name: `${selected} (mangler)`, order: entries.length });
     }
     entries.sort((a, b) => this.favRank("l", a.id) - this.favRank("l", b.id) || a.order - b.order);
-    this.lutList.replaceChildren(
-      this.lutItem("", "Ingen", selected === "", false),
-      ...entries.map((e) => this.lutItem(e.id, e.name, e.id === selected, true)),
-    );
+    const buckets = new Map<LookCategory, typeof entries>();
+    for (const e of entries) {
+      const cat = classifyLut(e.id, e.name, this.favs.l.includes(e.id));
+      const arr = buckets.get(cat) ?? [];
+      arr.push(e);
+      buckets.set(cat, arr);
+    }
+    const nodes: HTMLElement[] = [this.lutItem("", t("leftLib.none"), selected === "", false)];
+    for (const cat of CAT_ORDER) {
+      const arr = buckets.get(cat);
+      if (!arr?.length) continue;
+      nodes.push(makeCatHeading(cat));
+      for (const e of arr) nodes.push(this.lutItem(e.id, e.name, e.id === selected, true));
+    }
+    this.lutList.replaceChildren(...nodes);
     this.applyFilter();
   }
 
@@ -204,10 +262,24 @@ export class LeftLibrary {
   private orderPresets(): void {
     const list = this.presetList;
     if (!list) return;
+    list.querySelectorAll(".kr12-cat-head").forEach((h) => h.remove());
     const items = Array.from(list.querySelectorAll<HTMLElement>(":scope > .preset-item"));
     const order = (el: HTMLElement): number => Number(el.dataset.krOrder ?? "0");
     items.sort((a, b) => this.favRank("p", a.dataset.id ?? "") - this.favRank("p", b.dataset.id ?? "") || order(a) - order(b));
-    list.append(...items);
+    const buckets = new Map<LookCategory, HTMLElement[]>();
+    for (const el of items) {
+      const id = el.dataset.id ?? "";
+      const cat = classifyPreset(id, this.favs.p.includes(id));
+      el.dataset.krCat = cat;
+      const arr = buckets.get(cat) ?? [];
+      arr.push(el);
+      buckets.set(cat, arr);
+    }
+    for (const cat of CAT_ORDER) {
+      const arr = buckets.get(cat);
+      if (!arr?.length) continue;
+      list.append(makeCatHeading(cat), ...arr);
+    }
     this.applyFilter();
   }
 
@@ -265,9 +337,28 @@ export class LeftLibrary {
         const name = item.querySelector(".preset-apply")?.textContent ?? "";
         item.classList.toggle("kr12-nomatch", !match(name));
       }
+      for (const h of this.presetList.querySelectorAll<HTMLElement>(":scope > .kr12-cat-head")) {
+        const cat = h.dataset.cat ?? "";
+        const anyVis = Array.from(
+          this.presetList.querySelectorAll<HTMLElement>(`:scope > .preset-item[data-kr-cat="${cat}"]`),
+        ).some((el) => !el.classList.contains("kr12-nomatch"));
+        h.classList.toggle("kr12-nomatch", !anyVis);
+      }
     }
     for (const item of this.lutList.querySelectorAll<HTMLElement>(":scope > .kr12-lut-item")) {
       item.classList.toggle("kr12-nomatch", item.dataset.always !== "1" && !match(item.dataset.name ?? ""));
     }
+    let lastHeading: HTMLElement | null = null;
+    let hasVisibleInCat = false;
+    for (const child of Array.from(this.lutList.children) as HTMLElement[]) {
+      if (child.classList.contains("kr12-cat-head")) {
+        if (lastHeading) lastHeading.classList.toggle("kr12-nomatch", !hasVisibleInCat);
+        lastHeading = child;
+        hasVisibleInCat = false;
+      } else if (child.classList.contains("kr12-lut-item") && child.dataset.always !== "1" && !child.classList.contains("kr12-nomatch")) {
+        hasVisibleInCat = true;
+      }
+    }
+    if (lastHeading) lastHeading.classList.toggle("kr12-nomatch", !hasVisibleInCat);
   }
 }

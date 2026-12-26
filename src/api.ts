@@ -1051,6 +1051,36 @@ export function segClearMaskCache(): Promise<MaskCacheClearResult> {
   return invoke<MaskCacheClearResult>("seg_clear_mask_cache");
 }
 
+export interface OrtAiStatus {
+  compiled: boolean;
+  hasSkywater: boolean;
+  hasTreenet: boolean;
+  modelsDir: string;
+}
+
+export interface SemanticMaskResult {
+  classId: number;
+  width: number;
+  height: number;
+  dataB64: string;
+}
+
+export function ortStatus(): Promise<OrtAiStatus> {
+  return invoke<OrtAiStatus>("ort_status");
+}
+
+export function ortDownloadSkywater(): Promise<OrtAiStatus> {
+  return invoke<OrtAiStatus>("ort_download_skywater");
+}
+
+export function ortDownloadTreenet(): Promise<OrtAiStatus> {
+  return invoke<OrtAiStatus>("ort_download_treenet");
+}
+
+export function ortComputeSemanticMask(fileId: number, classId: 1 | 2 | 3): Promise<SemanticMaskResult> {
+  return invoke<SemanticMaskResult>("ort_compute_semantic_mask", { fileId, classId });
+}
+
 export interface LayoutProjectSummary {
   id: number;
   name: string;

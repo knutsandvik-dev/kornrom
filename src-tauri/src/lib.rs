@@ -34,6 +34,7 @@ pub mod faces;
 pub mod faces_ai;
 pub mod faces_onnx;
 pub mod seg_onnx;
+pub mod ort_ai;
 pub mod layout_store;
 pub mod culling;
 
@@ -215,6 +216,10 @@ pub fn run() {
             seg_onnx::seg_download_hd_model,
             seg_onnx::seg_compute_subject_mask,
             seg_onnx::seg_clear_mask_cache,
+            ort_ai::ort_status,
+            ort_ai::ort_download_skywater,
+            ort_ai::ort_download_treenet,
+            ort_ai::ort_compute_semantic_mask,
             layout_store::list_layout_projects,
             layout_store::save_layout_project_db,
             layout_store::load_layout_project_db,

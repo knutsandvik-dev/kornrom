@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.72"
+version = "0.3.0-beta.73"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
@@ -15,6 +15,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 # Kompilerer LibRaw (C++) fra vendor/LibRaw.
 cc = { version = "1", features = ["parallel"] }
+
+[features]
+default = []
+# Valgfri ONNX Runtime-backend for SkyWater SegFormer (himmel/vann/person) og TreeNet AI-støy.
+ort-ai = ["dep:ort"]
 
 [dependencies]
 tauri = { version = "2", features = [] }
@@ -45,6 +50,8 @@ flate2 = "1"
 ravif = { version = "=0.13.0", default-features = false, features = ["threading"] }
 # Lokal ren-Rust ONNX-inferens for YuNet ansiktsdeteksjon (ingen C++/DLL-avhengighet)
 tract-onnx = { version = "0.23.12", default-features = false }
+# Valgfri ONNX Runtime (kun når bygget med `--features ort-ai`)
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false }
 
 [dev-dependencies]
 anyhow = "1"
