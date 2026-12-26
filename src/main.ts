@@ -1344,8 +1344,13 @@ if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
   };
 }
 
-// UX-1: Skann tilkoblede bibliotekmapper automatisk etter lagring av PNG-kopi fra Negativlab.
-window.addEventListener("kornrom:negative-copy-saved", () => {
+// UX-1: Registrer/oppdater lagret PNG-kopi fra Negativlab uten å tvinge full rescan av hele biblioteket.
+window.addEventListener("kornrom:negative-copy-saved", (ev: Event) => {
+  const registered = Boolean((ev as CustomEvent<{ registered?: boolean }>).detail?.registered);
+  if (registered) {
+    void refreshFiles(false).then(() => setStatus(t("main.negCopyOk")));
+    return;
+  }
   const online = state.roots.filter((root) => root.online);
   if (!online.length) return;
   void Promise.allSettled(online.map((root) => api.rescanRoot(root.id))).then((results) => {

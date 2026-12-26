@@ -3034,20 +3034,26 @@ negativeViewButton.addEventListener('click', () => {
     new Promise<Blob>((resolve, reject) =>
       c.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
 
-  // UX-4.6: Full-oppløsnings eksport/kopi for RAW-negativer (forhåndsvisning forblir rask på 2400 px).
+  // UX-4.6: Høyoppløselig eksport/kopi (maks 4096 px / 24 MP) uten å fryse UI eller sprenge RAM.
+  const yieldFrame = (): Promise<void> => new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+  const releaseCanvas = (c: HTMLCanvasElement): void => { c.width = 0; c.height = 0; };
+  const MAX_COPY_LONG_EDGE = 4096;
+  const MAX_COPY_PIXELS = 24_000_000;
   const renderFullResPngBlob = async (): Promise<{ blob: Blob; width: number; height: number; fullRes: boolean }> => {
     if (!source || raw?.fileId == null) {
       return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
     }
     try {
-      const decoded = parsePreview(await api.loadExportSource(raw.fileId, 8192));
+      await yieldFrame();
+      const decoded = parsePreview(await api.loadExportSource(raw.fileId, MAX_COPY_LONG_EDGE));
       const width = decoded.width, height = decoded.height;
-      if (width < 1 || height < 1 || width * height > 60_000_000) {
+      if (width < 1 || height < 1 || width * height > MAX_COPY_PIXELS) {
         throw new Error(t('neg.badExportSize'));
       }
       if (width <= source.width && height <= source.height) {
         return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: true };
       }
+      await yieldFrame();
       const n = width * height;
       const pixels = decoded.data;
       const fullLinData = new Float32Array(n * 3);
@@ -3117,6 +3123,7 @@ negativeViewButton.addEventListener('click', () => {
           : linearRes
             ? linearRes.image
             : convertNegative(fullSrc, base, ev, gam);
+      await yieldFrame();
       let conv = basePos;
       if (colorMode.value === 'density') {
         const dens = convertDensityNegative(fullSrc, base, ev, gam, Number(densityHighlights.value) / 100);
@@ -3163,8 +3170,13 @@ negativeViewButton.addEventListener('click', () => {
         };
       }
       if (cropRect) outC = cropCanvas(geoC, cropRect);
+      await yieldFrame();
       const blob = await canvasToPngBlob(outC);
-      return { blob, width: outC.width, height: outC.height, fullRes: true };
+      const outW = outC.width, outH = outC.height;
+      releaseCanvas(srcC);
+      releaseCanvas(geoC);
+      if (outC !== geoC) releaseCanvas(outC);
+      return { blob, width: outW, height: outH, fullRes: true };
     } catch {
       return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
     }
@@ -3205,7 +3217,14 @@ saveCopy.addEventListener('click', async () => {
       const path = await invoke<string>('save_negative_copy', bytes, {
         headers: { 'x-file-id': String(raw.fileId) },
       });
-      window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path } }));
+      let registered = false;
+      try {
+        await invoke<Record<string, unknown>>('register_negative_copy', { path });
+        registered = true;
+      } catch {
+        // Fallback: main.ts skanner rotmappen dersom enkeltregistrering ikke lyktes.
+      }
+      window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path, registered } }));
       status.textContent = t('neg.status.copySaved', { w: width, h: height, path });
     } catch (err) { status.textContent = t('neg.status.copySaveErr', { err: String(err) }); }
     finally { saveCopy.disabled = false; }
