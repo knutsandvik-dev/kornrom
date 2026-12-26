@@ -1178,6 +1178,13 @@ cropMode = 'auto';
     useMotifBox.checked = v.useMotifBox;
     excludeTopBox.checked = v.excludeTopBox;
     rollCheck.checked = v.rollCheck;
+    if (v.conversionMode !== undefined) {
+      activeConversionMode = v.conversionMode;
+      activeFilmProfileId = v.filmProfileId;
+      syncConvModeUi();
+    } else if (v.filmProfileId !== undefined) {
+      activeFilmProfileId = v.filmProfileId;
+    }
     controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(inputEl => {
       const output = inputEl.parentElement?.querySelector('output');
       if (output) output.textContent = inputEl.value;
@@ -1317,11 +1324,12 @@ cropMode = 'auto';
   quickPasteBtn.textContent = t('neg.pasteLook');
   quickPasteBtn.title = t('neg.pasteLookTip');
   quickPasteBtn.disabled = !getCopiedNegativeSettings();
+  const otherRollCount = raw ? getNegativeRoll().filter(f => f.id !== raw.fileId).length : 0;
   const applyRollBtn = document.createElement('button');
   applyRollBtn.type = 'button';
-  applyRollBtn.textContent = t('neg.applyRoll');
+  applyRollBtn.textContent = otherRollCount > 0 ? `${t('neg.applyRoll')} (${otherRollCount})` : t('neg.applyRoll');
   applyRollBtn.title = t('neg.applyRollTip');
-  applyRollBtn.disabled = !raw || getNegativeRoll().filter(f => f.id !== raw.fileId).length === 0;
+  applyRollBtn.disabled = otherRollCount === 0;
   clipRow.append(quickCopyBtn, quickPasteBtn, applyRollBtn);
 
   const updatePresetUi = (selectId?: string): void => {
@@ -1514,6 +1522,8 @@ cropMode = 'auto';
       return;
     }
     applyPresetValues(extractPresetValues(copied));
+    showOriginalNegative = false;
+    negativeViewButton.textContent = t('neg.viewOrig');
     status.textContent = t('neg.status.lookPasted');
   });
 
@@ -1530,8 +1540,12 @@ cropMode = 'auto';
     );
     if (!ok) return;
     applyRollBtn.disabled = true;
-    const look = extractPresetValues(snapshot());
+    const snap = snapshot();
+    copyNegativeSettings(snap);
+    quickPasteBtn.disabled = false;
+    const look = extractPresetValues(snap);
     try {
+      await writeSidecar().catch(() => {});
       const res = await applyLookToRollSidecars(
         targets.map(f => f.id),
         look,
@@ -3217,6 +3231,8 @@ saveCopy.addEventListener('click', async () => {
       const path = await invoke<string>('save_negative_copy', bytes, {
         headers: { 'x-file-id': String(raw.fileId) },
       });
+      copyNegativeSettings(snapshot());
+      quickPasteBtn.disabled = false;
       let registered = false;
       try {
         await invoke<Record<string, unknown>>('register_negative_copy', { path });

@@ -33,6 +33,8 @@ export function mergeLookOntoNegative(existing: NegativeSettings | null, look: F
     useMotifBox: look.useMotifBox,
     excludeTopBox: look.excludeTopBox,
     rollCheck: look.rollCheck,
+    ...(look.conversionMode !== undefined ? { conversionMode: look.conversionMode } : {}),
+    ...(look.filmProfileId !== undefined ? { filmProfileId: look.filmProfileId } : {}),
   });
 }
 

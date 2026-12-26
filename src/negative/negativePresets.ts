@@ -1,4 +1,4 @@
-import type { NegativeColorMode, NegativeSettings } from './negativeBatch';
+import type { NegativeColorMode, NegativeConversionMode, NegativeSettings } from './negativeBatch';
 import { t } from '../i18n';
 import { persistCatalogSetting } from '../util/catalogSettings';
 
@@ -19,6 +19,8 @@ export interface FilmPresetValues {
   useMotifBox: boolean;
   excludeTopBox: boolean;
   rollCheck: boolean;
+  conversionMode?: NegativeConversionMode;
+  filmProfileId?: string;
 }
 
 export interface FilmPreset {
@@ -272,6 +274,12 @@ export function sanitizePresetValues(input: Partial<NegativeSettings & FilmPrese
     useMotifBox: input.useMotifBox === true,
     excludeTopBox: input.excludeTopBox === true,
     rollCheck: input.rollCheck === true,
+    ...(input.conversionMode === 'auto' || input.conversionMode === 'profile' || input.conversionMode === 'calibrated'
+      ? { conversionMode: input.conversionMode }
+      : {}),
+    ...(typeof input.filmProfileId === 'string' && input.filmProfileId.length > 0 && input.filmProfileId.length <= 64
+      ? { filmProfileId: input.filmProfileId }
+      : {}),
   };
 }
 

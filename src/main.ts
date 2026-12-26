@@ -674,10 +674,15 @@ function setMode(mode: Mode): void {
 
 }
 
+function syncNegativeRollFromState(): void {
+  setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
+}
+
 async function openSmartFromLibrary(file: FileEntry): Promise<void> {
   if (!file.virtualCopyId && isNegativeCandidate(file.fileName)) {
     const negState = await negativeStatus(file, state.files.map((f) => f.fileName));
     if (negState === "ready" || negState === "exported") {
+      syncNegativeRollFromState();
       openNegativeConverter({ fileId: file.id, fileName: file.fileName });
       setStatus(t("main.openedNeg", { name: file.fileName }));
       return;
@@ -1238,7 +1243,10 @@ el("grid").addEventListener("contextmenu", (ev) => {
     items.push({ label: t("main.ctx.openEdit"), action: () => openEditor(target) });
     items.push({
       label: t("main.ctx.openNeg"),
-      action: () => openNegativeConverter({ fileId: target.id, fileName: target.fileName }),
+      action: () => {
+        syncNegativeRollFromState();
+        openNegativeConverter({ fileId: target.id, fileName: target.fileName });
+      },
     });
   }
   if (items.length > 0) showContextMenu(ev.clientX, ev.clientY, items);
