@@ -2079,11 +2079,14 @@ if (colorMode.value === 'rawlinear') {
     ? getFilmProfileById(activeFilmProfileId)
     : null;
   if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
+    const insetFrac = cropMode === 'manual' ? Math.max(0, Math.min(0.25, Number(inset.value) / 100)) : 0;
     const roi = useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
       ? (geometry.quarterTurns % 4 === 0
           ? { x: visualRect.x, y: visualRect.y, w: visualRect.w, h: visualRect.h }
           : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
-      : null;
+      : insetFrac > 0
+        ? { x: insetFrac, y: insetFrac, w: Math.max(0.1, 1 - insetFrac * 2), h: Math.max(0.1, 1 - insetFrac * 2) }
+        : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
     const profImg = convertWithFilmProfile(rawLinear, base, activeProf, {
       exposure: Number(exposure.value),
       gamma: Number(gamma.value),
@@ -3064,7 +3067,14 @@ negativeViewButton.addEventListener('click', () => {
                   ? (geometry.quarterTurns % 4 === 0
                       ? { x: visualRect.x, y: visualRect.y, w: visualRect.w, h: visualRect.h }
                       : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
-                  : null,
+                  : cropMode === 'manual'
+                    ? {
+                        x: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
+                        y: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
+                        w: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
+                        h: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
+                      }
+                    : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
               }),
               info: '',
             }

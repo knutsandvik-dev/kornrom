@@ -136,10 +136,12 @@ export function convertWithFilmProfile(
   const curves = [profile.invDLogE.r, profile.invDLogE.g, profile.invDLogE.b] as const;
   const dMaxProf = [profile.dMax.r, profile.dMax.g, profile.dMax.b] as const;
 
-  const rx0 = opts.roi ? Math.max(0, Math.min(width - 1, Math.floor(opts.roi.x * width))) : 0;
-  const ry0 = opts.roi ? Math.max(0, Math.min(height - 1, Math.floor(opts.roi.y * height))) : 0;
-  const rx1 = opts.roi ? Math.max(rx0 + 1, Math.min(width, Math.ceil((opts.roi.x + opts.roi.w) * width))) : width;
-  const ry1 = opts.roi ? Math.max(ry0 + 1, Math.min(height, Math.ceil((opts.roi.y + opts.roi.h) * height))) : height;
+  // Hvis ingen ROI er sendt inn, bruk sikker innermargin (6 %) så sort filmkant/perforering ikke kveler hvitpunktet.
+  const effRoi: NormalizedRoi = opts.roi ?? { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
+  const rx0 = Math.max(0, Math.min(width - 1, Math.floor(effRoi.x * width)));
+  const ry0 = Math.max(0, Math.min(height - 1, Math.floor(effRoi.y * height)));
+  const rx1 = Math.max(rx0 + 1, Math.min(width, Math.ceil((effRoi.x + effRoi.w) * width)));
+  const ry1 = Math.max(ry0 + 1, Math.min(height, Math.ceil((effRoi.y + effRoi.h) * height)));
   const roiW = rx1 - rx0;
   const roiH = ry1 - ry0;
   const step = Math.max(1, Math.floor(Math.sqrt((roiW * roiH) / 14000)));
@@ -167,8 +169,9 @@ export function convertWithFilmProfile(
   dSamples[2].sort((a, b) => a - b);
   dAll.sort((a, b) => a - b);
 
-  const pBlack = opts.roi ? 0.01 : 0.005;
-  const pWhite = opts.roi ? 0.99 : 0.995;
+  // Stram hvitpunktet til 98.5 % slik at støvkorn og sort kant ikke drar ned lysstyrken på himmel/motiv.
+  const pBlack = 0.01;
+  const pWhite = 0.985;
   const sharedDLo = percentile(dAll, pBlack);
   const sharedDHi = Math.max(sharedDLo + 0.05, percentile(dAll, pWhite));
   const sharedDMid = percentile(dAll, 0.5);
@@ -182,7 +185,7 @@ export function convertWithFilmProfile(
   const activeLoFrac = 0.12;
   const activeHiFrac = 0.88;
   const midDNorm = Math.max(0.15, Math.min(0.85, (sharedDMid - sharedDLo) / (sharedDHi - sharedDLo)));
-  const toneP = Math.max(0.55, Math.min(1.65, Math.log(0.46) / Math.log(midDNorm)));
+  const toneP = Math.max(0.5, Math.min(1.55, Math.log(0.52) / Math.log(midDNorm)));
   const gain = Math.pow(2, Math.max(-3, Math.min(3, opts.exposure ?? 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, opts.gamma ?? 1));
 
@@ -210,21 +213,21 @@ export function convertWithFilmProfile(
       // Bland filmkurve (60 %) med ren lineær tetthet (40 %) for stabil fargebalanse under hvit LED
       let x = Math.max(0, (xProf * 0.6 + Math.max(0, normD) * 0.4) * gain);
       x = Math.pow(x, toneP);
-      // Myk høylys-skulder (0.72 → 1.0)
-      if (x > 0.72) {
-        x = 0.72 + 0.28 * (1 - Math.exp(-(x - 0.72) / 0.28));
+      // Myk høylys-skulder (0.85 → 1.0) så overskyet himmel forblir lys og ren
+      if (x > 0.85) {
+        x = 0.85 + 0.15 * (1 - Math.exp(-(x - 0.85) / 0.15));
       }
-      // Lett S-kurve for dype svarte og ren kontrast
+      // Kontrast-S-kurve for dypere skygger og friskere lys
       const cVal = Math.min(1, x);
       const sCurve = cVal * cVal * (3 - 2 * cVal);
-      const contrasted = cVal * 0.72 + sCurve * 0.28;
+      const contrasted = cVal * 0.62 + sCurve * 0.38;
       lut[k] = Math.round(255 * Math.pow(contrasted, invGamma));
     }
     return lut;
   });
 
-  // Steg 3: mild fargemetnings-/krysstale-gjenoppretting (kompenserer typisk blasshet fra hvit LED)
-  const satBoost = 1.28;
+  // Steg 3: fargemetnings-/krysstale-gjenoppretting (tilpasset hvit LED-lysplate)
+  const satBoost = 1.42;
   const lR = luts[0]!, lG = luts[1]!, lB = luts[2]!;
   const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
   const out = new Uint8ClampedArray(nPx * 4);

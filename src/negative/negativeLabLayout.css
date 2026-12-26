@@ -368,14 +368,14 @@ button.kr-neg-step[aria-current="step"] {
   gap: 8px;
 }
 
-/* v0.3.0-beta.79: Auto / Filmprofil (D-logE) / Kalibrert */
-.kr-neg-conv-switch {
+/* v0.3.0-beta.82: Høyere spesifisitet enn .kr-mode-switch i tokens.css så alle 3 knapper ligger på én rad */
+#kr-negative-dialog .kr-neg-conv-switch {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   margin-bottom: 2px;
 }
-.kr-neg-conv-switch button {
+#kr-negative-dialog .kr-neg-conv-switch button {
   font-size: 11px;
   padding: 5px 4px;
   white-space: nowrap;
