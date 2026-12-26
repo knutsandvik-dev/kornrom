@@ -49,6 +49,7 @@ import {
   getFilmProfileById,
   getFilmProfileForPreset,
 } from './filmProfileEngine';
+import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -185,6 +186,43 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   const rollMeta = getNegativeRollMeta();
   heading.textContent = rollMeta ? t('neg.titleRoll', { meta: rollMeta }) : t('neg.title');
   const info = document.createElement('p'); info.textContent = t('neg.info');
+  const positiveBanner = document.createElement('div');
+  positiveBanner.className = 'kr-neg-positive-warn';
+  positiveBanner.setAttribute('role', 'alert');
+  positiveBanner.hidden = true;
+  positiveBanner.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;margin:4px 0 6px;border-radius:6px;border:1px solid rgba(204,160,102,0.55);background:rgba(204,160,102,0.12);font-size:12px;line-height:1.4;color:var(--fg,#f2f0ec);';
+  const positiveWarnText = document.createElement('span');
+  const switchSlideBtn = document.createElement('button');
+  switchSlideBtn.type = 'button';
+  switchSlideBtn.textContent = t('neg.switchToSlide');
+  positiveBanner.append(positiveWarnText, switchSlideBtn);
+  const updatePositiveBanner = (name: string): void => {
+    if (!source || colorMode.value === 'slide') {
+      positiveBanner.hidden = true;
+      return;
+    }
+    const res = isLikelyAlreadyPositive(name, source);
+    if (!res.likely) {
+      positiveBanner.hidden = true;
+      return;
+    }
+    positiveWarnText.textContent = res.reason === 'filename'
+      ? t('neg.warnPositiveFile', { name })
+      : t('neg.warnPositivePixels');
+    positiveBanner.hidden = false;
+  };
+  switchSlideBtn.addEventListener('click', () => {
+    colorMode.value = 'slide';
+    activeConversionMode = 'auto';
+    activeFilmProfileId = undefined;
+    rollCheck.checked = false;
+    updateDensityControls();
+    syncConvModeUi();
+    positiveBanner.hidden = true;
+    showOriginalNegative = false;
+    negativeViewButton.textContent = t('neg.viewOrig');
+    schedule();
+  });
   const readinessEl = document.createElement('div');
   readinessEl.className = 'kr-neg-readiness';
   readinessEl.setAttribute('role', 'status');
@@ -358,9 +396,7 @@ rollLabel.append(rollCheck, document.createTextNode(t('neg.rollLabel')));
 rollLabel.title = t('neg.rollTip');
 // NEGATIVLAB8F-PRESET: unchecking the roll profile also forgets the preset for the next negatives.
 rollCheck.addEventListener('change', () => {
-  // NEGATIVLAB8G-RESET: the checkbox and the button are now the same action.
-    if (rollCheck.checked) { applyUltramaxPreset(); return; }
-    try { localStorage.removeItem('kornrom.negative.ultramaxPreset'); } catch { /* ignore */ }
+  if (rollCheck.checked) { applyUltramaxPreset(); return; }
   schedule();
 });
 // UltraMax-rullprofil velges direkte i steg 3 («Velg filmtype») – skjul duplikat-sjekkboks.
@@ -376,7 +412,6 @@ const applyUltramaxPreset = (): void => {
   setRange(exposure, '0'); setRange(gamma, '1'); setRange(balanceStrength, '0'); setRange(rawChannelBalance, '0'); setRange(rawToneStrength, '0');
   setCheck(rawRoiCheck, true); setCheck(useMotifBox, true); setCheck(rawToneCheck, false); setCheck(refCheck, false);
   rollCheck.checked = true;
-  try { localStorage.setItem('kornrom.negative.ultramaxPreset', '1'); } catch { /* ignore */ }
   status.textContent = visualRect
     ? t('neg.status.ultramaxApplied')
     : t('neg.status.ultramaxNeedFrame');
@@ -1197,10 +1232,6 @@ cropMode = 'auto';
         if (out) out.textContent = rgbInputs[i].value;
       }
     }
-    try {
-      if (v.rollCheck) localStorage.setItem('kornrom.negative.ultramaxPreset', '1');
-      else localStorage.removeItem('kornrom.negative.ultramaxPreset');
-    } catch { /* ignore */ }
     schedule();
   };
 
@@ -1748,7 +1779,7 @@ cropMode = 'auto';
   let renderNegHistory: () => void = () => {};
 
   baseText.classList.add('kr-neg-base-inline');
-  dialog.append(heading, info, readinessEl, input, cropWrap, status, actions);
+  dialog.append(heading, info, positiveBanner, readinessEl, input, cropWrap, status, actions);
   installNegativeLabLayout(dialog, {
     baseStatus: baseText,
     presets: presetBox,
@@ -2116,9 +2147,7 @@ if (colorMode.value === 'rawlinear') {
   if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
     const insetFrac = cropMode === 'manual' ? Math.max(0, Math.min(0.25, Number(inset.value) / 100)) : 0;
     const roi = useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-      ? (geometry.quarterTurns % 4 === 0
-          ? { x: visualRect.x, y: visualRect.y, w: visualRect.w, h: visualRect.h }
-          : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
+      ? unrotateNormRect(visualRect, geometry.quarterTurns)
       : insetFrac > 0
         ? { x: insetFrac, y: insetFrac, w: Math.max(0.1, 1 - insetFrac * 2), h: Math.max(0.1, 1 - insetFrac * 2) }
         : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
@@ -2191,8 +2220,9 @@ if (colorMode.value === 'density') {
         motifSample = analysisCtx.getImageData(x, y, w, h);
       }
       // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
-const usedBalance = (isBwMode || (isSlideMode && Number(balanceStrength.value) === 0) || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
-const autoBalanced = isBwMode ? converted : balancePositive(converted, usedBalance, excludeTopBox.checked ? 0.12 : 0.03, motifSample);
+const usedBalance = (isBwMode || isSlideMode || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+const balEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
+const autoBalanced = isBwMode ? converted : balancePositive(converted, usedBalance, balEdgeMargin, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
 const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
 // NEGATIVLAB8E-ROLL: statistics from the marked frame, applied before RGB midtones.
@@ -2518,6 +2548,10 @@ renderHealOverlay();
             sidecarEnabled = false; // do not overwrite a damaged sidecar
           } finally { applyingStored = false; }
           if (!dialog.open) return;
+          updatePositiveBanner(raw.fileName);
+          if (colorMode.value !== 'bw' && colorMode.value !== 'slide' && isUnmeasuredFilmBase(base)) {
+            baseText.textContent = `${baseText.textContent}${t('neg.warnUnmeasuredBase')}`;
+          }
           negHistory.reset(snapshot());
           render();
           if (quickDone) {
@@ -2541,6 +2575,7 @@ renderHealOverlay();
         rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
     updateDropHint();
       base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
+      updatePositiveBanner(file.name);
       exportButton.disabled = false; negHistory.reset(snapshot()); render();
     } catch (err) { status.textContent = t('neg.status.readImgErr', { err: String(err) }); }
   });
@@ -2779,7 +2814,7 @@ canvas.addEventListener('click', ev => {
     const extraChecks = [rawRoiCheck, rawToneCheck, rollCheck, useMotifBox, excludeTopBox];
     const PRESET_KEY = 'kornrom.negative.ultramaxPreset';
     const DEFAULT_UI: ExtraUi = { mode: 'classic', ranges: ['50', '0', '100', '100', '0'], checks: [false, false, false, false, false], ref: false, preset: false };
-    const readPreset = (): boolean => { try { return localStorage.getItem(PRESET_KEY) === '1'; } catch { return false; } };
+    const readPreset = (): boolean => rollCheck.checked;
     const uiState = (): ExtraUi => ({
       mode: colorMode.value,
       ranges: extraRanges.map((r) => r.value),
@@ -3053,7 +3088,16 @@ negativeViewButton.addEventListener('click', () => {
   const releaseCanvas = (c: HTMLCanvasElement): void => { c.width = 0; c.height = 0; };
   const MAX_COPY_LONG_EDGE = 4096;
   const MAX_COPY_PIXELS = 24_000_000;
+  const ensurePositiveRenderedForSave = (): void => {
+    if (showOriginalNegative && source) {
+      showOriginalNegative = false;
+      negativeViewButton.textContent = t('neg.viewOrig');
+      render();
+      status.textContent = t('neg.warnOrigOnSave');
+    }
+  };
   const renderFullResPngBlob = async (): Promise<{ blob: Blob; width: number; height: number; fullRes: boolean }> => {
+    ensurePositiveRenderedForSave();
     if (!source || raw?.fileId == null) {
       return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
     }
@@ -3107,9 +3151,7 @@ negativeViewButton.addEventListener('click', () => {
                 gamma: gam,
                 channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.85),
                 roi: useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-                  ? (geometry.quarterTurns % 4 === 0
-                      ? { x: visualRect.x, y: visualRect.y, w: visualRect.w, h: visualRect.h }
-                      : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 })
+                  ? unrotateNormRect(visualRect, geometry.quarterTurns)
                   : cropMode === 'manual'
                     ? {
                         x: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
@@ -3128,6 +3170,19 @@ negativeViewButton.addEventListener('click', () => {
               base,
               ev,
               gam,
+              rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+                ? (() => {
+                    const sr = document.createElement('canvas');
+                    sr.width = fullLin.width; sr.height = fullLin.height;
+                    const tr = document.createElement('canvas');
+                    const rctx = tr.getContext('2d');
+                    if (!rctx) return undefined;
+                    const matrix = drawGeometry(rctx, sr, geometry);
+                    const out = { rect: { ...visualRect }, matrix, outputWidth: tr.width, outputHeight: tr.height };
+                    releaseCanvas(sr); releaseCanvas(tr);
+                    return out;
+                  })()
+                : undefined,
             )
         : null;
       const basePos = isBw
@@ -3151,11 +3206,48 @@ negativeViewButton.addEventListener('click', () => {
           conv = new ImageData(px, width, height);
         }
       }
-      const usedBal = (isBw || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
-      const autoBal = isBw ? conv : balancePositive(conv, usedBal, excludeTopBox.checked ? 0.12 : 0.03);
+      let fullMotif: ImageData | undefined;
+      if (useMotifBox.checked && visualRect && visualRect.w >= .02 && visualRect.h >= .02) {
+        const mc = document.createElement('canvas');
+        const mctx = mc.getContext('2d', { willReadFrequently: true });
+        const ic = document.createElement('canvas');
+        ic.width = conv.width; ic.height = conv.height;
+        const ictx = ic.getContext('2d');
+        if (mctx && ictx) {
+          ictx.putImageData(conv, 0, 0);
+          drawGeometry(mctx, ic, geometry);
+          const mx = Math.max(0, Math.floor(visualRect.x * mc.width));
+          const my = Math.max(0, Math.floor(visualRect.y * mc.height));
+          const mw = Math.max(1, Math.min(mc.width - mx, Math.floor(visualRect.w * mc.width)));
+          const mh = Math.max(1, Math.min(mc.height - my, Math.floor(visualRect.h * mc.height)));
+          fullMotif = mctx.getImageData(mx, my, mw, mh);
+        }
+        releaseCanvas(mc); releaseCanvas(ic);
+      }
+      const usedBal = (isBw || isSlide || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+      const fullEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
+      const autoBal = isBw ? conv : balancePositive(conv, usedBal, fullEdgeMargin, fullMotif);
       const toned = colorMode.value === 'natural' ? naturalPositive(autoBal) : autoBal;
       const tuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
-      const bal = isBw ? tuned : adjustRgbMidtones(tuned, rgbShifts);
+      let fullRollIn = tuned;
+      if (rollCheck.checked && colorMode.value === 'rawlinear' && linearRes && visualRect && visualRect.w >= .02 && visualRect.h >= .02) {
+        const rs = document.createElement('canvas');
+        rs.width = tuned.width; rs.height = tuned.height;
+        const rg = document.createElement('canvas');
+        const rsCtx = rs.getContext('2d');
+        const rgCtx = rg.getContext('2d', { willReadFrequently: true });
+        if (rsCtx && rgCtx) {
+          rsCtx.putImageData(tuned, 0, 0);
+          drawGeometry(rgCtx, rs, geometry);
+          const rx = Math.max(0, Math.floor(visualRect.x * rg.width));
+          const ry = Math.max(0, Math.floor(visualRect.y * rg.height));
+          const rw = Math.max(1, Math.min(rg.width - rx, Math.floor(visualRect.w * rg.width)));
+          const rh = Math.max(1, Math.min(rg.height - ry, Math.floor(visualRect.h * rg.height)));
+          fullRollIn = applyRollProfile(tuned, rgCtx.getImageData(rx, ry, rw, rh)).image;
+        }
+        releaseCanvas(rs); releaseCanvas(rg);
+      }
+      const bal = isBw ? fullRollIn : adjustRgbMidtones(fullRollIn, rgbShifts);
       const spots = healPanel.getSpots();
       const healed = spots.length > 0 ? applyHealSpots(bal, spots) : bal;
 

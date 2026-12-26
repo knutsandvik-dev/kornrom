@@ -41,17 +41,22 @@ export function openNegativeBatchExport(
     kr46dRefresh.disabled = true;
     const files = targets();
     kr46dStatus.textContent = t('nbe.checking', { n: files.length });
-    let ready = 0, untreated = 0, invalid = 0;
+    let ready = 0, untreated = 0, invalid = 0, nonClassic = 0;
     const CONCURRENCY = 8;
     for (let i = 0; i < files.length; i += CONCURRENCY) {
       if (myGen !== kr46dGen) return;
       const batch = files.slice(i, i + CONCURRENCY);
-      const outcomes = await Promise.all(batch.map(async (f): Promise<'ready' | 'untreated' | 'invalid'> => {
+      const outcomes = await Promise.all(batch.map(async (f): Promise<'ready' | 'ready-nonclassic' | 'untreated' | 'invalid'> => {
         try {
           const text = await invoke<string | null>('load_negative_sidecar', { fileId: f.id });
           if (!text) return 'untreated';
           const obj: unknown = JSON.parse(text);
-          return obj && typeof obj === 'object' && 'settings' in obj ? 'ready' : 'invalid';
+          if (!obj || typeof obj !== 'object' || !('settings' in obj)) return 'invalid';
+          const s = sanitizeNegativeSettings((obj as { settings: unknown }).settings);
+          const isNonClassic =
+            s.colorMode === 'bw' || s.colorMode === 'slide' || s.colorMode === 'density' || s.colorMode === 'natural' ||
+            s.conversionMode === 'profile' || s.conversionMode === 'calibrated' || Boolean(s.rollCheck);
+          return isNonClassic ? 'ready-nonclassic' : 'ready';
         } catch {
           return 'invalid';
         }
@@ -59,11 +64,13 @@ export function openNegativeBatchExport(
       if (myGen !== kr46dGen) return;
       for (const o of outcomes) {
         if (o === 'ready') ready++;
+        else if (o === 'ready-nonclassic') { ready++; nonClassic++; }
         else if (o === 'untreated') untreated++;
         else invalid++;
       }
     }
-    kr46dStatus.textContent = t('nbe.status', { ready, untreated, invalid });
+    const base = t('nbe.status', { ready, untreated, invalid });
+    kr46dStatus.textContent = nonClassic > 0 ? `${base} ${t('nbe.warnNonClassic', { n: nonClassic })}` : base;
     kr46dRefresh.disabled = false;
   }
   kr46dRefresh.addEventListener('click', () => { void kr46dScan(); });
