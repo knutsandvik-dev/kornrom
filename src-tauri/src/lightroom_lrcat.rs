@@ -64,6 +64,13 @@ fn map_lr_label(raw: &str) -> Option<String> {
     }
 }
 
+struct TempCatalogGuard(PathBuf);
+impl Drop for TempCatalogGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 fn copy_to_temp(src: &Path) -> Result<PathBuf, String> {
     let meta = fs::metadata(src).map_err(|e| format!("Fant ikke .lrcat-filen: {e}"))?;
     if !meta.is_file() {
@@ -72,13 +79,34 @@ fn copy_to_temp(src: &Path) -> Result<PathBuf, String> {
     if meta.len() > MAX_LRCAT_BYTES {
         return Err("Katalogen er større enn 2 GB (sikkerhetsgrense).".into());
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!("lumora-lrcat-ro-{}-{nanos}.sqlite", std::process::id()));
-    fs::copy(src, &tmp).map_err(|e| format!("Kunne ikke lage midlertidig kopi av .lrcat: {e}"))?;
-    Ok(tmp)
+    let mut reader = fs::File::open(src).map_err(|e| format!("Kunne ikke åpne .lrcat-filen: {e}"))?;
+    let pid = std::process::id();
+    for attempt in 0..8_u32 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("lumora-lrcat-ro-{pid}-{nanos}-{attempt}.sqlite"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
+            Ok(mut writer) => {
+                if let Err(e) = std::io::copy(&mut reader, &mut writer) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(format!("Kunne ikke lage midlertidig kopi av .lrcat: {e}"));
+                }
+                return Ok(tmp);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Kunne ikke opprette midlertidig kopi av .lrcat: {e}")),
+        }
+    }
+    Err("Kunne ikke opprette unik midlertidig fil for .lrcat.".into())
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {
@@ -217,9 +245,8 @@ fn load_lrcat_safely(path: &Path) -> Result<Vec<LrcatEntry>, String> {
         return Err("Velg en Lightroom-katalogfil (.lrcat).".into());
     }
     let tmp = copy_to_temp(path)?;
-    let res = read_lrcat_entries(&tmp);
-    let _ = fs::remove_file(&tmp);
-    res
+    let _guard = TempCatalogGuard(tmp.clone());
+    read_lrcat_entries(&tmp)
 }
 
 type LumoraFileRef = (i64, String, PathBuf);

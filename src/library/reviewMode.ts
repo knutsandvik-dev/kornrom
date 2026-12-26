@@ -160,7 +160,10 @@ export class ReviewMode {
     this.index = Math.max(0, selected ? this.files.findIndex(f => f.id === selected.id) : 0);
     this.render(); this.dialog.showModal(); this.openState = true;
   }
-  close(): void { if (this.dialog.open) this.dialog.close(); }
+  close(): void {
+    if (this.sharpCache.size > 2000) this.sharpCache.clear();
+    if (this.dialog.open) this.dialog.close();
+  }
   private compareNext(): void {
     if (this.busy) return;
     const first = this.current();

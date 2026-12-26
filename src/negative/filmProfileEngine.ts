@@ -236,34 +236,38 @@ export function convertWithFilmProfile(
   });
 
   // Steg 3: fargemetnings-/krysstale-gjenoppretting (tilpasset hvit LED-lysplate)
+  // Kombinerer -1/ln(10) og (LUT_N - 1)/D_MAX i én konstant for færre operasjoner per piksel.
+  const logToLut = NEG_INV_LN10 * dScale;
+  const maxLutIdx = LUT_N - 1;
   const satBoost = 1.38;
   const lR = luts[0]!, lG = luts[1]!, lB = luts[2]!;
   const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
   const out = new Uint8ClampedArray(nPx * 4);
   const outHist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  const hR = outHist[0]!, hG = outHist[1]!, hB = outHist[2]!;
   for (let i = 0; i < nPx; i++) {
     const s = i * 3;
     const o = i * 4;
     const tR = data[s]! * ibR;
     const tG = data[s + 1]! * ibG;
     const tB = data[s + 2]! * ibB;
-    const dR = tR <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tR) * NEG_INV_LN10));
-    const dG = tG <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tG) * NEG_INV_LN10));
-    const dB = tB <= 1e-5 ? D_MAX : Math.max(0, Math.min(D_MAX, Math.log(tB) * NEG_INV_LN10));
-    const r = lR[(dR * dScale + 0.5) | 0]!;
-    const g = lG[(dG * dScale + 0.5) | 0]!;
-    const b = lB[(dB * dScale + 0.5) | 0]!;
+    const iR = tR <= 1e-5 ? maxLutIdx : Math.min(maxLutIdx, Math.max(0, (Math.log(tR) * logToLut + 0.5) | 0));
+    const iG = tG <= 1e-5 ? maxLutIdx : Math.min(maxLutIdx, Math.max(0, (Math.log(tG) * logToLut + 0.5) | 0));
+    const iB = tB <= 1e-5 ? maxLutIdx : Math.min(maxLutIdx, Math.max(0, (Math.log(tB) * logToLut + 0.5) | 0));
+    const r = lR[iR]!;
+    const g = lG[iG]!;
+    const b = lB[iB]!;
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    const oR = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * satBoost)));
-    const oG = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * satBoost)));
-    const oB = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * satBoost)));
+    const oR = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
+    const oG = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
+    const oB = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
     out[o] = oR;
     out[o + 1] = oG;
     out[o + 2] = oB;
     out[o + 3] = 255;
-    outHist[0]![oR]++;
-    outHist[1]![oG]++;
-    outHist[2]![oB]++;
+    hR[oR]++;
+    hG[oG]++;
+    hB[oB]++;
   }
 
   // Steg 4: sluttforankring av svart-/hvitpunkt (1–99 % -> 4..245) som i Kalibrert,

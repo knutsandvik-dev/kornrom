@@ -68,15 +68,25 @@ fn app_info() -> AppInfo {
     }
 }
 
-// Diagnostic log is deliberately outside the app data directory.
-// This must never be interpreted as permission for catalog replacement.
+// Diagnostic log is only written in debug builds to avoid predictable shared /tmp files in release.
+#[cfg(debug_assertions)]
 fn e7_shutdown_diagnostic(message: &str) {
     use std::io::Write;
-    let path = std::env::temp_dir().join("kornrom-e7-shutdown-diagnostic.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    let path = std::env::temp_dir().join(format!("kornrom-e7-shutdown-{}.log", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut file) = opts.open(path) {
         let _ = writeln!(file, "{:?} pid={} {}", std::time::SystemTime::now(), std::process::id(), message);
     }
 }
+
+#[cfg(not(debug_assertions))]
+fn e7_shutdown_diagnostic(_message: &str) {}
 
 /// Blocks native GTK/WebKitGTK touchpad pinch-to-zoom from scaling the entire UI on Linux,
 /// locks zoom_level to 1.0, and forwards relative pinch factor to the active photo canvas.
