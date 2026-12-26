@@ -519,10 +519,10 @@ updateDensityControls();
   pickLoupe.append(loupeDot, loupeText);
 
   const updateCursorForPick = (): void => {
-    const pickActive = grayPicking || colorPicking || measuringBase || (showOriginalNegative && !cropEditing && !healPanel.isActive());
+    const pickActive = grayPicking || colorPicking || measuringBase;
     canvas.classList.toggle('kr-pipette-cursor', pickActive);
     canvas.style.cursor = '';
-    if (!grayPicking && !colorPicking && !measuringBase) pickLoupe.hidden = true;
+    if (!pickActive) pickLoupe.hidden = true;
   };
   const setGrayPicking = (on: boolean): void => {
     if (on) {
@@ -907,6 +907,14 @@ dialog.addEventListener('keydown', ev => {
     return;
   }
   if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    if (measuringBase) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      endMeasure();
+      status.textContent = t('neg.measureAborted');
+      render();
+      return;
+    }
     if (grayPicking || colorPicking) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1733,6 +1741,19 @@ cropMode = 'auto';
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
     advColor: advColorBody,
     heal: healPanel.root, history: historyList,
+    onStepChange: (stepId) => {
+      if (stepId !== 'base' && measuringBase) {
+        endMeasure();
+        render();
+      }
+      if (stepId !== 'color') {
+        if (grayPicking) setGrayPicking(false);
+        if (colorPicking) setColorPicking(false);
+      }
+      if (stepId !== 'heal' && healPanel.isActive()) {
+        healPanel.setActive(false);
+      }
+    },
     actions, image: cropWrap,
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
@@ -2727,11 +2748,13 @@ canvas.addEventListener('click', ev => {
       }
       return;
     }
-    // Sample from ORIGINAL, not the already-converted canvas.
+    // Kun mål filmbase når «Mål filmbase» faktisk er aktiv — ikke på vanlige klikk i de andre stegene.
+    if (!measuringBase) return;
     base = sampleBase(source.data, source.width, source.height, x, y);
     baseText.textContent = t('neg.base.plain', { base: base.join(' / ') });
-      if (measuringBase) { endMeasure(); status.textContent = t('neg.measureDone'); } // NEGATIVLAB8H-BASE
-      render();
+    endMeasure();
+    status.textContent = t('neg.measureDone');
+    render();
   });
   // NEGATIVLAB5-RESET-BALANCE: reset only in-memory adjustments, never original pixels.
   let beforeReset: NegativeSettings | null = null;

@@ -9,6 +9,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
   crop: HTMLElement; advColor?: HTMLElement; heal?: HTMLElement; history?: HTMLElement; actions: HTMLElement; image: HTMLElement;
   advanced?: HTMLElement[];
+  onStepChange?: (stepId: string) => void;
 }): void {
   dialog.classList.add('kr-negative-lab');
   const key = 'kornrom.negativeLab.open.v4';
@@ -58,7 +59,10 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
       if (!ready) return;
       saved[id] = details.open;
       try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* optional persistence */ }
-      if (details.open) setActiveStep(id);
+      if (details.open) {
+        setActiveStep(id);
+        sections.onStepChange?.(id);
+      }
     });
     sidebar.append(details);
     groupMap.set(id, details);
@@ -135,6 +139,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
         target.open = true;
         target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         setActiveStep(def.id);
+        sections.onStepChange?.(def.id);
       }
     });
     steps.append(btn);
