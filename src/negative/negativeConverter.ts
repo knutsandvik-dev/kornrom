@@ -2597,9 +2597,27 @@ renderHealOverlay();
               if (filmMetaSuggestion) {
                 const hit = filmMetaSuggestion.match.stock;
                 const matchedPreset = BUILTIN_FILM_PRESETS.find((x) => x.id === hit.presetId);
+                const matchedProf = getFilmProfileForPreset(hit.presetId);
                 if (matchedPreset) {
                   updatePresetUi(matchedPreset.id);
-                  applyPresetValues(matchedPreset.values);
+                  if (hit.calibrated) {
+                    activeConversionMode = 'calibrated';
+                    activeFilmProfileId = matchedProf?.id;
+                    applyUltramaxPreset();
+                  } else if (matchedProf && matchedPreset.values.colorMode === 'rawlinear') {
+                    activeConversionMode = 'profile';
+                    activeFilmProfileId = matchedProf.id;
+                    applyPresetValues(matchedPreset.values);
+                    balanceStrength.value = '0';
+                    rawRoiCheck.checked = true;
+                    useMotifBox.checked = true;
+                    rollCheck.checked = false;
+                  } else {
+                    activeConversionMode = 'auto';
+                    activeFilmProfileId = undefined;
+                    applyPresetValues(matchedPreset.values);
+                  }
+                  syncConvModeUi();
                   filmRecEl.classList.toggle('is-calibrated', hit.calibrated);
                   filmRecEl.textContent = t(
                     filmMetaSuggestion.source === 'roll' ? 'neg.filmRecRoll' : 'neg.filmRecTag',
@@ -2611,15 +2629,25 @@ renderHealOverlay();
               } else if (effectiveInitialMode) {
                 colorMode.value = effectiveInitialMode;
               } else {
-                // Ren lineær RAW-standard uten dobbelt-normalisering for fargenegativer.
-                colorMode.value = 'rawlinear';
-                rawRoiCheck.checked = true;
-                rawToneCheck.checked = true;
-                rawToneStrength.value = '50';
-                rawChannelBalance.value = '35';
-                useMotifBox.checked = true;
-                balanceStrength.value = '0';
-                updatePresetUi('builtin:classic');
+                // Når en filmprofil er kalibrert (f.eks. UltraMax 400), velg den som standard for C-41 RAW-negativer.
+                const calStock = FILM_STOCK_CATALOG.find((s) => s.calibrated && s.colorMode === 'rawlinear');
+                if (calStock) {
+                  const calProf = getFilmProfileForPreset(calStock.presetId);
+                  activeConversionMode = 'calibrated';
+                  activeFilmProfileId = calProf?.id;
+                  updatePresetUi(calStock.presetId);
+                  applyUltramaxPreset();
+                  syncConvModeUi();
+                } else {
+                  colorMode.value = 'rawlinear';
+                  rawRoiCheck.checked = true;
+                  rawToneCheck.checked = true;
+                  rawToneStrength.value = '50';
+                  rawChannelBalance.value = '35';
+                  useMotifBox.checked = true;
+                  balanceStrength.value = '0';
+                  updatePresetUi('builtin:classic');
+                }
               }
               updateDensityControls();
               const autoBase = measureInitialBase(source);
