@@ -185,7 +185,7 @@ export function convertWithFilmProfile(
   const sharedDHi = Math.max(sharedDLo + 0.08, robustWhite(dAll));
   const sharedDMid = percentile(dAll, 0.5);
 
-  const bal = Math.max(0, Math.min(1, opts.channelBalance ?? 0.9));
+  const bal = Math.max(0, Math.min(1, opts.channelBalance ?? 0.92));
   const dLoC = [0, 1, 2].map((c) => sharedDLo + bal * (percentile(dSamples[c]!, pBlack) - sharedDLo));
   const dHiC = [0, 1, 2].map((c) => Math.max(dLoC[c]! + 0.08, sharedDHi + bal * (robustWhite(dSamples[c]!) - sharedDHi)));
 
@@ -263,8 +263,9 @@ export function convertWithFilmProfile(
     out[o + 3] = 255;
   }
 
-  // Steg 4: forankre svart-/hvitpunkt (2–98 % -> 0..250) STRENGT inne i markert filmrute (effRoi),
-  // så sorte kanter, lyslekkasjer eller støvkorn utenfor bildet ikke gir blasse, melkete skygger.
+  // Steg 4: forankre svart-/hvitpunkt (2–98 % -> 0..250) OG demp grønnskjær i mellomtoner (p50)
+  // strengt inne i markert filmrute (effRoi). Bredbåndet hvit LED + C-41 D-logE gir ellers en
+  // systematisk for høy grønn mellomtone sammenlignet med rød og blå.
   const outHist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
   const hR = outHist[0]!, hG = outHist[1]!, hB = outHist[2]!;
   let hCount = 0;
@@ -286,13 +287,25 @@ export function convertWithFilmProfile(
     }
     return 255;
   };
+  const chLo = [0, 1, 2].map((c) => (hCount > 16 ? histPct(outHist[c]!, 0.02) : 0));
+  const chHi = [0, 1, 2].map((c) => (hCount > 16 ? Math.max(chLo[c]! + 32, histPct(outHist[c]!, 0.98)) : 255));
+  const chMidN = [0, 1, 2].map((c) => {
+    const m = hCount > 16 ? histPct(outHist[c]!, 0.5) : 128;
+    return Math.max(0.12, Math.min(0.88, (m - chLo[c]!) / (chHi[c]! - chLo[c]!)));
+  });
+  // Luminansvektet felles mellomtone + mild rød/blå-balanse for å fjerne grønn/gul-tint fra hvit LED
+  const midTarget = Math.max(0.25, Math.min(0.75, 0.25 * chMidN[0]! + 0.45 * chMidN[1]! + 0.30 * chMidN[2]!));
+  const MID_STRENGTH = 0.65;
   const outLuts = [0, 1, 2].map((c) => {
-    const lo = hCount > 16 ? histPct(outHist[c]!, 0.02) : 0;
-    const hi = hCount > 16 ? Math.max(lo + 32, histPct(outHist[c]!, 0.98)) : 255;
-    const scale = 250 / (hi - lo);
+    const lo = chLo[c]!;
+    const hi = chHi[c]!;
+    const invSpan = 1 / (hi - lo);
+    const tgt = chMidN[c]! + (midTarget - chMidN[c]!) * MID_STRENGTH;
+    const chGamma = Math.max(0.78, Math.min(1.28, Math.log(tgt) / Math.log(chMidN[c]!)));
     const u8 = new Uint8Array(256);
     for (let v = 0; v < 256; v++) {
-      u8[v] = Math.max(0, Math.min(255, Math.round((v - lo) * scale)));
+      const t = Math.max(0, Math.min(1, (v - lo) * invSpan));
+      u8[v] = Math.max(0, Math.min(255, Math.round(250 * Math.pow(t, chGamma))));
     }
     return u8;
   });

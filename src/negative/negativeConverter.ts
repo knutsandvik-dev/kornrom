@@ -2251,7 +2251,7 @@ if (colorMode.value === 'rawlinear') {
     const profImg = convertWithFilmProfile(rawLinear, base, activeProf, {
       exposure: Number(exposure.value),
       gamma: Number(gamma.value),
-      channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.85),
+      channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.92),
       roi,
     });
     linearResult = {
@@ -3274,7 +3274,7 @@ negativeViewButton.addEventListener('click', () => {
               image: convertWithFilmProfile(fullLin, base, activeProfFull, {
                 exposure: ev,
                 gamma: gam,
-                channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.85),
+                channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.92),
                 roi: useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
                   ? unrotateNormRect(visualRect, geometry.quarterTurns)
                   : cropMode === 'manual'
