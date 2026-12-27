@@ -227,6 +227,18 @@
   border-color: var(--accent-ring);
   color: var(--accent-text);
 }
+:root[data-theme="vinterlys"] #kr-negative-dialog input[type="number"],
+:root[data-theme="vinterlys"] #kr-negative-dialog input[type="text"],
+:root[data-theme="vinterlys"] #kr-negative-dialog select {
+  background: #edf1f5;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+:root[data-theme="vinterlys"] #kr-negative-dialog .kr-neg-stage,
+:root[data-theme="vinterlys"] #kr-negative-dialog .kr-neg-canvas-wrap {
+  background: #b8c4cf;
+  border-color: var(--border-strong);
+}
 
 /* Modaler, verktøylinjer, statuslinje & filmstripe */
 :root[data-theme="vinterlys"] dialog {

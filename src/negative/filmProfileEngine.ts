@@ -194,8 +194,8 @@ export function convertWithFilmProfile(
   const activeLoFrac = 0.12;
   const activeHiFrac = 0.88;
   const midDNorm = Math.max(0.15, Math.min(0.85, (sharedDMid - sharedDLo) / (sharedDHi - sharedDLo)));
-  // Samme mellomtone-mål som Auto/Kalibrert (0.46) for naturlig dybde uten overeksponering.
-  const toneP = Math.max(0.55, Math.min(1.4, Math.log(0.46) / Math.log(midDNorm)));
+  // Balansert mellomtone-mål (0.50) — mellom lys 0.56 og mørk 0.46 — for jevn glød på både lyse enger og overskyede motiver.
+  const toneP = Math.max(0.55, Math.min(1.4, Math.log(0.50) / Math.log(midDNorm)));
   const gain = Math.pow(2, Math.max(-3, Math.min(3, opts.exposure ?? 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, opts.gamma ?? 1));
 
@@ -223,14 +223,14 @@ export function convertWithFilmProfile(
       // Bland filmkurve (60 %) med ren lineær tetthet (40 %) for stabil fargebalanse under hvit LED
       let x = Math.max(0, (xProf * 0.6 + Math.max(0, normD) * 0.4) * gain);
       x = Math.pow(x, toneP);
-      // Myk høylys-skulder (0.80 → 1.0) som i Kalibrert så solbelyst gress og hud beholder dybde
-      if (x > 0.80) {
-        x = 0.80 + 0.20 * (1 - Math.exp(-(x - 0.80) / 0.20));
+      // Ren høylys-skulder (0.86 → 1.0) så både overskyet himmel og solbelyst gress beholder farge og tegning
+      if (x > 0.86) {
+        x = 0.86 + 0.14 * (1 - Math.exp(-(x - 0.86) / 0.14));
       }
-      // Svært mild S-kurve for åpne skygger og nøytral kontrast (nærmest mulig Kalibrert)
+      // Balansert film-S-kurve (0.74/0.26) for frisk kontrast uten harde skygger
       const cVal = Math.min(1, x);
       const sCurve = cVal * cVal * (3 - 2 * cVal);
-      const contrasted = cVal * 0.85 + sCurve * 0.15;
+      const contrasted = cVal * 0.74 + sCurve * 0.26;
       lut[k] = Math.round(255 * Math.pow(contrasted, invGamma));
     }
     return lut;
@@ -282,35 +282,39 @@ export function convertWithFilmProfile(
     }
     return 255;
   };
-  const chLo = [0, 1, 2].map((c) => (hCount > 16 ? histPct(outHist[c]!, 0.01) : 0));
-  const chHi = [0, 1, 2].map((c) => (hCount > 16 ? Math.max(chLo[c]! + 32, histPct(outHist[c]!, 0.99)) : 255));
+  const chLo = [0, 1, 2].map((c) => (hCount > 16 ? histPct(outHist[c]!, 0.015) : 0));
+  const chHi = [0, 1, 2].map((c) => (hCount > 16 ? Math.max(chLo[c]! + 32, histPct(outHist[c]!, 0.98)) : 255));
   const chMidN = [0, 1, 2].map((c) => {
     const m = hCount > 16 ? histPct(outHist[c]!, 0.5) : 128;
     return Math.max(0.12, Math.min(0.88, (m - chLo[c]!) / (chHi[c]! - chLo[c]!)));
   });
-  // Skånsom luminansvektet mellomtonebalanse (0.18, maks ±8 % gamma):
-  // Forrige 0.65-faktor presset grønne enger/trær over i lilla/magenta i skygger og skjorte.
+  // Skånsom luminansvektet mellomtonebalanse (0.22, maks ±10 % gamma): unngår både grønn- og lillaskjær.
   const midTarget = Math.max(0.25, Math.min(0.75, 0.2126 * chMidN[0]! + 0.7152 * chMidN[1]! + 0.0722 * chMidN[2]!));
-  const MID_STRENGTH = 0.18;
+  const MID_STRENGTH = 0.22;
   const outLuts = [0, 1, 2].map((c) => {
     const lo = chLo[c]!;
     const hi = chHi[c]!;
     const invSpan = 1 / (hi - lo);
     const tgt = chMidN[c]! + (midTarget - chMidN[c]!) * MID_STRENGTH;
-    const chGamma = Math.max(0.92, Math.min(1.08, Math.log(tgt) / Math.log(chMidN[c]!)));
+    const chGamma = Math.max(0.90, Math.min(1.10, Math.log(tgt) / Math.log(chMidN[c]!)));
     const u8 = new Uint8Array(256);
     for (let v = 0; v < 256; v++) {
       const t = Math.max(0, Math.min(1, (v - lo) * invSpan));
-      u8[v] = Math.max(0, Math.min(255, Math.round(4 + 242 * Math.pow(t, chGamma))));
+      u8[v] = Math.max(0, Math.min(255, Math.round(2 + 248 * Math.pow(t, chGamma))));
     }
     return u8;
   });
-  // Steg 5: ren forankring uten kunstig metningsboost (1.00), som i Kalibrert.
+  // Steg 5: naturlig filmmetning (1.18) ETTER kanalforankring — verken blass (1.00) eller neon (1.45).
+  const satBoost = 1.18;
   const fR = outLuts[0]!, fG = outLuts[1]!, fB = outLuts[2]!;
   for (let o = 0; o < out.length; o += 4) {
-    out[o] = fR[out[o]!]!;
-    out[o + 1] = fG[out[o + 1]!]!;
-    out[o + 2] = fB[out[o + 2]!]!;
+    const r = fR[out[o]!]!;
+    const g = fG[out[o + 1]!]!;
+    const b = fB[out[o + 2]!]!;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    out[o] = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
+    out[o + 1] = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
+    out[o + 2] = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
   }
   return new ImageData(out, width, height);
 }
