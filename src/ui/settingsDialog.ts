@@ -339,21 +339,29 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const wizardBtn = btn(t("settings.roots.openWizard"), "small");
   wizardBtn.addEventListener("click", () => {
     dialog.close();
-    openSetupWizard();
+    openSetupWizard(() => window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported")));
   });
   rootsBtns.append(addRootBtn, wizardBtn);
+  const rootsSummaryEl = document.createElement("p");
+  rootsSummaryEl.className = "kr-settings-hint";
+  rootsSummaryEl.style.margin = "4px 0 0";
+  rootsSummaryEl.hidden = true;
   const rootsListEl = document.createElement("div");
   rootsListEl.className = "kr-roots-list";
 
   let rootItems: RootInfo[] = [];
   const renderRootsList = (): void => {
     if (!rootItems.length) {
+      rootsSummaryEl.hidden = true;
       const empty = document.createElement("p");
       empty.className = "kr-settings-hint";
       empty.textContent = t("settings.roots.empty");
       rootsListEl.replaceChildren(empty);
       return;
     }
+    const totalFiles = rootItems.reduce((sum, r) => sum + r.fileCount, 0);
+    rootsSummaryEl.hidden = false;
+    rootsSummaryEl.textContent = t("settings.roots.summary", { roots: rootItems.length, files: totalFiles });
     rootsListEl.replaceChildren(
       ...rootItems.map((r) => {
         const row = document.createElement("div");
@@ -427,7 +435,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       setStatus(String(err), true);
     }
   });
-  rootsField.append(rootsLabel, rootsHint, rootsBtns, rootsListEl);
+  rootsField.append(rootsLabel, rootsHint, rootsBtns, rootsSummaryEl, rootsListEl);
 
   // --- Lensfun objektivdatabase ---
   const lfField = document.createElement("div");

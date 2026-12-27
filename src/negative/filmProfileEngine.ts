@@ -194,7 +194,8 @@ export function convertWithFilmProfile(
   const activeLoFrac = 0.12;
   const activeHiFrac = 0.88;
   const midDNorm = Math.max(0.15, Math.min(0.85, (sharedDMid - sharedDLo) / (sharedDHi - sharedDLo)));
-  const toneP = Math.max(0.5, Math.min(1.55, Math.log(0.52) / Math.log(midDNorm)));
+  // Løft mellomtonene mot 0.56 (tilsvarende Auto/Kalibrert) for åpne, friske farger.
+  const toneP = Math.max(0.55, Math.min(1.4, Math.log(0.56) / Math.log(midDNorm)));
   const gain = Math.pow(2, Math.max(-3, Math.min(3, opts.exposure ?? 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, opts.gamma ?? 1));
 
@@ -222,14 +223,14 @@ export function convertWithFilmProfile(
       // Bland filmkurve (60 %) med ren lineær tetthet (40 %) for stabil fargebalanse under hvit LED
       let x = Math.max(0, (xProf * 0.6 + Math.max(0, normD) * 0.4) * gain);
       x = Math.pow(x, toneP);
-      // Myk høylys-skulder (0.85 → 1.0) så overskyet himmel forblir lys og ren
-      if (x > 0.85) {
-        x = 0.85 + 0.15 * (1 - Math.exp(-(x - 0.85) / 0.15));
+      // Høyere og renere høylys-skulder (0.92 → 1.0) så overskyet himmel ikke blir grå/blass
+      if (x > 0.92) {
+        x = 0.92 + 0.08 * (1 - Math.exp(-(x - 0.92) / 0.08));
       }
-      // Kontrast-S-kurve for dypere skygger og friskere lys
+      // Kontrast-S-kurve for ekte dype skygger og ren glød i lyset (som Kalibrert)
       const cVal = Math.min(1, x);
       const sCurve = cVal * cVal * (3 - 2 * cVal);
-      const contrasted = cVal * 0.62 + sCurve * 0.38;
+      const contrasted = cVal * 0.55 + sCurve * 0.45;
       lut[k] = Math.round(255 * Math.pow(contrasted, invGamma));
     }
     return lut;
@@ -239,12 +240,10 @@ export function convertWithFilmProfile(
   // Kombinerer -1/ln(10) og (LUT_N - 1)/D_MAX i én konstant for færre operasjoner per piksel.
   const logToLut = NEG_INV_LN10 * dScale;
   const maxLutIdx = LUT_N - 1;
-  const satBoost = 1.38;
+  const satBoost = 1.45;
   const lR = luts[0]!, lG = luts[1]!, lB = luts[2]!;
   const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
   const out = new Uint8ClampedArray(nPx * 4);
-  const outHist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
-  const hR = outHist[0]!, hG = outHist[1]!, hB = outHist[2]!;
   for (let i = 0; i < nPx; i++) {
     const s = i * 3;
     const o = i * 4;
@@ -258,22 +257,28 @@ export function convertWithFilmProfile(
     const g = lG[iG]!;
     const b = lB[iB]!;
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    const oR = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
-    const oG = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
-    const oB = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
-    out[o] = oR;
-    out[o + 1] = oG;
-    out[o + 2] = oB;
+    out[o] = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
+    out[o + 1] = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
+    out[o + 2] = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
     out[o + 3] = 255;
-    hR[oR]++;
-    hG[oG]++;
-    hB[oB]++;
   }
 
-  // Steg 4: sluttforankring av svart-/hvitpunkt (1–99 % -> 4..245) som i Kalibrert,
-  // slik at himmel og mellomtoner alltid utnytter hele dynamikkområdet.
+  // Steg 4: forankre svart-/hvitpunkt (2–98 % -> 0..250) STRENGT inne i markert filmrute (effRoi),
+  // så sorte kanter, lyslekkasjer eller støvkorn utenfor bildet ikke gir blasse, melkete skygger.
+  const outHist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  const hR = outHist[0]!, hG = outHist[1]!, hB = outHist[2]!;
+  let hCount = 0;
+  for (let y = ry0; y < ry1; y += step) {
+    for (let x = rx0; x < rx1; x += step) {
+      const o = (y * width + x) * 4;
+      hR[out[o]!]++;
+      hG[out[o + 1]!]++;
+      hB[out[o + 2]!]++;
+      hCount++;
+    }
+  }
   const histPct = (h: Uint32Array, frac: number): number => {
-    const target = Math.max(1, Math.ceil(nPx * frac));
+    const target = Math.max(1, Math.ceil(hCount * frac));
     let sum = 0;
     for (let v = 0; v < 256; v++) {
       sum += h[v]!;
@@ -282,12 +287,12 @@ export function convertWithFilmProfile(
     return 255;
   };
   const outLuts = [0, 1, 2].map((c) => {
-    const lo = histPct(outHist[c]!, 0.01);
-    const hi = Math.max(lo + 32, histPct(outHist[c]!, 0.99));
-    const scale = 241 / (hi - lo);
+    const lo = hCount > 16 ? histPct(outHist[c]!, 0.02) : 0;
+    const hi = hCount > 16 ? Math.max(lo + 32, histPct(outHist[c]!, 0.98)) : 255;
+    const scale = 250 / (hi - lo);
     const u8 = new Uint8Array(256);
     for (let v = 0; v < 256; v++) {
-      u8[v] = Math.max(0, Math.min(255, Math.round(4 + (v - lo) * scale)));
+      u8[v] = Math.max(0, Math.min(255, Math.round((v - lo) * scale)));
     }
     return u8;
   });
