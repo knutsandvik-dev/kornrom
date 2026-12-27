@@ -11,16 +11,35 @@
   --surface-4: #303030;
   --border-subtle: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.14);
+  --accent: #c9a26b;
+  --accent-hover: #d8b47f;
   --accent-soft: rgba(201, 162, 107, 0.15);
   --accent-ring: rgba(201, 162, 107, 0.42);
   --accent-text: #f0d7ae;
   --on-accent: #161616;
   --surface-accent-tint: #3a3126;
+  --success: #5fb36a;
+  --warning: #e09f50;
+  --error: #e07a6a;
+  --info: #78a9d6;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --z-sticky: 20;
+  --z-menu: 60;
+  --z-toast: 10000;
+  --z-modal-fallback: 9000;
+  --shadow-dlg: 0 28px 80px rgba(0, 0, 0, 0.72);
   --control-h: 28px;
   --control-h-md: 32px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  --radius-pill: 999px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -35,6 +54,7 @@
   --cell-bg: var(--surface-0);
   --text: #dedede;
   --muted: #969696;
+  --muted-on-raised: #a8a8a8;
 }
 
 /* Rolige, tynne rullefelt i mørkeromstil */
@@ -352,7 +372,7 @@ button.is-danger:hover:not(:disabled) {
   font-size: 11px;
   font-weight: 700;
 }
-.kr-neg-step-arrow { color: var(--muted); opacity: 0.6; }
+.kr-neg-step-arrow { color: var(--muted-on-raised, #a8a8a8); opacity: 0.9; }
 .kr-neg-advanced {
   display: flex;
   flex-wrap: wrap;
@@ -663,11 +683,36 @@ output,
   border-radius: 50%;
   background: var(--accent);
 }
-.kr-backup-pill.is-ok::before { background: #5fb36a; }
-.kr-backup-pill.is-warn::before { background: #e09f50; }
+.kr-backup-pill.is-ok::before { background: var(--success); }
+.kr-backup-pill.is-warn::before { background: var(--warning); }
 
+.kr-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+a:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Status text inside Physics v2 / Self-cal cards */
+.kr-neg-selfcal-status {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--muted-on-raised);
+}
+
+/* Global reduced-motion safety across all dialogs, panels and microinteractions */
 @media (prefers-reduced-motion: reduce) {
-  .mode, button.small, dialog button, .kr-filmstrip-item { transition: none; }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Småskjerm-optimalisering for topplinje (laptoper ≤ 1100 px) */

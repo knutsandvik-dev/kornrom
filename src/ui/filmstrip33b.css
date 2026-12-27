@@ -11,9 +11,9 @@
 .kr-filmstrip-marks { align-items:center; padding:0 3px 2px; min-height:20px; }
 .kr-filmstrip-marks button { padding:1px 3px; min-height:18px; }
 .kr-filmstrip-marks button:first-child { font-size:10px; letter-spacing:-1px; }
-.kr-filmstrip-marks button:last-child { font-size:14px; color:#858585; }
-.kr-filmstrip-marks button.picked { color:#e0b46c; }
-.kr-filmstrip-marks button.rejected { color:#df7777; }
+.kr-filmstrip-marks button:last-child { font-size:14px; color:var(--muted-on-raised, #a8a8a8); }
+.kr-filmstrip-marks button.picked { color:var(--accent-text, #f0d7ae); }
+.kr-filmstrip-marks button.rejected { color:var(--error, #e07a6a); }
 
 /* UI2B: mindre støy i filmstripen. Bare Klar/Eksportert vises; redigerte bilder får en prikk. */
 .kr-filmstrip .kr-neg-status:not([data-state]),
@@ -28,7 +28,7 @@
 .kr-filmstrip-check { position:absolute; top:4px; right:4px; z-index:3; width:17px; height:17px; padding:0; border-radius:3px; border:1px solid rgba(255,255,255,.6); background:rgba(16,16,18,.78); color:transparent; font-size:11px; font-weight:700; line-height:15px; text-align:center; cursor:pointer; opacity:0; transition:opacity .12s ease; }
 .kr-filmstrip-item:hover .kr-filmstrip-check, .kr-filmstrip-item.multi-selected .kr-filmstrip-check { opacity:1; }
 .kr-filmstrip-item.multi-selected .kr-filmstrip-check { background:var(--accent); border-color:var(--accent-hover); color:var(--on-accent); }
-.kr-filmstrip-item:not(.active) .kr-filmstrip-marks { opacity:.62; }
+.kr-filmstrip-item:not(.active) .kr-filmstrip-marks { opacity:.88; }
 .kr-filmstrip-item:not(.active):hover .kr-filmstrip-marks,
 .kr-filmstrip-item:not(.active):focus-within .kr-filmstrip-marks { opacity:1; }
 .kr-filmstrip-item.active .kr-filmstrip-open span:last-child { color:var(--accent-text, #f0d7ae); }
