@@ -1,7 +1,6 @@
 // Sentral Innstillinger-dialog (Ctrl+,): mapper for import/eksport, sikkerhetskopi og redigeringsvalg.
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { isOnboardingDismissed, setOnboardingDismissed } from "./onboardingTour";
-import { applyTheme, readStoredAccent, readStoredTheme, saveThemePreference, type SkimreAccent, type SkimreTheme } from "./theme";
 import {
   api,
   applyRelocatedFiles,
@@ -112,10 +111,6 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   let telemetryReadToken: string | null = null;
   let editorMode: "simple" | "advanced" = "simple";
   let proofingBg: "dark" | "gray" | "light" = "dark";
-  let uiTheme: SkimreTheme = readStoredTheme();
-  let uiAccent: SkimreAccent = readStoredAccent();
-  let savedTheme: SkimreTheme = uiTheme;
-  let savedAccent: SkimreAccent = uiAccent;
   let activeTab: TabId = "paths";
 
   const makePathPicker = (
@@ -830,37 +825,7 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   tourHint.textContent = t("settings.showTourHint");
   tourField.append(tourLbl, tourHint);
 
-  const themeSeg = makeSegmented<SkimreTheme>(
-    t("settings.theme.label"),
-    t("settings.theme.hint"),
-    [
-      { value: "dark", label: t("settings.theme.dark") },
-      { value: "vinterlys", label: t("settings.theme.vinterlys") },
-    ],
-    () => uiTheme,
-    (v) => {
-      uiTheme = v;
-      accentSeg.field.hidden = uiTheme !== "vinterlys";
-      applyTheme(uiTheme, uiAccent);
-    },
-  );
-  const accentSeg = makeSegmented<SkimreAccent>(
-    t("settings.accent.label"),
-    t("settings.accent.hint"),
-    [
-      { value: "emerald", label: t("settings.accent.emerald") },
-      { value: "fjord", label: t("settings.accent.fjord") },
-      { value: "polarnatt", label: t("settings.accent.polarnatt") },
-    ],
-    () => uiAccent,
-    (v) => {
-      uiAccent = v;
-      applyTheme(uiTheme, uiAccent);
-    },
-  );
-  accentSeg.field.hidden = uiTheme !== "vinterlys";
-
-  editorPane.append(themeSeg.field, accentSeg.field, langSeg.field, tourField, modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
+  editorPane.append(langSeg.field, tourField, modeSeg.field, bgSeg.field, exportDefField, negSeg.field);
 
   // --- Pane 4: Lightroom ---
   const lrPane = document.createElement("div");
@@ -1186,9 +1151,6 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     langSeg.sync();
     modeSeg.sync();
     bgSeg.sync();
-    themeSeg.sync();
-    accentSeg.sync();
-    accentSeg.field.hidden = uiTheme !== "vinterlys";
   };
 
   const openModal = async () => {
@@ -1203,13 +1165,6 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       const bg = localStorage.getItem(PROOF_BG_KEY);
       proofingBg = bg === "gray" || bg === "light" ? bg : "dark";
     } catch { /* defaults */ }
-    savedTheme = readStoredTheme();
-    savedAccent = readStoredAccent();
-    uiTheme = savedTheme;
-    uiAccent = savedAccent;
-    themeSeg.sync();
-    accentSeg.sync();
-    accentSeg.field.hidden = uiTheme !== "vinterlys";
     dialog.showModal();
     try {
       loaded = await getAppConfig();
@@ -1263,9 +1218,6 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
       } catch { /* optional */ }
       persistCatalogSetting("editor_mode", editorMode);
       persistCatalogSetting("proofing_bg", proofingBg);
-      savedTheme = uiTheme;
-      savedAccent = uiAccent;
-      saveThemePreference(uiTheme, uiAccent);
       setLocale(next.language);
       applyHtmlTranslations();
       window.dispatchEvent(new CustomEvent<AppConfigView>("kornrom:app-config-changed", { detail: next }));
@@ -1278,11 +1230,6 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   });
 
   cancelBtn.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => {
-    uiTheme = savedTheme;
-    uiAccent = savedAccent;
-    applyTheme(savedTheme, savedAccent);
-  });
   trigger.addEventListener("click", () => void openModal());
 
   document.addEventListener("keydown", (ev) => {
