@@ -1,4 +1,9 @@
 /** Reusable darkroom modal helpers replacing browser window.prompt / window.alert. */
+import { t } from "../i18n";
+
+const restoreFocus = (prev: Element | null) => {
+  if (prev instanceof HTMLElement && prev.isConnected) prev.focus();
+};
 
 export function darkPrompt(
   title: string,
@@ -7,10 +12,12 @@ export function darkPrompt(
   options?: { placeholder?: string; maxLength?: number },
 ): Promise<string | null> {
   return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
     let settled = false;
     const finish = (value: string | null) => {
       if (settled) return;
       settled = true;
+      restoreFocus(prevFocus);
       resolve(value);
     };
 
@@ -37,7 +44,7 @@ export function darkPrompt(
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
-    cancelBtn.textContent = "Avbryt";
+    cancelBtn.textContent = t("action.cancel");
     cancelBtn.addEventListener("click", () => {
       finish(null);
       modal.close();
@@ -80,10 +87,12 @@ export function darkConfirm(
   options?: { confirmLabel?: string; cancelLabel?: string; danger?: boolean },
 ): Promise<boolean> {
   return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
     let settled = false;
     const finish = (value: boolean) => {
       if (settled) return;
       settled = true;
+      restoreFocus(prevFocus);
       resolve(value);
     };
 
@@ -104,7 +113,7 @@ export function darkConfirm(
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
-    cancelBtn.textContent = options?.cancelLabel ?? "Avbryt";
+    cancelBtn.textContent = options?.cancelLabel ?? t("action.cancel");
     cancelBtn.addEventListener("click", () => {
       finish(false);
       modal.close();
@@ -135,6 +144,7 @@ export function darkConfirm(
 
 export function darkAlert(title: string, message: string): Promise<void> {
   return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
     const modal = document.createElement("dialog");
     modal.className = "kr-neg-preset-dialog";
     modal.setAttribute("aria-label", title);
@@ -158,6 +168,7 @@ export function darkAlert(title: string, message: string): Promise<void> {
 
     modal.addEventListener("close", () => {
       modal.remove();
+      restoreFocus(prevFocus);
       resolve();
     }, { once: true });
 

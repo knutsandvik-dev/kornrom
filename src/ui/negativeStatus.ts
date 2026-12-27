@@ -1,5 +1,6 @@
 /** Negativstatus v4.6B. Reads existing sidecars, never modifies images. */
 import { invoke } from '@tauri-apps/api/core';
+import { t } from '../i18n';
 import { RAW_EXTENSIONS } from '../library/query';
 import './negativeStatus.css';
 
@@ -56,18 +57,24 @@ export async function negativeStatus(file: NegativeStatusFile, allNamesOrStems: 
   return value;
 }
 export function clearNegativeStatusCache(): void { cache.clear(); }
-const LABEL: Record<NegativeState, string> = {
-  untreated: 'Ubehandlet', ready: 'Klar', exported: 'Eksportert', unknown: 'Status ukjent',
+const labelFor = (state: NegativeState): string => {
+  switch (state) {
+    case 'untreated': return t('negStat.untreated');
+    case 'ready': return t('negStat.ready');
+    case 'exported': return t('negStat.exported');
+    default: return t('negStat.unknown');
+  }
 };
 export async function addNegativeBadge(card: HTMLElement, file: NegativeStatusFile, namesOrStems: readonly string[] | ReadonlySet<string>): Promise<void> {
   if (!isNegativeCandidate(file.fileName)) return;
   const badge = document.createElement('span');
   badge.className = 'kr-neg-status'; badge.textContent = '…';
-  badge.setAttribute('aria-label', 'Negativstatus lastes');
+  badge.setAttribute('aria-label', t('negStat.loading'));
   card.append(badge);
   const state = await negativeStatus(file, namesOrStems);
   if (!badge.isConnected) return;
   badge.dataset.state = state;
-  badge.textContent = LABEL[state]; badge.title = LABEL[state];
-  badge.setAttribute('aria-label', `Negativ: ${LABEL[state]}`);
+  const lbl = labelFor(state);
+  badge.textContent = lbl; badge.title = lbl;
+  badge.setAttribute('aria-label', t('negStat.aria', { state: lbl }));
 }

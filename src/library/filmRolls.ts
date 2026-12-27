@@ -531,6 +531,8 @@ export class FilmRollsPanel {
         ? t("roll.dialog.hintAutoAdd", { n: fmt(selCount) })
         : t("roll.dialog.hintOptional");
     }
+    const errEl = d.querySelector<HTMLElement>(".kr-roll-err");
+    if (errEl) { errEl.textContent = ""; errEl.hidden = true; }
     if (!d.open) d.showModal();
     d.querySelector<HTMLInputElement>('[name="name"]')?.focus();
   }

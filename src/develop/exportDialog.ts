@@ -238,7 +238,7 @@ export class ExportDialog {
   }
 
   private syncFormat(): void {
-    this.qualityRow.hidden = this.format.value !== "jpeg" && this.format.value !== "avif";
+    this.qualityRow.hidden = this.format.value !== "jpeg" && this.format.value !== "avif" && this.format.value !== "webp";
   }
 
   private showDir(): void {

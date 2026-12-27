@@ -1,7 +1,8 @@
 // Fremdriftsvisning nederst i bibliotekspanelet.
 import type { ScanProgress } from "../api";
+import { intlLocale } from "../i18n";
 
-const fmt = (n: number): string => n.toLocaleString("nb-NO");
+const fmt = (n: number): string => n.toLocaleString(intlLocale());
 
 export class ScanStatus {
   private hideTimer = 0;
@@ -59,11 +60,10 @@ export class ScanStatus {
     this.bar.style.width = fraction === null ? "" : `${Math.round(fraction * 100)}%`;
     this.cancelButton.hidden = !busy;
 
-    if (!busy) {
-      const delay = p.phase === "error" ? 12000 : 4000;
+    if (!busy && p.phase !== "error") {
       this.hideTimer = window.setTimeout(() => {
         this.box.hidden = true;
-      }, delay);
+      }, 4000);
     }
   }
 }

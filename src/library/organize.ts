@@ -6,7 +6,7 @@
 // «+» på raden = legg valgte bilder i samlingen, høyreklikk = flere valg.
 import "./organize.css";
 
-import { ask } from "@tauri-apps/plugin-dialog";
+import { darkConfirm } from "../ui/darkDialogs";
 
 import { api, type CollectionInfo, type FileEntry } from "../api";
 import { getLocale, intlLocale, t } from "../i18n";
@@ -421,12 +421,15 @@ export class CollectionsPanel {
   }
 
   private async remove(c: CollectionInfo): Promise<void> {
-    const ok = await ask(t("col.deleteMsg", { name: c.name }), {
-      title: t("col.deleteTitle"),
-      kind: "warning",
-      okLabel: t("vc.deleteOk"),
-      cancelLabel: t("action.cancel"),
-    });
+    const ok = await darkConfirm(
+      t("col.deleteTitle"),
+      t("col.deleteMsg", { name: c.name }),
+      {
+        danger: true,
+        confirmLabel: t("vc.deleteOk"),
+        cancelLabel: t("action.cancel"),
+      },
+    );
     if (!ok) return;
     try {
       await api.deleteCollection(c.id);

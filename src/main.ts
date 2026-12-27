@@ -33,6 +33,7 @@ import { initCompactWorkspace } from "./ui/compactWorkspace";
 import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
 import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
 import { initBuildAndUpdateBar } from "./ui/updateNotifier";
+import { darkConfirm } from "./ui/darkDialogs";
 import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
 import { maybeSendDailyPing } from "./api";
@@ -2439,7 +2440,7 @@ pasteNegativeButton.addEventListener('click', async () => {
   if (!targets.length) { setStatus(t('main.pasteNegSelect'), true); return; }
   const arw = targets.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!arw.length) { setStatus(t('main.pasteNegNoRaw'), true); return; }
-  if (!(await ask(t('main.pasteNegAsk', { n: arw.length }), { title: t('main.pasteNeg'), kind: "warning" }))) return;
+  if (!(await darkConfirm(t('main.pasteNeg'), t('main.pasteNegAsk', { n: arw.length })))) return;
   try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
     setStatus(t('main.sidecarResult', { saved: result.saved, failed: result.failed, extra: result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : '' }), result.failed > 0);
   } catch (err) { setStatus(t('main.pasteErr', { err: errorText(err) }), true); }
@@ -2451,7 +2452,7 @@ pasteAllNegativeButton.title = t('main.pasteNegAllTip');
 pasteAllNegativeButton.addEventListener('click', async () => {
   const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus(t('main.pasteNegAllNoRaw'), true); return; }
-  if (!(await ask(t('main.pasteNegAllAsk', { n: files.length }), { title: t('main.pasteNegAll'), kind: "warning" }))) return;
+  if (!(await darkConfirm(t('main.pasteNegAll'), t('main.pasteNegAllAsk', { n: files.length })))) return;
   try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
     setStatus(t('main.sidecarResult', { saved: result.saved, failed: result.failed, extra: result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : '' }), result.failed > 0);
   } catch (err) { setStatus(t('main.pasteErr', { err: errorText(err) }), true); }
@@ -2466,7 +2467,7 @@ pasteBaseButton.addEventListener('click', async () => {
   const base = getRollFilmBase();
   if (!base) { setStatus(t('main.pasteBaseNeed'), true); return; }
   if (!selected.length) { setStatus(t('main.pasteBaseNeedRaw'), true); return; }
-  if (!(await ask(t('main.pasteBaseAsk', { base: base.join(' / '), n: selected.length }), { title: t('main.pasteBase'), kind: "warning" }))) return;
+  if (!(await darkConfirm(t('main.pasteBase'), t('main.pasteBaseAsk', { base: base.join(' / '), n: selected.length })))) return;
   try {
     const result = await pasteRollFilmBase(selected.map(f => f.id), (done,total) => setStatus(t('main.baseProgress', { done, total })));
     setStatus(t('main.baseResult', { saved: result.saved, failed: result.failed, extra: result.errors.slice(0,2).join(' | ') }), result.failed > 0);

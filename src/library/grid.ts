@@ -116,7 +116,7 @@ export class VirtualGrid {
     }
     if (resetScroll) this.viewport.scrollTop = 0;
     if (this.selection.size > 0) {
-      const present = new Set(files.map(entryKey));
+      const present = new Set(this.files.map(entryKey));
       for (const id of [...this.selection]) if (!present.has(id)) this.selection.delete(id);
       if (this.anchorId !== null && !present.has(this.anchorId)) this.anchorId = null;
     }

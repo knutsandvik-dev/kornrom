@@ -27,6 +27,19 @@ export class CompareSplit {
     this.line = document.createElement("div");
     this.line.className = "compare-line";
     this.line.title = t("cmp.dragTip");
+    this.line.tabIndex = 0;
+    this.line.setAttribute("role", "slider");
+    this.line.setAttribute("aria-label", t("cmp.btn"));
+    this.line.setAttribute("aria-valuemin", String(Math.round(MIN * 100)));
+    this.line.setAttribute("aria-valuemax", String(Math.round(MAX * 100)));
+    this.line.setAttribute("aria-valuenow", String(Math.round(this._fraction * 100)));
+    this.line.addEventListener("keydown", (ev) => {
+      const step = ev.shiftKey ? 0.1 : 0.02;
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); this.setFraction(this._fraction - step); }
+      else if (ev.key === "ArrowRight") { ev.preventDefault(); this.setFraction(this._fraction + step); }
+      else if (ev.key === "Home") { ev.preventDefault(); this.setFraction(MIN); }
+      else if (ev.key === "End") { ev.preventDefault(); this.setFraction(MAX); }
+    });
     const knob = document.createElement("div");
     knob.className = "compare-knob";
     knob.textContent = "⇔";
@@ -103,6 +116,7 @@ export class CompareSplit {
   private sync(): void {
     this.overlay.hidden = !this._active;
     this.line.style.left = `${this._fraction * 100}%`;
+    this.line.setAttribute("aria-valuenow", String(Math.round(this._fraction * 100)));
     this.overlay.style.setProperty("--split", `${this._fraction * 100}%`);
     this.button.classList.toggle("active", this._active);
     this.button.setAttribute("aria-pressed", String(this._active));

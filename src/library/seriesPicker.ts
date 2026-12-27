@@ -60,7 +60,7 @@ export class SeriesPicker {
     if (this.files.length < 2) { this.host.status(t('sp.minTwo'), true); return; }
     const selected = this.host.selected();
     const selectedAt = selected ? this.files.findIndex(f => f.id === selected.id) : -1;
-    this.pairIndex = selectedAt >= 0 && selectedAt + 1 < this.files.length ? selectedAt : 0;
+    this.pairIndex = selectedAt >= 0 ? Math.min(this.files.length - 2, Math.floor(selectedAt / 2) * 2) : 0;
     this.completed = 0;
     this.next.disabled = false;
     this.rejectLoser.checked = false;
@@ -74,7 +74,7 @@ export class SeriesPicker {
     this.images.replaceChildren(...pair.map((file, i) => {
       const card = document.createElement('article');
       const img = document.createElement('img'); img.src = thumbUrl(file); img.alt = file.fileName;
-      const name = document.createElement('div'); name.textContent = file.fileName;
+      const name = document.createElement('div'); name.textContent = file.fileName; name.title = file.fileName;
       const marks = document.createElement('small'); marks.textContent = `${file.rating} ★ · ${file.flag === 1 ? t('sp.flagPick') : file.flag === -1 ? t('sp.flagReject') : t('sp.flagNone')}`;
       const button = this.button(t('sp.choose', { i: i + 1 }), () => void this.choose(i));
       card.append(img, name, marks, button); return card;

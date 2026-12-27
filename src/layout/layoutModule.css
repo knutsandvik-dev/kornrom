@@ -112,7 +112,6 @@
   grid-template-columns: 280px 1fr 290px;
   min-height: 0;
 }
-.kr-layout-side,
 .kr-layout-right {
   overflow-y: auto;
   padding: 12px 13px;

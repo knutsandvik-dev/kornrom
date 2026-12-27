@@ -325,12 +325,19 @@ export class FilterBar {
     const filterToggle = document.createElement("button");
     filterToggle.type = "button";
     filterToggle.className = "kr25-filter-toggle";
-    filterToggle.textContent = "Filter";
-    filterToggle.setAttribute("aria-expanded", "false");
+    filterToggle.textContent = t("filter.button");
+    const hasActiveFacet = Boolean(
+      this.state.rating !== "all" ||
+      this.state.flag !== "all" ||
+      this.state.label !== "all" ||
+      this.state.edited !== "all" ||
+      this.state.camera,
+    );
+    filterToggle.setAttribute("aria-expanded", String(hasActiveFacet));
     filterToggle.setAttribute("aria-controls", "kr25-filter-details");
 
     row2.id = "kr25-filter-details";
-    row2.hidden = true;
+    row2.hidden = !hasActiveFacet;
 
     filterToggle.addEventListener("click", () => {
       row2.hidden = !row2.hidden;

@@ -69,7 +69,7 @@ export class CompareView {
     this.grid.addEventListener('pointerup', end);
     this.grid.addEventListener('pointercancel', end);
     this.dialog.addEventListener('keydown', ev => {
-      if (ev.target instanceof HTMLButtonElement) return;
+      if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return;
       if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); this.setZoom(this.zoom * 1.25); }
       if (ev.key === '-') { ev.preventDefault(); this.setZoom(this.zoom / 1.25); }
       if (ev.key === '0') { ev.preventDefault(); this.zoom = 1; this.x = this.y = 0; this.transform(); }
@@ -116,12 +116,15 @@ export class CompareView {
       for (let n = 1; n <= 5; n++) {
         const b = this.button('★', t('cv.starsTip', { n }), () => void this.mark(file, { rating: file.rating === n ? 0 : n }));
         b.classList.toggle('active', n <= file.rating);
+        b.setAttribute('aria-pressed', String(n <= file.rating));
         stars.append(b);
       }
       const pick = this.button('⚑', t('cv.pickTip'), () => void this.mark(file, { flag: file.flag === 1 ? 0 : 1 }));
       const reject = this.button('✕', t('cv.rejectTip'), () => void this.mark(file, { flag: file.flag === -1 ? 0 : -1 }));
       pick.classList.toggle('active', file.flag === 1);
+      pick.setAttribute('aria-pressed', String(file.flag === 1));
       reject.classList.toggle('active', file.flag === -1);
+      reject.setAttribute('aria-pressed', String(file.flag === -1));
       footer.append(name, stars, pick, reject);
       card.append(stage, footer); this.grid.append(card);
     }
