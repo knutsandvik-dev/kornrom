@@ -5,7 +5,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 use image::GrayImage;
 
@@ -81,44 +81,18 @@ pub fn download_haar_model(models_dir: &Path) -> Result<PathBuf, String> {
     validate_model_url(HAAR_MODEL_URL)?;
     fs::create_dir_all(models_dir).map_err(|e| format!("Kunne ikke opprette modellmappe: {e}"))?;
 
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "3",
-        "--max-time",
-        "30",
-        "--max-filesize",
-        "2097152",
-        "-H",
-        "User-Agent: Skimre",
+    let downloaded = crate::net::https_get_bytes(
         HAAR_MODEL_URL,
-    ]);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
-    if !out.status.success() {
-        return Err("Nedlasting av lokal ansiktsmodell feilet.".into());
-    }
-    if out.stdout.len() as u64 > MAX_MODEL_BYTES {
+        &[("User-Agent", "Skimre")],
+        Duration::from_secs(30),
+        3,
+        MAX_MODEL_BYTES,
+    )
+    .map_err(|e| format!("Nedlasting av lokal ansiktsmodell feilet: {e}"))?;
+    if downloaded.is_empty() || downloaded.len() as u64 > MAX_MODEL_BYTES {
         return Err("Modellfilen er større enn tillatt grense (2 MB).".into());
     }
-    let text = String::from_utf8(out.stdout).map_err(|e| format!("Ugyldig UTF-8 i modellfil: {e}"))?;
+    let text = String::from_utf8(downloaded).map_err(|e| format!("Ugyldig UTF-8 i modellfil: {e}"))?;
     if !text.contains("<opencv_storage>") || !text.contains("BOOST") {
         return Err("Nedlastet fil er ikke en gyldig OpenCV Haar-kaskade.".into());
     }

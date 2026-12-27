@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 use image::{imageops::FilterType, DynamicImage, RgbImage};
 use sha2::{Digest, Sha256};
@@ -119,44 +119,18 @@ pub fn download_yunet_model(models_dir: &Path) -> Result<PathBuf, String> {
     validate_yunet_url(YUNET_MODEL_URL)?;
     fs::create_dir_all(models_dir).map_err(|e| format!("Kunne ikke opprette modellmappe: {e}"))?;
 
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "5",
-        "--max-time",
-        "45",
-        "--max-filesize",
-        "10485760",
-        "-H",
-        "User-Agent: Skimre",
+    let bytes = crate::net::https_get_bytes(
         YUNET_MODEL_URL,
-    ]);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
-    if !out.status.success() {
-        return Err("Nedlasting av YuNet ONNX-modell feilet.".into());
-    }
-    if out.stdout.is_empty() || out.stdout.len() as u64 > MAX_ONNX_BYTES {
+        &[("User-Agent", "Skimre")],
+        Duration::from_secs(45),
+        5,
+        MAX_ONNX_BYTES,
+    )
+    .map_err(|e| format!("Nedlasting av YuNet ONNX-modell feilet: {e}"))?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_ONNX_BYTES {
         return Err("Ugyldig størrelse på nedlastet ONNX-modell.".into());
     }
-    if sha256_hex(&out.stdout) != YUNET_SHA256 {
+    if sha256_hex(&bytes) != YUNET_SHA256 {
         return Err("SHA-256-sjekksum for YuNet samsvarer ikke — nedlastingen ble avvist.".into());
     }
 
@@ -164,7 +138,7 @@ pub fn download_yunet_model(models_dir: &Path) -> Result<PathBuf, String> {
     let tmp = models_dir.join(format!("{YUNET_MODEL_FILE}.tmp"));
     let write_res = (|| -> std::io::Result<()> {
         let mut f = File::create(&tmp)?;
-        f.write_all(&out.stdout)?;
+        f.write_all(&bytes)?;
         f.sync_all()?;
         Ok(())
     })();
@@ -194,48 +168,16 @@ pub fn download_sface_model(models_dir: &Path) -> Result<PathBuf, String> {
     let tmp = models_dir.join(format!("{SFACE_MODEL_FILE}.tmp"));
     let _ = fs::remove_file(&tmp);
 
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "6",
-        "--max-time",
-        "180",
-        "--max-filesize",
-        "52428800",
-        "-H",
-        "User-Agent: Skimre",
-        "-o",
-    ])
-    .arg(&tmp)
-    .arg(SFACE_MODEL_URL);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
-    if !out.status.success() {
-        let _ = fs::remove_file(&tmp);
-        return Err("Nedlasting av SFace ONNX-modell feilet.".into());
-    }
-    let meta = fs::metadata(&tmp).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Kunne ikke lese nedlastet SFace-modell: {e}")
-    })?;
-    if meta.len() < 1024 || meta.len() > MAX_SFACE_BYTES {
+    let downloaded = crate::net::https_download_to_file(
+        SFACE_MODEL_URL,
+        &tmp,
+        &[("User-Agent", "Skimre")],
+        Duration::from_secs(180),
+        6,
+        MAX_SFACE_BYTES,
+    )
+    .map_err(|e| format!("Nedlasting av SFace ONNX-modell feilet: {e}"))?;
+    if downloaded < 1024 || downloaded > MAX_SFACE_BYTES {
         let _ = fs::remove_file(&tmp);
         return Err("Ugyldig størrelse på nedlastet SFace-modell.".into());
     }

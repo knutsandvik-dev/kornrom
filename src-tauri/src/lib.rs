@@ -2,6 +2,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 pub mod app_config;
+pub mod net;
 pub mod decode;
 pub mod contact_sheet;
 pub mod develop;

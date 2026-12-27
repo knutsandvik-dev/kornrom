@@ -2,7 +2,7 @@
 //! Sender ALDRI bilder, filnavn, stier, bruker-ID eller cookies. Kun { app, version, os, arch }.
 
 use std::collections::HashMap;
-use std::process::Command;
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -102,45 +102,9 @@ pub fn validate_telemetry_endpoint(raw: &str) -> Result<&str, String> {
     Ok(s)
 }
 
-fn curl_cmd() -> Command {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Command::new("curl")
-    }
-}
-
 fn post_ping_blocking(url: &str, body: &str) -> Result<(), String> {
-    let mut cmd = curl_cmd();
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--proto",
-        "=https",
-        "--max-time",
-        "8",
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/json",
-        "-d",
-        body,
-        url,
-    ]);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke sende statistikk (curl): {e}"))?;
-    if !out.status.success() {
-        return Err("Serveren tok ikke imot statistikk-ping.".into());
-    }
-    Ok(())
+    crate::net::https_post_json(url, body, Duration::from_secs(8))
+        .map_err(|e| format!("Serveren tok ikke imot statistikk-ping: {e}"))
 }
 
 pub fn parse_usage_stats(endpoint: String, raw_json: &str) -> Result<UsageStats, String> {
@@ -252,33 +216,27 @@ pub async fn get_usage_stats(app: tauri::AppHandle) -> Result<UsageStats, String
 
     let url_clone = url.clone();
     let raw = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let mut cmd = curl_cmd();
-        cmd.args([
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--proto",
-            "=https",
-            "--max-time",
-            "10",
-            "--max-filesize",
-            "1048576",
-        ]);
-        if let Some(tok) = token {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {tok}"));
-        }
-        cmd.arg(&url_clone);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("Kunne ikke hente bruksstatistikk (curl): {e}"))?;
-        if !out.status.success() {
-            let err_txt = String::from_utf8_lossy(&out.stderr);
-            if err_txt.contains("401") || err_txt.contains("403") {
-                return Err("Tilgang nektet (sjekk valgfritt lesetoken i Innstillinger).".into());
+        let auth_hdr = token.map(|tok| format!("Authorization: Bearer {tok}"));
+        let mut headers: Vec<(&str, &str)> = vec![("User-Agent", "Skimre")];
+        if let Some(ref val) = auth_hdr {
+            if let Some(rest) = val.strip_prefix("Authorization: ") {
+                headers.push(("Authorization", rest));
             }
-            return Err("Kunne ikke hente bruksstatistikk fra telleren.".into());
         }
-        String::from_utf8(out.stdout).map_err(|e| format!("Ugyldig UTF-8: {e}"))
+        crate::net::https_get_text(
+            &url_clone,
+            &headers,
+            Duration::from_secs(10),
+            0,
+            1_048_576,
+        )
+        .map_err(|err_txt| {
+            if err_txt.contains("401") || err_txt.contains("403") {
+                "Tilgang nektet (sjekk valgfritt lesetoken i Innstillinger).".into()
+            } else {
+                format!("Kunne ikke hente bruksstatistikk fra telleren: {err_txt}")
+            }
+        })
     })
     .await
     .map_err(|e| format!("Statistikkhenting avbrutt: {e}"))??;

@@ -31,6 +31,7 @@ impl Drop for TempFileGuard {
     }
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn has_tesseract() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
@@ -42,6 +43,11 @@ fn has_tesseract() -> bool {
             .map(|s| s.success())
             .unwrap_or(false)
     })
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn has_tesseract() -> bool {
+    false
 }
 
 fn write_exclusive_temp_png(idx: usize, bytes: &[u8]) -> Result<PathBuf, String> {
@@ -74,6 +80,7 @@ fn write_exclusive_temp_png(idx: usize, bytes: &[u8]) -> Result<PathBuf, String>
     Err("Kunne ikke opprette unik tempfil for OCR.".into())
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn run_tesseract_with_timeout(path: &PathBuf, timeout: Duration) -> Option<String> {
     let mut child = Command::new("tesseract")
         .arg(path)
@@ -120,6 +127,11 @@ fn run_tesseract_with_timeout(path: &PathBuf, timeout: Duration) -> Option<Strin
             }
         }
     }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn run_tesseract_with_timeout(_path: &PathBuf, _timeout: Duration) -> Option<String> {
+    None
 }
 
 #[tauri::command]

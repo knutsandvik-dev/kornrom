@@ -1,7 +1,7 @@
 //! Sikker oppdateringssjekk mot GitHub Releases (ingen tokens, ingen CSP-utvidelse).
 
 use std::cmp::Ordering;
-use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -229,44 +229,18 @@ pub fn parse_latest_release(
 }
 
 fn fetch_url_json(url: &str, max_bytes: &str) -> Result<String, String> {
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "3",
-        "--max-time",
-        "8",
-        "--max-filesize",
-        max_bytes,
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-H",
-        "User-Agent: Skimre",
+    let limit = max_bytes.parse::<u64>().unwrap_or(262_144);
+    crate::net::https_get_text(
         url,
-    ]);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke kontakte GitHub (curl): {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("GitHub-forespørsel feilet: {}", stderr.trim()));
-    }
-    String::from_utf8(out.stdout).map_err(|e| format!("Ugyldig tegnkoding fra GitHub: {e}"))
+        &[
+            ("Accept", "application/vnd.github+json"),
+            ("User-Agent", "Skimre"),
+        ],
+        Duration::from_secs(8),
+        3,
+        limit,
+    )
+    .map_err(|e| format!("GitHub-forespørsel feilet: {e}"))
 }
 
 fn fetch_releases_json() -> Result<String, String> {

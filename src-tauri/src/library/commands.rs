@@ -225,19 +225,30 @@ pub(crate) fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
             "Ikke en mappe",
         ));
     }
-    let program = if cfg!(target_os = "windows") {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = std::process::Command::new(program).arg(&canonical).spawn()?;
-    // Unngå «zombie»-prosesser: vent på at hjelpeprogrammet avslutter, i bakgrunnen.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = canonical;
+        return Err(CmdError::io(
+            "Mappeåpning støttes bare på datamaskin.",
+            "Plattformbegrensning",
+        ));
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let program = if cfg!(target_os = "windows") {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let mut child = std::process::Command::new(program).arg(&canonical).spawn()?;
+        // Unngå «zombie»-prosesser: vent på at hjelpeprogrammet avslutter, i bakgrunnen.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
 }
 
 fn validate_feedback_mailto(raw: &str) -> Result<&str, String> {
@@ -285,26 +296,34 @@ fn validate_feedback_github_url(raw: &str) -> Result<&str, String> {
 }
 
 pub(crate) fn open_external_url(url: &str, err_label: &str) -> CmdResult<()> {
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler").arg(url);
-        c
-    } else if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
-        c.arg(url);
-        c
-    } else {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(url);
-        c
-    };
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Kunne ikke åpne {err_label}: {e}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = (url, err_label);
+        return Err("Ekstern URL-åpning støttes bare på datamaskin.".into());
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = std::process::Command::new("rundll32");
+            c.arg("url.dll,FileProtocolHandler").arg(url);
+            c
+        } else if cfg!(target_os = "macos") {
+            let mut c = std::process::Command::new("open");
+            c.arg(url);
+            c
+        } else {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(url);
+            c
+        };
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Kunne ikke åpne {err_label}: {e}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
 }
 
 #[tauri::command]

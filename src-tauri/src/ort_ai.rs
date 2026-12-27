@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -78,48 +78,16 @@ fn download_ort_model(
     let tmp = models_dir.join(format!("{file_name}.tmp"));
     let _ = fs::remove_file(&tmp);
 
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "6",
-        "--max-time",
-        "240",
-        "--max-filesize",
-        &max_bytes.to_string(),
-        "-H",
-        "User-Agent: Skimre",
-        "-o",
-    ])
-    .arg(&tmp)
-    .arg(url);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
-    if !out.status.success() {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Nedlasting av {label} feilet."));
-    }
-    let meta = fs::metadata(&tmp).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Kunne ikke lese nedlastet modell: {e}")
-    })?;
-    if meta.len() < 1024 || meta.len() > max_bytes {
+    let downloaded = crate::net::https_download_to_file(
+        url,
+        &tmp,
+        &[("User-Agent", "Skimre")],
+        Duration::from_secs(240),
+        6,
+        max_bytes,
+    )
+    .map_err(|e| format!("Nedlasting av {label} feilet: {e}"))?;
+    if downloaded < 1024 || downloaded > max_bytes {
         let _ = fs::remove_file(&tmp);
         return Err(format!("Ugyldig størrelse på nedlastet {label}."));
     }

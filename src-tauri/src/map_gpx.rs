@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::time::Duration;
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -307,34 +307,14 @@ fn fetch_nominatim_json(url: &str) -> Result<String, String> {
     if !url.starts_with("https://nominatim.openstreetmap.org/") {
         return Err("Avvist URL utenfor Nominatim.".into());
     }
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--proto",
-        "=https",
-        "--max-time",
-        "10",
-        "--max-filesize",
-        "262144",
-        "-H",
-        "User-Agent: Skimre/0.3 (https://github.com/knutsandvik-dev/kornrom)",
+    crate::net::https_get_text(
         url,
-    ]);
-    let out = cmd.output().map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
-    if !out.status.success() {
-        return Err("Nominatim-oppslag feilet.".into());
-    }
-    String::from_utf8(out.stdout).map_err(|e| format!("Ugyldig UTF-8: {e}"))
+        &[("User-Agent", "Skimre/0.3 (https://github.com/knutsandvik-dev/kornrom)")],
+        Duration::from_secs(10),
+        3,
+        262_144,
+    )
+    .map_err(|e| format!("Nominatim-oppslag feilet: {e}"))
 }
 
 // ---------- Tauri-kommandoer ----------

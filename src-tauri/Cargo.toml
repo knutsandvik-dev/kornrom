@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.3.0-beta.102"
+version = "0.3.0-beta.103"
 license = "MPL-2.0"
 description = "Skimre – enkel fotoeditor med analog filmlook"
 edition = "2021"
@@ -52,6 +52,7 @@ ravif = { version = "=0.13.0", default-features = false, features = ["threading"
 tract-onnx = { version = "0.23.12", default-features = false }
 # Valgfri ONNX Runtime (kun når bygget med `--features ort-ai`)
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false }
+ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
 anyhow = "1"

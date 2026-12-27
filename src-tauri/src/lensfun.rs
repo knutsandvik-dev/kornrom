@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -860,40 +860,14 @@ fn get_or_load(app: &tauri::AppHandle, force_reload: bool) -> Result<(PathBuf, V
 
 fn fetch_db_file(file_name: &str) -> Result<String, String> {
     let url = format!("{LENSFUN_RAW_BASE}{file_name}");
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut c = Command::new("curl.exe");
-        c.creation_flags(0x0800_0000);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = Command::new("curl");
-
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "3",
-        "--max-time",
-        "15",
-        "--max-filesize",
-        "2097152",
-        "-H",
-        "User-Agent: Skimre",
+    crate::net::https_get_text(
         &url,
-    ]);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Kunne ikke kjøre curl: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("Nedlasting feilet for {file_name}"));
-    }
-    String::from_utf8(out.stdout).map_err(|e| format!("Ugyldig UTF-8 for {file_name}: {e}"))
+        &[("User-Agent", "Skimre")],
+        Duration::from_secs(15),
+        3,
+        2_097_152,
+    )
+    .map_err(|e| format!("Nedlasting feilet for {file_name}: {e}"))
 }
 
 #[tauri::command]
