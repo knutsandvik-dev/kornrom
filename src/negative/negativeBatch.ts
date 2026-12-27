@@ -2,7 +2,7 @@
  * Stored per file ID, and applied when each negative opens.
  */
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
-export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated';
+export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
 import { t } from '../i18n';
 
@@ -70,7 +70,7 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     ...(typeof o.useMotifBox === 'boolean' ? { useMotifBox: o.useMotifBox } : {}),
     ...(typeof o.excludeTopBox === 'boolean' ? { excludeTopBox: o.excludeTopBox } : {}),
     ...(typeof o.rollCheck === 'boolean' ? { rollCheck: o.rollCheck } : {}),
-    ...(o.conversionMode === 'auto' || o.conversionMode === 'profile' || o.conversionMode === 'calibrated'
+    ...(o.conversionMode === 'auto' || o.conversionMode === 'profile' || o.conversionMode === 'calibrated' || o.conversionMode === 'custom'
       ? { conversionMode: o.conversionMode }
       : {}),
     ...(typeof o.filmProfileId === 'string' && o.filmProfileId.length > 0 && o.filmProfileId.length <= 64

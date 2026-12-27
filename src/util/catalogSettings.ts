@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type CatalogSettingKey =
   | "negative_user_presets"
   | "negative_reference_profile"
+  | "negative_self_calibration"
   | "export_profiles"
   | "workspace_left_width"
   | "workspace_inspector_width"
@@ -19,6 +20,7 @@ export type CatalogSettingKey =
 const KEY_MAP: ReadonlyArray<{ db: CatalogSettingKey; local: string; scalar?: boolean }> = [
   { db: "negative_user_presets", local: "kornrom.negative.filmPresets.v1" },
   { db: "negative_reference_profile", local: "kornrom.negative.referenceProfile.v1" },
+  { db: "negative_self_calibration", local: "kornrom.negative.selfCalibration.v1" },
   { db: "export_profiles", local: "kornrom.exportProfiles.v1" },
   { db: "workspace_left_width", local: "kornrom.leftWidth.v1", scalar: true },
   { db: "workspace_inspector_width", local: "kornrom.inspectorWidth.v1", scalar: true },

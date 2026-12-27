@@ -50,6 +50,14 @@ import {
   getFilmProfileForPreset,
 } from './filmProfileEngine';
 import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
+import {
+  addSelfCalibrationSample,
+  analyzeReferenceImage,
+  clearSelfCalibrationSamples,
+  computeSelfCalibrationSummary,
+  getSelfCalibrationSamples,
+  removeSelfCalibrationSample,
+} from './selfCalibration';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -1289,10 +1297,219 @@ cropMode = 'auto';
   const profileSourceEl = document.createElement('p');
   profileSourceEl.className = 'kr-neg-profile-src';
   profileSourceEl.hidden = true;
+  const selfCalBox = document.createElement('div');
+  selfCalBox.className = 'kr-neg-selfcal';
+  selfCalBox.hidden = true;
+  const selfCalStatus = document.createElement('p');
+  selfCalStatus.style.cssText = 'margin:0;color:var(--muted,#b6b2aa);line-height:1.35;';
+  const selfCalSug = document.createElement('div');
+  selfCalSug.className = 'kr-neg-selfcal-sug';
+  selfCalSug.hidden = true;
+  const selfCalBtns = document.createElement('div');
+  selfCalBtns.className = 'kr-neg-selfcal-btns';
+  const selfCalAddCur = document.createElement('button');
+  selfCalAddCur.type = 'button';
+  selfCalAddCur.textContent = t('neg.selfCal.addCurrent');
+  const selfCalAddFiles = document.createElement('button');
+  selfCalAddFiles.type = 'button';
+  selfCalAddFiles.textContent = t('neg.selfCal.addFiles');
+  const selfCalFileInput = document.createElement('input');
+  selfCalFileInput.type = 'file';
+  selfCalFileInput.multiple = true;
+  selfCalFileInput.accept = 'image/jpeg,image/png,image/webp';
+  selfCalFileInput.hidden = true;
+  const selfCalApply = document.createElement('button');
+  selfCalApply.type = 'button';
+  selfCalApply.className = 'is-primary';
+  selfCalApply.textContent = t('neg.selfCal.apply');
+  const selfCalClear = document.createElement('button');
+  selfCalClear.type = 'button';
+  selfCalClear.textContent = t('neg.selfCal.clear');
+  selfCalBtns.append(selfCalAddCur, selfCalAddFiles, selfCalApply, selfCalClear, selfCalFileInput);
+  const selfCalList = document.createElement('div');
+  selfCalList.className = 'kr-neg-selfcal-list';
+  selfCalBox.append(selfCalStatus, selfCalSug, selfCalBtns, selfCalList);
+
+  const renderSelfCalUi = (): void => {
+    const samples = getSelfCalibrationSamples();
+    const sum = computeSelfCalibrationSummary(samples);
+    selfCalApply.disabled = sum.count === 0;
+    selfCalClear.disabled = sum.count === 0;
+    if (sum.count === 0) {
+      selfCalStatus.textContent = t('neg.selfCal.empty');
+      selfCalSug.hidden = true;
+      selfCalList.replaceChildren();
+      return;
+    }
+    const confLabel = sum.confidence === 'high'
+      ? t('neg.selfCal.confHigh')
+      : sum.confidence === 'medium'
+        ? t('neg.selfCal.confMedium')
+        : t('neg.selfCal.confLow');
+    const films = sum.byFilm.map((f) => `${f.label} (${f.count})`).join(', ');
+    selfCalStatus.textContent = t('neg.selfCal.status', { n: sum.count, conf: confLabel, films });
+    const evStr = `${sum.suggestedExposure >= 0 ? '+' : ''}${sum.suggestedExposure.toFixed(1)}`;
+    const rgbStr = sum.suggestedRgbMidtones.map((v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}`).join('/');
+    selfCalSug.textContent = t('neg.selfCal.suggested', {
+      ev: evStr,
+      gam: sum.suggestedGamma.toFixed(2),
+      rgb: rgbStr,
+      con: sum.avgContrast.toFixed(2),
+    });
+    selfCalSug.hidden = false;
+    selfCalList.replaceChildren(
+      ...samples.map((s) => {
+        const row = document.createElement('div');
+        row.className = 'kr-neg-selfcal-item';
+        const label = document.createElement('span');
+        label.textContent = `${s.name} · ${s.filmLabel} (γ ${s.gamma.toFixed(2)}, k ${s.contrast.toFixed(2)})`;
+        label.title = label.textContent;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.title = t('neg.selfCal.removeTip');
+        rm.addEventListener('click', () => {
+          removeSelfCalibrationSample(s.id);
+          renderSelfCalUi();
+        });
+        row.append(label, rm);
+        return row;
+      }),
+    );
+  };
+
+  const currentFilmLabel = (): string => {
+    const chosen = BUILTIN_FILM_PRESETS.find((p) => p.id === presetSelect.value);
+    return chosen ? shortFilmLabel(chosen.id, chosen.name) : colorMode.value;
+  };
+
+  selfCalAddCur.addEventListener('click', () => {
+    if (!source || !canvas.width || !canvas.height) {
+      status.textContent = t('neg.openFirst');
+      return;
+    }
+    const cctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!cctx) return;
+    if (showOriginalNegative) {
+      showOriginalNegative = false;
+      negativeViewButton.textContent = t('neg.viewOrig');
+      render();
+    }
+    const img = cctx.getImageData(0, 0, canvas.width, canvas.height);
+    const name = raw?.fileName ?? 'Referanse';
+    const sample = analyzeReferenceImage(img, name, {
+      filmLabel: currentFilmLabel(),
+      exposure: Number(exposure.value),
+      gamma: Number(gamma.value),
+      rgbMidtones: [...rgbShifts] as [number, number, number],
+    });
+    const list = addSelfCalibrationSample(sample);
+    if (rawLinear) {
+      requestReferenceLearning(img, () => {
+        refCheck.disabled = false;
+        refCheck.checked = true;
+        setReferenceProfileEnabled(true);
+      });
+    }
+    renderSelfCalUi();
+    status.textContent = t('neg.selfCal.added', { name, n: list.length });
+  });
+
+  selfCalAddFiles.addEventListener('click', () => selfCalFileInput.click());
+  selfCalFileInput.addEventListener('change', async () => {
+    const files = Array.from(selfCalFileInput.files ?? []);
+    selfCalFileInput.value = '';
+    if (!files.length) return;
+    let added = 0;
+    for (const file of files) {
+      try {
+        const bmp = await createImageBitmap(file);
+        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        const tc = document.createElement('canvas');
+        tc.width = Math.max(1, Math.round(bmp.width * scale));
+        tc.height = Math.max(1, Math.round(bmp.height * scale));
+        const tctx = tc.getContext('2d');
+        if (!tctx) { bmp.close(); continue; }
+        tctx.drawImage(bmp, 0, 0, tc.width, tc.height);
+        bmp.close();
+        const img = tctx.getImageData(0, 0, tc.width, tc.height);
+        tc.width = 0; tc.height = 0;
+        const sample = analyzeReferenceImage(img, file.name, { filmLabel: currentFilmLabel() });
+        addSelfCalibrationSample(sample);
+        if (rawLinear) {
+          requestReferenceLearning(img, () => {
+            refCheck.disabled = false;
+            refCheck.checked = true;
+            setReferenceProfileEnabled(true);
+          });
+        }
+        added++;
+      } catch { /* hopp over uleselig fil */ }
+    }
+    renderSelfCalUi();
+    if (added > 0) {
+      status.textContent = t('neg.selfCal.added', { name: files[0]!.name, n: getSelfCalibrationSamples().length });
+      if (rawLinear) schedule();
+    }
+  });
+
+  selfCalApply.addEventListener('click', () => {
+    const sum = computeSelfCalibrationSummary(getSelfCalibrationSamples());
+    if (sum.count === 0) return;
+    colorMode.value = 'rawlinear';
+    rollCheck.checked = false;
+    rawRoiCheck.checked = true;
+    useMotifBox.checked = true;
+    exposure.value = String(sum.suggestedExposure);
+    gamma.value = String(sum.suggestedGamma);
+    balanceStrength.value = '0';
+    controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((inputEl) => {
+      const out = inputEl.parentElement?.querySelector('output');
+      if (out) out.textContent = inputEl.value;
+    });
+    for (let i = 0; i < 3; i++) {
+      rgbShifts[i] = sum.suggestedRgbMidtones[i]!;
+      if (rgbInputs[i]) {
+        rgbInputs[i]!.value = String(Math.round(rgbShifts[i]! * 100));
+        const out = rgbInputs[i]!.nextElementSibling;
+        if (out) out.textContent = rgbInputs[i]!.value;
+      }
+    }
+    if (hasReferenceProfile()) {
+      refCheck.disabled = false;
+      refCheck.checked = true;
+      setReferenceProfileEnabled(true);
+    }
+    activeConversionMode = 'custom';
+    syncConvModeUi();
+    showOriginalNegative = false;
+    negativeViewButton.textContent = t('neg.viewOrig');
+    status.textContent = t('neg.selfCal.applied', { n: sum.count });
+    schedule();
+  });
+
+  selfCalClear.addEventListener('click', async () => {
+    const count = getSelfCalibrationSamples().length;
+    if (count === 0) return;
+    const ok = await ask(t('neg.selfCal.clearAsk', { n: count }), {
+      title: t('neg.selfCal.clearTitle'),
+      kind: 'warning',
+    });
+    if (!ok) return;
+    clearSelfCalibrationSamples();
+    clearReferenceProfile();
+    refCheck.checked = false;
+    refCheck.disabled = true;
+    renderSelfCalUi();
+    schedule();
+  });
+
   const syncConvModeUi = (): void => {
     for (const [m, btn] of convModeBtns) {
       btn.setAttribute('aria-pressed', String(m === activeConversionMode));
     }
+    selfCalBox.hidden = activeConversionMode !== 'custom';
+    if (activeConversionMode === 'custom') renderSelfCalUi();
     const prof = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
     if (activeConversionMode === 'profile' && prof) {
       profileSourceEl.hidden = false;
@@ -1308,6 +1525,7 @@ cropMode = 'auto';
     ['auto', 'neg.convAuto', 'neg.convAutoTip'],
     ['profile', 'neg.convProfile', 'neg.convProfileTip'],
     ['calibrated', 'neg.convCalibrated', 'neg.convCalibratedTip'],
+    ['custom', 'neg.convCustom', 'neg.convCustomTip'],
   ] as const) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1319,12 +1537,16 @@ cropMode = 'auto';
         const chosenProf = getFilmProfileForPreset(presetSelect.value) ?? getFilmProfileById(activeFilmProfileId ?? '') ?? getFilmProfileForPreset('builtin:portra-400');
         if (chosenProf) activeFilmProfileId = chosenProf.id;
         rollCheck.checked = false;
+        setReferenceProfileEnabled(false);
+        refCheck.checked = false;
         colorMode.value = 'rawlinear';
         rawRoiCheck.checked = true;
         useMotifBox.checked = true;
         balanceStrength.value = '0';
       } else if (m === 'calibrated') {
         rollCheck.checked = true;
+        setReferenceProfileEnabled(false);
+        refCheck.checked = false;
         colorMode.value = 'rawlinear';
         rawRoiCheck.checked = true;
         useMotifBox.checked = true;
@@ -1332,8 +1554,20 @@ cropMode = 'auto';
         rawToneStrength.value = '0';
         rawChannelBalance.value = '0';
         balanceStrength.value = '0';
+      } else if (m === 'custom') {
+        rollCheck.checked = false;
+        colorMode.value = 'rawlinear';
+        rawRoiCheck.checked = true;
+        useMotifBox.checked = true;
+        if (hasReferenceProfile()) {
+          refCheck.disabled = false;
+          refCheck.checked = true;
+          setReferenceProfileEnabled(true);
+        }
       } else {
         rollCheck.checked = false;
+        setReferenceProfileEnabled(false);
+        refCheck.checked = false;
         colorMode.value = 'rawlinear';
         rawRoiCheck.checked = true;
         useMotifBox.checked = true;
@@ -1665,7 +1899,7 @@ cropMode = 'auto';
       updateDefaultViewLabel();
       schedule();
       const parts: string[] = [
-        activeConversionMode === 'calibrated' ? 'Kalibrert' : activeConversionMode === 'profile' ? 'Filmprofil' : 'Auto',
+        activeConversionMode === 'calibrated' ? 'Kalibrert' : activeConversionMode === 'profile' ? 'Filmprofil' : activeConversionMode === 'custom' ? 'Egenkalibrering' : 'Auto',
         colorMode.value,
         `EV ${snap.exposure >= 0 ? '+' : ''}${snap.exposure.toFixed(1)}`,
         `γ ${snap.gamma.toFixed(2)}`,
@@ -1781,7 +2015,7 @@ cropMode = 'auto';
   moreFilmBody.append(edgeBar, presetSelect, presetDesc, presetActions, saveRollCopiesBtn, saveRollHint);
   moreFilmDetails.append(moreFilmSum, moreFilmBody);
   // Hold essensielle handlinger synlige (konverteringsmodus, filmtype, kopier/lim inn, bruk på rullen).
-  presetBox.append(convModeBar, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
+  presetBox.append(convModeBar, selfCalBox, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
