@@ -194,8 +194,8 @@ export function convertWithFilmProfile(
   const activeLoFrac = 0.12;
   const activeHiFrac = 0.88;
   const midDNorm = Math.max(0.15, Math.min(0.85, (sharedDMid - sharedDLo) / (sharedDHi - sharedDLo)));
-  // Løft mellomtonene mot 0.56 (tilsvarende Auto/Kalibrert) for åpne, friske farger.
-  const toneP = Math.max(0.55, Math.min(1.4, Math.log(0.56) / Math.log(midDNorm)));
+  // Samme mellomtone-mål som Auto/Kalibrert (0.46) for naturlig dybde uten overeksponering.
+  const toneP = Math.max(0.55, Math.min(1.4, Math.log(0.46) / Math.log(midDNorm)));
   const gain = Math.pow(2, Math.max(-3, Math.min(3, opts.exposure ?? 0)));
   const invGamma = 1 / Math.max(0.4, Math.min(2.5, opts.gamma ?? 1));
 
@@ -223,9 +223,9 @@ export function convertWithFilmProfile(
       // Bland filmkurve (60 %) med ren lineær tetthet (40 %) for stabil fargebalanse under hvit LED
       let x = Math.max(0, (xProf * 0.6 + Math.max(0, normD) * 0.4) * gain);
       x = Math.pow(x, toneP);
-      // Høyere og renere høylys-skulder (0.92 → 1.0) så overskyet himmel ikke blir grå/blass
-      if (x > 0.92) {
-        x = 0.92 + 0.08 * (1 - Math.exp(-(x - 0.92) / 0.08));
+      // Myk høylys-skulder (0.80 → 1.0) som i Kalibrert så solbelyst gress og hud beholder dybde
+      if (x > 0.80) {
+        x = 0.80 + 0.20 * (1 - Math.exp(-(x - 0.80) / 0.20));
       }
       // Svært mild S-kurve for åpne skygger og nøytral kontrast (nærmest mulig Kalibrert)
       const cVal = Math.min(1, x);

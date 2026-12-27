@@ -1,30 +1,31 @@
-/* SKIMRE Lyst Tema – «Vinterlys & Nordlys»
+/* SKIMRE Lyst Tema – «Vinterlys & Nordlys» (v2: rolig nordisk vinterdis, uten blending)
  * Aktivert via :root[data-theme="vinterlys"]. Endrer aldri bilde-, WebGL- eller RAW-pipelinen.
  */
 
 :root[data-theme="vinterlys"] {
   color-scheme: light;
 
-  --surface-0: #dce4ec; /* kjølig, dempet fotolerret så snøhvit ikke blender øyet */
-  --surface-1: #edf2f7; /* vinterlys app-bakgrunn */
-  --surface-2: #f6f9fc; /* rimfrost-paneler og toppmeny */
-  --surface-3: #e4ecf3; /* hover, knapper og kort */
-  --surface-4: #d3dfe9; /* aktive felt og glider-spor */
+  /* Dempet skandinavisk vinterdis (~10 % mørkere enn ren hvit) så bilder popper naturlig uten gjenskinn */
+  --surface-0: #c4cfd9; /* fotolerret / bak miniatyrer */
+  --surface-1: #d2dce5; /* app-bakgrunn / grid */
+  --surface-2: #e2e8ee; /* toppmeny og sidepaneler */
+  --surface-3: #ccd6e0; /* hover, knapper og kort */
+  --surface-4: #b8c5d2; /* glider-spor og kraftigere skille */
 
-  --border-subtle: rgba(24, 34, 44, 0.09);
-  --border-strong: rgba(24, 34, 44, 0.18);
+  --border-subtle: rgba(24, 34, 44, 0.11);
+  --border-strong: rgba(24, 34, 44, 0.22);
 
-  --accent: #1f7a73;
-  --accent-hover: #18665f;
-  --accent-soft: rgba(31, 122, 115, 0.11);
-  --accent-ring: rgba(31, 122, 115, 0.36);
-  --accent-text: #155c56;
-  --on-accent: #f8fbfc;
-  --surface-accent-tint: #d9e8e6;
-  --aurora-2: #3e8fb0;
-  --aurora-3: #6b5ca5;
-  --aurora-band: linear-gradient(90deg, #1f7a73 0%, #3e8fb0 48%, #6b5ca5 100%);
-  --error: #b8423a;
+  --accent: #1d6f69;
+  --accent-hover: #175c57;
+  --accent-soft: rgba(29, 111, 105, 0.14);
+  --accent-ring: rgba(29, 111, 105, 0.42);
+  --accent-text: #124b47;
+  --on-accent: #f4f8f8;
+  --surface-accent-tint: #c6dbd8;
+  --aurora-2: #347f9e;
+  --aurora-3: #5f5094;
+  --aurora-band: linear-gradient(90deg, #1d6f69 0%, #347f9e 48%, #5f5094 100%);
+  --error: #a83a32;
 
   --bg: var(--surface-1);
   --panel: var(--surface-2);
@@ -32,38 +33,39 @@
   --hover: var(--surface-3);
   --cell-bg: var(--surface-0);
   --text: #18222c;
-  --muted: #526476;
+  --muted: #46586a;
   color: var(--text);
   background: var(--bg);
+  accent-color: var(--accent);
 }
 
 :root[data-theme="vinterlys"][data-accent="fjord"] {
-  --accent: #256f94;
-  --accent-hover: #1d5a79;
-  --accent-soft: rgba(37, 111, 148, 0.11);
-  --accent-ring: rgba(37, 111, 148, 0.38);
-  --accent-text: #1a526e;
-  --surface-accent-tint: #d8e6ef;
+  --accent: #216282;
+  --accent-hover: #194f69;
+  --accent-soft: rgba(33, 98, 130, 0.14);
+  --accent-ring: rgba(33, 98, 130, 0.42);
+  --accent-text: #154259;
+  --surface-accent-tint: #c3d7e3;
 }
 
 :root[data-theme="vinterlys"][data-accent="polarnatt"] {
-  --accent: #5d4f96;
-  --accent-hover: #4c407d;
-  --accent-soft: rgba(93, 79, 150, 0.11);
-  --accent-ring: rgba(93, 79, 150, 0.38);
-  --accent-text: #453975;
-  --surface-accent-tint: #e3dfee;
+  --accent: #53458a;
+  --accent-hover: #443873;
+  --accent-soft: rgba(83, 69, 138, 0.14);
+  --accent-ring: rgba(83, 69, 138, 0.42);
+  --accent-text: #3a2f63;
+  --surface-accent-tint: #d4cfe3;
 }
 
-/* Rullefelt i lyst vinterlys */
+/* Rullefelt i rolig vinterdis */
 :root[data-theme="vinterlys"] * {
-  scrollbar-color: rgba(24, 34, 44, 0.22) transparent;
+  scrollbar-color: rgba(24, 34, 44, 0.25) transparent;
 }
 :root[data-theme="vinterlys"] *::-webkit-scrollbar-thumb {
-  background: rgba(24, 34, 44, 0.2);
+  background: rgba(24, 34, 44, 0.24);
 }
 :root[data-theme="vinterlys"] *::-webkit-scrollbar-thumb:hover {
-  background: rgba(24, 34, 44, 0.34);
+  background: rgba(24, 34, 44, 0.38);
 }
 
 /* Subtil 2px nordlys-linje under toppmenyen */
@@ -74,13 +76,60 @@
   background: var(--surface-2);
 }
 :root[data-theme="vinterlys"] .mode:hover:not(:disabled) {
-  background: rgba(24, 34, 44, 0.05);
+  background: rgba(24, 34, 44, 0.06);
 }
 :root[data-theme="vinterlys"] .mode.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
   color: var(--accent-text);
 }
 
-/* Primærknapper får lys tekst på nordlys-aksent */
+/* Fjern hard grønn ramme rundt hele rutenettet ved fokus */
+:root[data-theme="vinterlys"] .grid:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* Alle aktive / valgte rader som var hardkodet mørkebrune (#3a3126 / #302920 / #28231d / #3b3022) */
+:root[data-theme="vinterlys"] .tree-row.selected,
+:root[data-theme="vinterlys"] .collection-row.active,
+:root[data-theme="vinterlys"] .preset-item.active,
+:root[data-theme="vinterlys"] .kr12-lut-item.active,
+:root[data-theme="vinterlys"] .local-item.selected,
+:root[data-theme="vinterlys"] .kr20-tabs button[aria-selected="true"] {
+  background: var(--surface-accent-tint);
+  border-color: var(--accent-ring);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+:root[data-theme="vinterlys"] .cell.selected,
+:root[data-theme="vinterlys"] .cell[aria-selected="true"] {
+  background: var(--surface-accent-tint);
+  border-color: var(--accent);
+}
+:root[data-theme="vinterlys"] .cell .thumb {
+  background: var(--surface-0);
+}
+:root[data-theme="vinterlys"] .cell:hover .thumb {
+  background: var(--surface-4);
+}
+:root[data-theme="vinterlys"] #info .ui23-form button,
+:root[data-theme="vinterlys"] #info .ui231-copy-path {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent-text);
+}
+:root[data-theme="vinterlys"] #info .ui23-form button:hover,
+:root[data-theme="vinterlys"] #info .ui231-copy-path:hover {
+  background: var(--surface-accent-tint);
+}
+:root[data-theme="vinterlys"] .kr-menu-item:hover,
+:root[data-theme="vinterlys"] .kr-menu-item:focus-visible {
+  background: var(--surface-accent-tint);
+  color: var(--accent-text);
+}
+
+/* Primærknapper */
 :root[data-theme="vinterlys"] button.primary,
 :root[data-theme="vinterlys"] .is-primary {
   background: var(--accent);
@@ -93,37 +142,47 @@
   border-color: var(--accent-hover);
 }
 
-/* Splash-skjerm i vinterlys */
+/* Splash-skjerm i rolig vinterdis */
 :root[data-theme="vinterlys"] #lumora-splash {
   background: var(--surface-1);
   color: var(--accent-text);
 }
+:root[data-theme="vinterlys"] #lumora-splash span.skimre-splash-tagline {
+  color: var(--accent-text);
+}
 
-/* Overflater med hardkodede mørke verdier i styles.css */
-:root[data-theme="vinterlys"] .progress { background: var(--surface-4); }
-:root[data-theme="vinterlys"] .cell:hover .thumb { background: var(--surface-3); }
-:root[data-theme="vinterlys"] .welcome-step,
-:root[data-theme="vinterlys"] .welcome-ghost,
-:root[data-theme="vinterlys"] #info .ui23-group > summary {
-  background: rgba(24, 34, 44, 0.03);
-  border-color: var(--border-subtle);
-}
-:root[data-theme="vinterlys"] #info .ui23-group > summary:hover {
-  background: rgba(24, 34, 44, 0.06);
-}
+/* Myke frostede inputfelt i stedet for skarp #FFFFFF */
 :root[data-theme="vinterlys"] #info .ui23-form input,
-:root[data-theme="vinterlys"] input,
+:root[data-theme="vinterlys"] .kr-settings-number,
+:root[data-theme="vinterlys"] .kr-settings-input,
+:root[data-theme="vinterlys"] input[type="text"],
+:root[data-theme="vinterlys"] input[type="search"],
+:root[data-theme="vinterlys"] input[type="number"],
 :root[data-theme="vinterlys"] select,
 :root[data-theme="vinterlys"] textarea {
-  background-color: #ffffff;
+  background-color: #edf1f5;
   color: var(--text);
   border-color: var(--border-strong);
 }
+
+/* Paneler, kort, grupper i høyre/venstre kolonne */
+:root[data-theme="vinterlys"] .progress { background: var(--surface-4); }
+:root[data-theme="vinterlys"] .welcome-step,
+:root[data-theme="vinterlys"] .welcome-ghost,
+:root[data-theme="vinterlys"] #info .ui23-group,
+:root[data-theme="vinterlys"] #info .ui23-group > summary {
+  background: rgba(24, 34, 44, 0.04);
+  border-color: var(--border-subtle);
+}
+:root[data-theme="vinterlys"] #info .ui23-group[open] > summary,
+:root[data-theme="vinterlys"] #info .ui23-group > summary:hover {
+  background: rgba(24, 34, 44, 0.075);
+}
 :root[data-theme="vinterlys"] .editor-stage[data-proof="dark"] {
-  background: var(--surface-0);
+  background: #2b343e; /* rolig mørk-grå ramme ved redigering for presis eksponeringsbedømmelse */
 }
 
-/* Innstillinger-dialog og paneler */
+/* Innstillinger-dialog */
 :root[data-theme="vinterlys"] .kr-settings-dialog,
 :root[data-theme="vinterlys"] .kr-settings-body,
 :root[data-theme="vinterlys"] .kr-settings-pane {
@@ -134,22 +193,16 @@
 :root[data-theme="vinterlys"] .kr-settings-field,
 :root[data-theme="vinterlys"] .kr-roots-item,
 :root[data-theme="vinterlys"] .kr-settings-stat-card {
-  background: rgba(24, 34, 44, 0.03);
+  background: rgba(24, 34, 44, 0.04);
   border-color: var(--border-subtle);
 }
 :root[data-theme="vinterlys"] .kr-settings-seg button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--surface-accent-tint);
   color: var(--accent-text);
   border-color: var(--accent-ring);
 }
-:root[data-theme="vinterlys"] .kr-settings-number,
-:root[data-theme="vinterlys"] .kr-settings-input {
-  background: #ffffff;
-  color: var(--text);
-  border-color: var(--border-strong);
-}
 
-/* Negativ-lab i vinterlys (holder selve fotolerretet mørk-nøytralt/kjølig) */
+/* Negativ-lab */
 :root[data-theme="vinterlys"] #kr-negative-dialog,
 :root[data-theme="vinterlys"] #kr-negative-dialog .kr-neg-sidebar,
 :root[data-theme="vinterlys"] .kr-negative-lab-actions {
@@ -160,7 +213,7 @@
 :root[data-theme="vinterlys"] .kr-neg-selfcal,
 :root[data-theme="vinterlys"] .kr-neg-selfcal-item,
 :root[data-theme="vinterlys"] #kr-negative-dialog .kr-neg-step-panel {
-  background: rgba(24, 34, 44, 0.035);
+  background: rgba(24, 34, 44, 0.045);
   border-color: var(--border-subtle);
 }
 :root[data-theme="vinterlys"] .kr-neg-selfcal-sug,
@@ -170,19 +223,19 @@
   color: var(--accent-text);
 }
 :root[data-theme="vinterlys"] #kr-negative-dialog .kr-neg-conv-switch button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--surface-accent-tint);
   border-color: var(--accent-ring);
   color: var(--accent-text);
 }
 
-/* Modaler, verktøylinjer og kort */
+/* Modaler, verktøylinjer, statuslinje & filmstripe */
 :root[data-theme="vinterlys"] dialog {
   background: var(--surface-2);
   color: var(--text);
   border-color: var(--border-strong);
 }
 :root[data-theme="vinterlys"] dialog::backdrop {
-  background: rgba(24, 34, 44, 0.35);
+  background: rgba(20, 30, 40, 0.42);
 }
 :root[data-theme="vinterlys"] .kr-settings-hint,
 :root[data-theme="vinterlys"] .kr-neg-profile-src {
@@ -190,7 +243,8 @@
 }
 :root[data-theme="vinterlys"] #kr-startup-feedback-bar,
 :root[data-theme="vinterlys"] .kr-statusbar,
-:root[data-theme="vinterlys"] .toolbar {
+:root[data-theme="vinterlys"] .toolbar,
+:root[data-theme="vinterlys"] .kr-filmstrip {
   background: var(--surface-2);
   color: var(--text);
   border-color: var(--border-subtle);
@@ -200,8 +254,13 @@
 }
 :root[data-theme="vinterlys"] .kr-cell,
 :root[data-theme="vinterlys"] .cell {
+  background: var(--surface-2);
   border-color: var(--border-subtle);
 }
 :root[data-theme="vinterlys"] .cell:hover {
   border-color: var(--border-strong);
+}
+:root[data-theme="vinterlys"] .kr-filmstrip-size input,
+:root[data-theme="vinterlys"] input[type="range"] {
+  accent-color: var(--accent);
 }
