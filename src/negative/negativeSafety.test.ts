@@ -4,6 +4,7 @@ import {
   isPositiveFilename,
   isUnmeasuredFilmBase,
   safeAutoBalanceMargin,
+  resizeRectWithAspect,
   unrotateNormRect,
 } from './negativeSafety';
 
@@ -73,5 +74,32 @@ describe('negativeSafety', () => {
     expect(safeAutoBalanceMargin(0.03, 0)).toBe(0.03);
     expect(safeAutoBalanceMargin(0.03, 2)).toBeCloseTo(0.06, 6);
     expect(safeAutoBalanceMargin(0.03, 10)).toBe(0.12);
+  });
+
+  it('locks pixel aspect ratio (3:2) when resizing corners or edges and clamps inside frame', () => {
+    const start = { x: 0.2, y: 0.2, w: 0.45, h: 0.45 }; // 1500x1000 px on 3000x2000 -> wait: 0.45*3000=1350, 0.45*2000=900 -> exact 3:2!
+    const resized = resizeRectWithAspect(start, 'se', 0.15, 0.02, 3000, 2000, 1.5);
+    const pxW = resized.w * 3000;
+    const pxH = resized.h * 2000;
+    expect(pxW / pxH).toBeCloseTo(1.5, 5);
+    expect(resized.x).toBeCloseTo(0.2, 6);
+    expect(resized.y).toBeCloseTo(0.2, 6);
+    expect(resized.x + resized.w).toBeLessThanOrEqual(1.00001);
+    expect(resized.y + resized.h).toBeLessThanOrEqual(1.00001);
+
+    // Drag way past bottom-right edge: must stay inside [0..1] AND preserve 3:2 ratio
+    const clamped = resizeRectWithAspect(start, 'se', 0.9, 0.9, 3000, 2000, 1.5);
+    expect((clamped.w * 3000) / (clamped.h * 2000)).toBeCloseTo(1.5, 5);
+    expect(clamped.x + clamped.w).toBeLessThanOrEqual(1.00001);
+    expect(clamped.y + clamped.h).toBeLessThanOrEqual(1.00001);
+
+    // Edge drag (n) also preserves ratio
+    const edgeN = resizeRectWithAspect(start, 'n', 0, -0.1, 3000, 2000, 1.5);
+    expect((edgeN.w * 3000) / (edgeN.h * 2000)).toBeCloseTo(1.5, 5);
+
+    // Unlocked (null) allows free distortion
+    const free = resizeRectWithAspect(start, 'se', 0.15, 0.0, 3000, 2000, null);
+    expect(free.w).toBeCloseTo(0.6, 6);
+    expect(free.h).toBeCloseTo(0.45, 6);
   });
 });

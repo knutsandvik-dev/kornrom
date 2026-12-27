@@ -6,15 +6,25 @@ import type { FilmPresetValues } from './negativePresets';
 
 export interface SidecarBatchResult { saved: number; failed: number; errors: string[] }
 
+export interface RollApplyExtras {
+  filmBase?: [number, number, number];
+  geometry?: { quarterTurns: number; mirrorX: boolean; mirrorY: boolean; straighten: number };
+  crop?: { x: number; y: number; w: number; h: number } | null;
+}
+
 function baseDefaultSettings(): NegativeSettings {
   return sanitizeNegativeSettings({});
 }
 
 /**
- * Merges look parameters (tone, color, mode, balance) onto existing per-image settings
- * while preserving each frame's own filmBase, crop, geometry and healSpots.
+ * Merges look parameters (tone, color, mode, balance) onto existing per-image settings.
+ * Optionally copies filmBase, geometry and/or crop when explicitly requested.
  */
-export function mergeLookOntoNegative(existing: NegativeSettings | null, look: FilmPresetValues): NegativeSettings {
+export function mergeLookOntoNegative(
+  existing: NegativeSettings | null,
+  look: FilmPresetValues,
+  extras?: RollApplyExtras,
+): NegativeSettings {
   const base = existing ? sanitizeNegativeSettings(existing) : baseDefaultSettings();
   return sanitizeNegativeSettings({
     ...base,
@@ -35,6 +45,14 @@ export function mergeLookOntoNegative(existing: NegativeSettings | null, look: F
     rollCheck: look.rollCheck,
     ...(look.conversionMode !== undefined ? { conversionMode: look.conversionMode } : {}),
     ...(look.filmProfileId !== undefined ? { filmProfileId: look.filmProfileId } : {}),
+    ...(extras?.filmBase ? { filmBase: [...extras.filmBase] as [number, number, number] } : {}),
+    ...(extras?.geometry ? {
+      quarterTurns: extras.geometry.quarterTurns,
+      mirrorX: extras.geometry.mirrorX,
+      mirrorY: extras.geometry.mirrorY,
+      straighten: extras.geometry.straighten,
+    } : {}),
+    ...(extras && 'crop' in extras ? { crop: extras.crop ? { ...extras.crop } : null } : {}),
   });
 }
 
@@ -42,6 +60,7 @@ export async function applyLookToRollSidecars(
   fileIds: readonly number[],
   look: FilmPresetValues,
   onProgress?: (done: number, total: number) => void,
+  extras?: RollApplyExtras,
 ): Promise<SidecarBatchResult> {
   const ids = [...new Set(fileIds.filter(id => Number.isSafeInteger(id) && id > 0))];
   if (!ids.length) throw new Error(t('nbatch.noOthersRoll'));
@@ -54,7 +73,7 @@ export async function applyLookToRollSidecars(
       const existing = rawSidecar
         ? sanitizeNegativeSettings((JSON.parse(rawSidecar) as { settings: unknown }).settings)
         : getNegativeSettings(fileId);
-      const merged = mergeLookOntoNegative(existing, look);
+      const merged = mergeLookOntoNegative(existing, look, extras);
       const json = JSON.stringify({ version: 1, settings: merged });
       await invoke<void>('save_negative_sidecar', { fileId, json });
       try {

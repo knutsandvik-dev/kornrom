@@ -49,7 +49,7 @@ import {
   getFilmProfileById,
   getFilmProfileForPreset,
 } from './filmProfileEngine';
-import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
+import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
 
 /** Convert IEEE 754 binary16 bit pattern from KRP1 to a JavaScript number. */
 function float16ToNumber(bits: number): number {
@@ -306,7 +306,7 @@ colorMode.value = 'rawlinear';
 const rawRoiLabel = document.createElement('label');
 const rawRoiCheck = document.createElement('input'); rawRoiCheck.type = 'checkbox';
 rawRoiLabel.append(rawRoiCheck, document.createTextNode(t('neg.rawRoi')));
-rawRoiCheck.checked = false;
+rawRoiCheck.checked = true;
 rawRoiLabel.hidden = true;
 rawRoiCheck.addEventListener('change', () => schedule());
 advColorBody.append(rawRoiLabel);
@@ -495,7 +495,7 @@ updateDensityControls();
     rawRoiCheck.checked = useMotifBox.checked;
     schedule();
   });
-  advColorBody.append(useMotif);
+  useMotif.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;';
   advColorBody.classList.add('kr-neg-adv-clean');
   const rgbShifts: RGBShift = [0, 0, 0];
   const rgbGroup = document.createElement('fieldset');
@@ -714,6 +714,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropButton(t('neg.cropFull'), () => { cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
   // Delte sideforhold med Rediger (inkl. XPan, 4×5, 8×10)
   let cropAspectRatio: number | null = null;
+  let cropAspectLocked = true;
   let cropBaseRect: CropRect | null = null;
   const cropAspectRow = document.createElement('div');
   cropAspectRow.className = 'kr-negative-crop-aspect';
@@ -726,6 +727,25 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropSwapBtn.textContent = '⇄';
   cropSwapBtn.title = t('neg.cropSwapTip');
   cropSwapBtn.setAttribute('aria-label', t('neg.cropSwapTip'));
+  const cropLockBtn = document.createElement('button');
+  cropLockBtn.type = 'button';
+  cropLockBtn.title = t('neg.cropLockTip');
+  const syncCropLockUi = (): void => {
+    cropLockBtn.textContent = cropAspectLocked ? `🔒 ${t('neg.cropLockOn')}` : `🔓 ${t('neg.cropLockOff')}`;
+    cropLockBtn.setAttribute('aria-pressed', String(cropAspectLocked));
+    cropLockBtn.classList.toggle('is-active', cropAspectLocked);
+  };
+  cropLockBtn.addEventListener('click', () => {
+    cropAspectLocked = !cropAspectLocked;
+    if (cropAspectLocked && !cropAspectRatio && visualRect) {
+      const f = getRotatedFrameSize();
+      if (f && visualRect.h > 0.001) {
+        cropAspectRatio = (visualRect.w * f.w) / (visualRect.h * f.h);
+      }
+    }
+    syncCropLockUi();
+  });
+  syncCropLockUi();
   const getRotatedFrameSize = (): { w: number; h: number } | null => {
     if (!source) return null;
     const odd = geometry.quarterTurns % 2 === 1;
@@ -751,6 +771,8 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     if (def.ratio === null) {
       cropAspectRatio = null;
       cropBaseRect = null;
+      cropAspectLocked = false;
+      syncCropLockUi();
       return;
     }
     const base = cropBaseRect ?? ((cropMode === 'visual' && visualRect) ? visualRect : { x: 0, y: 0, w: 1, h: 1 });
@@ -759,6 +781,8 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     let ratio = def.ratio === 'original' ? f.w / Math.max(1, f.h) : def.ratio;
     const portrait = bh > bw;
     if ((portrait && ratio > 1) || (!portrait && ratio < 1)) ratio = 1 / ratio;
+    cropAspectLocked = true;
+    syncCropLockUi();
     applyCropAspect(ratio, def.label);
   });
   cropSwapBtn.addEventListener('click', () => {
@@ -770,13 +794,15 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     cropBaseRect = base;
     visualRect = fitAspectInRect(base, f.w, f.h, nextRatio);
     cropAspectRatio = nextRatio;
+    cropAspectLocked = true;
+    syncCropLockUi();
     if (!cropEditing) cropMode = 'visual';
     if (cropEditing) showSelection();
     cropInfo.textContent = t('neg.crop.swapped', { w: Math.round(visualRect.w * f.w), h: Math.round(visualRect.h * f.h) });
     schedule();
   });
-  cropAspectRow.append(cropAspectSelect, cropSwapBtn);
-  cropBar.append(cropAspectRow);
+  cropAspectRow.append(cropAspectSelect, cropSwapBtn, cropLockBtn);
+  cropBar.append(cropAspectRow, useMotif);
   inset.addEventListener('input', () => {
     cropMode = 'manual';
     insetText.textContent = `${inset.value} % av hele bildet`;
@@ -917,15 +943,21 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       visualRect.x = Math.max(0, Math.min(1 - dragRect.w, dragRect.x + p.x - dragStart.x));
       visualRect.y = Math.max(0, Math.min(1 - dragRect.h, dragRect.y + p.y - dragStart.y));
     } else {
-      // NEGATIVLAB8H-CROP: resize from whichever corner or edge was grabbed.
-        const ddx = p.x - dragStart.x, ddy = p.y - dragStart.y, MIN = .02;
-        let x0 = dragRect.x, y0 = dragRect.y, x1 = dragRect.x + dragRect.w, y1 = dragRect.y + dragRect.h;
-        if (dragHandle.includes('w')) x0 = Math.max(0, Math.min(x1 - MIN, x0 + ddx));
-        if (dragHandle.includes('e')) x1 = Math.min(1, Math.max(x0 + MIN, x1 + ddx));
-        if (dragHandle.includes('n')) y0 = Math.max(0, Math.min(y1 - MIN, y0 + ddy));
-        if (dragHandle.includes('s')) y1 = Math.min(1, Math.max(y0 + MIN, y1 + ddy));
-        visualRect.x = x0; visualRect.y = y0; visualRect.w = x1 - x0; visualRect.h = y1 - y0;
-      // (8H: height handled above)
+      // NEGATIVLAB8H-CROP: resizer med låst sideforhold når et forhold (f.eks. 3:2) er valgt og låst.
+      const f = getRotatedFrameSize();
+      const lockedRatio = cropAspectLocked && cropAspectRatio ? cropAspectRatio : null;
+      visualRect = resizeRectWithAspect(
+        dragRect,
+        dragHandle,
+        p.x - dragStart.x,
+        p.y - dragStart.y,
+        f?.w ?? 1,
+        f?.h ?? 1,
+        lockedRatio,
+      );
+      if (f) {
+        cropInfo.textContent = `${Math.round(visualRect.w * f.w)} × ${Math.round(visualRect.h * f.h)}${lockedRatio ? ` (${lockedRatio.toFixed(2)})` : ''}`;
+      }
     }
     showSelection();
   });
@@ -1362,6 +1394,24 @@ cropMode = 'auto';
   applyRollBtn.title = t('neg.applyRollTip');
   applyRollBtn.disabled = otherRollCount === 0;
   clipRow.append(quickCopyBtn, quickPasteBtn, applyRollBtn);
+  const rollOptsRow = document.createElement('div');
+  rollOptsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11px;color:var(--muted,#a6a29a);margin-top:4px;';
+  const makeRollOpt = (label: string, checked: boolean): HTMLInputElement => {
+    const lbl = document.createElement('label');
+    lbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = checked;
+    lbl.append(cb, document.createTextNode(label));
+    rollOptsRow.append(lbl);
+    return cb;
+  };
+  const rollIncBase = makeRollOpt(t('neg.rollIncludeBase'), true);
+  const rollIncGeom = makeRollOpt(t('neg.rollIncludeGeom'), false);
+  const rollIncCrop = makeRollOpt(t('neg.rollIncludeCrop'), false);
+  const rollSummaryEl = document.createElement('output');
+  rollSummaryEl.className = 'kr-neg-roll-summary';
+  rollSummaryEl.hidden = true;
+  rollSummaryEl.style.cssText = 'display:block;font-size:11px;line-height:1.4;padding:6px 8px;margin-top:4px;border-radius:4px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);color:var(--fg,#ece9e2);';
 
   const updatePresetUi = (selectId?: string): void => {
     const prevId = selectId ?? presetSelect.value;
@@ -1575,12 +1625,28 @@ cropMode = 'auto';
     copyNegativeSettings(snap);
     quickPasteBtn.disabled = false;
     const look = extractPresetValues(snap);
+    const includeBase = rollIncBase.checked && !isUnmeasuredFilmBase(snap.filmBase);
+    const includeGeom = rollIncGeom.checked;
+    const includeCrop = rollIncCrop.checked && Boolean(snap.crop);
+    const extras = {
+      ...(includeBase ? { filmBase: snap.filmBase } : {}),
+      ...(includeGeom ? {
+        geometry: {
+          quarterTurns: snap.quarterTurns,
+          mirrorX: snap.mirrorX,
+          mirrorY: snap.mirrorY,
+          straighten: snap.straighten,
+        },
+      } : {}),
+      ...(includeCrop ? { crop: snap.crop } : {}),
+    };
     try {
       await writeSidecar().catch(() => {});
       const res = await applyLookToRollSidecars(
         targets.map(f => f.id),
         look,
         (done, total) => { status.textContent = t('neg.status.rollUpdating', { done, total }); },
+        extras,
       );
       showOriginalNegative = false;
       negativeViewButton.textContent = t('neg.viewOrig');
@@ -1588,6 +1654,18 @@ cropMode = 'auto';
       defaultPosCb.checked = true;
       updateDefaultViewLabel();
       schedule();
+      const parts: string[] = [
+        activeConversionMode === 'calibrated' ? 'Kalibrert' : activeConversionMode === 'profile' ? 'Filmprofil' : 'Auto',
+        colorMode.value,
+        `EV ${snap.exposure >= 0 ? '+' : ''}${snap.exposure.toFixed(1)}`,
+        `γ ${snap.gamma.toFixed(2)}`,
+      ];
+      if (snap.useMotifBox) parts.push('ROI');
+      if (includeBase) parts.push(`${t('neg.rollIncludeBase')} ${snap.filmBase.join('/')}`);
+      if (includeGeom) parts.push(`${t('neg.rollIncludeGeom')} ${snap.straighten.toFixed(1)}°`);
+      if (includeCrop) parts.push(t('neg.rollIncludeCrop'));
+      rollSummaryEl.textContent = t('neg.rollSummary', { n: res.saved, parts: parts.join(' · ') });
+      rollSummaryEl.hidden = false;
       status.textContent = res.failed === 0
         ? t('neg.rollApplyOk', { n: res.saved })
         : t('neg.rollApplyPartial', { saved: res.saved, failed: res.failed });
@@ -1684,7 +1762,7 @@ cropMode = 'auto';
     }
   });
 
-  presetBox.append(convModeBar, profileSourceEl, filmRecEl, filmGrid, edgeBar, presetSelect, presetDesc, presetActions, clipRow, saveRollCopiesBtn, saveRollHint);
+  presetBox.append(convModeBar, profileSourceEl, filmRecEl, filmGrid, edgeBar, presetSelect, presetDesc, presetActions, clipRow, rollOptsRow, rollSummaryEl, saveRollCopiesBtn, saveRollHint);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {

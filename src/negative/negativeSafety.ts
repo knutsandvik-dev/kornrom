@@ -35,6 +35,73 @@ export function safeAutoBalanceMargin(baseMargin: number, straightenDeg: number)
 }
 
 /**
+ * Resizes a normalized crop rectangle while optionally locking the pixel aspect ratio (`lockedRatio = pxW / pxH`).
+ * Keeps the opposite corner/edge anchored and clamps cleanly inside [0..1] without distorting the ratio.
+ */
+export function resizeRectWithAspect(
+  dragRect: NormRect,
+  handle: string,
+  dx: number,
+  dy: number,
+  frameW: number,
+  frameH: number,
+  lockedRatio: number | null,
+  minSize = 0.02,
+): NormRect {
+  let x0 = dragRect.x;
+  let y0 = dragRect.y;
+  let x1 = dragRect.x + dragRect.w;
+  let y1 = dragRect.y + dragRect.h;
+
+  if (!lockedRatio || !Number.isFinite(lockedRatio) || lockedRatio <= 0 || frameW <= 0 || frameH <= 0) {
+    if (handle.includes('w')) x0 = Math.max(0, Math.min(x1 - minSize, x0 + dx));
+    if (handle.includes('e')) x1 = Math.min(1, Math.max(x0 + minSize, x1 + dx));
+    if (handle.includes('n')) y0 = Math.max(0, Math.min(y1 - minSize, y0 + dy));
+    if (handle.includes('s')) y1 = Math.min(1, Math.max(y0 + minSize, y1 + dy));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+
+  // Normalized ratio: normW / normH = (pxW / frameW) / (pxH / frameH) = lockedRatio * (frameH / frameW)
+  const normRatio = lockedRatio * (frameH / frameW);
+  const moveW = handle.includes('w');
+  const moveE = handle.includes('e');
+  const moveN = handle.includes('n');
+  const moveS = handle.includes('s');
+
+  const anchorX = moveW ? x1 : moveE ? x0 : (x0 + x1) / 2;
+  const anchorY = moveN ? y1 : moveS ? y0 : (y0 + y1) / 2;
+
+  const maxW = moveW ? anchorX : moveE ? 1 - anchorX : Math.min(anchorX, 1 - anchorX) * 2;
+  const maxH = moveN ? anchorY : moveS ? 1 - anchorY : Math.min(anchorY, 1 - anchorY) * 2;
+  const limitW = Math.max(minSize, Math.min(maxW, maxH * normRatio));
+  const minW = Math.min(limitW, Math.max(minSize, minSize * normRatio));
+
+  let nextW = dragRect.w;
+  if (moveW) nextW = dragRect.w - dx;
+  else if (moveE) nextW = dragRect.w + dx;
+  else if (moveN) nextW = (dragRect.h - dy) * normRatio;
+  else if (moveS) nextW = (dragRect.h + dy) * normRatio;
+
+  if ((moveW || moveE) && (moveN || moveS)) {
+    const wFromH = (moveN ? dragRect.h - dy : dragRect.h + dy) * normRatio;
+    nextW = Math.abs(nextW - dragRect.w) >= Math.abs(wFromH - dragRect.w) ? nextW : wFromH;
+  }
+
+  nextW = Math.max(minW, Math.min(limitW, nextW));
+  const nextH = nextW / normRatio;
+
+  if (moveW) { x0 = anchorX - nextW; x1 = anchorX; }
+  else if (moveE) { x0 = anchorX; x1 = anchorX + nextW; }
+  else { x0 = anchorX - nextW / 2; x1 = anchorX + nextW / 2; }
+
+  if (moveN) { y0 = anchorY - nextH; y1 = anchorY; }
+  else if (moveS) { y0 = anchorY; y1 = anchorY + nextH; }
+  else { y0 = anchorY - nextH / 2; y1 = anchorY + nextH / 2; }
+
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
  * Inverse mapping of a normalized rectangle from a canvas rotated by `quarterTurns` * 90° CW
  * back to the unrotated source coordinate space (0..1).
  */
