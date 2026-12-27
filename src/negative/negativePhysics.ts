@@ -240,11 +240,14 @@ export function convertNegativePhysics(
   ];
   const linGain = Math.pow(2, ev);
 
-  // Soft shoulder in scene-linear light (smoothly compresses highlights above 0.82 without hard clip)
+  // Soft shadow toe in scene-linear light (~25/255 sRGB, keeps deep foliage open instead of pitch black)
+  const BLACK_TOE = 0.010;
+  // Soft shoulder in scene-linear light (smoothly compresses highlights above 0.72 without hard clip)
   const softShoulder = (x: number): number => {
-    if (x <= 0.82) return Math.max(0, x);
-    return 0.82 + 0.18 * (1 - Math.exp(-(x - 0.82) / 0.18));
+    if (x <= 0.72) return Math.max(0, x);
+    return 0.72 + 0.28 * (1 - Math.exp(-(x - 0.72) / 0.28));
   };
+  const applyDisplayToeShoulder = (x: number): number => BLACK_TOE + (1 - BLACK_TOE) * softShoulder(x);
 
   for (let i = 0; i < nPx; i++) {
     const s = i * 3;
@@ -264,8 +267,8 @@ export function convertNegativePhysics(
 
     if (curves && hBounds) {
       // Profilmodus: D-logE -> ekte additiv log-H EV -> scene-lineært lys (10^logH)
-      // 1.15 log10 (~3.8 steg displaykontrast) plasserer relH=0.50 rett på ~18% grått (sRGB ~127/255)!
-      const LOG_SPAN = 1.15;
+      // 0.80 log10 gir mykere, luftigere filmkontrast (~½ steg snillere enn 1.15).
+      const LOG_SPAN = 0.80;
       const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
       const mapProf = (a: number, c: number): number => {
         const span = Math.max(0.08, hiC[c]! - loC[c]!);
@@ -274,19 +277,19 @@ export function convertNegativePhysics(
         // Normalisert relativ log-eksponering (0..1) + additiv EV-forskyvning
         const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]! + evLogShift * hBounds.invSpan[c]!;
         const linear = Math.max(0, (Math.pow(10, clamp(relH * LOG_SPAN, -2.5, 2.2)) - 1) * INV_SPAN_DEN);
-        return softShoulder(linear);
+        return applyDisplayToeShoulder(linear);
       };
       linR = mapProf(aR, 0);
       linG = mapProf(aG, 1);
       linB = mapProf(aB, 2);
     } else {
       // Ren tetthet -> transmittans (eksp. i lineært lys) -> ekte EV-multiplikasjon i scene-lineært lys
-      const LOG_SPAN = 1.15;
+      const LOG_SPAN = 0.80;
       const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
       const mapLin = (a: number, c: number): number => {
         const normD = clamp((a - loC[c]!) * invSpanLin[c]!, 0, 1.35);
         const scene = Math.max(0, (Math.pow(10, normD * LOG_SPAN) - 1) * INV_SPAN_DEN);
-        return softShoulder(scene * linGain);
+        return applyDisplayToeShoulder(scene * linGain);
       };
       linR = mapLin(aR, 0);
       linG = mapLin(aG, 1);
