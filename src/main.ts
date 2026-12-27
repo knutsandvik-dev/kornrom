@@ -11,6 +11,8 @@ import { openFilmrollWizard } from './negative/filmrollWizard';
 import "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import "./ui/tokens.css";
+import "./ui/themeLight.css";
+import "./ui/theme";
 import { BackupPanel } from "./ui/backupPanel";
 import "./ui/backupPanel.css";
 import { getMissingSummary, moveFolder, relinkRootFolder, relinkSubfolder, thumbUrl } from './api';

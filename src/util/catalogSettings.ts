@@ -15,7 +15,9 @@ export type CatalogSettingKey =
   | "proofing_bg"
   | "filmstrip_visible"
   | "filmstrip_height"
-  | "workflow_open";
+  | "workflow_open"
+  | "ui_theme"
+  | "ui_theme_accent";
 
 const KEY_MAP: ReadonlyArray<{ db: CatalogSettingKey; local: string; scalar?: boolean }> = [
   { db: "negative_user_presets", local: "kornrom.negative.filmPresets.v1" },
@@ -30,6 +32,8 @@ const KEY_MAP: ReadonlyArray<{ db: CatalogSettingKey; local: string; scalar?: bo
   { db: "filmstrip_visible", local: "kornrom.filmstrip.visible.v1", scalar: true },
   { db: "filmstrip_height", local: "kornrom.filmstrip.height.v1", scalar: true },
   { db: "workflow_open", local: "kornrom.ui31.open.v1" },
+  { db: "ui_theme", local: "kornrom.theme.v1", scalar: true },
+  { db: "ui_theme_accent", local: "kornrom.themeAccent.v1", scalar: true },
 ];
 
 const listeners = new Set<() => void>();
