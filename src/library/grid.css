@@ -3,12 +3,12 @@
 .cell.primary .thumb { outline-width: 3px; outline-offset: -3px; }
 .cell.selected:not(.primary) .thumb { outline-color: rgba(201, 162, 107, 0.7); }
 
-/* UI6B-LABEL-FIX: plasser RAW+JPG-merke nederst til venstre så det ikke dekker filtype eller avkrysningsboks */
+/* UI6B-LABEL-FIX: plasser RAW+JPG-merke øverst til venstre så stjerner nederst ikke overlapper */
 .kr-pair-toggle[aria-pressed="true"] { border-color: var(--accent, #c9a26b); }
 .cell .thumb { position: relative; }
 .cell .kr-pair-label {
     position: absolute;
-    bottom: 4px;
+    top: 4px;
     left: 4px;
     z-index: 6;
     padding: 2px 5px;

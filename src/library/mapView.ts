@@ -767,9 +767,17 @@ export function openMapDialog(opts: MapViewOptions): void {
       const lon = worldXToLon(cx + (ev.clientX - rect.left - rect.width / 2), zoom);
       const ids = targetPhotoIds();
       if (ids.length) {
-        await setFileGps(ids, lat, lon).catch(() => {});
-        placingMode = false;
-        await applySavedFeedback(ids, lat, lon);
+        try {
+          await setFileGps(ids, lat, lon);
+          placingMode = false;
+          await applySavedFeedback(ids, lat, lon);
+        } catch (err) {
+          placingMode = false;
+          syncPlaceBox();
+          reverseLabel.hidden = false;
+          reverseLabel.textContent = String(err);
+          reverseLabel.classList.add("is-error");
+        }
       }
     }
   });
@@ -833,21 +841,43 @@ export function openMapDialog(opts: MapViewOptions): void {
     if (!ids.length) return;
     try {
       await setFileGps(ids, centerLat, centerLon);
+      reverseLabel.classList.remove("is-error");
       await applySavedFeedback(ids, centerLat, centerLon);
-    } catch { /* ignore invalid */ }
+    } catch (err) {
+      reverseLabel.hidden = false;
+      reverseLabel.classList.add("is-error");
+      reverseLabel.textContent = String(err);
+    }
   });
 
   coordSaveBtn.addEventListener("click", async () => {
     const ids = targetPhotoIds();
     const m = coordInput.value.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
-    if (!ids.length || !m) return;
+    if (!ids.length) return;
+    if (!m) {
+      reverseLabel.hidden = false;
+      reverseLabel.classList.add("is-error");
+      reverseLabel.textContent = "Ugyldige koordinater (bruk f.eks. 59.91, 10.75)";
+      return;
+    }
     const lat = Number(m[1]);
     const lon = Number(m[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      reverseLabel.hidden = false;
+      reverseLabel.classList.add("is-error");
+      reverseLabel.textContent = "Koordinater utenfor gyldig område (−90..90, −180..180)";
+      return;
+    }
     try {
       await setFileGps(ids, lat, lon);
       zoom = Math.max(zoom, 11);
+      reverseLabel.classList.remove("is-error");
       await applySavedFeedback(ids, lat, lon);
-    } catch { /* ignore invalid */ }
+    } catch (err) {
+      reverseLabel.hidden = false;
+      reverseLabel.classList.add("is-error");
+      reverseLabel.textContent = String(err);
+    }
   });
 
   clearGpsBtn.addEventListener("click", async () => {
@@ -859,7 +889,15 @@ export function openMapDialog(opts: MapViewOptions): void {
       { confirmLabel: t("map.clearGps"), cancelLabel: t("map.cancel"), danger: true },
     );
     if (!ok) return;
-    await clearFileGps(ids).catch(() => {});
+    try {
+      await clearFileGps(ids);
+      reverseLabel.classList.remove("is-error");
+    } catch (err) {
+      reverseLabel.hidden = false;
+      reverseLabel.classList.add("is-error");
+      reverseLabel.textContent = String(err);
+      return;
+    }
     selectedClusterItems = [];
     selectedClusterKey = null;
     reverseLabel.hidden = true;

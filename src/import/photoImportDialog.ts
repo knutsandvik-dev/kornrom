@@ -347,8 +347,9 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
           if (d.sameSize) selected.delete(d.relativePath);
         }
       }
-    } catch {
+    } catch (err) {
       duplicates = new Map();
+      summary.textContent = `Kunne ikke kontrollere duplikater: ${String(err)}`;
     }
   };
 

@@ -267,8 +267,8 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
     const hasTone =
       Math.abs(Number(exposure.value)) > 0.01 ||
       Math.abs(Number(gamma.value) - 1) > 0.01 ||
-      Number(balanceStrength.value) !== 35 ||
-      colorMode.value !== 'classic' ||
+      Number(balanceStrength.value) !== 0 ||
+      colorMode.value !== 'rawlinear' ||
       Math.abs(rgbShifts[0]) > 0.001 ||
       Math.abs(rgbShifts[1]) > 0.001 ||
       Math.abs(rgbShifts[2]) > 0.001;
@@ -946,6 +946,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       if (measuringBase) { endMeasure(); status.textContent = t('neg.measureAborted'); render(); return; }
       if (cropEditing) { if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) confirmVisual(); else cancelVisual(); }
       if (grayPicking) setGrayPicking(false);
+      if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
       if (colorPicking) setColorPicking(false);
       if (healPanel.isActive()) healPanel.setActive(false);
       modeBeforeMeasure = cropMode; cropMode = 'none'; measuringBase = true;
@@ -1414,6 +1415,9 @@ cropMode = 'auto';
   };
   physDarkBtn.addEventListener('click', () => {
     if (!rawLinear) { status.textContent = t('neg.phys.pickNeedRaw'); return; }
+    if (grayPicking) setGrayPicking(false);
+    if (colorPicking) setColorPicking(false);
+    if (measuringBase) endMeasure();
     physPickMode = physPickMode === 'dark' ? null : 'dark';
     canvas.style.cursor = physPickMode ? 'crosshair' : '';
     if (physPickMode) status.textContent = t('neg.phys.pickDark');
@@ -1421,6 +1425,9 @@ cropMode = 'auto';
   });
   physLightBtn.addEventListener('click', () => {
     if (!rawLinear) { status.textContent = t('neg.phys.pickNeedRaw'); return; }
+    if (grayPicking) setGrayPicking(false);
+    if (colorPicking) setColorPicking(false);
+    if (measuringBase) endMeasure();
     physPickMode = physPickMode === 'light' ? null : 'light';
     canvas.style.cursor = physPickMode ? 'crosshair' : '';
     if (physPickMode) status.textContent = t('neg.phys.pickLight');
@@ -2290,6 +2297,7 @@ cropMode = 'auto';
     onBeforeActivate: () => {
       if (measuringBase) endMeasure();
       if (grayPicking) setGrayPicking(false);
+      if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
       if (colorPicking) setColorPicking(false);
       if (showOriginalNegative) {
         showOriginalNegative = false;
@@ -2329,6 +2337,7 @@ cropMode = 'auto';
       }
       if (stepId !== 'color') {
         if (grayPicking) setGrayPicking(false);
+      if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
         if (colorPicking) setColorPicking(false);
       }
       if (stepId !== 'heal' && healPanel.isActive()) {

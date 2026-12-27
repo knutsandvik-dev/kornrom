@@ -859,7 +859,15 @@ export class LayoutModule {
           return;
         }
         ev.preventDefault();
-        this.close();
+        if (this.undoStack.length > 0) {
+          void darkConfirm(
+            t("lay.close"),
+            "Du har ulagrede endringer i Layout. Vil du lukke uten å lagre?",
+            { danger: true },
+          ).then((ok) => { if (ok) this.close(); });
+        } else {
+          this.close();
+        }
         return;
       }
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return;
@@ -870,6 +878,11 @@ export class LayoutModule {
       }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
         ev.preventDefault(); this.redo(); return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
+        ev.preventDefault();
+        this.openCatalogProjectsDialog();
+        return;
       }
       const k = ev.key.toLowerCase();
       if (k === "v") { this.setTool("select"); return; }
@@ -2163,7 +2176,7 @@ export class LayoutModule {
     nameInput.value = this.activeCatalogProjectName || this.pages[0]?.title || "";
     const saveNewBtn = document.createElement("button");
     saveNewBtn.type = "button";
-    saveNewBtn.className = "kr-lay-btn is-accent";
+    saveNewBtn.className = "kr-lay-btn is-primary";
     saveNewBtn.textContent = t("lay.cat.saveNew");
     const updateBtn = document.createElement("button");
     updateBtn.type = "button";

@@ -84,6 +84,8 @@ export function createHealPanel(opts: {
   radius.max = '0.035';
   radius.step = '0.002';
   radius.value = '0.01';
+  radius.dataset.displayScale = '1000';
+  radius.setAttribute('aria-label', t('nh.size'));
   const radiusOut = document.createElement('output');
   radiusOut.textContent = '10';
   radius.addEventListener('input', () => {

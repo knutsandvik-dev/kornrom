@@ -1380,9 +1380,12 @@ window.addEventListener("kornrom:open-in-editor", (ev: Event) => {
   });
 });
 
+const isModalOpen = (): boolean =>
+  Boolean(document.querySelector("dialog[open], .backup-overlay:not([hidden])"));
+
 document.addEventListener("keydown", (ev) => {
 
-  if (state.mode !== "library" || compareView.isOpen || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (state.mode !== "library" || compareView.isOpen || isModalOpen() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
 
   const target = ev.target;
 
@@ -1974,7 +1977,7 @@ void syncCatalogSettings();
 
   document.addEventListener("keydown", (ev) => {
 
-    if (exportDialog.isOpen) return;
+    if (exportDialog.isOpen || isModalOpen()) return;
 
     if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
 
@@ -2017,7 +2020,7 @@ void syncCatalogSettings();
 
   document.addEventListener("keydown", (ev) => {
 
-    if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "f") {
+    if (state.mode === "library" && !isModalOpen() && (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "f") {
 
       ev.preventDefault();
 
@@ -2067,7 +2070,8 @@ void syncCatalogSettings();
     const fbBar = document.getElementById("kr-startup-feedback-bar");
     const fbSend = document.getElementById("kr-startup-fb-send");
     const fbClose = document.getElementById("kr-startup-fb-close");
-    const key = "kornrom.fbBanner.dismissed.v0.3.0-beta.52";
+    const curVer = statusBar?.title?.split(" ")[1] || "current";
+    const key = `kornrom.fbBanner.dismissed.v${curVer}`;
     let dismissed = false;
     try { dismissed = localStorage.getItem(key) === "1"; } catch { dismissed = false; }
     if (fbBar && !dismissed) {
@@ -2373,7 +2377,7 @@ if (secondBtnForFs) {
 }
 
 document.addEventListener('keydown', ev => {
-  if (state.mode !== 'library' || reviewMode.active || slideshow.active) return;
+  if (state.mode !== 'library' || reviewMode.active || slideshow.active || isModalOpen()) return;
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
     const target = ev.target;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;

@@ -453,3 +453,6 @@ dialog.kr-map-dlg::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .kr-map-pin { transition: none; }
 }
+.is-error {
+  color: var(--error, #e07a6a) !important;
+}

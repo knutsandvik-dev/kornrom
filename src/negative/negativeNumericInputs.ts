@@ -6,12 +6,19 @@ function attachNumber(slider: HTMLInputElement): void {
   if (!slider.isConnected || !slider.closest('#kr-negative-dialog')) return;
   // Skjul eventuell gammel <output>-leseverdi ved siden av glidebryteren for å unngå doble tall.
   const label = slider.parentElement;
-  if (label) {
-    label.querySelectorAll<HTMLElement>(':scope > output').forEach((o) => {
-      o.style.display = 'none';
-      o.setAttribute('aria-hidden', 'true');
-    });
+  const linkedOut = label?.querySelector<HTMLElement>(':scope > output') ?? null;
+  if (linkedOut) {
+    linkedOut.style.display = 'none';
+    linkedOut.setAttribute('aria-hidden', 'true');
   }
+  const scaleAttr = Number(slider.dataset.displayScale);
+  const displayScale = Number.isFinite(scaleAttr) && scaleAttr > 0 ? scaleAttr : 1;
+  const formatVal = (rawVal: string): string => {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n)) return rawVal.replace('.', ',');
+    if (displayScale !== 1) return String(Math.round(n * displayScale));
+    return rawVal.replace('.', ',');
+  };
   let pair = pairs.get(slider);
   if (!pair) {
     const wrapper = document.createElement('span');
@@ -34,7 +41,7 @@ function attachNumber(slider: HTMLInputElement): void {
     field.style.setProperty('position', 'static', 'important');
     field.style.setProperty('pointer-events', 'auto', 'important');
     field.style.cssText += ';box-sizing:border-box;padding:2px 6px;border:1px solid rgba(255,255,255,0.22);border-radius:5px;background:#1a1a1a;color:#f0f0f0;text-align:right;font-variant-numeric:tabular-nums;font-size:11.5px;cursor:text;';
-    const sync = () => { if (document.activeElement !== field) field.value = slider.value.replace('.', ','); };
+    const sync = () => { if (document.activeElement !== field) field.value = formatVal(slider.value); };
     let skipBlur = false;
     const commit = () => {
       if (skipBlur) { skipBlur = false; sync(); return; }
@@ -42,6 +49,7 @@ function attachNumber(slider: HTMLInputElement): void {
       if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input)) { sync(); return; }
       let v = Number(input);
       if (!Number.isFinite(v)) { sync(); return; }
+      if (displayScale !== 1) v = v / displayScale;
       const min = slider.min === '' ? 0 : Number(slider.min);
       const max = slider.max === '' ? 100 : Number(slider.max);
       const step = slider.step === 'any' || slider.step === '' ? 0 : Number(slider.step);
@@ -71,7 +79,7 @@ function attachNumber(slider: HTMLInputElement): void {
   if (pair.wrapper.previousElementSibling !== slider || pair.wrapper.parentElement !== slider.parentElement) {
     slider.insertAdjacentElement('afterend', pair.wrapper);
   }
-  if (document.activeElement !== pair.field) pair.field.value = slider.value.replace('.', ',');
+  if (document.activeElement !== pair.field) pair.field.value = formatVal(slider.value);
 }
 function scanNumeric(): void {
   const dlg = document.querySelector<HTMLDialogElement>('#kr-negative-dialog[open]');
@@ -82,7 +90,7 @@ if (typeof document !== 'undefined') {
   let scheduled = false;
   let polling: number | null = null;
   const syncWatcher = () => {
-    const hasOpen = document.querySelector('dialog[open]') !== null;
+    const hasOpen = document.querySelector('#kr-negative-dialog[open]') !== null;
     if (hasOpen && polling === null) {
       scanNumeric();
       // Only poll while a dialog is actually open (programmatic value updates do not emit events).

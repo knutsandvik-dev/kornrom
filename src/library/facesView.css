@@ -58,6 +58,11 @@ dialog.kr-faces-dlg::backdrop {
   align-items: center;
   justify-content: center;
 }
+dialog.kr-faces-dlg button.is-active {
+  background: var(--accent-soft, rgba(201, 162, 107, 0.15));
+  border-color: var(--accent, #c9a26b);
+  color: var(--accent-text, #f0d7ae);
+}
 
 .kr-faces-body {
   display: grid;

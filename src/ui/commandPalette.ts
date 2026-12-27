@@ -120,9 +120,14 @@ export function initCommandPalette(getItems: () => CommandItem[]): { open: () =>
 
   window.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+      if (dialog.open) {
+        ev.preventDefault();
+        dialog.close();
+        return;
+      }
+      if (document.querySelector("dialog[open], .backup-overlay:not([hidden])")) return;
       ev.preventDefault();
-      if (dialog.open) dialog.close();
-      else open();
+      open();
     }
   });
 
