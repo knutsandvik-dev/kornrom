@@ -215,12 +215,17 @@ export async function openCullingDialog(host: CullingDialogHost): Promise<void> 
   }
 
   dlg.addEventListener("close", () => dlg.remove(), { once: true });
-  dlg.append(head, tabs, body);
+  const prog = document.createElement("progress");
+  prog.style.width = "100%";
+  prog.style.margin = "4px 0 8px";
+  dlg.append(head, tabs, prog, body);
+  dlg.setAttribute("aria-busy", "true");
   document.body.append(dlg);
   dlg.showModal();
 
   try {
     result = await cullingAnalyzeFiles(files.map((f) => f.id), 2, 6);
+    if (!dlg.open) return;
     scoreMap = new Map(result.scores.map((s) => [s.fileId, s.sharpness]));
     summary.textContent = t("cull.summary", {
       b: result.bursts.length,
@@ -229,6 +234,11 @@ export async function openCullingDialog(host: CullingDialogHost): Promise<void> 
     });
     render();
   } catch (err) {
+    if (!dlg.open) return;
     summary.textContent = String(err);
+    summary.classList.add("is-error");
+  } finally {
+    prog.remove();
+    dlg.removeAttribute("aria-busy");
   }
 }

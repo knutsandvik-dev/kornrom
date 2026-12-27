@@ -268,18 +268,22 @@ export function compileQuery(query: string): CompiledQuery {
   };
 }
 
-export const QUERY_HELP: [string, string][] = [
-  [t("qh.text.q"), t("qh.text.d")],
-  [t("qh.phrase.q"), t("qh.phrase.d")],
-  [t("qh.neg.q"), t("qh.neg.d")],
-  [t("qh.kw.q"), t("qh.kw.d")],
-  [t("qh.cam.q"), t("qh.cam.d")],
-  [t("qh.path.q"), t("qh.path.d")],
-  [t("qh.year.q"), t("qh.year.d")],
-  [t("qh.date.q"), t("qh.date.d")],
-  [t("qh.stars.q"), t("qh.stars.d")],
-  [t("qh.is.q"), t("qh.is.d")],
-  [t("qh.color.q"), t("qh.color.d")],
-  [t("qh.type.q"), t("qh.type.d")],
-  [t("qh.orient.q"), t("qh.orient.d")],
-];
+export function getQueryHelp(): [string, string][] {
+  return [
+    [t("qh.text.q"), t("qh.text.d")],
+    [t("qh.phrase.q"), t("qh.phrase.d")],
+    [t("qh.neg.q"), t("qh.neg.d")],
+    [t("qh.kw.q"), t("qh.kw.d")],
+    [t("qh.cam.q"), t("qh.cam.d")],
+    [t("qh.path.q"), t("qh.path.d")],
+    [t("qh.year.q"), t("qh.year.d")],
+    [t("qh.date.q"), t("qh.date.d")],
+    [t("qh.stars.q"), t("qh.stars.d")],
+    [t("qh.is.q"), t("qh.is.d")],
+    [t("qh.color.q"), t("qh.color.d")],
+    [t("qh.type.q"), t("qh.type.d")],
+    [t("qh.orient.q"), t("qh.orient.d")],
+  ];
+}
+/** @deprecated Use `getQueryHelp()` so translations stay fresh across runtime locale changes. */
+export const QUERY_HELP: [string, string][] = getQueryHelp();

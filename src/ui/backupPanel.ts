@@ -1,4 +1,5 @@
-import { ask, save } from "@tauri-apps/plugin-dialog";
+import { save } from "@tauri-apps/plugin-dialog";
+import { darkConfirm } from "./darkDialogs";
 import {
   listCatalogBackups,
   createManualCatalogBackup,
@@ -81,21 +82,19 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 }
 
 export class BackupPanel {
-  private overlay: HTMLDivElement;
+  private overlay: HTMLDialogElement;
   private content: HTMLDivElement;
   private notice: HTMLParagraphElement;
   private backupNowBtn: HTMLButtonElement;
   private exportBtn: HTMLButtonElement;
+  private prevFocus: Element | null = null;
 
   constructor() {
-    this.overlay = document.createElement("div");
+    this.overlay = document.createElement("dialog");
     this.overlay.className = "backup-overlay";
-    this.overlay.hidden = true;
+    this.overlay.setAttribute("aria-label", t("backup.title"));
     const panel = document.createElement("section");
     panel.className = "backup-panel";
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "true");
-    panel.setAttribute("aria-label", t("backup.title"));
 
     const header = el("div", "backup-header");
     const title = el("h2", undefined, t("backup.title"));
@@ -141,10 +140,11 @@ export class BackupPanel {
     this.overlay.addEventListener("click", (event) => {
       if (event.target === this.overlay) this.close();
     });
-    document.addEventListener("keydown", (event) => {
-      if (this.overlay.hidden || event.key !== "Escape") return;
-      if (document.querySelector("dialog.backup-dialog[open]")) return;
-      this.close();
+    this.overlay.addEventListener("close", () => {
+      if (this.prevFocus instanceof HTMLElement && this.prevFocus.isConnected) {
+        this.prevFocus.focus();
+      }
+      this.prevFocus = null;
     });
   }
 
@@ -203,13 +203,14 @@ export class BackupPanel {
   }
 
   open(): void {
+    this.prevFocus = document.activeElement;
     this.clearNotice();
-    this.overlay.hidden = false;
+    if (!this.overlay.open) this.overlay.showModal();
     void this.refresh();
   }
 
   close(): void {
-    this.overlay.hidden = true;
+    if (this.overlay.open) this.overlay.close();
   }
 
   async refresh(clearBanner = true): Promise<void> {
@@ -260,10 +261,7 @@ export class BackupPanel {
         const cancelButton = el("button", "backup-action", t("backup.cancelPendingBtn"));
         cancelButton.type = "button";
         cancelButton.addEventListener("click", async () => {
-          const ok = await ask(t("backup.cancelPendingMsg"), {
-            title: t("backup.cancelPendingTitle"),
-            kind: "warning",
-          });
+          const ok = await darkConfirm(t("backup.cancelPendingTitle"), t("backup.cancelPendingMsg"), { danger: true });
           if (!ok) return;
           cancelButton.disabled = true;
           try {
@@ -365,10 +363,7 @@ export class BackupPanel {
           : t("backup.restoreTip");
         restoreButton.addEventListener("click", async () => {
           const label = date ? fmtDate(date) : backup.name;
-          const ok = await ask(
-            t("backup.restoreAskMsg", { date: label }),
-            { title: t("backup.restoreAskTitle"), kind: "warning" },
-          );
+          const ok = await darkConfirm(t("backup.restoreAskTitle"), t("backup.restoreAskMsg", { date: label }), { danger: true });
           if (!ok) return;
           restoreButton.disabled = true;
           try {
@@ -388,10 +383,7 @@ export class BackupPanel {
           deleteButton.title = t("backup.deleteTip");
           deleteButton.addEventListener("click", async () => {
             const label = date ? fmtDate(date) : backup.name;
-            const ok = await ask(t("backup.deleteAskMsg", { date: label }), {
-              title: t("backup.deleteAskTitle"),
-              kind: "warning",
-            });
+            const ok = await darkConfirm(t("backup.deleteAskTitle"), t("backup.deleteAskMsg", { date: label }), { danger: true });
             if (!ok) return;
             deleteButton.disabled = true;
             try {

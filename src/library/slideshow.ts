@@ -33,6 +33,7 @@ export class Slideshow {
   private readonly bar = document.createElement("div");
   private readonly playBtn: HTMLButtonElement;
   private readonly shuffleBtn: HTMLButtonElement;
+  private videoAbort: AbortController | null = null;
   private readonly loopBtn: HTMLButtonElement;
   private readonly infoBtn: HTMLButtonElement;
   private readonly intervalSel = document.createElement("select");
@@ -157,6 +158,8 @@ export class Slideshow {
   }
 
   private cleanup(): void {
+    this.videoAbort?.abort();
+    this.videoAbort = null;
     this.openState = false;
     window.clearInterval(this.timer);
     window.clearTimeout(this.idleTimer);
@@ -241,16 +244,21 @@ export class Slideshow {
     this.restartTimer();
     this.playBtn.textContent = t("slide.play");
     const abort = new AbortController();
+    this.videoAbort = abort;
     const banner = document.createElement("div");
     banner.className = "kr-ss-info";
     banner.style.cssText = "top:50%;left:50%;transform:translate(-50%,-50%);padding:16px 22px;font-size:14px;align-items:center;gap:10px;pointer-events:auto;z-index:20;background:rgba(15,15,18,0.92);border:1px solid rgba(255,255,255,0.2);";
     const msg = document.createElement("span");
     msg.textContent = t("slide.vidStarting");
+    const vidProg = document.createElement("progress");
+    vidProg.max = this.deck.length;
+    vidProg.value = 0;
+    vidProg.style.width = "160px";
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.textContent = t("action.cancel");
     cancel.addEventListener("click", () => abort.abort());
-    banner.append(msg, cancel);
+    banner.append(msg, vidProg, cancel);
     this.dialog.append(banner);
     try {
       const { blob, ext } = await exportSlideshowVideo({
@@ -261,7 +269,7 @@ export class Slideshow {
         kenBurns: true,
         showCaption: this.showInfo,
         signal: abort.signal,
-        onProgress: (i, n) => { msg.textContent = t("slide.vidProgress", { i, n }); },
+        onProgress: (i, n) => { msg.textContent = t("slide.vidProgress", { i, n }); vidProg.max = n; vidProg.value = i; },
       });
       if (!abort.signal.aborted && blob.size > 0) {
         const url = URL.createObjectURL(blob);

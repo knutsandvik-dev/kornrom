@@ -1,15 +1,17 @@
-﻿.backup-overlay:not([hidden]) {
-  position: fixed;
-  inset: 0;
-  z-index: 10000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+﻿dialog.backup-overlay {
+  padding: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  width: min(660px, 92vw);
+  background: transparent;
+  overflow: visible;
+}
+dialog.backup-overlay::backdrop {
   background: rgba(8, 8, 8, 0.72);
   backdrop-filter: blur(4px);
 }
-
-.backup-overlay[hidden] {
+dialog.backup-overlay:not([open]) {
   display: none;
 }
 

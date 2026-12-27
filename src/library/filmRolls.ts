@@ -411,6 +411,10 @@ export class FilmRollsPanel {
       if (!dest) return;
       go.disabled = true;
       go.textContent = t("roll.sheet.saving");
+      d.setAttribute("aria-busy", "true");
+      const sheetProg = document.createElement("progress");
+      sheetProg.style.width = "100%";
+      form.append(sheetProg);
       try {
         const res = await invoke<{ path: string; pages: number; frames: number; skipped: number }>(
           "export_film_roll_contact_sheet",
@@ -429,6 +433,8 @@ export class FilmRollsPanel {
         err.textContent = errorText(e);
         err.hidden = false;
       } finally {
+        sheetProg.remove();
+        d.removeAttribute("aria-busy");
         go.disabled = false;
         go.textContent = t("roll.sheet.save");
       }

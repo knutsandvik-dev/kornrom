@@ -146,6 +146,9 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const summary = document.createElement("p");
   summary.className = "kr22-summary";
   summary.setAttribute("aria-live", "polite");
+  const busyBar = document.createElement("progress");
+  busyBar.hidden = true;
+  busyBar.style.width = "100%";
 
   const copy = document.createElement("button");
   copy.type = "button";
@@ -156,9 +159,9 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   close.textContent = t("import.closeBtn");
   const foot = document.createElement("div");
   foot.className = "kr22-actions";
-  foot.append(copy, close);
+  foot.append(close, copy);
 
-  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, filmTagRow, choose, list, summary, foot);
+  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, filmTagRow, choose, list, summary, busyBar, foot);
   document.body.append(dialog);
 
   let source = "";
@@ -225,6 +228,8 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     none.disabled = busy || files.length === 0;
     sourceBtn.disabled = destBtn.disabled = busy;
     close.disabled = busy;
+    busyBar.hidden = !busy;
+    dialog.setAttribute("aria-busy", String(busy));
   };
 
   const render = (resetThumbs = false): void => {

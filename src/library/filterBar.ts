@@ -7,7 +7,7 @@ import "./filterBar.css";
 import type { FileEntry } from "../api";
 import { t } from "../i18n";
 import { LABELS } from "./marks";
-import { QUERY_HELP, compileQuery, type CompiledQuery } from "./query";
+import { getQueryHelp, compileQuery, type CompiledQuery } from "./query";
 import { SORT_OPTIONS, isSortKey, sortFiles, type SortKey } from "./sorting";
 
 export interface FilterState {
@@ -176,7 +176,7 @@ export class FilterBar {
     this.help.className = "filter-help";
     this.help.hidden = true;
     const table = document.createElement("table");
-    for (const [ex, what] of QUERY_HELP) {
+    for (const [ex, what] of getQueryHelp()) {
       const tr = document.createElement("tr");
       const a = document.createElement("td");
       const code = document.createElement("code");

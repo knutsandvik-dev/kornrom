@@ -3560,7 +3560,14 @@ export class LayoutModule {
         extraTexts, slots,
       };
     });
-    this.exportBtn.disabled = true; this.statusEl.textContent = t("lay.exporting");
+    this.exportBtn.disabled = true;
+    this.statusEl.textContent = t("lay.exporting");
+    this.dialog.setAttribute("aria-busy", "true");
+    const pdfProg = document.createElement("progress");
+    pdfProg.style.width = "120px";
+    pdfProg.style.verticalAlign = "middle";
+    pdfProg.style.marginLeft = "8px";
+    this.statusEl.after(pdfProg);
     try {
       const saved = await exportPrintLayoutPdf({
         outputPath: out, pageWMm: pageW, pageHMm: pageH, bleedMm: this.bleedMm,
@@ -3578,6 +3585,10 @@ export class LayoutModule {
     } catch (err) {
       this.statusEl.textContent = t("lay.exportErr", { err: String(err) });
       this.host.status(t("lay.exportErr", { err: String(err) }), true);
-    } finally { this.exportBtn.disabled = false; }
+    } finally {
+      pdfProg.remove();
+      this.dialog.removeAttribute("aria-busy");
+      this.exportBtn.disabled = false;
+    }
   }
 }

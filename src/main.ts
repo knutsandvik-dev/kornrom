@@ -43,7 +43,7 @@ import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
 
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 
 import {
 
@@ -1221,12 +1221,11 @@ el("grid").addEventListener("contextmenu", (ev) => {
     items.push({
       label: t("main.ctx.vcDelete", { name: vcName }),
       action: () => {
-        void ask(t("vc.deleteMsg", { name: vcName }), {
-          title: t("vc.deleteTitle"),
-          kind: "warning",
-          okLabel: t("vc.deleteOk"),
-          cancelLabel: t("action.cancel"),
-        }).then(async (ok) => {
+        void darkConfirm(
+          t("vc.deleteTitle"),
+          t("vc.deleteMsg", { name: vcName }),
+          { danger: true, confirmLabel: t("vc.deleteOk"), cancelLabel: t("action.cancel") },
+        ).then(async (ok) => {
           if (!ok) return;
           try {
             await invoke("delete_virtual_copy", { id: vcId });
@@ -1576,9 +1575,10 @@ async function toggleSubfolders(root: RootInfo): Promise<void> {
 
   if (!include) {
 
-    const ok = await ask(
+    const ok = await darkConfirm(
+      t("main.sub.removeTitle"),
       t("main.sub.removeMsg", { name: root.name }),
-      { title: t("main.sub.removeTitle"), kind: "warning", okLabel: t("main.sub.continue"), cancelLabel: t("action.cancel") },
+      { danger: true, confirmLabel: t("main.sub.continue"), cancelLabel: t("action.cancel") },
     );
 
     if (!ok) return;
@@ -1605,9 +1605,10 @@ async function toggleSubfolders(root: RootInfo): Promise<void> {
 
 async function removeRoot(root: RootInfo): Promise<void> {
 
-  const ok = await ask(
+  const ok = await darkConfirm(
+    t("main.root.removeTitle"),
     t("main.root.removeMsg", { name: root.name, path: root.path }),
-    { title: t("main.root.removeTitle"), kind: "warning", okLabel: t("main.root.removeOk"), cancelLabel: t("action.cancel") },
+    { danger: true, confirmLabel: t("main.root.removeOk"), cancelLabel: t("action.cancel") },
   );
 
   if (!ok) return;
@@ -2433,6 +2434,7 @@ el('library-view').querySelector('.toolbar')?.append(negativeButton);
 // Paste negative settings to selected photos, or all visible photos after confirmation.
 const pasteNegativeButton = document.createElement('button');
 pasteNegativeButton.type = 'button'; pasteNegativeButton.className = 'small';
+pasteNegativeButton.dataset.tbGroup = 'negative';
 pasteNegativeButton.textContent = t('main.pasteNeg');
 pasteNegativeButton.addEventListener('click', async () => {
   const selected = selectedFiles();
@@ -2447,6 +2449,7 @@ pasteNegativeButton.addEventListener('click', async () => {
 });
 const pasteAllNegativeButton = document.createElement('button');
 pasteAllNegativeButton.type = 'button'; pasteAllNegativeButton.className = 'small';
+pasteAllNegativeButton.dataset.tbGroup = 'negative';
 pasteAllNegativeButton.textContent = t('main.pasteNegAll');
 pasteAllNegativeButton.title = t('main.pasteNegAllTip');
 pasteAllNegativeButton.addEventListener('click', async () => {
@@ -2461,6 +2464,7 @@ el('library-view').querySelector('.toolbar')?.append(pasteNegativeButton, pasteA
 // KR-ROLL-BASE-V1: Paste ONLY film base, preserving per-image geometry and tone settings.
 const pasteBaseButton = document.createElement('button');
 pasteBaseButton.type = 'button'; pasteBaseButton.className = 'small';
+pasteBaseButton.dataset.tbGroup = 'negative';
 pasteBaseButton.textContent = t('main.pasteBase');
 pasteBaseButton.addEventListener('click', async () => {
   const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));

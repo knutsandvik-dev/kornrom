@@ -211,6 +211,11 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   leftGroup.append(toolbarLabel);
 
   const classifyButton = (btn: HTMLButtonElement): 'left' | 'right' | 'more' => {
+    const explicitSlot = btn.dataset.negSlot;
+    if (explicitSlot === 'left' || explicitSlot === 'right' || explicitSlot === 'more') {
+      if (btn.dataset.negAction === 'exportPng') btn.classList.add('is-primary');
+      return explicitSlot;
+    }
     const txt = (btn.textContent ?? '').trim().toLowerCase();
     const is = (key: Parameters<typeof t>[0]) => txt === t(key).trim().toLowerCase();
     const starts = (key: Parameters<typeof t>[0]) => txt.startsWith(t(key).trim().toLowerCase());
@@ -291,11 +296,21 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     if (boundSample) {
       proxySampleBtn.textContent = boundSample.textContent || t('neg.measureBase');
       proxySampleBtn.disabled = boundSample.disabled;
+      proxySampleBtn.title = boundSample.title;
+      const ap = boundSample.getAttribute('aria-pressed');
+      if (ap !== null) proxySampleBtn.setAttribute('aria-pressed', ap);
+      else proxySampleBtn.removeAttribute('aria-pressed');
+      proxySampleBtn.classList.toggle('active', boundSample.classList.contains('active'));
       boundSample.hidden = true; // unngå duplisert knapp i bunnlinjen
     }
     if (boundSmart) {
       proxySmartBtn.textContent = boundSmart.textContent || t('neg.smartConvert');
       proxySmartBtn.disabled = boundSmart.disabled;
+      proxySmartBtn.title = boundSmart.title;
+      const ap = boundSmart.getAttribute('aria-pressed');
+      if (ap !== null) proxySmartBtn.setAttribute('aria-pressed', ap);
+      else proxySmartBtn.removeAttribute('aria-pressed');
+      proxySmartBtn.classList.toggle('active', boundSmart.classList.contains('active'));
       boundSmart.hidden = true; // unngå duplisert knapp i bunnlinjen
     }
     step1Quick.hidden = proxySampleBtn.hidden && proxySmartBtn.hidden;
