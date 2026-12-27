@@ -227,20 +227,19 @@ export function convertWithFilmProfile(
       if (x > 0.92) {
         x = 0.92 + 0.08 * (1 - Math.exp(-(x - 0.92) / 0.08));
       }
-      // Kontrast-S-kurve for ekte dype skygger og ren glød i lyset (som Kalibrert)
+      // Moderat S-kurve for rene skygger uten å overmette mellomtonene (nærmere Kalibrert)
       const cVal = Math.min(1, x);
       const sCurve = cVal * cVal * (3 - 2 * cVal);
-      const contrasted = cVal * 0.55 + sCurve * 0.45;
+      const contrasted = cVal * 0.72 + sCurve * 0.28;
       lut[k] = Math.round(255 * Math.pow(contrasted, invGamma));
     }
     return lut;
   });
 
-  // Steg 3: fargemetnings-/krysstale-gjenoppretting (tilpasset hvit LED-lysplate)
+  // Steg 3: kjør LUT-oppslag før fargeforankring (uten tidlig metningsboost som ellers forsterkes av steg 4)
   // Kombinerer -1/ln(10) og (LUT_N - 1)/D_MAX i én konstant for færre operasjoner per piksel.
   const logToLut = NEG_INV_LN10 * dScale;
   const maxLutIdx = LUT_N - 1;
-  const satBoost = 1.45;
   const lR = luts[0]!, lG = luts[1]!, lB = luts[2]!;
   const ibR = invBase[0], ibG = invBase[1], ibB = invBase[2];
   const out = new Uint8ClampedArray(nPx * 4);
@@ -253,13 +252,9 @@ export function convertWithFilmProfile(
     const iR = tR <= 1e-5 ? maxLutIdx : Math.min(maxLutIdx, Math.max(0, (Math.log(tR) * logToLut + 0.5) | 0));
     const iG = tG <= 1e-5 ? maxLutIdx : Math.min(maxLutIdx, Math.max(0, (Math.log(tG) * logToLut + 0.5) | 0));
     const iB = tB <= 1e-5 ? maxLutIdx : Math.min(maxLutIdx, Math.max(0, (Math.log(tB) * logToLut + 0.5) | 0));
-    const r = lR[iR]!;
-    const g = lG[iG]!;
-    const b = lB[iB]!;
-    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    out[o] = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
-    out[o + 1] = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
-    out[o + 2] = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
+    out[o] = lR[iR]!;
+    out[o + 1] = lG[iG]!;
+    out[o + 2] = lB[iB]!;
     out[o + 3] = 255;
   }
 
@@ -309,11 +304,18 @@ export function convertWithFilmProfile(
     }
     return u8;
   });
+  // Steg 5: svært forsiktig metningsgjenoppretting (1.06) ETTER kanalforankring — matcher
+  // den rolige, naturlige fargemetningen i Kalibrert uten neon-grønt/rosa/blått.
+  const satBoost = 1.06;
   const fR = outLuts[0]!, fG = outLuts[1]!, fB = outLuts[2]!;
   for (let o = 0; o < out.length; o += 4) {
-    out[o] = fR[out[o]!]!;
-    out[o + 1] = fG[out[o + 1]!]!;
-    out[o + 2] = fB[out[o + 2]!]!;
+    const r = fR[out[o]!]!;
+    const g = fG[out[o + 1]!]!;
+    const b = fB[out[o + 2]!]!;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    out[o] = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
+    out[o + 1] = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
+    out[o + 2] = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
   }
   return new ImageData(out, width, height);
 }
