@@ -143,9 +143,10 @@ export function computeSelfCalibrationSummary(samples: readonly CalibrationSampl
   const suggestedExposure = Math.round(clamp(avgExp + evNudge, -3, 3) * 10) / 10;
   const suggestedGamma = Math.round(clamp(avgGam + gammaNudge, 0.4, 2.5) * 20) / 20;
 
-  // Demping av gjennomsnittlig grønnstikk/varme inn i RGB-mellomtoner (skånsom 0.65-faktor).
-  const greenCorr = clamp(avgGreenBias * 0.65, -0.18, 0.18);
-  const warmthCorr = clamp(avgWarmthBias * 0.4, -0.15, 0.15);
+  // Ikke kompenser grønt løvverk/himmel fra 1–2 enkeltbilder! Bruk bare forsiktig
+  // gjennomsnittlig drift når minst 3 ulike scener er lagt til (maks ±0.05).
+  const greenCorr = n >= 3 ? clamp(avgGreenBias * 0.25, -0.05, 0.05) : 0;
+  const warmthCorr = n >= 3 ? clamp(avgWarmthBias * 0.2, -0.05, 0.05) : 0;
   const suggestedRgbMidtones: [number, number, number] = [
     round2(clamp(avgRgb[0] + warmthCorr * 0.5, -1, 1)),
     round2(clamp(avgRgb[1] - greenCorr, -1, 1)),

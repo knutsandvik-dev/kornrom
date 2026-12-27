@@ -32,6 +32,8 @@ describe('selfCalibration', () => {
     const s3 = analyzeReferenceImage(greenish, 'IMG_03.png', { filmLabel: 'UltraMax 400' });
 
     expect(s1.greenBias).toBeGreaterThan(0.05);
+    // Single nature/forest photo must NOT subtract green on its own
+    expect(computeSelfCalibrationSummary([s1]).suggestedRgbMidtones[1]).toBe(0);
     const summary = computeSelfCalibrationSummary([s1, s2, s3]);
     expect(summary.count).toBe(3);
     expect(summary.confidence).toBe('medium');

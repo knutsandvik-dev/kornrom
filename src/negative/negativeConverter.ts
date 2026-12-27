@@ -23,7 +23,7 @@ import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
 import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
-import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, learnReferencePairNow, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
+import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, learnReferencePairNow, referenceProfileCount, removeReferencePairAt, requestReferenceLearning, setReferenceProfileEnabled, type LinearAnalysisRegion, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
 import { darkConfirm, darkPrompt } from '../ui/darkDialogs';
 const ask = (message: string, opts?: { title?: string; kind?: string }): Promise<boolean> =>
@@ -1383,8 +1383,18 @@ cropMode = 'auto';
         rm.textContent = '×';
         rm.title = t('neg.selfCal.removeTip');
         rm.addEventListener('click', () => {
+          const prev = getSelfCalibrationSamples();
+          const idx = prev.findIndex((item) => item.id === s.id);
           removeSelfCalibrationSample(s.id);
+          if (idx >= 0 && referenceProfileCount() === prev.length) {
+            removeReferencePairAt(idx);
+          }
+          if (!hasReferenceProfile()) {
+            refCheck.checked = false;
+            refCheck.disabled = true;
+          }
           renderSelfCalUi();
+          schedule();
         });
         row.append(label, rm);
         return row;
@@ -1406,6 +1416,34 @@ cropMode = 'auto';
           ? t('neg.convCustom')
           : t('neg.convAuto')
   );
+
+  // Felles ROI-hjelper slik at BÅDE konvertering og referanselæring bruker nøyaktig samme filmrute
+  // (uten sorte/oransje filmkanter utenfor utsnittet).
+  const buildLinearRegion = (): LinearAnalysisRegion | undefined => {
+    if (!rawLinear || !rawRoiCheck.checked || !visualRect || visualRect.w <= 0.02 || visualRect.h <= 0.02) {
+      return undefined;
+    }
+    const scratchRoi = document.createElement('canvas');
+    scratchRoi.width = rawLinear.width;
+    scratchRoi.height = rawLinear.height;
+    const transformed = document.createElement('canvas');
+    const roiCtx = transformed.getContext('2d');
+    if (!roiCtx) {
+      scratchRoi.width = 0; scratchRoi.height = 0;
+      transformed.width = 0; transformed.height = 0;
+      return undefined;
+    }
+    const matrix = drawGeometry(roiCtx, scratchRoi, geometry);
+    const out: LinearAnalysisRegion = {
+      rect: { ...visualRect },
+      matrix,
+      outputWidth: transformed.width,
+      outputHeight: transformed.height,
+    };
+    scratchRoi.width = 0; scratchRoi.height = 0;
+    transformed.width = 0; transformed.height = 0;
+    return out;
+  };
 
   const addCurrentAsReference = (): void => {
     if (!source || !canvas.width || !canvas.height) {
@@ -1429,7 +1467,7 @@ cropMode = 'auto';
     });
     const list = addSelfCalibrationSample(sample);
     if (rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
-      const learned = learnReferencePairNow(rawLinear, base, img, undefined, activeConversionMode === 'custom');
+      const learned = learnReferencePairNow(rawLinear, base, img, buildLinearRegion(), activeConversionMode === 'custom');
       if (learned) {
         refCheck.disabled = false;
         if (activeConversionMode === 'custom') refCheck.checked = true;
@@ -1474,7 +1512,7 @@ cropMode = 'auto';
         const sample = analyzeReferenceImage(img, file.name, { filmLabel: `${currentFilmLabel()} (fil)` });
         addSelfCalibrationSample(sample);
         if (rawLinear && source && rawLinear.width === source.width && rawLinear.height === source.height) {
-          const learned = learnReferencePairNow(rawLinear, base, img, undefined, activeConversionMode === 'custom');
+          const learned = learnReferencePairNow(rawLinear, base, img, buildLinearRegion(), activeConversionMode === 'custom');
           if (learned) {
             refCheck.disabled = false;
             if (activeConversionMode === 'custom') refCheck.checked = true;
@@ -2533,18 +2571,7 @@ if (colorMode.value === 'rawlinear') {
   } else {
     linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
       ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
-          rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-            ? (() => {
-                const scratchRoi = document.createElement('canvas');
-                scratchRoi.width = rawLinear.width; scratchRoi.height = rawLinear.height;
-                const transformed = document.createElement('canvas');
-                const roiCtx = transformed.getContext('2d');
-                if (!roiCtx) return undefined;
-                const matrix = drawGeometry(roiCtx, scratchRoi, geometry);
-                return { rect: { ...visualRect }, matrix,
-                  outputWidth: transformed.width, outputHeight: transformed.height };
-              })()
-            : undefined)
+          buildLinearRegion())
       : null;
   }
   linearInfo = linearResult ? linearResult.info : t('neg.rawLinearFallback');

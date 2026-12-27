@@ -414,6 +414,13 @@ loadProfile();
 onCatalogSettingsSynced(loadProfile);
 
 export function referenceProfileCount(): number { return pairProfiles.length; }
+export function removeReferencePairAt(index: number): void {
+  if (index < 0 || index >= pairProfiles.length) return;
+  pairProfiles.splice(index, 1);
+  learnedProfile = combinePairs(pairProfiles);
+  if (!learnedProfile) profileEnabled = false;
+  saveProfile();
+}
 export function clearReferenceProfile(): void {
   pairProfiles.length = 0;
   learnedProfile = null;
