@@ -227,10 +227,10 @@ export function convertWithFilmProfile(
       if (x > 0.92) {
         x = 0.92 + 0.08 * (1 - Math.exp(-(x - 0.92) / 0.08));
       }
-      // Moderat S-kurve for rene skygger uten å overmette mellomtonene (nærmere Kalibrert)
+      // Svært mild S-kurve for åpne skygger og nøytral kontrast (nærmest mulig Kalibrert)
       const cVal = Math.min(1, x);
       const sCurve = cVal * cVal * (3 - 2 * cVal);
-      const contrasted = cVal * 0.72 + sCurve * 0.28;
+      const contrasted = cVal * 0.85 + sCurve * 0.15;
       lut[k] = Math.round(255 * Math.pow(contrasted, invGamma));
     }
     return lut;
@@ -282,40 +282,35 @@ export function convertWithFilmProfile(
     }
     return 255;
   };
-  const chLo = [0, 1, 2].map((c) => (hCount > 16 ? histPct(outHist[c]!, 0.02) : 0));
-  const chHi = [0, 1, 2].map((c) => (hCount > 16 ? Math.max(chLo[c]! + 32, histPct(outHist[c]!, 0.98)) : 255));
+  const chLo = [0, 1, 2].map((c) => (hCount > 16 ? histPct(outHist[c]!, 0.01) : 0));
+  const chHi = [0, 1, 2].map((c) => (hCount > 16 ? Math.max(chLo[c]! + 32, histPct(outHist[c]!, 0.99)) : 255));
   const chMidN = [0, 1, 2].map((c) => {
     const m = hCount > 16 ? histPct(outHist[c]!, 0.5) : 128;
     return Math.max(0.12, Math.min(0.88, (m - chLo[c]!) / (chHi[c]! - chLo[c]!)));
   });
-  // Luminansvektet felles mellomtone + mild rød/blå-balanse for å fjerne grønn/gul-tint fra hvit LED
-  const midTarget = Math.max(0.25, Math.min(0.75, 0.25 * chMidN[0]! + 0.45 * chMidN[1]! + 0.30 * chMidN[2]!));
-  const MID_STRENGTH = 0.65;
+  // Skånsom luminansvektet mellomtonebalanse (0.18, maks ±8 % gamma):
+  // Forrige 0.65-faktor presset grønne enger/trær over i lilla/magenta i skygger og skjorte.
+  const midTarget = Math.max(0.25, Math.min(0.75, 0.2126 * chMidN[0]! + 0.7152 * chMidN[1]! + 0.0722 * chMidN[2]!));
+  const MID_STRENGTH = 0.18;
   const outLuts = [0, 1, 2].map((c) => {
     const lo = chLo[c]!;
     const hi = chHi[c]!;
     const invSpan = 1 / (hi - lo);
     const tgt = chMidN[c]! + (midTarget - chMidN[c]!) * MID_STRENGTH;
-    const chGamma = Math.max(0.78, Math.min(1.28, Math.log(tgt) / Math.log(chMidN[c]!)));
+    const chGamma = Math.max(0.92, Math.min(1.08, Math.log(tgt) / Math.log(chMidN[c]!)));
     const u8 = new Uint8Array(256);
     for (let v = 0; v < 256; v++) {
       const t = Math.max(0, Math.min(1, (v - lo) * invSpan));
-      u8[v] = Math.max(0, Math.min(255, Math.round(250 * Math.pow(t, chGamma))));
+      u8[v] = Math.max(0, Math.min(255, Math.round(4 + 242 * Math.pow(t, chGamma))));
     }
     return u8;
   });
-  // Steg 5: svært forsiktig metningsgjenoppretting (1.06) ETTER kanalforankring — matcher
-  // den rolige, naturlige fargemetningen i Kalibrert uten neon-grønt/rosa/blått.
-  const satBoost = 1.06;
+  // Steg 5: ren forankring uten kunstig metningsboost (1.00), som i Kalibrert.
   const fR = outLuts[0]!, fG = outLuts[1]!, fB = outLuts[2]!;
   for (let o = 0; o < out.length; o += 4) {
-    const r = fR[out[o]!]!;
-    const g = fG[out[o + 1]!]!;
-    const b = fB[out[o + 2]!]!;
-    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    out[o] = Math.max(0, Math.min(255, (lum + (r - lum) * satBoost + 0.5) | 0));
-    out[o + 1] = Math.max(0, Math.min(255, (lum + (g - lum) * satBoost + 0.5) | 0));
-    out[o + 2] = Math.max(0, Math.min(255, (lum + (b - lum) * satBoost + 0.5) | 0));
+    out[o] = fR[out[o]!]!;
+    out[o + 1] = fG[out[o + 1]!]!;
+    out[o + 2] = fB[out[o + 2]!]!;
   }
   return new ImageData(out, width, height);
 }
