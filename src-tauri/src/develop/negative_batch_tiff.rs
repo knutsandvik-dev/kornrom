@@ -6,7 +6,7 @@ use image::{ImageBuffer, Rgb, imageops};
 use rayon::prelude::*;
 use crate::library::{db, LibraryState};
 use crate::raw::{self, DecodeOptions};
-use super::negative_tiff16;
+use super::{negative_engine, negative_tiff16};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +22,13 @@ pub struct NegativeBatchItem {
     #[serde(default)] mirror_y: bool,
     #[serde(default)] straighten: f32,
     #[serde(default)] crop: Option<CropRect>,
+    /// Optional Fase 2 engine selector (`"physics"` runs unified Rust `f32` `negative_engine`).
+    #[serde(default)] engine: Option<String>,
+    #[serde(default)] unmix_strength: Option<f32>,
+    #[serde(default)] stock_unmix_matrix: Option<[f32; 9]>,
+    #[serde(default)] channel_balance: Option<f32>,
+    #[serde(default)] flat_field: Option<negative_engine::FlatFieldGrid>,
+    #[serde(default)] neutral_pair: Option<negative_engine::NeutralPointPair>,
 }
 fn default_gamma() -> f32 { 1.0 }
 #[derive(Debug, Deserialize)]
@@ -115,103 +122,113 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let balance = if s.auto_balance.is_finite() { (s.auto_balance/100.0).clamp(0.0,1.0) } else {0.0};
     // Frontend film_base is sRGB-encoded (0..255); linearize before dividing linear RAW values.
     let base = s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6));
-    // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
-    // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
-    // Precompute reciprocal film base and 4096-entry LUT for sRGB+gamma (avoids millions of powf calls).
-    let inv_base = base.map(|b| 1.0 / (65535.0 * b));
-    let mut pixels = vec![0f32; input.len()];
-    let (lum_hist, ()) = pixels.par_chunks_mut(3 * 4096).zip(input.par_chunks(3 * 4096))
-        .fold(
-            || ([0u32; 256], ()),
-            |(mut h, ()), (dst_chunk, src_chunk)| {
-                for (d, rgb) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
-                    let v0 = (1.0 - rgb[0] as f32 * inv_base[0]).clamp(0.0, 1.0);
-                    let v1 = (1.0 - rgb[1] as f32 * inv_base[1]).clamp(0.0, 1.0);
-                    let v2 = (1.0 - rgb[2] as f32 * inv_base[2]).clamp(0.0, 1.0);
-                    d[0] = v0; d[1] = v1; d[2] = v2;
-                    let luminance = 0.2126 * v0 + 0.7152 * v1 + 0.0722 * v2;
-                    let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
-                    h[bin] += 1;
-                }
-                (h, ())
-            },
-        )
-        .reduce(
-            || ([0u32; 256], ()),
-            |(mut a, ()), (b, ())| {
-                for i in 0..256 { a[i] += b[i]; }
-                (a, ())
-            },
-        );
-    let total = (input.len() / 3) as u32;
-    let percentile = |fraction: f32| -> f32 {
-        let target = ((total as f32 * fraction).ceil() as u32).max(1);
-        let mut n = 0u32;
-        for (i, value) in lum_hist.iter().enumerate() {
-            n += value;
-            if n >= target { return i as f32 / 255.0; }
-        }
-        1.0
-    };
-    let lo = percentile(0.01);
-    let hi = percentile(0.99).max(lo + 0.05);
-    let inv_range = 1.0 / (hi - lo);
-    let exp_mul = 2.0_f32.powf(exp);
-    let inv_gamma = 1.0 / gamma;
-    // Beregn gamma i lineært lys FØR sRGB OETF — uten uinterpolert 4096-LUT som ga 207–827 u16-hopp i skygger!
-    pixels.par_chunks_mut(3 * 4096).for_each(|chunk| {
-        for v in chunk {
-            let norm = ((*v - lo) * inv_range).clamp(0.0, 1.0);
-            let exposed = (norm * exp_mul).clamp(0.0, 1.0).powf(inv_gamma);
-            *v = linear_to_srgb(exposed);
-        }
-    });
-    // Match the existing PNG RGB auto-balance concept: independent 1/99%
-    // channel percentiles on the developed image, blending by strength.
-    let mut hist = [[0u32; 256]; 3];
-    let step = ((w as usize * h as usize) / 120_000).max(1);
-    for p in pixels.chunks_exact(3).step_by(step) {
-        for c in 0..3 {
-            hist[c][(p[c] * 255.0).round().clamp(0.0, 255.0) as usize] += 1;
-        }
-    }
-    let mut shadows = [0f32; 3];
-    let mut highlights = [1f32; 3];
-    for c in 0..3 {
-        let total: u32 = hist[c].iter().sum();
-        let quantile = |fraction: f32| -> f32 {
+    let result = if s.engine.as_deref() == Some("physics") {
+        let params = negative_engine::PhysicsParams {
+            film_base_linear: base,
+            exposure: exp,
+            gamma,
+            unmix_strength: s.unmix_strength.unwrap_or(0.50),
+            stock_unmix_matrix: s.stock_unmix_matrix,
+            channel_balance: s.channel_balance.unwrap_or(0.55),
+            flat_field: s.flat_field.clone(),
+            neutral_pair: s.neutral_pair.clone(),
+        };
+        negative_engine::process_physics_rgb16(input, w, h, &params)?
+    } else {
+        // v45b_luminance_quantiles: match PNG order: invert -> shared luminance
+        // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
+        let inv_base = base.map(|b| 1.0 / (65535.0 * b));
+        let mut pixels = vec![0f32; input.len()];
+        let (lum_hist, ()) = pixels.par_chunks_mut(3 * 4096).zip(input.par_chunks(3 * 4096))
+            .fold(
+                || ([0u32; 256], ()),
+                |(mut h, ()), (dst_chunk, src_chunk)| {
+                    for (d, rgb) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+                        let v0 = (1.0 - rgb[0] as f32 * inv_base[0]).clamp(0.0, 1.0);
+                        let v1 = (1.0 - rgb[1] as f32 * inv_base[1]).clamp(0.0, 1.0);
+                        let v2 = (1.0 - rgb[2] as f32 * inv_base[2]).clamp(0.0, 1.0);
+                        d[0] = v0; d[1] = v1; d[2] = v2;
+                        let luminance = 0.2126 * v0 + 0.7152 * v1 + 0.0722 * v2;
+                        let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
+                        h[bin] += 1;
+                    }
+                    (h, ())
+                },
+            )
+            .reduce(
+                || ([0u32; 256], ()),
+                |(mut a, ()), (b, ())| {
+                    for i in 0..256 { a[i] += b[i]; }
+                    (a, ())
+                },
+            );
+        let total = (input.len() / 3) as u32;
+        let percentile = |fraction: f32| -> f32 {
             let target = ((total as f32 * fraction).ceil() as u32).max(1);
             let mut n = 0u32;
-            for (i, value) in hist[c].iter().enumerate() {
+            for (i, value) in lum_hist.iter().enumerate() {
                 n += value;
                 if n >= target { return i as f32 / 255.0; }
             }
             1.0
         };
-        shadows[c] = quantile(0.01);
-        highlights[c] = quantile(0.99);
-    }
-    let ranges = [0, 1, 2].map(|c| (highlights[c] - shadows[c]).max(24.0 / 255.0));
-    let mid_exps = [0, 1, 2].map(|c| {
-        let mid = s.rgb_midtones[c];
-        let clamped = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
-        2.0_f32.powf(-clamped)
-    });
-    let inv_ranges = ranges.map(|r| 1.0 / r);
-    let one_minus_bal = 1.0 - balance;
-    // Direkte f32-potens for ekte 16-bit kontinuitet (ingen trappeeffekt fra 4096-LUT).
-    let mut result = vec![0u16; input.len()];
-    result.par_chunks_mut(3 * 4096).zip(pixels.par_chunks(3 * 4096)).for_each(|(dst_chunk, src_chunk)| {
-        for (d, p) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+        let lo = percentile(0.01);
+        let hi = percentile(0.99).max(lo + 0.05);
+        let inv_range = 1.0 / (hi - lo);
+        let exp_mul = 2.0_f32.powf(exp);
+        let inv_gamma = 1.0 / gamma;
+        // Beregn gamma i lineært lys FØR sRGB OETF — uten uinterpolert 4096-LUT som ga 207–827 u16-hopp i skygger!
+        pixels.par_chunks_mut(3 * 4096).for_each(|chunk| {
+            for v in chunk {
+                let norm = ((*v - lo) * inv_range).clamp(0.0, 1.0);
+                let exposed = (norm * exp_mul).clamp(0.0, 1.0).powf(inv_gamma);
+                *v = linear_to_srgb(exposed);
+            }
+        });
+        let mut hist = [[0u32; 256]; 3];
+        let step = ((w as usize * h as usize) / 120_000).max(1);
+        for p in pixels.chunks_exact(3).step_by(step) {
             for c in 0..3 {
-                let normalized = ((p[c] - shadows[c]) * inv_ranges[c]).clamp(0.0, 1.0);
-                let mixed = (p[c] * one_minus_bal + normalized * balance).clamp(0.0, 1.0);
-                let val = if (mid_exps[c] - 1.0).abs() < 1e-6 { mixed } else { mixed.powf(mid_exps[c]) };
-                d[c] = (val.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                hist[c][(p[c] * 255.0).round().clamp(0.0, 255.0) as usize] += 1;
             }
         }
-    });
-    drop(pixels);
+        let mut shadows = [0f32; 3];
+        let mut highlights = [1f32; 3];
+        for c in 0..3 {
+            let total: u32 = hist[c].iter().sum();
+            let quantile = |fraction: f32| -> f32 {
+                let target = ((total as f32 * fraction).ceil() as u32).max(1);
+                let mut n = 0u32;
+                for (i, value) in hist[c].iter().enumerate() {
+                    n += value;
+                    if n >= target { return i as f32 / 255.0; }
+                }
+                1.0
+            };
+            shadows[c] = quantile(0.01);
+            highlights[c] = quantile(0.99);
+        }
+        let ranges = [0, 1, 2].map(|c| (highlights[c] - shadows[c]).max(24.0 / 255.0));
+        let mid_exps = [0, 1, 2].map(|c| {
+            let mid = s.rgb_midtones[c];
+            let clamped = if mid.is_finite() { mid.clamp(-1.0, 1.0) } else { 0.0 };
+            2.0_f32.powf(-clamped)
+        });
+        let inv_ranges = ranges.map(|r| 1.0 / r);
+        let one_minus_bal = 1.0 - balance;
+        let mut out_legacy = vec![0u16; input.len()];
+        out_legacy.par_chunks_mut(3 * 4096).zip(pixels.par_chunks(3 * 4096)).for_each(|(dst_chunk, src_chunk)| {
+            for (d, p) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
+                for c in 0..3 {
+                    let normalized = ((p[c] - shadows[c]) * inv_ranges[c]).clamp(0.0, 1.0);
+                    let mixed = (p[c] * one_minus_bal + normalized * balance).clamp(0.0, 1.0);
+                    let val = if (mid_exps[c] - 1.0).abs() < 1e-6 { mixed } else { mixed.powf(mid_exps[c]) };
+                    d[c] = (val.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                }
+            }
+        });
+        out_legacy
+    };
     let mut img=ImageBuffer::<Rgb<u16>,Vec<u16>>::from_raw(w,h,result).ok_or("Invalid image")?;
     match s.quarter_turns.rem_euclid(4) {
         1 => img=imageops::rotate90(&img), 2 => img=imageops::rotate180(&img),
@@ -330,7 +347,9 @@ mod tests {
     fn v47b3_item() -> NegativeBatchItem {
         NegativeBatchItem { file_id: 1, film_base: [255; 3], rgb_midtones: [0.0; 3],
             exposure: 0.0, gamma: 1.0, auto_balance: 0.0, quarter_turns: 0,
-            mirror_x: false, mirror_y: false, straighten: 0.0, crop: None }
+            mirror_x: false, mirror_y: false, straighten: 0.0, crop: None,
+            engine: None, unmix_strength: None, stock_unmix_matrix: None,
+            channel_balance: None, flat_field: None, neutral_pair: None }
     }
 
     #[test]
@@ -371,7 +390,7 @@ mod tests {
     }
 
     #[test] fn converts_and_rotates() {
-        let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None};
+        let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None,engine:None,unmix_strength:None,stock_unmix_matrix:None,channel_balance:None,flat_field:None,neutral_pair:None};
         let (w,h,buf)=process_rgb(&[0,32768,65535,65535,0,0],2,1,&item).unwrap();
         assert_eq!((w,h,buf.len()),(1,2,6));
     }

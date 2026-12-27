@@ -4,7 +4,7 @@
   "brand": "Kodak",
   "name": "Vision3 250D",
   "process": "ECN-2",
-  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) — Kodak Vision3 250D datasheet, Sensitometric Curves figure, raster-traced from embedded image Im1 (page index 2)",
+  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) \u2014 Kodak Vision3 250D datasheet, Sensitometric Curves figure, raster-traced from embedded image Im1 (page index 2)",
   "license": "CC-BY-4.0",
   "attributionUrl": "https://github.com/OwlMightyCh/film-scan-calibration",
   "verified": true,
@@ -522,5 +522,43 @@
         4.58
       ]
     ]
+  },
+  "schemaVersion": 2,
+  "unmixMatrix": [
+    1.44443,
+    -0.49035,
+    0.04592,
+    -0.29322,
+    1.48197,
+    -0.18875,
+    -0.12964,
+    -0.09358,
+    1.22322
+  ],
+  "unmixMeta": {
+    "method": "broadband-5200k-gaussian-bayer-inverse",
+    "illuminant": "Planck 5200K (400-700 nm)",
+    "cameraModel": "Generic Gaussian Bayer R(605/26) G(540/25) B(455/22)",
+    "sourceFile": "Vision3_250D_dye_density.json",
+    "license": "CC-BY-4.0",
+    "conditionNumber": 3.38,
+    "forwardCrossTalk": [
+      [
+        1.0,
+        0.3359,
+        0.0123
+      ],
+      [
+        0.2134,
+        1.0,
+        0.1298
+      ],
+      [
+        0.1223,
+        0.1121,
+        1.0
+      ]
+    ],
+    "note": "Model-based spectral approximation from surrogate-basis CC BY 4.0 dye curves; not a camera-specific IT8/ColorChecker \u0394E2000 measurement."
   }
 }

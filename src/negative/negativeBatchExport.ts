@@ -6,6 +6,8 @@ import { ask } from '@tauri-apps/plugin-dialog';
 import { darkAlert } from '../ui/darkDialogs';
 import { RAW_EXTENSIONS } from '../library/query';
 import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import { getFilmProfileById } from './filmProfileEngine';
+import { loadSavedFlatField } from './negativePhysicsState';
 import './negativeBatchExport.css';
 export interface BatchFile { id: number; fileName: string }
 interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
@@ -147,10 +149,21 @@ export function openNegativeBatchExport(
         await historyRecord(f, 'skipped', null, 'mangler negativ-sidecar');
         progress.value++; continue;
       }
+      const isPhysics = s.conversionMode === 'physics';
+      const physProf = isPhysics && s.filmProfileId ? getFilmProfileById(s.filmProfileId) : null;
+      const savedFf = isPhysics ? loadSavedFlatField() : null;
       const item = { fileId:f.id, filmBase:s.filmBase.map(v=>Math.round(v)), rgbMidtones:s.rgbMidtones,
         exposure:s.exposure, gamma:s.gamma, autoBalance:s.autoBalance,
         quarterTurns:s.quarterTurns, mirrorX:s.mirrorX, mirrorY:s.mirrorY,
-        straighten:s.straighten, crop:s.crop };
+        straighten:s.straighten, crop:s.crop,
+        ...(isPhysics ? {
+          engine: 'physics',
+          unmixStrength: 0.50,
+          stockUnmixMatrix: physProf?.unmixMatrix ?? null,
+          channelBalance: typeof s.rawChannelBalance === 'number' ? Math.max(0, Math.min(1, s.rawChannelBalance / 100)) : 0.55,
+          flatField: savedFf,
+          neutralPair: s.neutralPair ?? null,
+        } : {}) };
       output.textContent = `${progress.value + 1} / ${files.length}: ${f.fileName}`;
       try {
         const results = await invoke<Result[]>('export_negative_batch_tiff', { items:[item], existing:existing.value });

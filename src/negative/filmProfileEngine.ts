@@ -30,6 +30,22 @@ export interface FilmProfileData {
     g: [number, number][];
     b: [number, number][];
   };
+  /** Schema v2: row-normalized 3x3 spectral dye unmixing matrix (CC BY 4.0 spectra). */
+  schemaVersion?: number;
+  unmixMatrix?: readonly [
+    number, number, number,
+    number, number, number,
+    number, number, number,
+  ];
+  unmixMeta?: {
+    method: string;
+    illuminant: string;
+    cameraModel: string;
+    sourceFile: string;
+    license: string;
+    conditionNumber: number;
+    note: string;
+  };
 }
 
 export interface NormalizedRoi {

@@ -50,7 +50,8 @@ import {
   getFilmProfileForPreset,
 } from './filmProfileEngine';
 import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
-import { convertNegativePhysics } from './negativePhysics';
+import { buildFlatFieldGrid, convertNegativePhysics, type FlatFieldGrid, type NeutralPointPair } from './negativePhysics';
+import { isValidNeutralPair, loadSavedFlatField, saveFlatField } from './negativePhysicsState';
 import {
   addSelfCalibrationSample,
   analyzeReferenceImage,
@@ -1360,6 +1361,98 @@ cropMode = 'auto';
   selfCalList.className = 'kr-neg-selfcal-list';
   selfCalBox.append(selfCalStatus, selfCalSug, selfCalBtns, selfCalList);
 
+  // Fase 2: kompakte Fysikk v2-verktøy (2-punkts nøytral + flattbilde) — kun synlig i Fysikk v2-fanen.
+  let activeFlatField: FlatFieldGrid | null = loadSavedFlatField();
+  let physDarkLinear: [number, number, number] | null = null;
+  let physLightLinear: [number, number, number] | null = null;
+  let physPickMode: 'dark' | 'light' | null = null;
+  const activeNeutralPair = (): NeutralPointPair | null =>
+    physDarkLinear && physLightLinear ? { darkLinear: physDarkLinear, lightLinear: physLightLinear } : null;
+
+  const physicsBox = document.createElement('div');
+  physicsBox.className = 'kr-neg-selfcal';
+  physicsBox.hidden = true;
+  const physStatusEl = document.createElement('p');
+  physStatusEl.className = 'kr-neg-selfcal-status';
+  const physNeutralRow = document.createElement('div');
+  physNeutralRow.className = 'kr-neg-selfcal-btns';
+  const physDarkBtn = document.createElement('button');
+  physDarkBtn.type = 'button';
+  physDarkBtn.textContent = t('neg.phys.darkBtn');
+  const physLightBtn = document.createElement('button');
+  physLightBtn.type = 'button';
+  physLightBtn.textContent = t('neg.phys.lightBtn');
+  const physClearNeutralBtn = document.createElement('button');
+  physClearNeutralBtn.type = 'button';
+  physClearNeutralBtn.textContent = t('neg.phys.clearNeutral');
+  physNeutralRow.append(physDarkBtn, physLightBtn, physClearNeutralBtn);
+
+  const physFfRow = document.createElement('div');
+  physFfRow.className = 'kr-neg-selfcal-btns';
+  const physFfUseBtn = document.createElement('button');
+  physFfUseBtn.type = 'button';
+  physFfUseBtn.textContent = t('neg.phys.ffUseBtn');
+  const physFfClearBtn = document.createElement('button');
+  physFfClearBtn.type = 'button';
+  physFfClearBtn.textContent = t('neg.phys.ffClearBtn');
+  physFfRow.append(physFfUseBtn, physFfClearBtn);
+  physicsBox.append(physStatusEl, physNeutralRow, physFfRow);
+
+  const renderPhysicsUi = (): void => {
+    physDarkBtn.setAttribute('aria-pressed', String(physPickMode === 'dark'));
+    physLightBtn.setAttribute('aria-pressed', String(physPickMode === 'light'));
+    physClearNeutralBtn.disabled = !physDarkLinear && !physLightLinear;
+    physFfClearBtn.disabled = !activeFlatField;
+    const parts: string[] = [];
+    if (activeFlatField) parts.push(t('neg.phys.partFf'));
+    if (physDarkLinear && physLightLinear) parts.push(t('neg.phys.part2pt'));
+    else if (physDarkLinear) parts.push(t('neg.phys.partDark'));
+    else if (physLightLinear) parts.push(t('neg.phys.partLight'));
+    physStatusEl.textContent = parts.length > 0
+      ? t('neg.phys.statusActive', { parts: parts.join(' · ') })
+      : t('neg.phys.statusNone');
+  };
+  physDarkBtn.addEventListener('click', () => {
+    if (!rawLinear) { status.textContent = t('neg.phys.pickNeedRaw'); return; }
+    physPickMode = physPickMode === 'dark' ? null : 'dark';
+    canvas.style.cursor = physPickMode ? 'crosshair' : '';
+    if (physPickMode) status.textContent = t('neg.phys.pickDark');
+    renderPhysicsUi();
+  });
+  physLightBtn.addEventListener('click', () => {
+    if (!rawLinear) { status.textContent = t('neg.phys.pickNeedRaw'); return; }
+    physPickMode = physPickMode === 'light' ? null : 'light';
+    canvas.style.cursor = physPickMode ? 'crosshair' : '';
+    if (physPickMode) status.textContent = t('neg.phys.pickLight');
+    renderPhysicsUi();
+  });
+  physClearNeutralBtn.addEventListener('click', () => {
+    physDarkLinear = null;
+    physLightLinear = null;
+    physPickMode = null;
+    canvas.style.cursor = '';
+    renderPhysicsUi();
+    schedule();
+  });
+  physFfUseBtn.addEventListener('click', () => {
+    if (!rawLinear) { status.textContent = t('neg.phys.ffNeedRaw'); return; }
+    const grid = buildFlatFieldGrid(rawLinear);
+    if (!grid) { status.textContent = t('neg.phys.ffFail'); return; }
+    activeFlatField = grid;
+    saveFlatField(grid);
+    renderPhysicsUi();
+    status.textContent = t('neg.phys.ffSaved', { w: grid.width, h: grid.height });
+    schedule();
+  });
+  physFfClearBtn.addEventListener('click', () => {
+    activeFlatField = null;
+    saveFlatField(null);
+    renderPhysicsUi();
+    status.textContent = t('neg.phys.ffCleared');
+    schedule();
+  });
+  renderPhysicsUi();
+
   const renderSelfCalUi = (): void => {
     const samples = getSelfCalibrationSamples();
     const sum = computeSelfCalibrationSummary(samples);
@@ -1605,7 +1698,9 @@ cropMode = 'auto';
     }
     quickRefBar.hidden = activeConversionMode === 'custom';
     selfCalBox.hidden = activeConversionMode !== 'custom';
+    physicsBox.hidden = activeConversionMode !== 'physics';
     renderSelfCalUi();
+    renderPhysicsUi();
     const prof = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
     if (activeConversionMode === 'profile' && prof) {
       profileSourceEl.hidden = false;
@@ -2125,7 +2220,7 @@ cropMode = 'auto';
   moreFilmBody.append(edgeBar, presetSelect, presetDesc, presetActions, saveRollCopiesBtn, saveRollHint);
   moreFilmDetails.append(moreFilmSum, moreFilmBody);
   // Hold essensielle handlinger synlige (konverteringsmodus, filmtype, kopier/lim inn, bruk på rullen).
-  presetBox.append(convModeBar, quickRefBar, selfCalBox, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
+  presetBox.append(convModeBar, quickRefBar, selfCalBox, physicsBox, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
@@ -2423,6 +2518,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     rollCheck: rollCheck.checked,
     conversionMode: activeConversionMode,
     ...(activeFilmProfileId ? { filmProfileId: activeFilmProfileId } : {}),
+    ...(activeNeutralPair() ? { neutralPair: activeNeutralPair()! } : {}),
     ...(healPanel.getSpots().length > 0 ? { healSpots: healPanel.getSpots() } : {}),
   });
   // KR-ROLL-BASE-V1: Separate from copying all negative settings.
@@ -2462,6 +2558,13 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     if (v.conversionMode !== undefined) activeConversionMode = v.conversionMode;
     else activeConversionMode = v.rollCheck ? 'calibrated' : 'auto';
     activeFilmProfileId = v.filmProfileId;
+    if (isValidNeutralPair(v.neutralPair)) {
+      physDarkLinear = [...v.neutralPair.darkLinear] as [number, number, number];
+      physLightLinear = [...v.neutralPair.lightLinear] as [number, number, number];
+    } else {
+      physDarkLinear = null;
+      physLightLinear = null;
+    }
     syncConvModeUi();
     healPanel.setSpots(v.healSpots);
     controls.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(input => {
@@ -2592,6 +2695,8 @@ if (colorMode.value === 'rawlinear') {
       gamma: Number(gamma.value),
       channelBalance: readProfileChannelBalance(rawChannelBalance.value),
       profile: activeProf,
+      flatField: activeFlatField,
+      neutralPair: activeNeutralPair(),
       region: buildLinearRegion(),
     });
   } else if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
@@ -3188,6 +3293,31 @@ renderHealOverlay();
     }
   });
 canvas.addEventListener('click', ev => {
+  if (physPickMode && rawLinear && source) {
+    const pt = clientToNegNorm(ev.clientX, ev.clientY);
+    if (pt) {
+      const cx = Math.max(0, Math.min(rawLinear.width - 1, Math.floor(pt.x * rawLinear.width)));
+      const cy = Math.max(0, Math.min(rawLinear.height - 1, Math.floor(pt.y * rawLinear.height)));
+      let sr = 0, sg = 0, sb = 0, cnt = 0;
+      for (let yy = Math.max(0, cy - 2); yy <= Math.min(rawLinear.height - 1, cy + 2); yy++) {
+        for (let xx = Math.max(0, cx - 2); xx <= Math.min(rawLinear.width - 1, cx + 2); xx++) {
+          const k = (yy * rawLinear.width + xx) * 3;
+          sr += rawLinear.data[k]!; sg += rawLinear.data[k + 1]!; sb += rawLinear.data[k + 2]!; cnt++;
+        }
+      }
+      if (cnt > 0) {
+        const avg: [number, number, number] = [sr / cnt, sg / cnt, sb / cnt];
+        if (physPickMode === 'dark') physDarkLinear = avg;
+        else physLightLinear = avg;
+        if (physDarkLinear && physLightLinear) status.textContent = t('neg.phys.neutralSet');
+      }
+    }
+    physPickMode = null;
+    canvas.style.cursor = '';
+    renderPhysicsUi();
+    schedule();
+    return;
+  }
   if (colorPicking && source) {
     const sample = readCanvasRgb(ev.clientX, ev.clientY);
     if (sample) {
@@ -3618,6 +3748,8 @@ negativeViewButton.addEventListener('click', () => {
               gamma: gam,
               channelBalance: readProfileChannelBalance(rawChannelBalance.value),
               profile: activeProfFull,
+              flatField: activeFlatField,
+              neutralPair: activeNeutralPair(),
               region: rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
                 ? (() => {
                     const sr = document.createElement('canvas');

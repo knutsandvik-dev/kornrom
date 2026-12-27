@@ -1,15 +1,18 @@
 /**
  * Fysikk v2 (Method G — hybrid fysisk negativkonvertering i ren float32).
- * Utviklet etter den tekniske revisjonen av SKIMRE v0.3.0-beta.103:
+ * Fase 2 (gratisvariant):
  *  1. Ingen 8-bit mellomsteg eller dobbel LUT-kvantisering.
  *  2. Full DOMMatrix LinearAnalysisRegion (utsnitt + rotasjon + speiling + oppretting).
- *  3. Eksakt lineær float32-filmbase -> Beer-Lambert tetthet D = -log10(I / B_lin).
- *  4. Konservativ, nøytralbevarende 3x3 fargestoff-avblandingsmatrise (row-sum = 1)
- *     for å dempe CMY-krysstale under bredbåndet hvit LED.
- *     MERK: Dette er en fysisk motivert tilnærming inntil IT8/ColorChecker-spektralmatriser
- *     er målt — ikke et påstått ΔE2000-kalibrert profilsystem.
- *  5. Valgfri D-logE-kurve fra CC BY 4.0-datablad (anvendt ETTER avblanding).
- *  6. Ekte additiv EV i log-eksponeringsrom (+0.30103 * EV) og lineær gamma FØR eksakt sRGB OETF.
+ *  3. Valgfri flattbilde-korreksjon (flat-field grid) før Beer-Lambert tetthet D = -log10(I / B_lin).
+ *  4. Filmspesifikk, nøytralbevarende 3x3 fargestoff-avblandingsmatrise (radsum = 1)
+ *     beregnet fra CC BY 4.0 spektrale fargestoffkurver (OwlMightyCh/film-scan-calibration)
+ *     med 5200K bredbåndet hvit LED og generisk Gaussisk Bayer-modell.
+ *     MERK: Modellbasert spektral tilnærming — ikke en påstått kameraspesifikk ΔE2000-måling.
+ *  5. Valgfri 2-punkts nøytralkalibrering (mørk + lys grå) som løser eksakte kanalhellinger
+ *     og offset i analytisk CMY-tetthet for å fjerne fargekryss (grønn skygge / lilla høylys).
+ *  6. Valgfri D-logE-kurve (CC BY 4.0-datablad) etter avblanding.
+ *  7. Midttone-ankret kontrastkurve (relH=0.50 -> ~18% grått / ~120 sRGB), myk skyggetå (0.008)
+ *     og høylysskulder (0.70), ekte additiv EV i log-H og lineær gamma FØR eksakt sRGB OETF.
  */
 
 import { lookupLogExposure, type FilmProfileData } from './filmProfileEngine';
@@ -18,6 +21,20 @@ import type { LinearAnalysisRegion, LinearRgb } from './negativeLinear';
 const D_MAX = 4.0;
 const NEG_INV_LN10 = -Math.LOG10E;
 const LOG10_2 = Math.LOG10E * Math.LN2; // ≈ 0.3010299956639812
+
+/** Normalisert flattbilde-rutenett (f.eks. 16x12) fra et tomt bilde av lyskilden. */
+export interface FlatFieldGrid {
+  width: number;
+  height: number;
+  /** Interleaved RGB normaliseringsfaktorer (center/peak ≈ 1.0, klemmet til [0.25, 2.0]). */
+  rgb: readonly number[];
+}
+
+/** 2-punkts nøytrale referanseprøver målt i rå lineær RGB (fra negativet før invertering). */
+export interface NeutralPointPair {
+  darkLinear: readonly [number, number, number];
+  lightLinear: readonly [number, number, number];
+}
 
 export interface PhysicsConversionOptions {
   /** Filmbase i lineær float32 (0..∞). Hvis utelatt brukes sRGB `filmBaseSrgb`. */
@@ -28,15 +45,25 @@ export interface PhysicsConversionOptions {
   exposure?: number;
   /** Gamma i lineært lys (1.0 = uendret). */
   gamma?: number;
-  /** Styrke på 3x3 fargestoff-avblanding (0 = ren 1D-tetthet, 1 = full C-41 LED-avblanding). */
+  /** Styrke på 3x3 fargestoff-avblanding (0 = ren 1D-tetthet, 1 = maks dempet spektralinvers). */
   unmixStrength?: number;
   /** Kanalbalanse mellom felles (0) og individuell (1) tetthetsnormalisering. */
   channelBalance?: number;
-  /** Valgfri D-logE-profil (anvendes etter 3x3-avblanding). */
+  /** Valgfri D-logE-profil (anvendes etter 3x3-avblanding; leverer også filmspesifikk 3x3-matrise). */
   profile?: FilmProfileData | null;
+  /** Valgfritt flattbilde-rutenett for å fjerne vignettering og LED-fargegradienter. */
+  flatField?: FlatFieldGrid | null;
+  /** Valgfritt mørkt + lyst nøytralpunkt for å løse eksakt kanalhelling/offset. */
+  neutralPair?: NeutralPointPair | null;
   /** Eksakt geometri- og utsnittsregion (sirkler rundt speiling/oppretting). */
   region?: LinearAnalysisRegion;
 }
+
+export type Matrix3x3 = readonly [
+  number, number, number,
+  number, number, number,
+  number, number, number,
+];
 
 const srgbToLinear = (v: number): number => {
   const x = Math.max(0, Math.min(1, v));
@@ -57,17 +84,123 @@ function percentile(sorted: readonly number[], p: number): number {
 }
 
 /**
- * Bygger en nøytralbevarende (radsum = 1.0) 3x3 avblandingsmatrise for C-41 CMY-fargestoffer
- * under bredbåndet hvit LED. Ved `strength = 0` returneres eksakt identitetsmatrise.
+ * Bygger et kompakt flattbilde-rutenett (16x12) fra et lineært bilde av selve lyskilden.
+ * Returnerer null hvis bildet er ugyldig eller for mørkt.
  */
-export function buildUnmixMatrix(strength: number): readonly [
-  number, number, number,
-  number, number, number,
-  number, number, number,
-] {
-  const s = clamp(Number.isFinite(strength) ? strength : 0.55, 0, 1);
-  // Moderat krysstale-kompensasjon (cyan->grønn/blå, magenta->blå, gul->grønn).
-  // Rød/grønn/blå radsum er eksakt 1.0 så gråskala aldri får fargestikk!
+export function buildFlatFieldGrid(src: LinearRgb, gridW = 16, gridH = 12): FlatFieldGrid | null {
+  if (src.width < 4 || src.height < 4 || src.data.length < src.width * src.height * 3) return null;
+  const gw = Math.max(4, Math.min(32, Math.round(gridW)));
+  const gh = Math.max(4, Math.min(32, Math.round(gridH)));
+  const sums = new Float64Array(gw * gh * 3);
+  const counts = new Uint32Array(gw * gh);
+
+  const stepX = Math.max(1, Math.floor(src.width / (gw * 12)));
+  const stepY = Math.max(1, Math.floor(src.height / (gh * 12)));
+  for (let y = 0; y < src.height; y += stepY) {
+    const gy = Math.min(gh - 1, Math.floor((y / src.height) * gh));
+    for (let x = 0; x < src.width; x += stepX) {
+      const gx = Math.min(gw - 1, Math.floor((x / src.width) * gw));
+      const si = (y * src.width + x) * 3;
+      const gi = gy * gw + gx;
+      sums[gi * 3] += Math.max(0, src.data[si]!);
+      sums[gi * 3 + 1] += Math.max(0, src.data[si + 1]!);
+      sums[gi * 3 + 2] += Math.max(0, src.data[si + 2]!);
+      counts[gi] += 1;
+    }
+  }
+
+  const avg = new Float32Array(gw * gh * 3);
+  const centerR: number[] = [];
+  const centerG: number[] = [];
+  const centerB: number[] = [];
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
+      const gi = gy * gw + gx;
+      const cnt = Math.max(1, counts[gi]!);
+      const r = sums[gi * 3]! / cnt;
+      const g = sums[gi * 3 + 1]! / cnt;
+      const b = sums[gi * 3 + 2]! / cnt;
+      avg[gi * 3] = r;
+      avg[gi * 3 + 1] = g;
+      avg[gi * 3 + 2] = b;
+      const isCenter = gx >= Math.floor(gw * 0.25) && gx < Math.ceil(gw * 0.75) && gy >= Math.floor(gh * 0.25) && gy < Math.ceil(gh * 0.75);
+      if (isCenter) {
+        centerR.push(r);
+        centerG.push(g);
+        centerB.push(b);
+      }
+    }
+  }
+  const mean = (arr: number[]): number => arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
+  const refR = mean(centerR);
+  const refG = mean(centerG);
+  const refB = mean(centerB);
+  if (!Number.isFinite(refR) || !Number.isFinite(refG) || !Number.isFinite(refB) || Math.min(refR, refG, refB) < 1e-4) {
+    return null;
+  }
+
+  const rgb: number[] = new Array(gw * gh * 3);
+  for (let i = 0; i < gw * gh; i++) {
+    // Lagre relativ respons (1.0 i midten, < 1.0 i mørkere hjørner) — deles på ved korreksjon.
+    rgb[i * 3] = Number(clamp(avg[i * 3]! / refR, 0.3, 2.0).toFixed(4));
+    rgb[i * 3 + 1] = Number(clamp(avg[i * 3 + 1]! / refG, 0.3, 2.0).toFixed(4));
+    rgb[i * 3 + 2] = Number(clamp(avg[i * 3 + 2]! / refB, 0.3, 2.0).toFixed(4));
+  }
+  return { width: gw, height: gh, rgb };
+}
+
+/** Bilineær oppslag i flattbilde-rutenettet for normalisert posisjon (u, v) ∈ [0, 1] (celle-sentrert). */
+function sampleFlatField(grid: FlatFieldGrid, u: number, v: number): [number, number, number] {
+  const fx = clamp(u * grid.width - 0.5, 0, grid.width - 1);
+  const fy = clamp(v * grid.height - 0.5, 0, grid.height - 1);
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const x1 = Math.min(grid.width - 1, x0 + 1);
+  const y1 = Math.min(grid.height - 1, y0 + 1);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const i00 = (y0 * grid.width + x0) * 3;
+  const i10 = (y0 * grid.width + x1) * 3;
+  const i01 = (y1 * grid.width + x0) * 3;
+  const i11 = (y1 * grid.width + x1) * 3;
+  const g = grid.rgb;
+  const r = (g[i00]! * (1 - tx) + g[i10]! * tx) * (1 - ty) + (g[i01]! * (1 - tx) + g[i11]! * tx) * ty;
+  const gr = (g[i00 + 1]! * (1 - tx) + g[i10 + 1]! * tx) * (1 - ty) + (g[i01 + 1]! * (1 - tx) + g[i11 + 1]! * tx) * ty;
+  const b = (g[i00 + 2]! * (1 - tx) + g[i10 + 2]! * tx) * (1 - ty) + (g[i01 + 2]! * (1 - tx) + g[i11 + 2]! * tx) * ty;
+  return [Math.max(0.25, r), Math.max(0.25, gr), Math.max(0.25, b)];
+}
+
+/**
+ * Bygger en nøytralbevarende (radsum = 1.0) 3x3 avblandingsmatrise.
+ * Hvis en filmspesifikk CC BY 4.0 spektralmatrise (`stockUnmix`) gis, blandes denne
+ * konservativt inn med identitetsmatrisen (`eff = strength * 0.48`) for å unngå støyforsterkning.
+ * Ved `strength = 0` returneres eksakt identitetsmatrise.
+ */
+export function buildUnmixMatrix(strength: number, stockUnmix?: Matrix3x3 | null): Matrix3x3 {
+  const s = clamp(Number.isFinite(strength) ? strength : 0.5, 0, 1);
+  if (s <= 1e-6) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+  if (stockUnmix && stockUnmix.length === 9 && stockUnmix.every((v) => Number.isFinite(v))) {
+    // Dempet blanding (maks ~48%) gir tydelig filmspesifikk separasjon uten å blåse opp støy/høylyskant.
+    const w = s * 0.48;
+    const out = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        const id = r === c ? 1 : 0;
+        out[r * 3 + c] = id * (1 - w) + stockUnmix[r * 3 + c]! * w;
+      }
+      // Eksakt radsum = 1.0
+      const sum = out[r * 3]! + out[r * 3 + 1]! + out[r * 3 + 2]!;
+      if (Math.abs(sum) > 1e-6) {
+        out[r * 3] /= sum;
+        out[r * 3 + 1] /= sum;
+        out[r * 3 + 2] /= sum;
+      }
+    }
+    return out as unknown as Matrix3x3;
+  }
+
+  // Fallback for «Nøytral» (generisk konservativ CMY-krysstale-kompensasjon)
   const m01 = -0.10 * s;
   const m02 = -0.02 * s;
   const m00 = 1.0 - m01 - m02;
@@ -100,6 +233,45 @@ function resolveLinearBase(opts: PhysicsConversionOptions): [number, number, num
 }
 
 /**
+ * Løser eksakt 2-punkts affin kanalkorreksjon `a' = slope[c] * a + offset[c]`
+ * i analytisk CMY-tetthet slik at både mørk og lys nøytralprøve får R = G = B.
+ */
+function solveTwoPointNeutral(
+  pair: NeutralPointPair | null | undefined,
+  invBase: readonly [number, number, number],
+  unmix: Matrix3x3,
+): { slope: [number, number, number]; offset: [number, number, number] } | null {
+  if (!pair) return null;
+  const toA = (rgb: readonly [number, number, number]): [number, number, number] => {
+    const r = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, rgb[0] * invBase[0])) * NEG_INV_LN10));
+    const g = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, rgb[1] * invBase[1])) * NEG_INV_LN10));
+    const b = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, rgb[2] * invBase[2])) * NEG_INV_LN10));
+    return [
+      Math.max(0, unmix[0] * r + unmix[1] * g + unmix[2] * b),
+      Math.max(0, unmix[3] * r + unmix[4] * g + unmix[5] * b),
+      Math.max(0, unmix[6] * r + unmix[7] * g + unmix[8] * b),
+    ];
+  };
+  const d1 = toA(pair.darkLinear);
+  const d2 = toA(pair.lightLinear);
+  // I negativet har mørkt motiv LAV tetthet og lyst motiv HØY tetthet.
+  const ref1 = 0.2126 * d1[0] + 0.7152 * d1[1] + 0.0722 * d1[2];
+  const ref2 = 0.2126 * d2[0] + 0.7152 * d2[1] + 0.0722 * d2[2];
+  const refSpan = ref2 - ref1;
+  if (!Number.isFinite(refSpan) || Math.abs(refSpan) < 0.08) return null;
+
+  const slope: [number, number, number] = [1, 1, 1];
+  const offset: [number, number, number] = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const chSpan = d2[c]! - d1[c]!;
+    if (!Number.isFinite(chSpan) || Math.abs(chSpan) < 0.04) return null;
+    slope[c] = clamp(refSpan / chSpan, 0.65, 1.5);
+    offset[c] = clamp(ref1 - slope[c]! * d1[c]!, -0.5, 0.5);
+  }
+  return { slope, offset };
+}
+
+/**
  * Konverterer lineær float32 RAW-negativ til positiv sRGB-ImageData med én enkel
  * slutt-kvantisering (ingen 8-bit mellomsteg).
  */
@@ -115,16 +287,45 @@ export function convertNegativePhysics(
 
   const baseLin = resolveLinearBase(opts);
   const invBase: [number, number, number] = [1 / baseLin[0], 1 / baseLin[1], 1 / baseLin[2]];
-  const unmix = buildUnmixMatrix(opts.unmixStrength ?? 0.55);
-  const bal = clamp(opts.channelBalance ?? 0.65, 0, 1);
+  const prof = opts.profile ?? null;
+  const unmix = buildUnmixMatrix(opts.unmixStrength ?? 0.50, prof?.unmixMatrix ?? null);
+  const neutralFit = solveTwoPointNeutral(opts.neutralPair, invBase, unmix);
+  // Hvis 2-punkts nøytral er aktiv, reduser individuell auto-strekk så vi ikke ødelegger løsningen!
+  const bal = neutralFit ? 0.0 : clamp(opts.channelBalance ?? 0.55, 0, 1);
   const ev = clamp(Number.isFinite(opts.exposure ?? 0) ? (opts.exposure ?? 0) : 0, -4, 4);
   const gamma = clamp(Number.isFinite(opts.gamma ?? 1) ? (opts.gamma ?? 1) : 1, 0.4, 2.5);
   const invGamma = 1 / gamma;
-  const prof = opts.profile ?? null;
+  const flatField = opts.flatField ?? null;
   const region = opts.region;
   const mat = region?.matrix;
   const hw = width * 0.5;
   const hh = height * 0.5;
+
+  const readAnalytical = (x: number, y: number, idx3: number): [number, number, number] => {
+    let fR = 1;
+    let fG = 1;
+    let fB = 1;
+    if (flatField) {
+      const ff = sampleFlatField(flatField, x / Math.max(1, width - 1), y / Math.max(1, height - 1));
+      fR = ff[0];
+      fG = ff[1];
+      fB = ff[2];
+    }
+    const rawR = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, (data[idx3]! / fR) * invBase[0])) * NEG_INV_LN10));
+    const rawG = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, (data[idx3 + 1]! / fG) * invBase[1])) * NEG_INV_LN10));
+    const rawB = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, (data[idx3 + 2]! / fB) * invBase[2])) * NEG_INV_LN10));
+
+    let aR = Math.max(0, unmix[0] * rawR + unmix[1] * rawG + unmix[2] * rawB);
+    let aG = Math.max(0, unmix[3] * rawR + unmix[4] * rawG + unmix[5] * rawB);
+    let aB = Math.max(0, unmix[6] * rawR + unmix[7] * rawG + unmix[8] * rawB);
+
+    if (neutralFit) {
+      aR = Math.max(0, neutralFit.slope[0] * aR + neutralFit.offset[0]);
+      aG = Math.max(0, neutralFit.slope[1] * aG + neutralFit.offset[1]);
+      aB = Math.max(0, neutralFit.slope[2] * aB + neutralFit.offset[2]);
+    }
+    return [aR, aG, aB];
+  };
 
   // Steg 1: sample ren, avblandet analytisk tetthet (C, M, Y) strengt inne i aktiv filmrute.
   const step = Math.max(1, Math.floor(Math.sqrt(nPx / 18000)));
@@ -141,16 +342,7 @@ export function convertNegativePhysics(
         const r = region.rect;
         if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
       }
-      const k = (y * width + x) * 3;
-      const tR = Math.max(1e-5, data[k]! * invBase[0]);
-      const tG = Math.max(1e-5, data[k + 1]! * invBase[1]);
-      const tB = Math.max(1e-5, data[k + 2]! * invBase[2]);
-      const rawR = Math.max(0, Math.min(D_MAX, Math.log(tR) * NEG_INV_LN10));
-      const rawG = Math.max(0, Math.min(D_MAX, Math.log(tG) * NEG_INV_LN10));
-      const rawB = Math.max(0, Math.min(D_MAX, Math.log(tB) * NEG_INV_LN10));
-      const aR = Math.max(0, unmix[0] * rawR + unmix[1] * rawG + unmix[2] * rawB);
-      const aG = Math.max(0, unmix[3] * rawR + unmix[4] * rawG + unmix[5] * rawB);
-      const aB = Math.max(0, unmix[6] * rawR + unmix[7] * rawG + unmix[8] * rawB);
+      const [aR, aG, aB] = readAnalytical(x, y, (y * width + x) * 3);
       dSamples[0].push(aR);
       dSamples[1].push(aG);
       dSamples[2].push(aB);
@@ -162,13 +354,7 @@ export function convertNegativePhysics(
   if (dLuma.length < 16) {
     for (let y = 0; y < height; y += step) {
       for (let x = 0; x < width; x += step) {
-        const k = (y * width + x) * 3;
-        const rawR = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, data[k]! * invBase[0])) * NEG_INV_LN10));
-        const rawG = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, data[k + 1]! * invBase[1])) * NEG_INV_LN10));
-        const rawB = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, data[k + 2]! * invBase[2])) * NEG_INV_LN10));
-        const aR = Math.max(0, unmix[0] * rawR + unmix[1] * rawG + unmix[2] * rawB);
-        const aG = Math.max(0, unmix[3] * rawR + unmix[4] * rawG + unmix[5] * rawB);
-        const aB = Math.max(0, unmix[6] * rawR + unmix[7] * rawG + unmix[8] * rawB);
+        const [aR, aG, aB] = readAnalytical(x, y, (y * width + x) * 3);
         dSamples[0].push(aR);
         dSamples[1].push(aG);
         dSamples[2].push(aB);
@@ -182,7 +368,6 @@ export function convertNegativePhysics(
   dSamples[2].sort((a, b) => a - b);
   dLuma.sort((a, b) => a - b);
 
-  // Robust hvitpunkt mot isolerte støvkorn/filmkantspiker (som i filmProfileEngine)
   const robustHi = (sorted: readonly number[]): number => {
     const p94 = percentile(sorted, 0.94);
     const p96 = percentile(sorted, 0.96);
@@ -211,10 +396,8 @@ export function convertNegativePhysics(
       ]
     : [1.8, 1.8, 1.8];
 
-  // Ekte additiv log-eksponeringsskift for EV-slideren (+0.30103 log10 per steg).
   const evLogShift = ev * LOG10_2;
 
-  // Beregn log-H-ankerpunkter for profilmodus (bevarer relative kanalskråninger).
   const hBounds: { lo: [number, number, number]; invSpan: [number, number, number] } | null = curves
     ? (() => {
         const lo: [number, number, number] = [0, 0, 0];
@@ -231,7 +414,27 @@ export function convertNegativePhysics(
       })()
     : null;
 
-  // Steg 3: kjør én sammenhengende float32-pipeline -> kun ÉN kvantisering til 8-bit Canvas!
+  // Steg 3: midttone-ankret kontrastkurve (relH = 0.50 -> ~0.18 lineært / ~120 sRGB)
+  // så lavere kontrast ALDRI uønsket lysner bar hud eller gress!
+  const LOG_SPAN = 0.96;
+  const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
+  const MID_TARGET_LIN = 0.18;
+  const MID_RAW = (Math.pow(10, 0.5 * LOG_SPAN) - 1) * INV_SPAN_DEN;
+  const ANCHOR_POW = Math.log(MID_TARGET_LIN) / Math.log(MID_RAW);
+  const BLACK_TOE = 0.008;
+  const SHOULDER = 0.70;
+  const SHOULDER_SPAN = 1 - SHOULDER;
+
+  const applyDisplayToeShoulder = (x: number): number => {
+    const anchored = x <= 0 ? 0 : Math.pow(x, ANCHOR_POW);
+    const rolled =
+      anchored <= SHOULDER
+        ? anchored
+        : SHOULDER + SHOULDER_SPAN * (1 - Math.exp(-(anchored - SHOULDER) / SHOULDER_SPAN));
+    return BLACK_TOE + (1 - BLACK_TOE) * rolled;
+  };
+
+  // Steg 4: kjør én sammenhengende float32-pipeline -> kun ÉN kvantisering til 8-bit Canvas!
   const out = new Uint8ClampedArray(nPx * 4);
   const invSpanLin: [number, number, number] = [
     1 / Math.max(0.08, hiC[0] - loC[0]),
@@ -240,74 +443,57 @@ export function convertNegativePhysics(
   ];
   const linGain = Math.pow(2, ev);
 
-  // Soft shadow toe in scene-linear light (~25/255 sRGB, keeps deep foliage open instead of pitch black)
-  const BLACK_TOE = 0.010;
-  // Soft shoulder in scene-linear light (smoothly compresses highlights above 0.72 without hard clip)
-  const softShoulder = (x: number): number => {
-    if (x <= 0.72) return Math.max(0, x);
-    return 0.72 + 0.28 * (1 - Math.exp(-(x - 0.72) / 0.28));
-  };
-  const applyDisplayToeShoulder = (x: number): number => BLACK_TOE + (1 - BLACK_TOE) * softShoulder(x);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const o = i * 4;
+      const [aR, aG, aB] = readAnalytical(x, y, i * 3);
 
-  for (let i = 0; i < nPx; i++) {
-    const s = i * 3;
-    const o = i * 4;
-    const rawR = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, data[s]! * invBase[0])) * NEG_INV_LN10));
-    const rawG = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, data[s + 1]! * invBase[1])) * NEG_INV_LN10));
-    const rawB = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, data[s + 2]! * invBase[2])) * NEG_INV_LN10));
+      let linR: number;
+      let linG: number;
+      let linB: number;
 
-    // Analytisk CMY-tetthet etter 3x3-avblanding
-    const aR = Math.max(0, unmix[0] * rawR + unmix[1] * rawG + unmix[2] * rawB);
-    const aG = Math.max(0, unmix[3] * rawR + unmix[4] * rawG + unmix[5] * rawB);
-    const aB = Math.max(0, unmix[6] * rawR + unmix[7] * rawG + unmix[8] * rawB);
+      if (curves && hBounds) {
+        const mapProf = (a: number, c: number): number => {
+          const span = Math.max(0.08, hiC[c]! - loC[c]!);
+          const mappedD = clamp(0.10 * dMaxProf[c]! + ((a - loC[c]!) / span) * (0.76 * dMaxProf[c]!), 0, dMaxProf[c]!);
+          const h = lookupLogExposure(curves[c]!, mappedD);
+          const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]! + evLogShift * hBounds.invSpan[c]!;
+          const rawLin = Math.max(0, (Math.pow(10, clamp(relH * LOG_SPAN, -2.5, 2.2)) - 1) * INV_SPAN_DEN);
+          return applyDisplayToeShoulder(rawLin);
+        };
+        linR = mapProf(aR, 0);
+        linG = mapProf(aG, 1);
+        linB = mapProf(aB, 2);
+      } else {
+        const mapLin = (a: number, c: number): number => {
+          const normD = clamp((a - loC[c]!) * invSpanLin[c]!, 0, 1.35);
+          const scene = Math.max(0, (Math.pow(10, normD * LOG_SPAN) - 1) * INV_SPAN_DEN);
+          return applyDisplayToeShoulder(scene * linGain);
+        };
+        linR = mapLin(aR, 0);
+        linG = mapLin(aG, 1);
+        linB = mapLin(aB, 2);
+      }
 
-    let linR: number;
-    let linG: number;
-    let linB: number;
+      const gR = Math.pow(Math.max(0, Math.min(1, linR)), invGamma);
+      const gG = Math.pow(Math.max(0, Math.min(1, linG)), invGamma);
+      const gB = Math.pow(Math.max(0, Math.min(1, linB)), invGamma);
 
-    if (curves && hBounds) {
-      // Profilmodus: D-logE -> ekte additiv log-H EV -> scene-lineært lys (10^logH)
-      // 0.80 log10 gir mykere, luftigere filmkontrast (~½ steg snillere enn 1.15).
-      const LOG_SPAN = 0.80;
-      const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
-      const mapProf = (a: number, c: number): number => {
-        const span = Math.max(0.08, hiC[c]! - loC[c]!);
-        const mappedD = clamp(0.10 * dMaxProf[c]! + ((a - loC[c]!) / span) * (0.76 * dMaxProf[c]!), 0, dMaxProf[c]!);
-        const h = lookupLogExposure(curves[c]!, mappedD);
-        // Normalisert relativ log-eksponering (0..1) + additiv EV-forskyvning
-        const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]! + evLogShift * hBounds.invSpan[c]!;
-        const linear = Math.max(0, (Math.pow(10, clamp(relH * LOG_SPAN, -2.5, 2.2)) - 1) * INV_SPAN_DEN);
-        return applyDisplayToeShoulder(linear);
-      };
-      linR = mapProf(aR, 0);
-      linG = mapProf(aG, 1);
-      linB = mapProf(aB, 2);
-    } else {
-      // Ren tetthet -> transmittans (eksp. i lineært lys) -> ekte EV-multiplikasjon i scene-lineært lys
-      const LOG_SPAN = 0.80;
-      const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
-      const mapLin = (a: number, c: number): number => {
-        const normD = clamp((a - loC[c]!) * invSpanLin[c]!, 0, 1.35);
-        const scene = Math.max(0, (Math.pow(10, normD * LOG_SPAN) - 1) * INV_SPAN_DEN);
-        return applyDisplayToeShoulder(scene * linGain);
-      };
-      linR = mapLin(aR, 0);
-      linG = mapLin(aG, 1);
-      linB = mapLin(aB, 2);
+      out[o] = Math.round(255 * linearToSrgb(gR));
+      out[o + 1] = Math.round(255 * linearToSrgb(gG));
+      out[o + 2] = Math.round(255 * linearToSrgb(gB));
+      out[o + 3] = 255;
     }
-
-    // Lineær gamma FØR eksakt sRGB OETF (riktig domenerekkefølge!)
-    const gR = Math.pow(Math.max(0, Math.min(1, linR)), invGamma);
-    const gG = Math.pow(Math.max(0, Math.min(1, linG)), invGamma);
-    const gB = Math.pow(Math.max(0, Math.min(1, linB)), invGamma);
-
-    out[o] = Math.round(255 * linearToSrgb(gR));
-    out[o + 1] = Math.round(255 * linearToSrgb(gG));
-    out[o + 2] = Math.round(255 * linearToSrgb(gB));
-    out[o + 3] = 255;
   }
 
   const label = prof ? `Fysikk v2 · ${prof.brand} ${prof.name}` : 'Fysikk v2 · Hybrid tetthet';
-  const info = ` · ${label} (3×3 avbl. ${Math.round((opts.unmixStrength ?? 0.55) * 100)} %, bal. ${Math.round(bal * 100)} %, f32)`;
+  const tags = [
+    prof?.unmixMatrix ? `spektral 3×3` : `3×3 avbl.`,
+    ...(flatField ? ['flattbilde'] : []),
+    ...(neutralFit ? ['2-pkt nøytral'] : [`bal. ${Math.round(bal * 100)} %`]),
+    'f32',
+  ];
+  const info = ` · ${label} (${tags.join(', ')})`;
   return { image: new ImageData(out, width, height), info };
 }

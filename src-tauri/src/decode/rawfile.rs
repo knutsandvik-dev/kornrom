@@ -19,6 +19,7 @@ impl Decoder for RawDecoder {
             demosaic: Demosaic::default(),
             highlight: match hints.raw_highlight { 1 => HighlightMode::Blend, 3 => HighlightMode::Reconstruct, _ => HighlightMode::Off },
             white_balance: if hints.raw_white_balance == 1 { WhiteBalanceMode::Auto } else { WhiteBalanceMode::Camera },
+            output_color: crate::raw::OutputColor::Srgb,
         })?;
         const SCALE: f32 = 1.0 / 65_535.0;
         let data: Vec<f32> = img.data.par_iter().map(|&v| f32::from(v) * SCALE).collect();

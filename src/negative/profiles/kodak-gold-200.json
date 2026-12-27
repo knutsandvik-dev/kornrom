@@ -4,7 +4,7 @@
   "brand": "Kodak",
   "name": "Gold 200",
   "process": "C-41",
-  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) — Kodak Gold 200 datasheet E-7022 (not stated), page 4 vector charts, digitized from the embedded PDF path geometry",
+  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) \u2014 Kodak Gold 200 datasheet E-7022 (not stated), page 4 vector charts, digitized from the embedded PDF path geometry",
   "license": "CC-BY-4.0",
   "attributionUrl": "https://github.com/OwlMightyCh/film-scan-calibration",
   "verified": true,
@@ -522,5 +522,43 @@
         3.84
       ]
     ]
+  },
+  "schemaVersion": 2,
+  "unmixMatrix": [
+    1.37291,
+    -0.41041,
+    0.0375,
+    -0.4047,
+    1.74327,
+    -0.33857,
+    -0.12305,
+    -0.02345,
+    1.1465
+  ],
+  "unmixMeta": {
+    "method": "broadband-5200k-gaussian-bayer-inverse",
+    "illuminant": "Planck 5200K (400-700 nm)",
+    "cameraModel": "Generic Gaussian Bayer R(605/26) G(540/25) B(455/22)",
+    "sourceFile": "Gold200_dye_density.json",
+    "license": "CC-BY-4.0",
+    "conditionNumber": 3.39,
+    "forwardCrossTalk": [
+      [
+        1.0,
+        0.2975,
+        0.033
+      ],
+      [
+        0.254,
+        1.0,
+        0.2019
+      ],
+      [
+        0.1125,
+        0.0524,
+        1.0
+      ]
+    ],
+    "note": "Model-based spectral approximation from surrogate-basis CC BY 4.0 dye curves; not a camera-specific IT8/ColorChecker \u0394E2000 measurement."
   }
 }

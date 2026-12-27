@@ -4,7 +4,7 @@
   "brand": "Fujifilm",
   "name": "Superia Premium 400",
   "process": "C-41",
-  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) — FUJICOLOR SUPERIA PREMIUM 400 Color Negative Film datasheet, Ref. No. 013AR0324A, page 5 vector charts, digitized from the embedded paths by engine/c41/fuji_digitize.py",
+  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) \u2014 FUJICOLOR SUPERIA PREMIUM 400 Color Negative Film datasheet, Ref. No. 013AR0324A, page 5 vector charts, digitized from the embedded paths by engine/c41/fuji_digitize.py",
   "license": "CC-BY-4.0",
   "attributionUrl": "https://github.com/OwlMightyCh/film-scan-calibration",
   "verified": true,
@@ -522,5 +522,43 @@
         3.82
       ]
     ]
+  },
+  "schemaVersion": 2,
+  "unmixMatrix": [
+    1.6839,
+    -0.74692,
+    0.06302,
+    -0.38191,
+    1.55915,
+    -0.17724,
+    -0.10548,
+    -0.07526,
+    1.18074
+  ],
+  "unmixMeta": {
+    "method": "broadband-5200k-gaussian-bayer-inverse",
+    "illuminant": "Planck 5200K (400-700 nm)",
+    "cameraModel": "Generic Gaussian Bayer R(605/26) G(540/25) B(455/22)",
+    "sourceFile": "SuperiaPremium400_dye_density.json",
+    "license": "CC-BY-4.0",
+    "conditionNumber": 3.6,
+    "forwardCrossTalk": [
+      [
+        1.0,
+        0.4397,
+        0.0146
+      ],
+      [
+        0.257,
+        1.0,
+        0.1172
+      ],
+      [
+        0.1057,
+        0.103,
+        1.0
+      ]
+    ],
+    "note": "Model-based spectral approximation from surrogate-basis CC BY 4.0 dye curves; not a camera-specific IT8/ColorChecker \u0394E2000 measurement."
   }
 }

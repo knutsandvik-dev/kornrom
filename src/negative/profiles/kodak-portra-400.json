@@ -4,7 +4,7 @@
   "brand": "Kodak",
   "name": "Portra 400",
   "process": "C-41",
-  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) — Kodak Portra 400 datasheet E-4050 (Jan 2025), page 4 vector charts, digitized from the embedded PDF path geometry",
+  "source": "Film Scan Calibration by OwlMightyCh (CC BY 4.0) \u2014 Kodak Portra 400 datasheet E-4050 (Jan 2025), page 4 vector charts, digitized from the embedded PDF path geometry",
   "license": "CC-BY-4.0",
   "attributionUrl": "https://github.com/OwlMightyCh/film-scan-calibration",
   "verified": true,
@@ -522,5 +522,43 @@
         4
       ]
     ]
+  },
+  "schemaVersion": 2,
+  "unmixMatrix": [
+    1.41507,
+    -0.45982,
+    0.04475,
+    -0.38401,
+    1.68832,
+    -0.30431,
+    -0.13894,
+    -0.02113,
+    1.16007
+  ],
+  "unmixMeta": {
+    "method": "broadband-5200k-gaussian-bayer-inverse",
+    "illuminant": "Planck 5200K (400-700 nm)",
+    "cameraModel": "Generic Gaussian Bayer R(605/26) G(540/25) B(455/22)",
+    "sourceFile": "Portra400_dye_density.json",
+    "license": "CC-BY-4.0",
+    "conditionNumber": 3.41,
+    "forwardCrossTalk": [
+      [
+        1.0,
+        0.3231,
+        0.0291
+      ],
+      [
+        0.2499,
+        1.0,
+        0.1869
+      ],
+      [
+        0.1243,
+        0.0569,
+        1.0
+      ]
+    ],
+    "note": "Model-based spectral approximation from surrogate-basis CC BY 4.0 dye curves; not a camera-specific IT8/ColorChecker \u0394E2000 measurement."
   }
 }

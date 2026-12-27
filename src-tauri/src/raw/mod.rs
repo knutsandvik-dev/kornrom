@@ -57,8 +57,22 @@ impl HighlightMode {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum WhiteBalanceMode { #[default] Camera, Auto }
-impl WhiteBalanceMode { fn as_libraw(self) -> i32 { match self { Self::Camera => 0, Self::Auto => 1 } } }
+pub enum WhiteBalanceMode { #[default] Camera, Auto, Neutral }
+impl WhiteBalanceMode {
+    fn as_libraw(self) -> i32 {
+        match self { Self::Camera => 0, Self::Auto => 1, Self::Neutral => 2 }
+    }
+}
+
+/// LibRaw output color space. `Srgb` preserves existing Develop behavior; `Rec2020`/`ProPhoto`/`Raw`
+/// prevent clipping wide-gamut orange-mask film negative spectra before density conversion.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputColor { #[default] Srgb, Rec2020, ProPhoto, Raw }
+impl OutputColor {
+    pub fn as_libraw(self) -> i32 {
+        match self { Self::Raw => 0, Self::Srgb => 1, Self::ProPhoto => 4, Self::Rec2020 => 8 }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DecodeOptions {
@@ -67,6 +81,7 @@ pub struct DecodeOptions {
     pub demosaic: Demosaic,
     pub highlight: HighlightMode,
     pub white_balance: WhiteBalanceMode,
+    pub output_color: OutputColor,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -178,6 +193,7 @@ fn decode_with_processor(mut processor: ffi::Processor, options: &DecodeOptions)
     let info = processor.process_with_raw_options(
         options.half_size, options.demosaic.libraw_quality(),
         options.highlight.as_libraw(), options.white_balance.as_libraw(),
+        options.output_color.as_libraw(),
     )?;
     let process_ms = process_start.elapsed().as_millis();
     let copy_start = std::time::Instant::now();
@@ -297,6 +313,7 @@ pub fn decode_buffer_for_target_with_options(
     let info = processor.process_with_raw_options(
         half_size, options.demosaic.libraw_quality(),
         options.highlight.as_libraw(), options.white_balance.as_libraw(),
+        options.output_color.as_libraw(),
     )?;
     let data = processor.copy_rgb16(&info)?;
     Ok(RawImage { width: info.width, height: info.height, data, metadata })
@@ -350,7 +367,10 @@ mod v47c7_raw_comparison {
         ];
         let mut baseline: Option<Vec<u16>> = None;
         for (label, demosaic, highlight, white_balance) in configs {
-            let options = DecodeOptions { half_size: false, demosaic, highlight, white_balance };
+            let options = DecodeOptions {
+                half_size: false, demosaic, highlight, white_balance,
+                output_color: OutputColor::Srgb,
+            };
             let start = Instant::now();
             let image = decode_file(&path, &options).expect("RAW decode failed");
             let elapsed = start.elapsed().as_millis();

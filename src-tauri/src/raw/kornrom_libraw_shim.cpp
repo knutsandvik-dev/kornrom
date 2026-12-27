@@ -72,7 +72,8 @@ struct KrDecodeParams {
     int32_t half_size;
     int32_t demosaic; // LibRaw user_qual: 3 = AHD, 4 = DCB
     int32_t highlight; // 0 = av, 1 = bland, 3 = rekonstruksjon
-    int32_t white_balance; // 0 = kamera, 1 = auto
+    int32_t white_balance; // 0 = kamera, 1 = auto, 2 = nøytral (1,1,1,1 — ingen kamera-AWB-drift)
+    int32_t output_color; // 0 = raw, 1 = sRGB (standard), 4 = ProPhoto D65, 8 = Rec.2020
 };
 
 struct KrImageInfo {
@@ -185,9 +186,25 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
     KrCtx *ctx = static_cast<KrCtx *>(p);
     try {
         libraw_output_params_t &o = ctx->lr.imgdata.params;
-        o.use_camera_wb = params->white_balance == 0 ? 1 : 0;
-        o.use_auto_wb = params->white_balance == 1 ? 1 : 0;
-        o.output_color = 1;
+        if (params->white_balance == 2) {
+            // Ingen kamera-/auto-WB: låst enhetsvekt hindrer fargehopp mellom negativer på samme rull.
+            o.use_camera_wb = 0;
+            o.use_auto_wb = 0;
+            o.user_mul[0] = 1.0f;
+            o.user_mul[1] = 1.0f;
+            o.user_mul[2] = 1.0f;
+            o.user_mul[3] = 1.0f;
+        } else {
+            o.use_camera_wb = params->white_balance == 0 ? 1 : 0;
+            o.use_auto_wb = params->white_balance == 1 ? 1 : 0;
+            o.user_mul[0] = 0.0f;
+            o.user_mul[1] = 0.0f;
+            o.user_mul[2] = 0.0f;
+            o.user_mul[3] = 0.0f;
+        }
+        o.output_color = (params->output_color == 0 || params->output_color == 4 || params->output_color == 8)
+            ? params->output_color
+            : 1;
         o.gamm[0] = 1.0;
         o.gamm[1] = 1.0;
         o.no_auto_bright = 1;

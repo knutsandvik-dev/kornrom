@@ -4,6 +4,7 @@
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
 export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom' | 'physics';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
+import type { NeutralPointPair } from './negativePhysics';
 import { t } from '../i18n';
 
 export interface NegativeSettings {
@@ -30,6 +31,7 @@ export interface NegativeSettings {
   rollCheck?: boolean;
   conversionMode?: NegativeConversionMode;
   filmProfileId?: string;
+  neutralPair?: NeutralPointPair;
   healSpots?: HealSpot[];
 }
 const PREFIX = 'kornrom.negative.settings.v1.';
@@ -70,11 +72,21 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     ...(typeof o.useMotifBox === 'boolean' ? { useMotifBox: o.useMotifBox } : {}),
     ...(typeof o.excludeTopBox === 'boolean' ? { excludeTopBox: o.excludeTopBox } : {}),
     ...(typeof o.rollCheck === 'boolean' ? { rollCheck: o.rollCheck } : {}),
-    ...(o.conversionMode === 'auto' || o.conversionMode === 'profile' || o.conversionMode === 'calibrated' || o.conversionMode === 'custom'
+    ...(o.conversionMode === 'auto' || o.conversionMode === 'profile' || o.conversionMode === 'calibrated' || o.conversionMode === 'custom' || o.conversionMode === 'physics'
       ? { conversionMode: o.conversionMode }
       : {}),
     ...(typeof o.filmProfileId === 'string' && o.filmProfileId.length > 0 && o.filmProfileId.length <= 64
       ? { filmProfileId: o.filmProfileId }
+      : {}),
+    ...(o.neutralPair && typeof o.neutralPair === 'object'
+      && Array.isArray((o.neutralPair as Record<string, unknown>).darkLinear)
+      && Array.isArray((o.neutralPair as Record<string, unknown>).lightLinear)
+      ? {
+          neutralPair: {
+            darkLinear: rgb((o.neutralPair as Record<string, unknown>).darkLinear, 0.05, 0, 100),
+            lightLinear: rgb((o.neutralPair as Record<string, unknown>).lightLinear, 0.5, 0, 100),
+          },
+        }
       : {}),
     ...(Array.isArray(o.healSpots) && o.healSpots.length > 0 ? { healSpots: sanitizeHealSpots(o.healSpots) } : {}),
   };
