@@ -93,8 +93,8 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     group('film', `3. ${t('nlab.group.film')}`, true, [sections.presets]);
   }
 
-  // 4. Finjuster lys og farge
-  group('color', `4. ${t('nlab.group.color')}`, false, [sections.controls, sections.rgb]);
+  // 4. Finjuster lys og farge (RGB/balanse/fargepipette ligger nå samlet i nedtrekksmeny inne i controls)
+  group('color', `4. ${t('nlab.group.color')}`, false, [sections.controls]);
 
   // 5. Avanserte fargevalg (ryddet ned til det som faktisk trengs)
   if (sections.advColor) {

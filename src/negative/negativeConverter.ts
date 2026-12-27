@@ -593,8 +593,18 @@ updateDensityControls();
   };
   grayPickBtn.addEventListener('click', () => setGrayPicking(!grayPicking));
   colorPickBtn.addEventListener('click', () => setColorPicking(!colorPicking));
-  dropperRow.append(grayPickBtn, colorPickBtn, pickSwatch);
-  rgbGroup.append(dropperRow);
+  dropperRow.append(grayPickBtn, pickSwatch);
+  controls.append(dropperRow);
+  const moreColorDetails = document.createElement('details');
+  moreColorDetails.className = 'kr-neg-adv-sub';
+  const moreColorSum = document.createElement('summary');
+  moreColorSum.textContent = t('neg.moreColorControls');
+  const moreColorBody = document.createElement('div');
+  moreColorBody.className = 'kr-neg-adv-sub-body';
+  if (balanceStrength.parentElement) moreColorBody.append(balanceStrength.parentElement);
+  moreColorBody.append(rgbGroup, colorPickBtn);
+  moreColorDetails.append(moreColorSum, moreColorBody);
+  controls.append(moreColorDetails);
   const geomControls = document.createElement('div'); geomControls.className = 'kr-negative-geometry';
   const geoButton = (text: string, action: () => void) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
@@ -1762,7 +1772,16 @@ cropMode = 'auto';
     }
   });
 
-  presetBox.append(convModeBar, profileSourceEl, filmRecEl, filmGrid, edgeBar, presetSelect, presetDesc, presetActions, clipRow, rollOptsRow, rollSummaryEl, saveRollCopiesBtn, saveRollHint);
+  const moreFilmDetails = document.createElement('details');
+  moreFilmDetails.className = 'kr-neg-adv-sub';
+  const moreFilmSum = document.createElement('summary');
+  moreFilmSum.textContent = t('neg.moreFilmControls');
+  const moreFilmBody = document.createElement('div');
+  moreFilmBody.className = 'kr-neg-adv-sub-body';
+  moreFilmBody.append(edgeBar, presetSelect, presetDesc, presetActions, saveRollCopiesBtn, saveRollHint);
+  moreFilmDetails.append(moreFilmSum, moreFilmBody);
+  // Hold essensielle handlinger synlige (konverteringsmodus, filmtype, kopier/lim inn, bruk på rullen).
+  presetBox.append(convModeBar, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
