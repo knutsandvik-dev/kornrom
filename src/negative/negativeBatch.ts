@@ -2,7 +2,7 @@
  * Stored per file ID, and applied when each negative opens.
  */
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
-export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom';
+export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom' | 'physics';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
 import { t } from '../i18n';
 

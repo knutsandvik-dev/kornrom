@@ -1,7 +1,8 @@
 //! Kornrom negative v4.2, phase 1: reusable full-depth RGB16 negative processing.
 //! This module does NOT connect to the UI yet. Keep the fast 8-bit preview unchanged.
-use image::{ImageBuffer, ImageFormat, Rgb};
 use std::path::Path;
+use tiff::encoder::{colortype, TiffEncoder};
+use tiff::tags::Tag as TiffTag;
 
 #[derive(Clone, Copy, Debug)]
 pub struct NegativeParams {
@@ -51,8 +52,6 @@ pub fn write_tiff16_new(path: &Path, width: u32, height: u32, rgb: &[u16]) -> Re
         .ok_or("Image dimensions overflow")?;
     if width == 0 || height == 0 || rgb.len() != count { return Err("Invalid RGB16 image dimensions".into()); }
     if path.exists() { return Err("Output file already exists".into()); }
-    let image = ImageBuffer::<Rgb<u16>, &[u16]>::from_raw(width, height, rgb)
-        .ok_or("Invalid RGB16 buffer")?;
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
@@ -61,12 +60,22 @@ pub fn write_tiff16_new(path: &Path, width: u32, height: u32, rgb: &[u16]) -> Re
                 format!("Cannot create TIFF: {e}")
             }
         })?;
-    // Explicit writer, so existing file is never silently replaced.
+    // Explicit writer + embedded sRGB ICC v2.1 profile (tag 34675), never overwrites existing file.
     let mut writer = std::io::BufWriter::new(file);
-    if let Err(err) = image.write_to(&mut writer, ImageFormat::Tiff) {
+    let encode_res: Result<(), String> = (|| {
+        let mut enc = TiffEncoder::new(&mut writer).map_err(|e| format!("TIFF encoding failed: {e}"))?;
+        let mut img = enc.new_image::<colortype::RGB16>(width, height)
+            .map_err(|e| format!("TIFF encoding failed: {e}"))?;
+        let icc = crate::export::srgb_icc_profile();
+        img.encoder()
+            .write_tag(TiffTag::Unknown(34675), icc.as_slice())
+            .map_err(|e| format!("TIFF ICC tag failed: {e}"))?;
+        img.write_data(rgb).map_err(|e| format!("TIFF encoding failed: {e}"))
+    })();
+    if let Err(err) = encode_res {
         drop(writer);
         let _ = std::fs::remove_file(path);
-        return Err(format!("TIFF encoding failed: {err}"));
+        return Err(err);
     }
     let file = match writer.into_inner() {
         Ok(f) => f,

@@ -368,16 +368,16 @@ button.kr-neg-step[aria-current="step"] {
   gap: 8px;
 }
 
-/* v0.3.0-beta.94: 4 faner (Auto / Filmprofil / Kalibrert / Egenkalib.) på én ryddig rad */
+/* v0.3.0-beta.104: 5 faner (Auto / Filmprofil / Kalibrert / Egenkalib. / Fysikk v2) på én ryddig rad */
 #kr-negative-dialog .kr-neg-conv-switch {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 3px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
   margin-bottom: 2px;
 }
 #kr-negative-dialog .kr-neg-conv-switch button {
-  font-size: 10.5px;
-  padding: 5px 3px;
+  font-size: 9.8px;
+  padding: 5px 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

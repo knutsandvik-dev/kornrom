@@ -50,6 +50,7 @@ import {
   getFilmProfileForPreset,
 } from './filmProfileEngine';
 import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
+import { convertNegativePhysics } from './negativePhysics';
 import {
   addSelfCalibrationSample,
   analyzeReferenceImage,
@@ -91,6 +92,23 @@ export function sampleBase(data: Uint8ClampedArray, width: number, height: numbe
     v.sort((a, b) => a - b);
     return v.length ? Math.max(8, v[Math.floor(v.length / 2)]) : 255;
   }) as RGB;
+}
+
+/** Beregner filmrutens normaliserte ROI i råbilledkoordinater (inkl. speiling). */
+function profileRoiFromGeometry(
+  rect: { x: number; y: number; w: number; h: number },
+  geo: { quarterTurns: number; mirrorX: boolean; mirrorY: boolean },
+): { x: number; y: number; w: number; h: number } {
+  const rx = geo.mirrorX ? Math.max(0, 1 - rect.x - rect.w) : rect.x;
+  const ry = geo.mirrorY ? Math.max(0, 1 - rect.y - rect.h) : rect.y;
+  return unrotateNormRect({ x: rx, y: ry, w: rect.w, h: rect.h }, geo.quarterTurns);
+}
+
+/** Leser kanalbalanse eksplisitt så 0 % forblir 0 (ikke truthy-fallback til 0.92). */
+function readProfileChannelBalance(rawValue: string): number {
+  const n = Number(rawValue);
+  if (!Number.isFinite(n)) return 0.92;
+  return Math.max(0, Math.min(1, n / 100));
 }
 
 /** Float32 lineær median-sampling av filmbase for RAW-negativer (unngår 8-bit kvantisering). */
@@ -1414,7 +1432,9 @@ cropMode = 'auto';
         ? t('neg.convProfile')
         : activeConversionMode === 'custom'
           ? t('neg.convCustom')
-          : t('neg.convAuto')
+          : activeConversionMode === 'physics'
+            ? t('neg.convPhysics')
+            : t('neg.convAuto')
   );
 
   // Felles ROI-hjelper slik at BÅDE konvertering og referanselæring bruker nøyaktig samme filmrute
@@ -1593,6 +1613,9 @@ cropMode = 'auto';
     } else if (activeConversionMode === 'calibrated') {
       profileSourceEl.hidden = false;
       profileSourceEl.textContent = t('neg.calibratedHint');
+    } else if (activeConversionMode === 'physics') {
+      profileSourceEl.hidden = false;
+      profileSourceEl.textContent = t('neg.physicsHint');
     } else {
       profileSourceEl.hidden = true;
     }
@@ -1602,6 +1625,7 @@ cropMode = 'auto';
     ['profile', 'neg.convProfile', 'neg.convProfileTip'],
     ['calibrated', 'neg.convCalibrated', 'neg.convCalibratedTip'],
     ['custom', 'neg.convCustom', 'neg.convCustomTip'],
+    ['physics', 'neg.convPhysics', 'neg.convPhysicsTip'],
   ] as const) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1640,6 +1664,16 @@ cropMode = 'auto';
           refCheck.checked = true;
           setReferenceProfileEnabled(true);
         }
+      } else if (m === 'physics') {
+        const chosenProf = getFilmProfileForPreset(presetSelect.value) ?? getFilmProfileById(activeFilmProfileId ?? '');
+        if (chosenProf) activeFilmProfileId = chosenProf.id;
+        rollCheck.checked = false;
+        setReferenceProfileEnabled(false);
+        refCheck.checked = false;
+        colorMode.value = 'rawlinear';
+        rawRoiCheck.checked = true;
+        useMotifBox.checked = true;
+        balanceStrength.value = '0';
       } else {
         rollCheck.checked = false;
         setReferenceProfileEnabled(false);
@@ -1975,7 +2009,7 @@ cropMode = 'auto';
       updateDefaultViewLabel();
       schedule();
       const parts: string[] = [
-        activeConversionMode === 'calibrated' ? 'Kalibrert' : activeConversionMode === 'profile' ? 'Filmprofil' : activeConversionMode === 'custom' ? 'Egenkalibrering' : 'Auto',
+        activeConversionMode === 'calibrated' ? 'Kalibrert' : activeConversionMode === 'profile' ? 'Filmprofil' : activeConversionMode === 'custom' ? 'Egenkalibrering' : activeConversionMode === 'physics' ? 'Fysikk v2' : 'Auto',
         colorMode.value,
         `EV ${snap.exposure >= 0 ? '+' : ''}${snap.exposure.toFixed(1)}`,
         `γ ${snap.gamma.toFixed(2)}`,
@@ -2548,20 +2582,29 @@ let linearResult: { image: ImageData; info: string } | null = null;
 const isBwMode = colorMode.value === 'bw';
 const isSlideMode = colorMode.value === 'slide';
 if (colorMode.value === 'rawlinear') {
-  const activeProf = activeConversionMode === 'profile' && activeFilmProfileId
+  const activeProf = (activeConversionMode === 'profile' || activeConversionMode === 'physics') && activeFilmProfileId
     ? getFilmProfileById(activeFilmProfileId)
     : null;
-  if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
+  if (activeConversionMode === 'physics' && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
+    linearResult = convertNegativePhysics(rawLinear, {
+      filmBaseSrgb: base,
+      exposure: Number(exposure.value),
+      gamma: Number(gamma.value),
+      channelBalance: readProfileChannelBalance(rawChannelBalance.value),
+      profile: activeProf,
+      region: buildLinearRegion(),
+    });
+  } else if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
     const insetFrac = cropMode === 'manual' ? Math.max(0, Math.min(0.25, Number(inset.value) / 100)) : 0;
     const roi = useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-      ? unrotateNormRect(visualRect, geometry.quarterTurns)
+      ? profileRoiFromGeometry(visualRect, geometry)
       : insetFrac > 0
         ? { x: insetFrac, y: insetFrac, w: Math.max(0.1, 1 - insetFrac * 2), h: Math.max(0.1, 1 - insetFrac * 2) }
         : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
     const profImg = convertWithFilmProfile(rawLinear, base, activeProf, {
       exposure: Number(exposure.value),
       gamma: Number(gamma.value),
-      channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.92),
+      channelBalance: readProfileChannelBalance(rawChannelBalance.value),
       roi,
     });
     linearResult = {
@@ -2616,7 +2659,7 @@ if (colorMode.value === 'density') {
         motifSample = analysisCtx.getImageData(x, y, w, h);
       }
       // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
-const usedBalance = (isBwMode || isSlideMode || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+const usedBalance = (isBwMode || isSlideMode || activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
 const balEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
 const autoBalanced = isBwMode ? converted : balancePositive(converted, usedBalance, balEdgeMargin, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
@@ -3564,29 +3607,50 @@ negativeViewButton.addEventListener('click', () => {
       const isSlide = colorMode.value === 'slide';
       const ev = Number(exposure.value);
       const gam = Number(gamma.value);
-      const activeProfFull = activeConversionMode === 'profile' && activeFilmProfileId
+      const activeProfFull = (activeConversionMode === 'profile' || activeConversionMode === 'physics') && activeFilmProfileId
         ? getFilmProfileById(activeFilmProfileId)
         : null;
       const linearRes = (!isBw && !isSlide && colorMode.value === 'rawlinear')
-        ? activeProfFull
-          ? {
-              image: convertWithFilmProfile(fullLin, base, activeProfFull, {
-                exposure: ev,
-                gamma: gam,
-                channelBalance: Math.max(0.35, Number(rawChannelBalance.value) / 100 || 0.92),
-                roi: useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-                  ? unrotateNormRect(visualRect, geometry.quarterTurns)
-                  : cropMode === 'manual'
-                    ? {
-                        x: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
-                        y: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
-                        w: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
-                        h: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
-                      }
-                    : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
-              }),
-              info: '',
-            }
+        ? activeConversionMode === 'physics'
+          ? convertNegativePhysics(fullLin, {
+              filmBaseSrgb: base,
+              exposure: ev,
+              gamma: gam,
+              channelBalance: readProfileChannelBalance(rawChannelBalance.value),
+              profile: activeProfFull,
+              region: rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+                ? (() => {
+                    const sr = document.createElement('canvas');
+                    sr.width = fullLin.width; sr.height = fullLin.height;
+                    const tr = document.createElement('canvas');
+                    const rctx = tr.getContext('2d');
+                    if (!rctx) return undefined;
+                    const matrix = drawGeometry(rctx, sr, geometry);
+                    const out = { rect: { ...visualRect }, matrix, outputWidth: tr.width, outputHeight: tr.height };
+                    releaseCanvas(sr); releaseCanvas(tr);
+                    return out;
+                  })()
+                : undefined,
+            })
+          : activeProfFull
+            ? {
+                image: convertWithFilmProfile(fullLin, base, activeProfFull, {
+                  exposure: ev,
+                  gamma: gam,
+                  channelBalance: readProfileChannelBalance(rawChannelBalance.value),
+                  roi: useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+                    ? profileRoiFromGeometry(visualRect, geometry)
+                    : cropMode === 'manual'
+                      ? {
+                          x: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
+                          y: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
+                          w: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
+                          h: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
+                        }
+                      : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
+                }),
+                info: '',
+              }
           : convertLinearNegativeToneBalanced(
               Number(rawChannelBalance.value) / 100,
               rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0,
@@ -3648,7 +3712,7 @@ negativeViewButton.addEventListener('click', () => {
         }
         releaseCanvas(mc); releaseCanvas(ic);
       }
-      const usedBal = (isBw || isSlide || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+      const usedBal = (isBw || isSlide || activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
       const fullEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
       const autoBal = isBw ? conv : balancePositive(conv, usedBal, fullEdgeMargin, fullMotif);
       const toned = colorMode.value === 'natural' ? naturalPositive(autoBal) : autoBal;
@@ -3707,7 +3771,8 @@ negativeViewButton.addEventListener('click', () => {
       releaseCanvas(geoC);
       if (outC !== geoC) releaseCanvas(outC);
       return { blob, width: outW, height: outH, fullRes: true };
-    } catch {
+    } catch (err) {
+      status.textContent = `Fulloppløsnings-eksport feilet (bruker forhåndsvisning): ${String(err)}`;
       return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
     }
   };

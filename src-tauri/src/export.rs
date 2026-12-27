@@ -658,7 +658,7 @@ pub fn insert_exif_avif(avif: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
 
 // ---------- Koding og skriving ----------
 
-fn srgb_icc_profile() -> Vec<u8> {
+pub(crate) fn srgb_icc_profile() -> Vec<u8> {
     // Minimal, spec-compliant sRGB IEC61966-2.1 ICC v2.1 profile (D50 PCS, Bradford-adapted primaries).
     let s15f16 = |v: f64| -> [u8; 4] { ((v * 65536.0).round() as i32).to_be_bytes() };
     let xyz_tag = |x: f64, y: f64, z: f64| -> Vec<u8> {

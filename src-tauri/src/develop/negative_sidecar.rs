@@ -14,7 +14,7 @@ fn locate(library:&LibraryState,id:i64)->Result<PathBuf,String>{
       .map(|f|f.abs_path).ok_or_else(||"Bildet finnes ikke i katalogen".into())
 }
 fn validate(json:&str)->Result<String,String>{
-    if json.len()>16_384 {return Err("Negativinnstillinger er for store".into());}
+    if json.len()>262_144 {return Err("Negativinnstillinger er for store (maks 256 KB)".into());}
     let value:Value=serde_json::from_str(json).map_err(|e|format!("Ugyldig JSON: {e}"))?;
     let obj=value.as_object().ok_or("Forventet JSON-objekt")?;
     if obj.get("version").and_then(Value::as_u64)!=Some(1){return Err("Ukjent sidecar-versjon".into());}

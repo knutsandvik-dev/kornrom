@@ -137,11 +137,10 @@ export function computeSelfCalibrationSummary(samples: readonly CalibrationSampl
     avg((s) => s.rgbMidtones[2]),
   ];
 
-  // Kompenser mildt for målbar lyshets- og fargeavvikelse rundt nøytral filmstandard (mid ~0.48, kontrast ~0.88).
-  const evNudge = clamp((avgMidLum - 0.48) * 1.4, -0.6, 0.6);
-  const gammaNudge = clamp((avgContrast - 0.88) * -0.45, -0.25, 0.25);
-  const suggestedExposure = Math.round(clamp(avgExp + evNudge, -3, 3) * 10) / 10;
-  const suggestedGamma = Math.round(clamp(avgGam + gammaNudge, 0.4, 2.5) * 20) / 20;
+  // Ikke dobbelt-tell EV/gamma på allerede godkjente referansebilder (brukeren satte
+  // avgExp/avgGam for å oppnå ønsket lyshet). Returner brukerens faktiske snitt!
+  const suggestedExposure = Math.round(clamp(avgExp, -3, 3) * 10) / 10;
+  const suggestedGamma = Math.round(clamp(avgGam, 0.4, 2.5) * 20) / 20;
 
   // Ikke kompenser grønt løvverk/himmel fra 1–2 enkeltbilder! Bruk bare forsiktig
   // gjennomsnittlig drift når minst 3 ulike scener er lagt til (maks ±0.05).

@@ -158,17 +158,12 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     let inv_range = 1.0 / (hi - lo);
     let exp_mul = 2.0_f32.powf(exp);
     let inv_gamma = 1.0 / gamma;
-    const LUT_N: usize = 4096;
-    let lut: Vec<f32> = (0..=LUT_N).map(|i| {
-        let norm = i as f32 / LUT_N as f32;
-        let exposed = (norm * exp_mul).clamp(0.0, 1.0);
-        linear_to_srgb(exposed).powf(inv_gamma)
-    }).collect();
+    // Beregn gamma i lineært lys FØR sRGB OETF — uten uinterpolert 4096-LUT som ga 207–827 u16-hopp i skygger!
     pixels.par_chunks_mut(3 * 4096).for_each(|chunk| {
         for v in chunk {
             let norm = ((*v - lo) * inv_range).clamp(0.0, 1.0);
-            let idx = (norm * LUT_N as f32).round() as usize;
-            *v = lut[idx];
+            let exposed = (norm * exp_mul).clamp(0.0, 1.0).powf(inv_gamma);
+            *v = linear_to_srgb(exposed);
         }
     });
     // Match the existing PNG RGB auto-balance concept: independent 1/99%
@@ -204,24 +199,15 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     });
     let inv_ranges = ranges.map(|r| 1.0 / r);
     let one_minus_bal = 1.0 - balance;
-    const MID_LUT_N: usize = 4096;
-    let mid_luts: [Vec<u16>; 3] = [0, 1, 2].map(|c| {
-        let exp = mid_exps[c];
-        (0..=MID_LUT_N)
-            .map(|i| {
-                let x = i as f32 / MID_LUT_N as f32;
-                (x.powf(exp) * 65535.0).round() as u16
-            })
-            .collect()
-    });
+    // Direkte f32-potens for ekte 16-bit kontinuitet (ingen trappeeffekt fra 4096-LUT).
     let mut result = vec![0u16; input.len()];
     result.par_chunks_mut(3 * 4096).zip(pixels.par_chunks(3 * 4096)).for_each(|(dst_chunk, src_chunk)| {
         for (d, p) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
             for c in 0..3 {
                 let normalized = ((p[c] - shadows[c]) * inv_ranges[c]).clamp(0.0, 1.0);
                 let mixed = (p[c] * one_minus_bal + normalized * balance).clamp(0.0, 1.0);
-                let idx = (mixed * MID_LUT_N as f32).round() as usize;
-                d[c] = mid_luts[c][idx];
+                let val = if (mid_exps[c] - 1.0).abs() < 1e-6 { mixed } else { mixed.powf(mid_exps[c]) };
+                d[c] = (val.clamp(0.0, 1.0) * 65535.0).round() as u16;
             }
         }
     });
