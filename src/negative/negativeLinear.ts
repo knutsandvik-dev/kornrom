@@ -285,6 +285,47 @@ export function requestReferenceLearning(img: ImageData, onLearned?: () => void)
   pendingReference = referenceHistogram(img);
   onProfileLearned = onLearned ?? null;
 }
+
+/** Learns and persists a reference LUT pair immediately from any tab (e.g. Auto / Filmprofil / Kalibrert)
+ * without requiring a subsequent convertLinearNegative render or altering the active view. */
+export function learnReferencePairNow(
+  src: LinearRgb,
+  base: readonly number[],
+  refImg: ImageData,
+  region?: LinearAnalysisRegion,
+  activate = false,
+): boolean {
+  const { width, height, data } = src;
+  const baseLin = [0, 1, 2].map((c) => Math.max(1e-4, srgbToLinear((Number(base[c]) || 255) / 255)));
+  const chHist = [new Uint32Array(BINS), new Uint32Array(BINS), new Uint32Array(BINS)];
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / 250000)));
+  let count = 0;
+  const m = region?.matrix;
+  const hw = width / 2, hh = height / 2;
+  for (let y = 0; y < height; y += step) {
+    for (let x = 0; x < width; x += step) {
+      if (region && m) {
+        const dx = x - hw, dy = y - hh;
+        const u = (m.a * dx + m.c * dy + m.e) / region.outputWidth;
+        const v = (m.b * dx + m.d * dy + m.f) / region.outputHeight;
+        const r = region.rect;
+        if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
+      }
+      const k = (y * width + x) * 3;
+      for (let ch = 0; ch < 3; ch++) {
+        const dc = density(data[k + ch], baseLin[ch]);
+        chHist[ch][Math.min(BINS - 1, Math.floor((dc / D_MAX) * BINS))]++;
+      }
+      count++;
+    }
+  }
+  if (count < 128) return false;
+  pairProfiles.push({ lut: buildReferenceProfile(chHist, count, referenceHistogram(refImg)), range: coverageOf(chHist, count) });
+  learnedProfile = combinePairs(pairProfiles);
+  if (activate) profileEnabled = true;
+  saveProfile();
+  return true;
+}
 export function setReferenceProfileEnabled(on: boolean): void { profileEnabled = on && learnedProfile !== null; saveProfile(); }
 export function isReferenceProfileEnabled(): boolean { return profileEnabled; }
 export function hasReferenceProfile(): boolean { return learnedProfile !== null; }

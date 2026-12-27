@@ -23,7 +23,7 @@ import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
 import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENSITY
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
 import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
-import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
+import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, learnReferencePairNow, referenceProfileCount, requestReferenceLearning, setReferenceProfileEnabled, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
 import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
 import { darkConfirm, darkPrompt } from '../ui/darkDialogs';
 const ask = (message: string, opts?: { title?: string; kind?: string }): Promise<boolean> =>
@@ -1297,6 +1297,18 @@ cropMode = 'auto';
   const profileSourceEl = document.createElement('p');
   profileSourceEl.className = 'kr-neg-profile-src';
   profileSourceEl.hidden = true;
+  const quickRefBar = document.createElement('div');
+  quickRefBar.className = 'kr-neg-quickref';
+  const quickRefBtn = document.createElement('button');
+  quickRefBtn.type = 'button';
+  quickRefBtn.textContent = t('neg.selfCal.quickAdd');
+  quickRefBtn.title = t('neg.selfCal.quickAddTip');
+  const quickRefCount = document.createElement('button');
+  quickRefCount.type = 'button';
+  quickRefCount.className = 'kr-neg-quickref-count';
+  quickRefCount.hidden = true;
+  quickRefBar.append(quickRefBtn, quickRefCount);
+
   const selfCalBox = document.createElement('div');
   selfCalBox.className = 'kr-neg-selfcal';
   selfCalBox.hidden = true;
@@ -1335,6 +1347,8 @@ cropMode = 'auto';
     const sum = computeSelfCalibrationSummary(samples);
     selfCalApply.disabled = sum.count === 0;
     selfCalClear.disabled = sum.count === 0;
+    quickRefCount.hidden = sum.count === 0;
+    quickRefCount.textContent = t('neg.selfCal.quickCount', { n: sum.count });
     if (sum.count === 0) {
       selfCalStatus.textContent = t('neg.selfCal.empty');
       selfCalSug.hidden = true;
@@ -1383,7 +1397,17 @@ cropMode = 'auto';
     return chosen ? shortFilmLabel(chosen.id, chosen.name) : colorMode.value;
   };
 
-  selfCalAddCur.addEventListener('click', () => {
+  const currentModeLabel = (): string => (
+    activeConversionMode === 'calibrated'
+      ? t('neg.convCalibrated')
+      : activeConversionMode === 'profile'
+        ? t('neg.convProfile')
+        : activeConversionMode === 'custom'
+          ? t('neg.convCustom')
+          : t('neg.convAuto')
+  );
+
+  const addCurrentAsReference = (): void => {
     if (!source || !canvas.width || !canvas.height) {
       status.textContent = t('neg.openFirst');
       return;
@@ -1398,21 +1422,34 @@ cropMode = 'auto';
     const img = cctx.getImageData(0, 0, canvas.width, canvas.height);
     const name = raw?.fileName ?? 'Referanse';
     const sample = analyzeReferenceImage(img, name, {
-      filmLabel: currentFilmLabel(),
+      filmLabel: `${currentFilmLabel()} (${currentModeLabel()})`,
       exposure: Number(exposure.value),
       gamma: Number(gamma.value),
       rgbMidtones: [...rgbShifts] as [number, number, number],
     });
     const list = addSelfCalibrationSample(sample);
-    if (rawLinear) {
-      requestReferenceLearning(img, () => {
+    if (rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
+      const learned = learnReferencePairNow(rawLinear, base, img, undefined, activeConversionMode === 'custom');
+      if (learned) {
         refCheck.disabled = false;
-        refCheck.checked = true;
-        setReferenceProfileEnabled(true);
-      });
+        if (activeConversionMode === 'custom') refCheck.checked = true;
+      }
     }
     renderSelfCalUi();
     status.textContent = t('neg.selfCal.added', { name, n: list.length });
+  };
+
+  selfCalAddCur.addEventListener('click', addCurrentAsReference);
+  quickRefBtn.addEventListener('click', addCurrentAsReference);
+  quickRefCount.addEventListener('click', () => {
+    activeConversionMode = 'custom';
+    syncConvModeUi();
+    if (hasReferenceProfile()) {
+      refCheck.disabled = false;
+      refCheck.checked = true;
+      setReferenceProfileEnabled(true);
+    }
+    schedule();
   });
 
   selfCalAddFiles.addEventListener('click', () => selfCalFileInput.click());
@@ -1434,14 +1471,14 @@ cropMode = 'auto';
         bmp.close();
         const img = tctx.getImageData(0, 0, tc.width, tc.height);
         tc.width = 0; tc.height = 0;
-        const sample = analyzeReferenceImage(img, file.name, { filmLabel: currentFilmLabel() });
+        const sample = analyzeReferenceImage(img, file.name, { filmLabel: `${currentFilmLabel()} (fil)` });
         addSelfCalibrationSample(sample);
-        if (rawLinear) {
-          requestReferenceLearning(img, () => {
+        if (rawLinear && source && rawLinear.width === source.width && rawLinear.height === source.height) {
+          const learned = learnReferencePairNow(rawLinear, base, img, undefined, activeConversionMode === 'custom');
+          if (learned) {
             refCheck.disabled = false;
-            refCheck.checked = true;
-            setReferenceProfileEnabled(true);
-          });
+            if (activeConversionMode === 'custom') refCheck.checked = true;
+          }
         }
         added++;
       } catch { /* hopp over uleselig fil */ }
@@ -1508,8 +1545,9 @@ cropMode = 'auto';
     for (const [m, btn] of convModeBtns) {
       btn.setAttribute('aria-pressed', String(m === activeConversionMode));
     }
+    quickRefBar.hidden = activeConversionMode === 'custom';
     selfCalBox.hidden = activeConversionMode !== 'custom';
-    if (activeConversionMode === 'custom') renderSelfCalUi();
+    renderSelfCalUi();
     const prof = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
     if (activeConversionMode === 'profile' && prof) {
       profileSourceEl.hidden = false;
@@ -2015,7 +2053,7 @@ cropMode = 'auto';
   moreFilmBody.append(edgeBar, presetSelect, presetDesc, presetActions, saveRollCopiesBtn, saveRollHint);
   moreFilmDetails.append(moreFilmSum, moreFilmBody);
   // Hold essensielle handlinger synlige (konverteringsmodus, filmtype, kopier/lim inn, bruk på rullen).
-  presetBox.append(convModeBar, selfCalBox, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
+  presetBox.append(convModeBar, quickRefBar, selfCalBox, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {

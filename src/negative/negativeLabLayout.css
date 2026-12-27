@@ -445,3 +445,27 @@ button.kr-neg-step[aria-current="step"] {
   line-height: 1.3;
   color: var(--muted, #9b9a97);
 }
+.kr-neg-quickref {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 2px 0;
+}
+.kr-neg-quickref[hidden] { display: none; }
+.kr-neg-quickref button:first-child {
+  flex: 1 1 auto;
+  font-size: 11px;
+  padding: 4px 8px;
+}
+.kr-neg-quickref-count {
+  flex: none;
+  font-size: 10.5px;
+  padding: 4px 7px;
+  color: var(--accent, #e0a960);
+  background: rgba(204, 160, 102, 0.1);
+  border: 1px solid rgba(204, 160, 102, 0.28);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.kr-neg-quickref-count[hidden] { display: none; }
