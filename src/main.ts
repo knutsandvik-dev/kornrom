@@ -1902,6 +1902,12 @@ window.addEventListener("kornrom:lightroom-presets-imported", () => { void edito
 void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());
+  document.getElementById("welcome-demo")?.addEventListener("click", () => {
+    void invoke<ArrayBuffer>("load_demo_negative").then((buf) => {
+      const blob = new Blob([buf], { type: "image/jpeg" });
+      openNegativeConverter(undefined, { initialBlob: { blob, fileName: "akerselva-35mm-demo.jpg" } });
+    }).catch((err) => setStatus(t("welcome.demoErr", { err: errorText(err) }), true));
+  });
   document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")));
   document.getElementById("welcome-settings")?.addEventListener("click", () => settingsCtrl.open());
   document.getElementById("welcome-feedback")?.addEventListener("click", () => openHelpDialog("feedback"));
@@ -2088,6 +2094,14 @@ void syncCatalogSettings();
   if (!maybeOpenSetupWizard(state.roots.length, () => void refreshAll(true))) {
     maybeOpenOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback"));
   }
+  void invoke<string | null>("take_pending_open_negative").then(async (extPath) => {
+    if (!extPath) return;
+    const buf = await invoke<ArrayBuffer>("read_external_negative_file", { path: extPath });
+    const lower = extPath.toLowerCase();
+    const mime = lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
+    const fileName = extPath.split(/[/\\]/).pop() || "negative.jpg";
+    openNegativeConverter(undefined, { initialBlob: { blob: new Blob([buf], { type: mime }), fileName } });
+  }).catch(() => {});
   void maybeSendDailyPing().catch(() => {});
 
 }

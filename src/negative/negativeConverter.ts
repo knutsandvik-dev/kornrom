@@ -189,6 +189,8 @@ export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma =
 export interface NegativeOpenOptions {
   /** Forvalgt modus når bildet ikke har lagrede sidecar-innstillinger ennå (arvet fra filmrull). */
   initialMode?: NegativeColorMode;
+  /** Åpne direkte fra en ferdiglastet Blob (f.eks. innebygd demonegativ eller --open-negative). */
+  initialBlob?: { blob: Blob; fileName: string };
 }
 
 export function openNegativeConverterFromArw(fileId: number, fileName: string, opts?: NegativeOpenOptions): void {
@@ -3152,22 +3154,30 @@ renderHealOverlay();
       } catch (err) { status.textContent = t('neg.status.rawDecodeErr', { err: String(err) }); }
     })();
   }
+  const loadBlobSource = async (file: Blob, fileName: string): Promise<void> => {
+    const bitmap = await createImageBitmap(file);
+    const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error(t('neg.err.noCanvas'));
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+    source = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
+    updateDropHint();
+    base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
+    updatePositiveBanner(fileName);
+    exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render();
+  };
+  if (!raw && opts?.initialBlob) {
+    void loadBlobSource(opts.initialBlob.blob, opts.initialBlob.fileName).catch((err) => {
+      status.textContent = t('neg.status.readImgErr', { err: String(err) });
+    });
+  }
   input.addEventListener('change', async () => {
     const file = input.files?.[0]; if (!file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { status.textContent = t('neg.useRaster'); return; }
     try {
-      const bitmap = await createImageBitmap(file);
-      const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) throw new Error(t('neg.err.noCanvas'));
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
-      source = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
-    updateDropHint();
-      base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
-      updatePositiveBanner(file.name);
-      exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render();
+      await loadBlobSource(file, file.name);
     } catch (err) { status.textContent = t('neg.status.readImgErr', { err: String(err) }); }
   });
     // UI3-NEGATIVE-DROP: empty state and drag/drop reuse existing file input handler.

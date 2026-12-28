@@ -136,9 +136,100 @@ fn install_linux_pinch_guard(app: &tauri::AppHandle) {
         });
     }
 }
+const DEMO_NEGATIVE_BYTES: &[u8] = include_bytes!("../assets/demo-akerselva-negative.jpg");
+
+#[derive(Default)]
+struct ExternalNegativeState {
+    pending: std::sync::Mutex<Option<String>>,
+    allowed: std::sync::Mutex<Option<String>>,
+}
+
+fn parse_open_negative_arg<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
+    let list: Vec<String> = args.into_iter().skip(1).collect();
+    let mut i = 0;
+    while i < list.len() {
+        let cur = &list[i];
+        if cur == "--open-negative" {
+            if let Some(next) = list.get(i + 1) {
+                if !next.trim().is_empty() {
+                    return Some(next.clone());
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(rest) = cur.strip_prefix("--open-negative=") {
+            if !rest.trim().is_empty() {
+                return Some(rest.to_string());
+            }
+        } else if !cur.starts_with('-') {
+            let p = std::path::Path::new(cur);
+            if p.is_file() {
+                return Some(cur.clone());
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+#[tauri::command]
+fn load_demo_negative() -> tauri::ipc::Response {
+    tauri::ipc::Response::new(DEMO_NEGATIVE_BYTES.to_vec())
+}
+
+#[tauri::command]
+fn take_pending_open_negative(state: tauri::State<'_, ExternalNegativeState>) -> Option<String> {
+    state.pending.lock().ok().and_then(|mut g| g.take())
+}
+
+#[tauri::command]
+fn read_external_negative_file(
+    path: String,
+    state: tauri::State<'_, ExternalNegativeState>,
+) -> Result<tauri::ipc::Response, String> {
+    let allowed = state
+        .allowed
+        .lock()
+        .map_err(|_| "Internal lock error".to_string())?
+        .clone();
+    if allowed.as_deref() != Some(path.as_str()) {
+        return Err("External file path was not authorized by launch arguments.".to_string());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("Could not read file: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn parses_open_negative_flag_forms() {
+        assert_eq!(
+            parse_open_negative_arg(["skimre", "--open-negative", "/tmp/neg.jpg"].into_iter().map(String::from)),
+            Some("/tmp/neg.jpg".to_string())
+        );
+        assert_eq!(
+            parse_open_negative_arg(["skimre", "--open-negative=/tmp/neg.png"].into_iter().map(String::from)),
+            Some("/tmp/neg.png".to_string())
+        );
+        assert_eq!(
+            parse_open_negative_arg(["skimre", "--unrelated"].into_iter().map(String::from)),
+            None
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let initial_negative = parse_open_negative_arg(std::env::args());
+    let ext_neg_state = ExternalNegativeState {
+        pending: std::sync::Mutex::new(initial_negative.clone()),
+        allowed: std::sync::Mutex::new(initial_negative),
+    };
     let result = tauri::Builder::default()
+        .manage(ext_neg_state)
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // v4.7E-7-4: check and prepare queued restore before the catalog is opened.
@@ -179,6 +270,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            load_demo_negative,
+            take_pending_open_negative,
+            read_external_negative_file,
             print_pdf::export_print_layout_pdf,
             print_pdf::save_layout_project,
             print_pdf::load_layout_project,
