@@ -275,6 +275,67 @@ function solveTwoPointNeutral(
  * Konverterer lineær float32 RAW-negativ til positiv sRGB-ImageData med én enkel
  * slutt-kvantisering (ingen 8-bit mellomsteg).
  */
+function isUnmeasuredBase(base: readonly [number, number, number]): boolean {
+  const maxC = Math.max(base[0], base[1], base[2]);
+  const minC = Math.min(base[0], base[1], base[2]);
+  const neutralNearWhite = maxC > 0.85 && maxC - minC < 0.04;
+  const invalidDark = maxC < 0.02 || !Number.isFinite(maxC) || !Number.isFinite(minC);
+  return neutralNearWhite || invalidDark;
+}
+
+/**
+ * Når filmbasen er umålt (nøytral [255,255,255]), estimer per-kanal Dmin (99.5 % persentil)
+ * fra bildet selv slik at C-41-oransjemasken ikke slår ut som neonturkis/grønn.
+ */
+function estimateAutoLinearBase(
+  src: LinearRgb,
+  region?: LinearAnalysisRegion,
+): [number, number, number] | null {
+  const { width, height, data } = src;
+  const nPx = width * height;
+  if (nPx < 16 || data.length < nPx * 3) return null;
+  const mat = region?.matrix;
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const step = Math.max(1, Math.floor(Math.sqrt(nPx / 12000)));
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+  for (let y = 0; y < height; y += step) {
+    for (let x = 0; x < width; x += step) {
+      if (region && mat) {
+        const dx = x - hw;
+        const dy = y - hh;
+        const u = (mat.a * dx + mat.c * dy + mat.e) / region.outputWidth;
+        const v = (mat.b * dx + mat.d * dy + mat.f) / region.outputHeight;
+        const r = region.rect;
+        if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
+      }
+      const k = (y * width + x) * 3;
+      const rv = data[k]!;
+      const gv = data[k + 1]!;
+      const bv = data[k + 2]!;
+      if (rv > 1e-4 && gv > 1e-4 && bv > 1e-4 && Number.isFinite(rv) && Number.isFinite(gv) && Number.isFinite(bv)) {
+        rs.push(rv);
+        gs.push(gv);
+        bs.push(bv);
+      }
+    }
+  }
+  if (rs.length < 16) return null;
+  rs.sort((a, b) => a - b);
+  gs.sort((a, b) => a - b);
+  bs.sort((a, b) => a - b);
+  const br = percentile(rs, 0.995);
+  const bg = percentile(gs, 0.995);
+  const bb = percentile(bs, 0.995);
+  // Bruk auto-base når bildet faktisk har synlig fargemaske / avvik fra nøytral (unngår å ødelegge S/H).
+  const maxB = Math.max(br, bg, bb);
+  const minB = Math.min(br, bg, bb);
+  if (maxB < 0.02 || maxB - minB < 0.03) return null;
+  return [Math.max(1e-4, br), Math.max(1e-4, bg), Math.max(1e-4, bb)];
+}
+
 export function convertNegativePhysics(
   src: LinearRgb,
   opts: PhysicsConversionOptions = {},
@@ -285,13 +346,21 @@ export function convertNegativePhysics(
     throw new Error('Ugyldig lineær bildebuffer.');
   }
 
-  const baseLin = resolveLinearBase(opts);
+  let baseLin = resolveLinearBase(opts);
+  let usedAutoBase = false;
+  if (isUnmeasuredBase(baseLin)) {
+    const auto = estimateAutoLinearBase(src, opts.region);
+    if (auto) {
+      baseLin = auto;
+      usedAutoBase = true;
+    }
+  }
   const invBase: [number, number, number] = [1 / baseLin[0], 1 / baseLin[1], 1 / baseLin[2]];
   const prof = opts.profile ?? null;
   const unmix = buildUnmixMatrix(opts.unmixStrength ?? 0.50, prof?.unmixMatrix ?? null);
   const neutralFit = solveTwoPointNeutral(opts.neutralPair, invBase, unmix);
   // Hvis 2-punkts nøytral er aktiv, reduser individuell auto-strekk så vi ikke ødelegger løsningen!
-  const bal = neutralFit ? 0.0 : clamp(opts.channelBalance ?? 0.55, 0, 1);
+  const requestedBal = neutralFit ? 0.0 : clamp(opts.channelBalance ?? 0.55, 0, 1);
   const ev = clamp(Number.isFinite(opts.exposure ?? 0) ? (opts.exposure ?? 0) : 0, -4, 4);
   const gamma = clamp(Number.isFinite(opts.gamma ?? 1) ? (opts.gamma ?? 1) : 1, 0.4, 2.5);
   const invGamma = 1 / gamma;
@@ -379,11 +448,23 @@ export function convertNegativePhysics(
 
   const sharedLo = percentile(dLuma, 0.01);
   const sharedHi = Math.max(sharedLo + 0.08, robustHi(dLuma));
+  const rawLoC: [number, number, number] = [
+    percentile(dSamples[0], 0.01),
+    percentile(dSamples[1], 0.01),
+    percentile(dSamples[2], 0.01),
+  ];
+  // Sikkerhetsnett mot kollaps av én kanal (neonturkis/grønn) hvis filmbase mangler eller bommer på masken.
+  const floorSpread = Math.max(...rawLoC) - Math.min(...rawLoC);
+  const safeBal = neutralFit
+    ? 0.0
+    : floorSpread > 0.25
+      ? Math.max(requestedBal, clamp((floorSpread - 0.25) / 0.30, 0, 1) * 0.92)
+      : requestedBal;
   const loC: [number, number, number] = [0, 1, 2].map(
-    (c) => sharedLo + bal * (percentile(dSamples[c]!, 0.01) - sharedLo),
+    (c) => sharedLo + safeBal * (rawLoC[c]! - sharedLo),
   ) as [number, number, number];
   const hiC: [number, number, number] = [0, 1, 2].map(
-    (c) => Math.max(loC[c]! + 0.08, sharedHi + bal * (robustHi(dSamples[c]!) - sharedHi)),
+    (c) => Math.max(loC[c]! + 0.08, sharedHi + safeBal * (robustHi(dSamples[c]!) - sharedHi)),
   ) as [number, number, number];
 
   // Steg 2: beregn felles log-H arbeidsområde hvis D-logE-profil er aktiv.
@@ -490,8 +571,9 @@ export function convertNegativePhysics(
   const label = prof ? `Fysikk v2 · ${prof.brand} ${prof.name}` : 'Fysikk v2 · Hybrid tetthet';
   const tags = [
     prof?.unmixMatrix ? `spektral 3×3` : `3×3 avbl.`,
+    ...(usedAutoBase ? ['auto-filmbase'] : []),
     ...(flatField ? ['flattbilde'] : []),
-    ...(neutralFit ? ['2-pkt nøytral'] : [`bal. ${Math.round(bal * 100)} %`]),
+    ...(neutralFit ? ['2-pkt nøytral'] : [`bal. ${Math.round(safeBal * 100)} %`]),
     'f32',
   ];
   const info = ` · ${label} (${tags.join(', ')})`;

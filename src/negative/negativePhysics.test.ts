@@ -174,4 +174,22 @@ describe('negativePhysics (Fysikk v2 float32 hybrid engine — Fase 2)', () => {
     expect(Math.abs(image.data[c2]! - image.data[c2 + 1]!)).toBeLessThanOrEqual(4);
     expect(Math.abs(image.data[c2 + 2]! - image.data[c2 + 1]!)).toBeLessThanOrEqual(4);
   });
+
+  it('does not collapse red into neon cyan when film base is unmeasured (neutral [255,255,255])', () => {
+    const src = makeRampNegative(64, 16);
+    const { image, info } = convertNegativePhysics(src, {
+      filmBaseSrgb: [255, 255, 255],
+      channelBalance: 0.4,
+      profile: getFilmProfileForPreset('builtin:ultramax-400'),
+    });
+    expect(info).toContain('auto-filmbase');
+    const mid = (8 * src.width + 32) * 4;
+    const r = image.data[mid]!;
+    const g = image.data[mid + 1]!;
+    const b = image.data[mid + 2]!;
+    // Neutral ramp must remain balanced — never R≈0 neon cyan/green.
+    expect(Math.abs(r - g)).toBeLessThan(35);
+    expect(Math.abs(b - g)).toBeLessThan(35);
+    expect(r).toBeGreaterThan(60);
+  });
 });

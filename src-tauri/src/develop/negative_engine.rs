@@ -175,6 +175,51 @@ fn robust_hi(sorted: &[f32]) -> f32 {
 
 /// Converts linear `u16` RGB camera pixels (0..65535) to positive sRGB-encoded `u16` RGB
 /// using the exact same `f32` Fysikk v2 mathematics as the preview engine.
+fn is_unmeasured_base(base: [f32; 3]) -> bool {
+    let max_c = base[0].max(base[1]).max(base[2]);
+    let min_c = base[0].min(base[1]).min(base[2]);
+    let neutral_near_white = max_c > 0.85 && (max_c - min_c) < 0.04;
+    let invalid_dark = max_c < 0.02 || !max_c.is_finite() || !min_c.is_finite();
+    neutral_near_white || invalid_dark
+}
+
+fn estimate_auto_linear_base(input: &[u16], w: u32, h: u32) -> Option<[f32; 3]> {
+    let n_px = (w as usize).checked_mul(h as usize)?;
+    if n_px < 16 { return None; }
+    let step = ((n_px as f32 / 12_000.0).sqrt().floor() as u32).max(1);
+    let mut rs = Vec::new();
+    let mut gs = Vec::new();
+    let mut bs = Vec::new();
+    let mut y = 0u32;
+    while y < h {
+        let mut x = 0u32;
+        while x < w {
+            let k = (y as usize * w as usize + x as usize) * 3;
+            let rv = input[k] as f32 / 65535.0;
+            let gv = input[k + 1] as f32 / 65535.0;
+            let bv = input[k + 2] as f32 / 65535.0;
+            if rv > 1e-4 && gv > 1e-4 && bv > 1e-4 {
+                rs.push(rv);
+                gs.push(gv);
+                bs.push(bv);
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if rs.len() < 16 { return None; }
+    rs.sort_unstable_by(|a, b| a.total_cmp(b));
+    gs.sort_unstable_by(|a, b| a.total_cmp(b));
+    bs.sort_unstable_by(|a, b| a.total_cmp(b));
+    let br = percentile(&rs, 0.995);
+    let bg = percentile(&gs, 0.995);
+    let bb = percentile(&bs, 0.995);
+    let max_b = br.max(bg).max(bb);
+    let min_b = br.min(bg).min(bb);
+    if max_b < 0.02 || (max_b - min_b) < 0.03 { return None; }
+    Some([br.max(1e-4), bg.max(1e-4), bb.max(1e-4)])
+}
+
 pub fn process_physics_rgb16(
     input: &[u16],
     w: u32,
@@ -187,17 +232,23 @@ pub fn process_physics_rgb16(
         return Err("Invalid RGB buffer".into());
     }
 
+    let mut base_lin = params.film_base_linear;
+    if is_unmeasured_base(base_lin) {
+        if let Some(auto) = estimate_auto_linear_base(input, w, h) {
+            base_lin = auto;
+        }
+    }
     let inv_base = [
-        1.0 / (65535.0 * params.film_base_linear[0].max(1e-4)),
-        1.0 / (65535.0 * params.film_base_linear[1].max(1e-4)),
-        1.0 / (65535.0 * params.film_base_linear[2].max(1e-4)),
+        1.0 / (65535.0 * base_lin[0].max(1e-4)),
+        1.0 / (65535.0 * base_lin[1].max(1e-4)),
+        1.0 / (65535.0 * base_lin[2].max(1e-4)),
     ];
     let unmix = build_unmix_matrix(params.unmix_strength, params.stock_unmix_matrix);
     let neutral_fit = params
         .neutral_pair
         .as_ref()
         .and_then(|pair| solve_two_point_neutral(pair, inv_base.map(|v| v * 65535.0), unmix));
-    let bal = if neutral_fit.is_some() { 0.0 } else { params.channel_balance.clamp(0.0, 1.0) };
+    let requested_bal = if neutral_fit.is_some() { 0.0 } else { params.channel_balance.clamp(0.0, 1.0) };
     let ev = if params.exposure.is_finite() { params.exposure.clamp(-4.0, 4.0) } else { 0.0 };
     let gamma = if params.gamma.is_finite() { params.gamma.clamp(0.4, 2.5) } else { 1.0 };
     let inv_gamma = 1.0 / gamma;
@@ -249,7 +300,21 @@ pub fn process_physics_rgb16(
 
     let shared_lo = percentile(&dluma, 0.01);
     let shared_hi = robust_hi(&dluma).max(shared_lo + 0.08);
-    let lo_c = [0, 1, 2].map(|c| shared_lo + bal * (percentile(&ds[c], 0.01) - shared_lo));
+    let raw_lo_c = [
+        percentile(&ds[0], 0.01),
+        percentile(&ds[1], 0.01),
+        percentile(&ds[2], 0.01),
+    ];
+    let floor_spread = raw_lo_c[0].max(raw_lo_c[1]).max(raw_lo_c[2])
+        - raw_lo_c[0].min(raw_lo_c[1]).min(raw_lo_c[2]);
+    let bal = if neutral_fit.is_some() {
+        0.0
+    } else if floor_spread > 0.25 {
+        requested_bal.max(((floor_spread - 0.25) / 0.30).clamp(0.0, 1.0) * 0.92)
+    } else {
+        requested_bal
+    };
+    let lo_c = [0, 1, 2].map(|c| shared_lo + bal * (raw_lo_c[c] - shared_lo));
     let hi_c = [0, 1, 2].map(|c| (shared_hi + bal * (robust_hi(&ds[c]) - shared_hi)).max(lo_c[c] + 0.08));
     let inv_span = [0, 1, 2].map(|c| 1.0 / (hi_c[c] - lo_c[c]).max(0.08));
 
