@@ -2785,7 +2785,7 @@ if (colorMode.value === 'density') {
         motifSample = analysisCtx.getImageData(x, y, w, h);
       }
       // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
-const usedBalance = (isBwMode || isSlideMode || activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+const usedBalance = (isBwMode || isSlideMode || (linearResult !== null && (activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')))) ? 0 : Number(balanceStrength.value) / 100;
 const balEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
 const autoBalanced = isBwMode ? converted : balancePositive(converted, usedBalance, balEdgeMargin, motifSample);
 const toned = colorMode.value === 'natural' ? naturalPositive(autoBalanced) : autoBalanced;
@@ -3154,7 +3154,23 @@ renderHealOverlay();
       } catch (err) { status.textContent = t('neg.status.rawDecodeErr', { err: String(err) }); }
     })();
   }
-  const loadBlobSource = async (file: Blob, fileName: string): Promise<void> => {
+  const srgbBytesToLinearRgb = (img: ImageData): LinearRgb => {
+    const lut = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const c = i / 255;
+      lut[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+    const n = img.width * img.height;
+    const out = new Float32Array(n * 3);
+    const src = img.data;
+    for (let i = 0, o = 0; i < src.length; i += 4, o += 3) {
+      out[o] = lut[src[i]!]!;
+      out[o + 1] = lut[src[i + 1]!]!;
+      out[o + 2] = lut[src[i + 2]!]!;
+    }
+    return { width: img.width, height: img.height, data: out };
+  };
+  const loadBlobSource = async (file: Blob, fileName: string, preferPhysics = false): Promise<void> => {
     const bitmap = await createImageBitmap(file);
     const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
     canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
@@ -3162,14 +3178,21 @@ renderHealOverlay();
     if (!ctx) throw new Error(t('neg.err.noCanvas'));
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
     source = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    rawLinear = null; // NEGATIVLAB7B-LINEAR: JPEG/PNG har ingen RAW-data
+    // Build true linear RGB from sRGB JPEG/PNG/WebP so Fysikk v2 & Filmprofil work without RAW files.
+    rawLinear = srgbBytesToLinearRgb(source);
+    if (preferPhysics) {
+      colorMode.value = 'rawlinear';
+      rollCheck.checked = false;
+      activeConversionMode = 'physics';
+      syncConvModeUi();
+    }
     updateDropHint();
     base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
     updatePositiveBanner(fileName);
     exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render();
   };
   if (!raw && opts?.initialBlob) {
-    void loadBlobSource(opts.initialBlob.blob, opts.initialBlob.fileName).catch((err) => {
+    void loadBlobSource(opts.initialBlob.blob, opts.initialBlob.fileName, true).catch((err) => {
       status.textContent = t('neg.status.readImgErr', { err: String(err) });
     });
   }
@@ -3915,7 +3938,7 @@ negativeViewButton.addEventListener('click', () => {
         }
         releaseCanvas(mc); releaseCanvas(ic);
       }
-      const usedBal = (isBw || isSlide || activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')) ? 0 : Number(balanceStrength.value) / 100;
+      const usedBal = (isBw || isSlide || (linearRes !== null && (activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')))) ? 0 : Number(balanceStrength.value) / 100;
       const fullEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
       const autoBal = isBw ? conv : balancePositive(conv, usedBal, fullEdgeMargin, fullMotif);
       const toned = colorMode.value === 'natural' ? naturalPositive(autoBal) : autoBal;
