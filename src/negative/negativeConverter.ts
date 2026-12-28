@@ -1088,6 +1088,13 @@ dialog.addEventListener('keydown', ev => {
 const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = t('neg.resetBase');
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = t('neg.exportPng'); exportButton.disabled = true;
+  const exportPairButton = document.createElement('button');
+  exportPairButton.type = 'button';
+  exportPairButton.textContent = t('neg.exportPair');
+  exportPairButton.title = t('neg.exportPairTip');
+  exportPairButton.dataset.negSlot = 'more';
+  exportPairButton.dataset.negAction = 'exportPair';
+  exportPairButton.disabled = true;
   const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.addEventListener('click', () => dialog.close());
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = t('neg.saveCopy');
@@ -1267,7 +1274,7 @@ cropMode = 'auto';
     schedule();
     status.textContent = t('neg.status.smartApplied');
   });
-  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
+  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, exportPairButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
 
   // Filmtype-presets + enkel kopier/lim inn for det åpne negativet (bevarer alltid filmbase, utsnitt og geometri).
   const applyPresetValues = (v: FilmPresetValues): void => {
@@ -3022,7 +3029,7 @@ renderHealOverlay();
         source = new ImageData(bytes, width, height);
         base = [255, 255, 255];
         baseText.textContent = t('neg.baseNeutralBorder');
-        exportButton.disabled = false; saveCopy.disabled = false; openInEditorBtn.disabled = false;
+        exportButton.disabled = false; exportPairButton.disabled = false; saveCopy.disabled = false; openInEditorBtn.disabled = false;
           applyingStored = true;
           try {
             const sidecar = await invoke<string | null>('load_negative_sidecar', { fileId: raw.fileId });
@@ -3160,7 +3167,7 @@ renderHealOverlay();
     updateDropHint();
       base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
       updatePositiveBanner(file.name);
-      exportButton.disabled = false; negHistory.reset(snapshot()); render();
+      exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render();
     } catch (err) { status.textContent = t('neg.status.readImgErr', { err: String(err) }); }
   });
     // UI3-NEGATIVE-DROP: empty state and drag/drop reuse existing file input handler.
@@ -3705,10 +3712,50 @@ negativeViewButton.addEventListener('click', () => {
       status.textContent = t('neg.warnOrigOnSave');
     }
   };
-  const renderFullResPngBlob = async (): Promise<{ blob: Blob; width: number; height: number; fullRes: boolean }> => {
+  const renderGeometryAndCropToPng = async (imgData: ImageData): Promise<{ blob: Blob; width: number; height: number }> => {
+    const srcC = document.createElement('canvas');
+    srcC.width = imgData.width; srcC.height = imgData.height;
+    const srcCtx = srcC.getContext('2d');
+    if (!srcCtx) throw new Error(t('neg.err.noCanvas'));
+    srcCtx.putImageData(imgData, 0, 0);
+
+    const geoC = document.createElement('canvas');
+    const geoCtx = geoC.getContext('2d');
+    if (!geoCtx) {
+      releaseCanvas(srcC);
+      throw new Error(t('neg.err.noCanvas'));
+    }
+    drawGeometry(geoCtx, srcC, geometry);
+
+    let outC = geoC;
+    const fW = geoC.width, fH = geoC.height;
+    let cropRect: CropRect | null = null;
+    if (cropMode === 'manual') cropRect = insetRect(fW, fH, Number(inset.value) / 100);
+    else if (cropMode === 'visual' && visualRect) {
+      const x = Math.floor(visualRect.x * fW), y = Math.floor(visualRect.y * fH);
+      cropRect = {
+        x,
+        y,
+        w: Math.max(1, Math.min(fW - x, Math.round(visualRect.w * fW))),
+        h: Math.max(1, Math.min(fH - y, Math.round(visualRect.h * fH))),
+      };
+    }
+    if (cropRect) outC = cropCanvas(geoC, cropRect);
+    await yieldFrame();
+    const blob = await canvasToPngBlob(outC);
+    const outW = outC.width, outH = outC.height;
+    releaseCanvas(srcC);
+    releaseCanvas(geoC);
+    if (outC !== geoC) releaseCanvas(outC);
+    return { blob, width: outW, height: outH };
+  };
+
+  const renderFullResPngBlob = async (includeNegative = false): Promise<{ blob: Blob; negativeBlob?: Blob; width: number; height: number; fullRes: boolean }> => {
     ensurePositiveRenderedForSave();
     if (!source || raw?.fileId == null) {
-      return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
+      const posBlob = await canvasToPngBlob(canvas);
+      const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
+      return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: false };
     }
     try {
       await yieldFrame();
@@ -3718,7 +3765,9 @@ negativeViewButton.addEventListener('click', () => {
         throw new Error(t('neg.badExportSize'));
       }
       if (width <= source.width && height <= source.height) {
-        return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: true };
+        const posBlob = await canvasToPngBlob(canvas);
+        const negativeBlob = includeNegative ? (await renderGeometryAndCropToPng(source)).blob : undefined;
+        return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: true };
       }
       await yieldFrame();
       const n = width * height;
@@ -3883,64 +3932,75 @@ negativeViewButton.addEventListener('click', () => {
       const spots = healPanel.getSpots();
       const healed = spots.length > 0 ? applyHealSpots(bal, spots) : bal;
 
-      const srcC = document.createElement('canvas');
-      srcC.width = width; srcC.height = height;
-      const srcCtx = srcC.getContext('2d');
-      if (!srcCtx) throw new Error(t('neg.err.noCanvas'));
-      srcCtx.putImageData(healed, 0, 0);
-
-      const geoC = document.createElement('canvas');
-      const geoCtx = geoC.getContext('2d');
-      if (!geoCtx) throw new Error(t('neg.err.noCanvas'));
-      drawGeometry(geoCtx, srcC, geometry);
-
-      let outC = geoC;
-      const fW = geoC.width, fH = geoC.height;
-      let cropRect: CropRect | null = null;
-      if (cropMode === 'manual') cropRect = insetRect(fW, fH, Number(inset.value) / 100);
-      else if (cropMode === 'visual' && visualRect) {
-        const x = Math.floor(visualRect.x * fW), y = Math.floor(visualRect.y * fH);
-        cropRect = {
-          x,
-          y,
-          w: Math.max(1, Math.min(fW - x, Math.round(visualRect.w * fW))),
-          h: Math.max(1, Math.min(fH - y, Math.round(visualRect.h * fH))),
-        };
-      }
-      if (cropRect) outC = cropCanvas(geoC, cropRect);
-      await yieldFrame();
-      const blob = await canvasToPngBlob(outC);
-      const outW = outC.width, outH = outC.height;
-      releaseCanvas(srcC);
-      releaseCanvas(geoC);
-      if (outC !== geoC) releaseCanvas(outC);
-      return { blob, width: outW, height: outH, fullRes: true };
+      const posOut = await renderGeometryAndCropToPng(healed);
+      const negativeBlob = includeNegative ? (await renderGeometryAndCropToPng(fullSrc)).blob : undefined;
+      return { blob: posOut.blob, negativeBlob, width: posOut.width, height: posOut.height, fullRes: true };
     } catch (err) {
       status.textContent = `Fulloppløsnings-eksport feilet (bruker forhåndsvisning): ${String(err)}`;
-      return { blob: await canvasToPngBlob(canvas), width: canvas.width, height: canvas.height, fullRes: false };
+      const posBlob = await canvasToPngBlob(canvas);
+      const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
+      return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: false };
     }
   };
+
+const triggerPngDownload = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+};
 
 exportButton.addEventListener('click', async () => {
   if (!source || exportButton.disabled) return;
   exportButton.disabled = true;
+  exportPairButton.disabled = true;
   exportButton.textContent = raw?.fileId != null ? t('neg.exportingFull') : t('neg.preparingPng');
   status.textContent = raw?.fileId != null ? t('neg.exportingFull') : t('neg.preparingPng');
   try {
     const { blob, width, height, fullRes } = await renderFullResPngBlob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '') + '-positiv.png';
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    const stem = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '');
+    triggerPngDownload(blob, `${stem}-positiv.png`);
     status.textContent = `PNG (${width} × ${height}${fullRes ? ', full' : ''})`;
     exportButton.textContent = t('neg.downloadStarted');
   } catch (err) {
     status.textContent = String(err);
     exportButton.textContent = t('neg.exportFailed');
   } finally {
-    window.setTimeout(() => { exportButton.textContent = t('neg.exportPng'); exportButton.disabled = !source; }, 1500);
+    window.setTimeout(() => {
+      exportButton.textContent = t('neg.exportPng');
+      exportButton.disabled = !source;
+      exportPairButton.disabled = !source;
+    }, 1500);
+  }
+});
+
+exportPairButton.addEventListener('click', async () => {
+  if (!source || exportPairButton.disabled) return;
+  exportButton.disabled = true;
+  exportPairButton.disabled = true;
+  exportPairButton.textContent = raw?.fileId != null ? t('neg.exportingFull') : t('neg.preparingPng');
+  status.textContent = raw?.fileId != null ? t('neg.exportingFull') : t('neg.preparingPng');
+  try {
+    const { blob, negativeBlob, width, height, fullRes } = await renderFullResPngBlob(true);
+    const stem = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '');
+    if (negativeBlob) {
+      triggerPngDownload(negativeBlob, `${stem}-negativ.png`);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+    }
+    triggerPngDownload(blob, `${stem}-positiv.png`);
+    status.textContent = `${stem}-negativ.png + -positiv.png (${width} × ${height}${fullRes ? ', full' : ''})`;
+    exportPairButton.textContent = t('neg.downloadStarted');
+  } catch (err) {
+    status.textContent = String(err);
+    exportPairButton.textContent = t('neg.exportFailed');
+  } finally {
+    window.setTimeout(() => {
+      exportPairButton.textContent = t('neg.exportPair');
+      exportButton.disabled = !source;
+      exportPairButton.disabled = !source;
+    }, 1500);
   }
 });
 saveCopy.addEventListener('click', async () => {
