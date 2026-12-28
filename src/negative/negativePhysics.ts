@@ -68,8 +68,10 @@ export interface PhysicsConversionOptions {
   shadesOfGrayStrength?: number;
   /** Valgfri kameraspesifikk 3x3-matrise løst fra 24-felts ColorChecker. */
   colorCheckerMatrix?: Matrix3x3 | null;
-  /** Styrke (0..1) på 5x4 soneanalyse (fargekast vs. scenefarge + motlys-løft). */
+  /** Styrke (0..1) på soneanalyse (fargekast vs. scenefarge + motlys-løft). */
   zoneStrength?: number;
+  /** Soneoppløsning: '5x4' (standard) eller '8x6'. */
+  zoneGrid?: '5x4' | '8x6';
   /** Beregn soneanalyse-data selv om styrken er 0 (brukes av «Vis soner»-overlegget). */
   computeZones?: boolean;
   /** Eksakt geometri- og utsnittsregion (sirkler rundt speiling/oppretting). */
@@ -647,6 +649,8 @@ export function convertNegativePhysics(
     const invMat = r ? r.matrix.inverse() : null;
     const hw = width * 0.5;
     const hh = height * 0.5;
+    const zCols = opts.zoneGrid === '8x6' ? 8 : 5;
+    const zRows = opts.zoneGrid === '8x6' ? 6 : 4;
     zoneAnalysis = analyzeSceneZones((u, v) => {
       let px: number;
       let py: number;
@@ -663,7 +667,7 @@ export function convertNegativePhysics(
       const cy = clamp(py, 0, height - 1);
       const [aR, aG, aB] = readAnalytical(cx, cy, (cy * width + cx) * 3);
       return mapPixel(aR, aG, aB);
-    }, 6);
+    }, 6, zCols, zRows);
     if (zoneStrength > 1e-4) {
       zoneWb = [
         1 + (zoneAnalysis.wbGain[0] - 1) * zoneStrength,

@@ -1402,6 +1402,7 @@ cropMode = 'auto';
   let lastComputedAnchors: LockedDensityAnchors | null = null;
   let lastZoneAnalysis: ZoneAnalysisResult | null = null;
   let showZoneOverlay = false;
+  let zoneGridMode: '5x4' | '8x6' = '5x4';
   let ccCorners: Point2D[] = [];
   let ccPicking = false;
   let physDarkLinear: [number, number, number] | null = null;
@@ -1484,6 +1485,17 @@ cropMode = 'auto';
   physZoneBtn.type = 'button';
   physZoneBtn.textContent = t('neg.phys.zoneShowBtn');
   physZoneBtn.style.cssText = 'font-size:10px;padding:2px 6px;';
+  const physZoneGridBtn = document.createElement('button');
+  physZoneGridBtn.type = 'button';
+  physZoneGridBtn.textContent = '5×4';
+  physZoneGridBtn.title = t('neg.phys.zoneGridTip');
+  physZoneGridBtn.style.cssText = 'font-size:10px;padding:2px 5px;';
+  physZoneGridBtn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    zoneGridMode = zoneGridMode === '5x4' ? '8x6' : '5x4';
+    physZoneGridBtn.textContent = zoneGridMode === '5x4' ? '5×4' : '8×6';
+    schedule();
+  });
   physZoneSlider.addEventListener('input', () => {
     physZoneVal.textContent = `${physZoneSlider.value} %`;
     schedule();
@@ -1495,7 +1507,7 @@ cropMode = 'auto';
     physZoneBtn.setAttribute('aria-pressed', String(showZoneOverlay));
     schedule();
   });
-  physZoneRow.append(physZoneLbl, physZoneSlider, physZoneVal, physZoneBtn);
+  physZoneRow.append(physZoneLbl, physZoneSlider, physZoneVal, physZoneGridBtn, physZoneBtn);
 
   const physZoneSummary = document.createElement('p');
   physZoneSummary.className = 'kr-neg-selfcal-status';
@@ -2863,6 +2875,7 @@ if (colorMode.value === 'rawlinear') {
       lockedAnchors,
       shadesOfGrayStrength: Number(physSogSlider.value) / 100,
       zoneStrength: Number(physZoneSlider.value) / 100,
+      zoneGrid: zoneGridMode,
       computeZones: showZoneOverlay,
       colorCheckerMatrix: activeColorChecker,
       region: buildLinearRegion(),
@@ -3076,9 +3089,9 @@ renderHealOverlay();
     if (!zo) {
       zo = document.createElement('div');
       zo.className = 'kr-zone-overlay';
-      zo.style.cssText = 'position:absolute;inset:0;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(4,1fr);pointer-events:none;z-index:5;';
       cropWrap.append(zo);
     }
+    zo.style.cssText = `position:absolute;inset:4%;display:grid;grid-template-columns:repeat(${lastZoneAnalysis.cols},1fr);grid-template-rows:repeat(${lastZoneAnalysis.rows},1fr);pointer-events:none;z-index:5;`;
     zo.hidden = false;
     zo.replaceChildren(...lastZoneAnalysis.cells.map((cell) => {
       const box = document.createElement('div');

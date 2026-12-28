@@ -13,6 +13,7 @@
 
 export const ZONE_COLS = 5;
 export const ZONE_ROWS = 4;
+export const ZONE_EDGE_MARGIN = 0.04;
 
 export type ZoneRole = 'neutral' | 'sky' | 'dark' | 'saturated' | 'bright';
 export type ZoneSceneKind = 'balanced' | 'backlit' | 'lowkey' | 'cast';
@@ -51,44 +52,61 @@ const median = (vals: number[]): number => {
   return s.length % 2 === 1 ? s[m]! : 0.5 * (s[m - 1]! + s[m]!);
 };
 
+const trimmedMean = (vals: number[], trimFrac = 0.15): number => {
+  if (vals.length === 0) return 0;
+  const s = [...vals].sort((a, b) => a - b);
+  const k = Math.min(Math.floor((s.length - 1) / 2), Math.floor(s.length * trimFrac));
+  let sum = 0;
+  let count = 0;
+  for (let i = k; i < s.length - k; i++) {
+    sum += s[i]!;
+    count += 1;
+  }
+  return count > 0 ? sum / count : s[Math.floor(s.length / 2)]!;
+};
+
 /**
  * Analyze a grid of linear RGB values inside the positive image (or mapped ROI).
  * `sampleAt(u, v)` returns linear `[r, g, b]` in roughly `0..1+` for normalized `(u, v) in [0, 1]^2`.
+ * Uses a 4% outer edge margin and 15% trimmed mean per channel to reject film borders, dust & spikes.
  */
 export function analyzeSceneZones(
   sampleAt: (u: number, v: number) => readonly [number, number, number],
-  samplesPerAxis = 8,
+  samplesPerAxis = 6,
+  cols = ZONE_COLS,
+  rows = ZONE_ROWS,
 ): ZoneAnalysisResult {
   const n = Math.max(3, Math.round(samplesPerAxis));
+  const zCols = cols === 8 ? 8 : ZONE_COLS;
+  const zRows = rows === 6 ? 6 : ZONE_ROWS;
+  const span = 1 - ZONE_EDGE_MARGIN * 2;
   const cells: ZoneCell[] = [];
 
-  for (let row = 0; row < ZONE_ROWS; row++) {
-    for (let col = 0; col < ZONE_COLS; col++) {
-      let sR = 0;
-      let sG = 0;
-      let sB = 0;
-      let cnt = 0;
+  for (let row = 0; row < zRows; row++) {
+    for (let col = 0; col < zCols; col++) {
+      const rs: number[] = [];
+      const gs: number[] = [];
+      const bs: number[] = [];
       for (let sy = 0; sy < n; sy++) {
-        const v = (row + (sy + 0.5) / n) / ZONE_ROWS;
+        const v = ZONE_EDGE_MARGIN + ((row + (sy + 0.5) / n) / zRows) * span;
         for (let sx = 0; sx < n; sx++) {
-          const u = (col + (sx + 0.5) / n) / ZONE_COLS;
+          const u = ZONE_EDGE_MARGIN + ((col + (sx + 0.5) / n) / zCols) * span;
           const [r, g, b] = sampleAt(u, v);
           if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) continue;
-          sR += Math.max(0, r);
-          sG += Math.max(0, g);
-          sB += Math.max(0, b);
-          cnt += 1;
+          rs.push(Math.max(0, r));
+          gs.push(Math.max(0, g));
+          bs.push(Math.max(0, b));
         }
       }
-      const inv = cnt > 0 ? 1 / cnt : 0;
-      const meanR = sR * inv;
-      const meanG = sG * inv;
-      const meanB = sB * inv;
+      const meanR = trimmedMean(rs);
+      const meanG = trimmedMean(gs);
+      const meanB = trimmedMean(bs);
       const luma = 0.2126 * meanR + 0.7152 * meanG + 0.0722 * meanB;
       const maxC = Math.max(meanR, meanG, meanB);
       const minC = Math.min(meanR, meanG, meanB);
       const sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0;
 
+      const isTopHalf = row < Math.ceil(zRows * 0.5);
       let role: ZoneRole = 'neutral';
       let weight = 0;
       if (luma < 0.065) {
@@ -97,7 +115,7 @@ export function analyzeSceneZones(
       } else if (luma > 0.88) {
         role = 'bright';
         weight = 0.15;
-      } else if (row <= 1 && luma > 0.34 && meanB > meanR * 1.12 && meanB >= meanG * 1.02) {
+      } else if (isTopHalf && luma > 0.34 && meanB > meanR * 1.12 && meanB >= meanG * 1.02) {
         role = 'sky';
         weight = 0.08;
       } else if (sat > 0.38) {
@@ -169,8 +187,11 @@ export function analyzeSceneZones(
   }
 
   // Scene tone analysis: backlit / sky-heavy vs. low-key night vs. balanced
-  const topY = cells.filter((c) => c.row <= 1).reduce((s, c) => s + c.luma, 0) / (ZONE_COLS * 2);
-  const botY = cells.filter((c) => c.row >= 2).reduce((s, c) => s + c.luma, 0) / (ZONE_COLS * 2);
+  const splitRow = Math.ceil(zRows * 0.5);
+  const topCells = cells.filter((c) => c.row < splitRow);
+  const botCells = cells.filter((c) => c.row >= splitRow);
+  const topY = topCells.reduce((s, c) => s + c.luma, 0) / Math.max(1, topCells.length);
+  const botY = botCells.reduce((s, c) => s + c.luma, 0) / Math.max(1, botCells.length);
   const medY = median(cells.map((c) => c.luma));
   const skyCount = cells.filter((c) => c.role === 'sky').length;
 
@@ -179,7 +200,7 @@ export function analyzeSceneZones(
   if (medY < 0.14) {
     sceneKind = 'lowkey';
     evAdjust = -0.10; // keep night shadows grounded instead of lifting to muddy gray
-  } else if ((topY > 0.36 && botY > 0.03 && topY / botY > 1.55) || (skyCount >= 3 && botY < 0.26)) {
+  } else if ((topY > 0.36 && botY > 0.03 && topY / botY > 1.55) || (skyCount >= Math.max(3, Math.round(zCols * 0.6)) && botY < 0.26)) {
     sceneKind = 'backlit';
     const ratio = topY / Math.max(0.05, botY);
     evAdjust = clamp((ratio - 1.35) * 0.16, 0.10, 0.35);
@@ -188,8 +209,8 @@ export function analyzeSceneZones(
   }
 
   return {
-    cols: ZONE_COLS,
-    rows: ZONE_ROWS,
+    cols: zCols,
+    rows: zRows,
     cells,
     wbGain,
     evAdjust,

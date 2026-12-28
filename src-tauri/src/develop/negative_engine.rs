@@ -502,6 +502,8 @@ pub fn process_physics_rgb16(
     let mut zone_wb = [1.0f32; 3];
     let mut zone_ev_mul = 1.0f32;
     if zone_s > 1e-4 {
+        let margin = 0.04f32;
+        let span = 1.0 - margin * 2.0;
         let mut lumas = [0.0f32; 20];
         let mut w_sum = 0.0f32;
         let mut w_rgb = [0.0f32; 3];
@@ -509,22 +511,32 @@ pub fn process_physics_rgb16(
         let mut b_logs = Vec::with_capacity(20);
         let mut sky_count = 0usize;
         let mut neutral_count = 0usize;
+        let trimmed = |vals: &mut Vec<f32>| -> f32 {
+            if vals.is_empty() { return 0.0; }
+            vals.sort_unstable_by(|a, b| a.total_cmp(b));
+            let k = ((vals.len() - 1) / 2).min((vals.len() as f32 * 0.15) as usize);
+            let slice = &vals[k..vals.len() - k];
+            if slice.is_empty() { vals[vals.len() / 2] } else { slice.iter().sum::<f32>() / slice.len() as f32 }
+        };
         for row in 0..4usize {
             for col in 0..5usize {
-                let mut acc = [0.0f32; 3];
-                let mut c_n = 0usize;
+                let mut rs = Vec::with_capacity(36);
+                let mut gs = Vec::with_capacity(36);
+                let mut bs = Vec::with_capacity(36);
                 for sy in 0..6usize {
-                    let y_p = (((row as f32 + (sy as f32 + 0.5) / 6.0) / 4.0) * (h.saturating_sub(1)) as f32).round() as u32;
+                    let v = margin + ((row as f32 + (sy as f32 + 0.5) / 6.0) / 4.0) * span;
+                    let y_p = (v * (h.saturating_sub(1)) as f32).round() as u32;
                     for sx in 0..6usize {
-                        let x_p = (((col as f32 + (sx as f32 + 0.5) / 6.0) / 5.0) * (w.saturating_sub(1)) as f32).round() as u32;
+                        let u = margin + ((col as f32 + (sx as f32 + 0.5) / 6.0) / 5.0) * span;
+                        let x_p = (u * (w.saturating_sub(1)) as f32).round() as u32;
                         let idx = (y_p as usize * w as usize + x_p as usize) * 3;
                         let p = map_pixel(read_analytical(x_p, y_p, &input[idx..idx + 3]));
-                        for k in 0..3 { acc[k] += p[k].max(0.0); }
-                        c_n += 1;
+                        rs.push(p[0].max(0.0));
+                        gs.push(p[1].max(0.0));
+                        bs.push(p[2].max(0.0));
                     }
                 }
-                let inv = if c_n > 0 { 1.0 / c_n as f32 } else { 0.0 };
-                let m = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+                let m = [trimmed(&mut rs), trimmed(&mut gs), trimmed(&mut bs)];
                 let lum = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
                 lumas[row * 5 + col] = lum;
                 let max_c = m[0].max(m[1]).max(m[2]);

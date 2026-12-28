@@ -28,4 +28,18 @@ describe('negativeZones (5x4 matrix metering)', () => {
     expect(res.sceneKind).toBe('lowkey');
     expect(res.evAdjust).toBeLessThanOrEqual(0);
   });
+
+  it('rejects dust spikes via trimmed mean and supports 8x6 grid', () => {
+    let calls = 0;
+    const res = analyzeSceneZones(() => {
+      calls += 1;
+      // Inject occasional harsh specular/dust outlier
+      return calls % 17 === 0 ? [1.0, 0.0, 0.0] : [0.28, 0.28, 0.28];
+    }, 6, 8, 6);
+    expect(res.cols).toBe(8);
+    expect(res.rows).toBe(6);
+    expect(res.cells.length).toBe(48);
+    // Outlier should be trimmed away cleanly
+    expect(Math.abs(res.wbGain[0] - 1)).toBeLessThan(0.03);
+  });
 });
