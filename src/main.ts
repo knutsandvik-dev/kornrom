@@ -632,13 +632,15 @@ function showInfo(file: FileEntry | null): void {
 }
 // ---------- Modus: bibliotek ↔ redigering ----------
 
+let forceWelcome = false;
+
 function setMode(mode: Mode): void {
 
   state.mode = mode;
 
   const develop = mode === "develop";
 
-  const empty = state.roots.length === 0;
+  const empty = forceWelcome || state.roots.length === 0;
 
   el("library-view").hidden = develop || empty;
 
@@ -1652,9 +1654,10 @@ async function refreshLibrary(): Promise<void> {
 
   const develop = state.mode === "develop";
 
-  el("welcome").hidden = develop || roots.length > 0;
+  const showEmpty = forceWelcome || roots.length === 0;
+  el("welcome").hidden = develop || !showEmpty;
 
-  el("library-view").hidden = develop || roots.length === 0;
+  el("library-view").hidden = develop || showEmpty;
 
   const entries = await Promise.all(
 
@@ -1862,10 +1865,11 @@ const openDemoNegative = (): void => {
   }).catch((err) => setStatus(t("welcome.demoErr", { err: errorText(err) }), true));
 };
 const showWelcomeScreen = (): void => {
-  document.getElementById("mode-library")?.click();
+  forceWelcome = true;
+  closeNegativeConverter();
+  editor.close();
+  setMode("library");
   const welcomeEl = el("welcome");
-  el("library-view").hidden = true;
-  welcomeEl.hidden = false;
   let backBtn = document.getElementById("welcome-back-lib") as HTMLButtonElement | null;
   if (!backBtn) {
     backBtn = document.createElement("button");
@@ -1873,8 +1877,8 @@ const showWelcomeScreen = (): void => {
     backBtn.type = "button";
     backBtn.className = "welcome-ghost";
     backBtn.addEventListener("click", () => {
-      welcomeEl.hidden = true;
-      el("library-view").hidden = state.roots.length === 0;
+      forceWelcome = false;
+      setMode("library");
     });
     welcomeEl.querySelector(".welcome-actions")?.append(backBtn);
   }
@@ -1986,8 +1990,10 @@ void syncCatalogSettings();
   window.addEventListener("kornrom:layout-closed", syncModeTabs);
 
   el("mode-library").addEventListener("click", () => {
+    forceWelcome = false;
     closeNegativeConverter();
     editor.close();
+    setMode("library");
     syncModeTabs();
   });
 
