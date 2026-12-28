@@ -946,18 +946,26 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       measuringBase = false; cropMode = modeBeforeMeasure;
       canvas.classList.toggle('kr-pipette-cursor', grayPicking || colorPicking);
       if (!grayPicking && !colorPicking) pickLoupe.hidden = true;
-      canvas.style.cursor = ''; measureBaseButton.textContent = t('neg.measureBase');
+      canvas.style.cursor = '';
+      measureBaseButton.textContent = t('neg.measureBase');
+      measureBaseButton.setAttribute('aria-pressed', 'false');
+      measureBaseButton.classList.remove('active');
     };
     measureBaseButton.addEventListener('click', () => {
       if (!source) return;
       if (measuringBase) { endMeasure(); status.textContent = t('neg.measureAborted'); render(); return; }
       if (cropEditing) { if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) confirmVisual(); else cancelVisual(); }
       if (grayPicking) setGrayPicking(false);
-      if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
+      if (physPickMode) { physPickMode = null; renderPhysicsUi(); }
+      if (ccPicking) { ccPicking = false; ccCorners = []; renderPhysicsUi(); }
       if (colorPicking) setColorPicking(false);
       if (healPanel.isActive()) healPanel.setActive(false);
       modeBeforeMeasure = cropMode; cropMode = 'none'; measuringBase = true;
-      canvas.classList.add('kr-pipette-cursor'); measureBaseButton.textContent = t('neg.measureCancel');
+      canvas.style.cursor = '';
+      canvas.classList.add('kr-pipette-cursor');
+      measureBaseButton.textContent = t('neg.measureCancel');
+      measureBaseButton.setAttribute('aria-pressed', 'true');
+      measureBaseButton.classList.add('active');
       status.textContent = t('neg.measurePrompt');
       render();
     });
@@ -2482,7 +2490,8 @@ cropMode = 'auto';
       }
       if (stepId !== 'color') {
         if (grayPicking) setGrayPicking(false);
-      if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
+        if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
+        if (ccPicking) { ccPicking = false; ccCorners = []; canvas.style.cursor = ''; renderPhysicsUi(); }
         if (colorPicking) setColorPicking(false);
       }
       if (stepId !== 'heal' && healPanel.isActive()) {
@@ -3061,7 +3070,7 @@ updateReadiness();
 renderHealOverlay();
 {
   let zo = cropWrap.querySelector<HTMLDivElement>('.kr-zone-overlay');
-  if (!showZoneOverlay || !lastZoneAnalysis) {
+  if (!showZoneOverlay || !lastZoneAnalysis || measuringBase || activeConversionMode !== 'physics') {
     if (zo) zo.hidden = true;
   } else {
     if (!zo) {
