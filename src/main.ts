@@ -1855,6 +1855,33 @@ edLayBtn.textContent = `→ ${t("mode.layout")}`;
 edLayBtn.addEventListener("click", () => { document.getElementById("mode-layout")?.click(); });
 edToolbar?.append(edNegBtn, edLayBtn, createHelpBadge("develop"));
 
+const openDemoNegative = (): void => {
+  void invoke<ArrayBuffer>("load_demo_negative").then((buf) => {
+    const blob = new Blob([buf], { type: "image/jpeg" });
+    openNegativeConverter(undefined, { initialBlob: { blob, fileName: "akerselva-35mm-demo.jpg" } });
+  }).catch((err) => setStatus(t("welcome.demoErr", { err: errorText(err) }), true));
+};
+const showWelcomeScreen = (): void => {
+  document.getElementById("mode-library")?.click();
+  const welcomeEl = el("welcome");
+  el("library-view").hidden = true;
+  welcomeEl.hidden = false;
+  let backBtn = document.getElementById("welcome-back-lib") as HTMLButtonElement | null;
+  if (!backBtn) {
+    backBtn = document.createElement("button");
+    backBtn.id = "welcome-back-lib";
+    backBtn.type = "button";
+    backBtn.className = "welcome-ghost";
+    backBtn.addEventListener("click", () => {
+      welcomeEl.hidden = true;
+      el("library-view").hidden = state.roots.length === 0;
+    });
+    welcomeEl.querySelector(".welcome-actions")?.append(backBtn);
+  }
+  backBtn.textContent = t("cmd.backToLibrary");
+  backBtn.hidden = state.roots.length === 0;
+};
+
 // Global Ctrl+K Command Palette
 initCommandPalette(() => [
   { id: "lib", label: t("cmd.goLibrary"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-library")?.click() },
@@ -1866,6 +1893,8 @@ initCommandPalette(() => [
   { id: "fs", label: t("cmd.goFullscreen"), category: t("cmd.cat.action"), run: () => { void toggleFullscreen(); } },
   { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
   { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
+  { id: "welcome", label: t("cmd.goWelcome"), category: t("cmd.cat.action"), run: showWelcomeScreen },
+  { id: "demo-neg", label: t("welcome.demoBtn"), category: t("cmd.cat.action"), run: openDemoNegative },
   { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")) },
   { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
   {
@@ -1902,12 +1931,7 @@ window.addEventListener("kornrom:lightroom-presets-imported", () => { void edito
 void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());
-  document.getElementById("welcome-demo")?.addEventListener("click", () => {
-    void invoke<ArrayBuffer>("load_demo_negative").then((buf) => {
-      const blob = new Blob([buf], { type: "image/jpeg" });
-      openNegativeConverter(undefined, { initialBlob: { blob, fileName: "akerselva-35mm-demo.jpg" } });
-    }).catch((err) => setStatus(t("welcome.demoErr", { err: errorText(err) }), true));
-  });
+  document.getElementById("welcome-demo")?.addEventListener("click", openDemoNegative);
   document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")));
   document.getElementById("welcome-settings")?.addEventListener("click", () => settingsCtrl.open());
   document.getElementById("welcome-feedback")?.addEventListener("click", () => openHelpDialog("feedback"));
