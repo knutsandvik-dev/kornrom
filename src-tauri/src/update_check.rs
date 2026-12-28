@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-const RELEASES_API_URL: &str =
-    "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=10";
+const RELEASES_API_BASE_URL: &str =
+    "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=100";
 const RELEASES_STATS_API_URL: &str =
-    "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=50";
+    "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=100";
+const MAX_RELEASE_PAGES: u32 = 3;
+const RELEASES_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const RELEASES_URL_PREFIX: &str = "https://github.com/knutsandvik-dev/kornrom/releases/";
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,6 +201,15 @@ pub fn parse_latest_release(
 ) -> Result<UpdateCheckResult, String> {
     let releases: Vec<GhRelease> =
         serde_json::from_str(json).map_err(|e| format!("Ugyldig svar fra GitHub: {e}"))?;
+    select_latest_release(releases, current_version, current_build, target_os)
+}
+
+fn select_latest_release(
+    releases: Vec<GhRelease>,
+    current_version: &str,
+    current_build: &str,
+    target_os: &str,
+) -> Result<UpdateCheckResult, String> {
     let best = releases
         .into_iter()
         .filter(|r| !r.draft && parse_version(&r.tag_name).is_some())
@@ -228,28 +239,40 @@ pub fn parse_latest_release(
     })
 }
 
-fn fetch_url_json(url: &str, max_bytes: &str) -> Result<String, String> {
-    let limit = max_bytes.parse::<u64>().unwrap_or(262_144);
+fn fetch_url_json(url: &str, max_bytes: u64) -> Result<String, String> {
     crate::net::https_get_text(
         url,
         &[
             ("Accept", "application/vnd.github+json"),
             ("User-Agent", "Skimre"),
         ],
-        Duration::from_secs(8),
+        Duration::from_secs(12),
         3,
-        limit,
+        max_bytes,
     )
     .map_err(|e| format!("GitHub-forespørsel feilet: {e}"))
 }
 
-fn fetch_releases_json() -> Result<String, String> {
-    fetch_url_json(RELEASES_API_URL, "262144")
+fn fetch_all_releases() -> Result<Vec<GhRelease>, String> {
+    let mut all = Vec::new();
+    for page in 1..=MAX_RELEASE_PAGES {
+        let url = format!("{RELEASES_API_BASE_URL}&page={page}");
+        let json = fetch_url_json(&url, RELEASES_MAX_BYTES)?;
+        let batch: Vec<GhRelease> =
+            serde_json::from_str(&json).map_err(|e| format!("Ugyldig svar fra GitHub: {e}"))?;
+        let count = batch.len();
+        all.extend(batch);
+        if count < 100 {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 pub fn parse_download_stats(json: &str) -> Result<ReleaseDownloadSummary, String> {
-    let releases: Vec<GhRelease> =
+    let mut releases: Vec<GhRelease> =
         serde_json::from_str(json).map_err(|e| format!("Ugyldig svar fra GitHub: {e}"))?;
+    releases.sort_by(|a, b| compare_versions(&b.tag_name, &a.tag_name));
     let mut total_downloads = 0u64;
     let mut linux_downloads = 0u64;
     let mut windows_downloads = 0u64;
@@ -301,24 +324,24 @@ pub fn parse_download_stats(json: &str) -> Result<ReleaseDownloadSummary, String
 
 #[tauri::command]
 pub async fn get_release_downloads() -> Result<ReleaseDownloadSummary, String> {
-    let json = tauri::async_runtime::spawn_blocking(|| fetch_url_json(RELEASES_STATS_API_URL, "1048576"))
-        .await
-        .map_err(|e| format!("Nedlastingsstatistikk avbrutt: {e}"))??;
+    let json =
+        tauri::async_runtime::spawn_blocking(|| fetch_url_json(RELEASES_STATS_API_URL, RELEASES_MAX_BYTES))
+            .await
+            .map_err(|e| format!("Nedlastingsstatistikk avbrutt: {e}"))??;
     parse_download_stats(&json)
 }
 
 #[tauri::command]
 pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
-    let json = tauri::async_runtime::spawn_blocking(fetch_releases_json)
+    let releases = tauri::async_runtime::spawn_blocking(fetch_all_releases)
         .await
         .map_err(|e| format!("Oppdateringssjekk avbrutt: {e}"))??;
-    parse_latest_release(
-        &json,
+    select_latest_release(
+        releases,
         env!("CARGO_PKG_VERSION"),
         env!("SKIMRE_BUILD_SHA"),
         std::env::consts::OS,
     )
-    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -339,6 +362,10 @@ mod tests {
         );
         assert_eq!(
             compare_versions("v0.3.0-beta.10", "0.3.0-beta.9"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("v0.3.0-beta.108", "0.3.0-beta.99"),
             Ordering::Greater
         );
         assert_eq!(
@@ -410,6 +437,32 @@ mod tests {
 
         let up_to_date = parse_latest_release(json, "0.3.0-beta.38", "abc1234", "linux").unwrap();
         assert!(!up_to_date.update_available);
+    }
+
+    #[test]
+    fn picks_beta_108_over_beta_99_when_api_sorts_lexicographically() {
+        let json = r###"[
+          {
+            "tag_name": "v0.3.0-beta.99",
+            "html_url": "https://github.com/knutsandvik-dev/kornrom/releases/tag/v0.3.0-beta.99",
+            "draft": false,
+            "prerelease": true,
+            "body": "Old",
+            "assets": []
+          },
+          {
+            "tag_name": "v0.3.0-beta.108",
+            "html_url": "https://github.com/knutsandvik-dev/kornrom/releases/tag/v0.3.0-beta.108",
+            "draft": false,
+            "prerelease": true,
+            "body": "New",
+            "assets": []
+          }
+        ]"###;
+        let res = parse_latest_release(json, "0.3.0-beta.46", "abc1234", "macos").unwrap();
+        assert!(res.update_available);
+        assert_eq!(res.latest_version, "0.3.0-beta.108");
+        assert_eq!(res.latest_tag, "v0.3.0-beta.108");
     }
 
     #[test]
