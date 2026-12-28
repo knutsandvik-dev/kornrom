@@ -369,7 +369,7 @@ export function convertNegativePhysics(
   }
   const invBase: [number, number, number] = [1 / baseLin[0], 1 / baseLin[1], 1 / baseLin[2]];
   const prof = opts.profile ?? null;
-  const unmix = buildUnmixMatrix(opts.unmixStrength ?? 0.50, prof?.unmixMatrix ?? null);
+  const unmix = buildUnmixMatrix(opts.unmixStrength ?? 0.38, prof?.unmixMatrix ?? null);
   const neutralFit = solveTwoPointNeutral(opts.neutralPair, invBase, unmix);
   // Hvis 2-punkts nøytral er aktiv, reduser individuell auto-strekk så vi ikke ødelegger løsningen!
   const requestedBal = neutralFit ? 0.0 : clamp(opts.channelBalance ?? 0.55, 0, 1);
@@ -473,12 +473,15 @@ export function convertNegativePhysics(
       ? Math.max(requestedBal, clamp((floorSpread - 0.25) / 0.30, 0, 1) * 0.92)
       : requestedBal;
   const locked = opts.lockedAnchors ?? null;
+  // Use full per-channel balance on shadow floor (removes orange-mask bias),
+  // but half strength on highlights so blue skies don't pull clouds green/yellow.
+  const hiBal = safeBal * 0.50;
   const loC: [number, number, number] = locked
     ? [locked.loC[0], locked.loC[1], locked.loC[2]]
     : ([0, 1, 2].map((c) => sharedLo + safeBal * (rawLoC[c]! - sharedLo)) as [number, number, number]);
   const hiC: [number, number, number] = locked
     ? [Math.max(locked.loC[0] + 0.08, locked.hiC[0]), Math.max(locked.loC[1] + 0.08, locked.hiC[1]), Math.max(locked.loC[2] + 0.08, locked.hiC[2])]
-    : ([0, 1, 2].map((c) => Math.max(loC[c]! + 0.08, sharedHi + safeBal * (robustHi(dSamples[c]!) - sharedHi))) as [number, number, number]);
+    : ([0, 1, 2].map((c) => Math.max(loC[c]! + 0.08, sharedHi + hiBal * (robustHi(dSamples[c]!) - sharedHi))) as [number, number, number]);
 
   // Steg 2: beregn felles log-H arbeidsområde hvis D-logE-profil er aktiv.
   const curves = prof ? ([prof.invDLogE.r, prof.invDLogE.g, prof.invDLogE.b] as const) : null;

@@ -395,8 +395,9 @@ pub fn process_physics_rgb16(
             ],
         )
     } else {
+        let hi_bal = bal * 0.50;
         let lo = [0, 1, 2].map(|c| shared_lo + bal * (raw_lo_c[c] - shared_lo));
-        let hi = [0, 1, 2].map(|c| (shared_hi + bal * (robust_hi(&ds[c]) - shared_hi)).max(lo[c] + 0.08));
+        let hi = [0, 1, 2].map(|c| (shared_hi + hi_bal * (robust_hi(&ds[c]) - shared_hi)).max(lo[c] + 0.08));
         (lo, hi)
     };
     let inv_span = [0, 1, 2].map(|c| 1.0 / (hi_c[c] - lo_c[c]).max(0.08));

@@ -159,7 +159,7 @@ export function openNegativeBatchExport(
         straighten:s.straighten, crop:s.crop,
         ...(isPhysics ? {
           engine: 'physics',
-          unmixStrength: 0.50,
+          unmixStrength: 0.38,
           stockUnmixMatrix: physProf?.unmixMatrix ?? null,
           channelBalance: typeof s.rawChannelBalance === 'number' ? Math.max(0, Math.min(1, s.rawChannelBalance / 100)) : 0.55,
           flatField: savedFf,

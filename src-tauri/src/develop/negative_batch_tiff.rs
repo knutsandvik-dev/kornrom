@@ -131,7 +131,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
             film_base_linear: base,
             exposure: exp,
             gamma,
-            unmix_strength: s.unmix_strength.unwrap_or(0.50),
+            unmix_strength: s.unmix_strength.unwrap_or(0.38),
             stock_unmix_matrix: s.stock_unmix_matrix,
             channel_balance: s.channel_balance.unwrap_or(0.55),
             flat_field: s.flat_field.clone(),
