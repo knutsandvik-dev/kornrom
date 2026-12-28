@@ -33,6 +33,7 @@ pub struct NegativeBatchItem {
     #[serde(default)] locked_anchors: Option<negative_engine::LockedDensityAnchors>,
     #[serde(default)] shades_of_gray_strength: Option<f32>,
     #[serde(default)] color_checker_matrix: Option<[f32; 9]>,
+    #[serde(default)] zone_strength: Option<f32>,
 }
 fn default_gamma() -> f32 { 1.0 }
 #[derive(Debug, Deserialize)]
@@ -140,6 +141,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
             locked_anchors: s.locked_anchors.clone(),
             shades_of_gray_strength: s.shades_of_gray_strength.unwrap_or(0.0),
             color_checker_matrix: s.color_checker_matrix,
+            zone_strength: s.zone_strength.unwrap_or(0.0),
         };
         negative_engine::process_physics_rgb16(input, w, h, &params)?
     } else {
@@ -358,7 +360,7 @@ mod tests {
             mirror_x: false, mirror_y: false, straighten: 0.0, crop: None,
             engine: None, unmix_strength: None, stock_unmix_matrix: None,
             channel_balance: None, flat_field: None, neutral_pair: None,
-            inv_d_log_e: None, locked_anchors: None, shades_of_gray_strength: None, color_checker_matrix: None }
+            inv_d_log_e: None, locked_anchors: None, shades_of_gray_strength: None, color_checker_matrix: None, zone_strength: None }
     }
 
     #[test]
@@ -399,7 +401,7 @@ mod tests {
     }
 
     #[test] fn converts_and_rotates() {
-        let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None,engine:None,unmix_strength:None,stock_unmix_matrix:None,channel_balance:None,flat_field:None,neutral_pair:None,inv_d_log_e:None,locked_anchors:None,shades_of_gray_strength:None,color_checker_matrix:None};
+        let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None,engine:None,unmix_strength:None,stock_unmix_matrix:None,channel_balance:None,flat_field:None,neutral_pair:None,inv_d_log_e:None,locked_anchors:None,shades_of_gray_strength:None,color_checker_matrix:None,zone_strength:None};
         let (w,h,buf)=process_rgb(&[0,32768,65535,65535,0,0],2,1,&item).unwrap();
         assert_eq!((w,h,buf.len()),(1,2,6));
     }

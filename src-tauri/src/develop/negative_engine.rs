@@ -59,6 +59,7 @@ pub struct PhysicsParams {
     pub locked_anchors: Option<LockedDensityAnchors>,
     pub shades_of_gray_strength: f32,
     pub color_checker_matrix: Option<[f32; 9]>,
+    pub zone_strength: f32,
 }
 
 fn lookup_log_exposure(curve: &[[f32; 2]], d: f32) -> f32 {
@@ -493,6 +494,107 @@ pub fn process_physics_rgb16(
         }
     }
     let cc = params.color_checker_matrix.filter(|m| m.iter().all(|v| v.is_finite()));
+    let zone_s = if params.zone_strength.is_finite() {
+        params.zone_strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut zone_wb = [1.0f32; 3];
+    let mut zone_ev_mul = 1.0f32;
+    if zone_s > 1e-4 {
+        let mut lumas = [0.0f32; 20];
+        let mut w_sum = 0.0f32;
+        let mut w_rgb = [0.0f32; 3];
+        let mut r_logs = Vec::with_capacity(20);
+        let mut b_logs = Vec::with_capacity(20);
+        let mut sky_count = 0usize;
+        let mut neutral_count = 0usize;
+        for row in 0..4usize {
+            for col in 0..5usize {
+                let mut acc = [0.0f32; 3];
+                let mut c_n = 0usize;
+                for sy in 0..6usize {
+                    let y_p = (((row as f32 + (sy as f32 + 0.5) / 6.0) / 4.0) * (h.saturating_sub(1)) as f32).round() as u32;
+                    for sx in 0..6usize {
+                        let x_p = (((col as f32 + (sx as f32 + 0.5) / 6.0) / 5.0) * (w.saturating_sub(1)) as f32).round() as u32;
+                        let idx = (y_p as usize * w as usize + x_p as usize) * 3;
+                        let p = map_pixel(read_analytical(x_p, y_p, &input[idx..idx + 3]));
+                        for k in 0..3 { acc[k] += p[k].max(0.0); }
+                        c_n += 1;
+                    }
+                }
+                let inv = if c_n > 0 { 1.0 / c_n as f32 } else { 0.0 };
+                let m = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+                let lum = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+                lumas[row * 5 + col] = lum;
+                let max_c = m[0].max(m[1]).max(m[2]);
+                let min_c = m[0].min(m[1]).min(m[2]);
+                let sat = if max_c > 1e-4 { (max_c - min_c) / max_c } else { 0.0 };
+                let w_cell = if lum < 0.065 {
+                    0.05
+                } else if lum > 0.88 {
+                    0.15
+                } else if row <= 1 && lum > 0.34 && m[2] > m[0] * 1.12 && m[2] >= m[1] * 1.02 {
+                    sky_count += 1;
+                    0.08
+                } else if sat > 0.38 {
+                    0.12
+                } else {
+                    neutral_count += 1;
+                    let mid_f = (1.0 - (lum - 0.36).abs() / 0.55).clamp(0.2, 1.0);
+                    let sat_f = (1.0 - sat / 0.42).clamp(0.25, 1.0);
+                    (mid_f * sat_f).max(0.25)
+                };
+                if lum >= 0.065 && lum <= 0.88 {
+                    r_logs.push((m[0].max(1e-4) / lum.max(1e-4)).ln());
+                    b_logs.push((m[2].max(1e-4) / lum.max(1e-4)).ln());
+                }
+                w_sum += w_cell;
+                for k in 0..3 { w_rgb[k] += m[k] * w_cell; }
+            }
+        }
+        let consensus = if r_logs.is_empty() {
+            0.0
+        } else {
+            let mut rs = r_logs.clone();
+            let mut bs = b_logs.clone();
+            rs.sort_unstable_by(|a, b| a.total_cmp(b));
+            bs.sort_unstable_by(|a, b| a.total_cmp(b));
+            let med_r = rs[rs.len() / 2];
+            let med_b = bs[bs.len() / 2];
+            let agree = r_logs.iter().zip(b_logs.iter())
+                .filter(|&(lr, lb)| (med_r.abs() < 0.04 || lr * med_r > 0.0) && (med_b.abs() < 0.04 || lb * med_b > 0.0))
+                .count();
+            agree as f32 / r_logs.len() as f32
+        };
+        if w_sum > 0.25 {
+            let avg = [w_rgb[0] / w_sum, w_rgb[1] / w_sum, w_rgb[2] / w_sum];
+            let gray = 0.2126 * avg[0] + 0.7152 * avg[1] + 0.0722 * avg[2];
+            let trust = ((consensus - 0.35) / 0.55).clamp(0.2, 1.0);
+            let boost = if neutral_count >= 3 { 1.0 } else { 0.55 };
+            let f = trust * boost * zone_s;
+            if gray > 1e-4 && avg[0] > 1e-4 && avg[1] > 1e-4 && avg[2] > 1e-4 {
+                zone_wb[0] = 1.0 + ((gray / avg[0]).clamp(0.82, 1.22) - 1.0) * f;
+                zone_wb[1] = 1.0 + ((gray / avg[1]).clamp(0.85, 1.18) - 1.0) * f;
+                zone_wb[2] = 1.0 + ((gray / avg[2]).clamp(0.82, 1.22) - 1.0) * f;
+            }
+        }
+        if params.locked_anchors.is_none() {
+            let top_y: f32 = lumas[0..10].iter().sum::<f32>() / 10.0;
+            let bot_y: f32 = lumas[10..20].iter().sum::<f32>() / 10.0;
+            let mut ls = lumas;
+            ls.sort_unstable_by(|a, b| a.total_cmp(b));
+            let med_y = ls[10];
+            let ev_adj = if med_y < 0.14 {
+                -0.10
+            } else if (top_y > 0.36 && bot_y > 0.03 && top_y / bot_y > 1.55) || (sky_count >= 3 && bot_y < 0.26) {
+                (((top_y / bot_y.max(0.05)) - 1.35) * 0.16).clamp(0.10, 0.35)
+            } else {
+                0.0
+            };
+            zone_ev_mul = 2.0_f32.powf(ev_adj * zone_s);
+        }
+    }
 
     // Pass 2: parallel full-resolution f32 conversion -> single 16-bit rounding.
     let mut out = vec![0u16; expected];
@@ -508,6 +610,9 @@ pub fn process_physics_rgb16(
                 let mut lin = map_pixel(a);
                 if sog_s > 1e-4 {
                     for c in 0..3 { lin[c] *= wb_gain[c]; }
+                }
+                if zone_s > 1e-4 {
+                    for c in 0..3 { lin[c] *= zone_wb[c] * zone_ev_mul; }
                 }
                 if let Some(m) = cc {
                     let [r0, g0, b0] = lin;
@@ -567,6 +672,7 @@ mod tests {
             locked_anchors: None,
             shades_of_gray_strength: 0.0,
             color_checker_matrix: None,
+            zone_strength: 0.0,
         };
         let out = process_physics_rgb16(&buf, w, h, &params).unwrap();
         let left_lum = (out[0] as u32 + out[1] as u32 + out[2] as u32) / 3;
@@ -618,6 +724,7 @@ mod tests {
             locked_anchors: None,
             shades_of_gray_strength: 0.0,
             color_checker_matrix: None,
+            zone_strength: 0.0,
         };
         let out = process_physics_rgb16(&buf, w, h, &params).unwrap();
         let c1 = 16 * 3;

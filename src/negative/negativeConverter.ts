@@ -51,6 +51,7 @@ import {
 } from './filmProfileEngine';
 import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
 import { buildFlatFieldGrid, convertNegativePhysics, type FlatFieldGrid, type LockedDensityAnchors, type Matrix3x3, type NeutralPointPair } from './negativePhysics';
+import type { ZoneAnalysisResult } from './negativeZones';
 import { loadSavedColorCheckerMatrix, sampleColorCheckerPatches, saveColorCheckerMatrix, solveColorCheckerMatrix, type Point2D } from './colorCheckerCalibrate';
 import { isValidNeutralPair, loadSavedFlatField, saveFlatField } from './negativePhysicsState';
 import {
@@ -1391,6 +1392,8 @@ cropMode = 'auto';
   let activeColorChecker: Matrix3x3 | null = loadSavedColorCheckerMatrix();
   let lockedAnchors: LockedDensityAnchors | null = null;
   let lastComputedAnchors: LockedDensityAnchors | null = null;
+  let lastZoneAnalysis: ZoneAnalysisResult | null = null;
+  let showZoneOverlay = false;
   let ccCorners: Point2D[] = [];
   let ccPicking = false;
   let physDarkLinear: [number, number, number] | null = null;
@@ -1457,7 +1460,41 @@ cropMode = 'auto';
   });
   physSogRow.append(physSogLbl, physSogSlider, physSogVal);
 
-  physicsBox.append(physStatusEl, physNeutralRow, physFfRow, physRollRow, physSogRow);
+  const physZoneRow = document.createElement('label');
+  physZoneRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11px;margin-top:4px;';
+  const physZoneLbl = document.createElement('span');
+  physZoneLbl.textContent = t('neg.phys.zoneLabel');
+  const physZoneSlider = document.createElement('input');
+  physZoneSlider.type = 'range';
+  physZoneSlider.min = '0';
+  physZoneSlider.max = '100';
+  physZoneSlider.value = '0';
+  physZoneSlider.style.flex = '1';
+  const physZoneVal = document.createElement('span');
+  physZoneVal.textContent = '0 %';
+  const physZoneBtn = document.createElement('button');
+  physZoneBtn.type = 'button';
+  physZoneBtn.textContent = t('neg.phys.zoneShowBtn');
+  physZoneBtn.style.cssText = 'font-size:10px;padding:2px 6px;';
+  physZoneSlider.addEventListener('input', () => {
+    physZoneVal.textContent = `${physZoneSlider.value} %`;
+    schedule();
+  });
+  physZoneBtn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    showZoneOverlay = !showZoneOverlay;
+    physZoneBtn.textContent = showZoneOverlay ? t('neg.phys.zoneHideBtn') : t('neg.phys.zoneShowBtn');
+    physZoneBtn.setAttribute('aria-pressed', String(showZoneOverlay));
+    schedule();
+  });
+  physZoneRow.append(physZoneLbl, physZoneSlider, physZoneVal, physZoneBtn);
+
+  const physZoneSummary = document.createElement('p');
+  physZoneSummary.className = 'kr-neg-selfcal-status';
+  physZoneSummary.style.marginTop = '2px';
+  physZoneSummary.hidden = true;
+
+  physicsBox.append(physStatusEl, physNeutralRow, physFfRow, physRollRow, physSogRow, physZoneRow, physZoneSummary);
 
   const renderPhysicsUi = (): void => {
     physDarkBtn.setAttribute('aria-pressed', String(physPickMode === 'dark'));
@@ -2816,10 +2853,24 @@ if (colorMode.value === 'rawlinear') {
       neutralPair: activeNeutralPair(),
       lockedAnchors,
       shadesOfGrayStrength: Number(physSogSlider.value) / 100,
+      zoneStrength: Number(physZoneSlider.value) / 100,
+      computeZones: showZoneOverlay,
       colorCheckerMatrix: activeColorChecker,
       region: buildLinearRegion(),
     });
     lastComputedAnchors = physOut.anchors;
+    lastZoneAnalysis = physOut.zoneAnalysis;
+    if (lastZoneAnalysis) {
+      const zEv = lastZoneAnalysis.evAdjust * (Number(physZoneSlider.value) / 100);
+      physZoneSummary.textContent = t('neg.phys.zoneSummary', {
+        scene: t(`neg.phys.zone.${lastZoneAnalysis.sceneKind}`),
+        n: String(lastZoneAnalysis.neutralCount),
+        ev: `${zEv >= 0 ? '+' : ''}${zEv.toFixed(2)}`,
+      });
+      physZoneSummary.hidden = false;
+    } else {
+      physZoneSummary.hidden = true;
+    }
     linearResult = physOut;
   } else if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
     const insetFrac = cropMode === 'manual' ? Math.max(0, Math.min(0.25, Number(inset.value) / 100)) : 0;
@@ -3008,6 +3059,33 @@ if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
 balanceDiagnostic.textContent = diagnosticText + linearInfo;
 updateReadiness();
 renderHealOverlay();
+{
+  let zo = cropWrap.querySelector<HTMLDivElement>('.kr-zone-overlay');
+  if (!showZoneOverlay || !lastZoneAnalysis) {
+    if (zo) zo.hidden = true;
+  } else {
+    if (!zo) {
+      zo = document.createElement('div');
+      zo.className = 'kr-zone-overlay';
+      zo.style.cssText = 'position:absolute;inset:0;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(4,1fr);pointer-events:none;z-index:5;';
+      cropWrap.append(zo);
+    }
+    zo.hidden = false;
+    zo.replaceChildren(...lastZoneAnalysis.cells.map((cell) => {
+      const box = document.createElement('div');
+      const color = cell.role === 'neutral'
+        ? 'rgba(204,160,102,0.85)'
+        : cell.role === 'sky'
+          ? 'rgba(111,177,216,0.75)'
+          : cell.role === 'dark'
+            ? 'rgba(140,140,140,0.45)'
+            : 'rgba(220,220,220,0.35)';
+      box.style.cssText = `border:1px solid ${color};display:flex;align-items:flex-start;justify-content:flex-start;padding:2px 4px;font-size:9px;font-family:monospace;color:${color};text-shadow:0 1px 2px rgba(0,0,0,0.9);`;
+      box.textContent = cell.role === 'neutral' ? `N ${Math.round(cell.weight * 100)}` : cell.role === 'sky' ? 'SKY' : cell.role === 'dark' ? 'D' : '';
+      return box;
+    }));
+  }
+}
     } catch (err) { status.textContent = t('neg.status.convertErr', { err: String(err) }); }
   };
   // Serialize writes so an older autosave cannot overwrite a newer snapshot.
@@ -3979,6 +4057,7 @@ negativeViewButton.addEventListener('click', () => {
               neutralPair: activeNeutralPair(),
               lockedAnchors,
               shadesOfGrayStrength: Number(physSogSlider.value) / 100,
+              zoneStrength: Number(physZoneSlider.value) / 100,
               colorCheckerMatrix: activeColorChecker,
               region: rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
                 ? (() => {

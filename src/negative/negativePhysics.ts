@@ -17,6 +17,7 @@
 
 import { lookupLogExposure, type FilmProfileData } from './filmProfileEngine';
 import type { LinearAnalysisRegion, LinearRgb } from './negativeLinear';
+import { analyzeSceneZones, type ZoneAnalysisResult } from './negativeZones';
 
 const D_MAX = 4.0;
 const NEG_INV_LN10 = -Math.LOG10E;
@@ -67,6 +68,10 @@ export interface PhysicsConversionOptions {
   shadesOfGrayStrength?: number;
   /** Valgfri kameraspesifikk 3x3-matrise løst fra 24-felts ColorChecker. */
   colorCheckerMatrix?: Matrix3x3 | null;
+  /** Styrke (0..1) på 5x4 soneanalyse (fargekast vs. scenefarge + motlys-løft). */
+  zoneStrength?: number;
+  /** Beregn soneanalyse-data selv om styrken er 0 (brukes av «Vis soner»-overlegget). */
+  computeZones?: boolean;
   /** Eksakt geometri- og utsnittsregion (sirkler rundt speiling/oppretting). */
   region?: LinearAnalysisRegion;
 }
@@ -351,7 +356,7 @@ function estimateAutoLinearBase(
 export function convertNegativePhysics(
   src: LinearRgb,
   opts: PhysicsConversionOptions = {},
-): { image: ImageData; info: string; anchors: LockedDensityAnchors } {
+): { image: ImageData; info: string; anchors: LockedDensityAnchors; zoneAnalysis: ZoneAnalysisResult | null } {
   const { width, height, data } = src;
   const nPx = width * height;
   if (nPx === 0 || data.length < nPx * 3) {
@@ -630,6 +635,47 @@ export function convertNegativePhysics(
     ? opts.colorCheckerMatrix
     : null;
 
+  // 5x4 multi-zone scene analysis (runs only when enabled or when overlay is shown)
+  const zoneStrength = Number.isFinite(opts.zoneStrength)
+    ? clamp(opts.zoneStrength!, 0, 1)
+    : 0;
+  let zoneAnalysis: ZoneAnalysisResult | null = null;
+  let zoneWb: [number, number, number] = [1, 1, 1];
+  let zoneEvMul = 1;
+  if (zoneStrength > 1e-4 || opts.computeZones) {
+    const r = opts.region;
+    const invMat = r ? r.matrix.inverse() : null;
+    const hw = width * 0.5;
+    const hh = height * 0.5;
+    zoneAnalysis = analyzeSceneZones((u, v) => {
+      let px: number;
+      let py: number;
+      if (r && invMat) {
+        const tx = (r.rect.x + u * r.rect.w) * r.outputWidth;
+        const ty = (r.rect.y + v * r.rect.h) * r.outputHeight;
+        px = Math.round(invMat.a * tx + invMat.c * ty + invMat.e + hw);
+        py = Math.round(invMat.b * tx + invMat.d * ty + invMat.f + hh);
+      } else {
+        px = Math.round(u * (width - 1));
+        py = Math.round(v * (height - 1));
+      }
+      const cx = clamp(px, 0, width - 1);
+      const cy = clamp(py, 0, height - 1);
+      const [aR, aG, aB] = readAnalytical(cx, cy, (cy * width + cx) * 3);
+      return mapPixel(aR, aG, aB);
+    }, 6);
+    if (zoneStrength > 1e-4) {
+      zoneWb = [
+        1 + (zoneAnalysis.wbGain[0] - 1) * zoneStrength,
+        1 + (zoneAnalysis.wbGain[1] - 1) * zoneStrength,
+        1 + (zoneAnalysis.wbGain[2] - 1) * zoneStrength,
+      ];
+      if (!locked) {
+        zoneEvMul = Math.pow(2, zoneAnalysis.evAdjust * zoneStrength);
+      }
+    }
+  }
+
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
@@ -641,6 +687,11 @@ export function convertNegativePhysics(
         linR *= wbGain[0];
         linG *= wbGain[1];
         linB *= wbGain[2];
+      }
+      if (zoneStrength > 1e-4) {
+        linR *= zoneWb[0] * zoneEvMul;
+        linG *= zoneWb[1] * zoneEvMul;
+        linB *= zoneWb[2] * zoneEvMul;
       }
       if (cc) {
         const r0 = linR, g0 = linG, b0 = linB;
@@ -668,10 +719,11 @@ export function convertNegativePhysics(
     ...(locked ? ['låst rull'] : []),
     ...(flatField ? ['flattbilde'] : []),
     ...(sogStrength > 1e-4 ? [`SoG ${Math.round(sogStrength * 100)} %`] : []),
+    ...(zoneStrength > 1e-4 ? [`soner ${Math.round(zoneStrength * 100)} %`] : []),
     ...(cc ? ['ColorChecker'] : []),
     ...(neutralFit ? ['2-pkt nøytral'] : [`bal. ${Math.round(safeBal * 100)} %`]),
     'f32',
   ];
   const info = ` · ${label} (${tags.join(', ')})`;
-  return { image: new ImageData(out, width, height), info, anchors: { loC, hiC } };
+  return { image: new ImageData(out, width, height), info, anchors: { loC, hiC }, zoneAnalysis };
 }

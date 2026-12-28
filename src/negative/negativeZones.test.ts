@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeSceneZones } from './negativeZones';
+
+describe('negativeZones (5x4 matrix metering)', () => {
+  it('detects backlit sky-heavy concert scene and preserves blue sky while lifting foreground', () => {
+    const res = analyzeSceneZones((_u, v) => {
+      if (v < 0.45) return [0.50, 0.62, 0.85]; // bright blue sky top half
+      return [0.16, 0.16, 0.16]; // darker neutral crowd foreground
+    });
+    expect(res.sceneKind).toBe('backlit');
+    expect(res.evAdjust).toBeGreaterThan(0.09);
+    expect(res.cells.filter((c) => c.role === 'sky').length).toBeGreaterThanOrEqual(5);
+    // Blue sky should NOT cause huge red/green spike against neutral foreground
+    expect(res.wbGain[1]).toBeLessThan(1.08);
+    expect(res.wbGain[2]).toBeGreaterThan(0.88);
+  });
+
+  it('corrects a strong global green cast consistently across all zones', () => {
+    const res = analyzeSceneZones(() => [0.24, 0.36, 0.24]);
+    expect(res.castConsensus).toBeGreaterThan(0.9);
+    expect(res.wbGain[1]).toBeLessThan(0.94); // reduces green
+    expect(res.wbGain[0]).toBeGreaterThan(1.05); // boosts red
+    expect(res.wbGain[2]).toBeGreaterThan(1.05); // boosts blue
+  });
+
+  it('identifies low-key night scene and avoids lifting shadows to muddy gray', () => {
+    const res = analyzeSceneZones((_u, v) => (v > 0.7 ? [0.04, 0.04, 0.05] : [0.09, 0.09, 0.10]));
+    expect(res.sceneKind).toBe('lowkey');
+    expect(res.evAdjust).toBeLessThanOrEqual(0);
+  });
+});

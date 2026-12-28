@@ -167,6 +167,7 @@ export function openNegativeBatchExport(
           invDLogE: physProf?.invDLogE ?? null,
           lockedAnchors: null,
           shadesOfGrayStrength: 0,
+          zoneStrength: 0,
           colorCheckerMatrix: loadSavedColorCheckerMatrix(),
         } : {}) };
       output.textContent = `${progress.value + 1} / ${files.length}: ${f.fileName}`;
