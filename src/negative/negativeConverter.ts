@@ -1097,6 +1097,17 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   exportPairButton.dataset.negSlot = 'more';
   exportPairButton.dataset.negAction = 'exportPair';
   exportPairButton.disabled = true;
+  const openDemoButton = document.createElement('button');
+  openDemoButton.type = 'button';
+  openDemoButton.textContent = t('welcome.demoBtn');
+  openDemoButton.dataset.negSlot = 'more';
+  openDemoButton.dataset.negAction = 'openDemo';
+  openDemoButton.addEventListener('click', () => {
+    void invoke<ArrayBuffer>('load_demo_negative').then((buf) => {
+      const blob = new Blob([buf], { type: 'image/jpeg' });
+      openNegativeConverter(undefined, { initialBlob: { blob, fileName: 'akerselva-35mm-demo.jpg' } });
+    }).catch((err) => { status.textContent = t('welcome.demoErr', { err: String(err) }); });
+  });
   const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.addEventListener('click', () => dialog.close());
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = t('neg.saveCopy');
@@ -1276,7 +1287,7 @@ cropMode = 'auto';
     schedule();
     status.textContent = t('neg.status.smartApplied');
   });
-  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, exportPairButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
+  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, exportPairButton, openDemoButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
 
   // Filmtype-presets + enkel kopier/lim inn for det åpne negativet (bevarer alltid filmbase, utsnitt og geometri).
   const applyPresetValues = (v: FilmPresetValues): void => {
