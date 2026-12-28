@@ -1880,6 +1880,10 @@ cropMode = 'auto';
         rawRoiCheck.checked = true;
         useMotifBox.checked = true;
         balanceStrength.value = '0';
+        // Restore sane per-channel density balance when switching from Kalibrert/Auto (which set 0).
+        if (Number(rawChannelBalance.value) <= 5) {
+          rawChannelBalance.value = '75';
+        }
       } else {
         rollCheck.checked = false;
         setReferenceProfileEnabled(false);
@@ -3281,6 +3285,7 @@ renderHealOverlay();
       colorMode.value = 'rawlinear';
       rollCheck.checked = false;
       activeConversionMode = 'physics';
+      if (Number(rawChannelBalance.value) <= 5) rawChannelBalance.value = '75';
       syncConvModeUi();
     }
     updateDropHint();

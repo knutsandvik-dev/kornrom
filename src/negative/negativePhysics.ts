@@ -512,7 +512,7 @@ export function convertNegativePhysics(
   // så lavere kontrast ALDRI uønsket lysner bar hud eller gress!
   const LOG_SPAN = 0.96;
   const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
-  const MID_TARGET_LIN = 0.18;
+  const MID_TARGET_LIN = 0.215;
   const MID_RAW = (Math.pow(10, 0.5 * LOG_SPAN) - 1) * INV_SPAN_DEN;
   const ANCHOR_POW = Math.log(MID_TARGET_LIN) / Math.log(MID_RAW);
   const BLACK_TOE = 0.008;

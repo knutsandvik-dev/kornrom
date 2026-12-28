@@ -10,7 +10,7 @@ use serde::Deserialize;
 const D_MAX: f32 = 4.0;
 const NEG_INV_LN10: f32 = -std::f32::consts::LOG10_E;
 const LOG_SPAN: f32 = 0.96;
-const MID_TARGET_LIN: f32 = 0.18;
+const MID_TARGET_LIN: f32 = 0.215;
 const BLACK_TOE: f32 = 0.008;
 const SHOULDER: f32 = 0.70;
 const SHOULDER_SPAN: f32 = 1.0 - SHOULDER;
