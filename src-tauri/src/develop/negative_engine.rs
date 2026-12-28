@@ -30,6 +30,21 @@ pub struct NeutralPointPair {
     pub light_linear: [f32; 3],
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvDLogECurves {
+    pub r: Vec<[f32; 2]>,
+    pub g: Vec<[f32; 2]>,
+    pub b: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockedDensityAnchors {
+    pub lo_c: [f32; 3],
+    pub hi_c: [f32; 3],
+}
+
 #[derive(Debug, Clone)]
 pub struct PhysicsParams {
     pub film_base_linear: [f32; 3],
@@ -40,6 +55,62 @@ pub struct PhysicsParams {
     pub channel_balance: f32,
     pub flat_field: Option<FlatFieldGrid>,
     pub neutral_pair: Option<NeutralPointPair>,
+    pub inv_d_log_e: Option<InvDLogECurves>,
+    pub locked_anchors: Option<LockedDensityAnchors>,
+    pub shades_of_gray_strength: f32,
+    pub color_checker_matrix: Option<[f32; 9]>,
+}
+
+fn lookup_log_exposure(curve: &[[f32; 2]], d: f32) -> f32 {
+    if curve.is_empty() {
+        return d;
+    }
+    if d <= curve[0][0] {
+        return curve[0][1];
+    }
+    let last = curve.len() - 1;
+    if d >= curve[last][0] {
+        return curve[last][1];
+    }
+    let mut lo = 0usize;
+    let mut hi = last;
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if curve[mid][0] <= d {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let [d0, h0] = curve[lo];
+    let [d1, h1] = curve[hi];
+    let span = (d1 - d0).max(1e-6);
+    h0 + ((d - d0) / span) * (h1 - h0)
+}
+
+#[inline]
+fn finish_linear_rgb(mut r: f32, mut g: f32, mut b: f32) -> [f32; 3] {
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if y > SHOULDER {
+        let rolled_y = SHOULDER + SHOULDER_SPAN * (1.0 - (-(y - SHOULDER) / SHOULDER_SPAN).exp());
+        let scale = rolled_y / y.max(1e-6);
+        r *= scale;
+        g *= scale;
+        b *= scale;
+        let hi_t = ((y - SHOULDER) / 0.85).clamp(0.0, 1.0);
+        let desat = hi_t * hi_t * 0.42;
+        r += (rolled_y - r) * desat;
+        g += (rolled_y - g) * desat;
+        b += (rolled_y - b) * desat;
+    } else if y < 0.09 {
+        let t = (y / 0.09).clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        let damp = (1.0 - smooth) * 0.38;
+        r += (y - r) * damp;
+        g += (y - g) * damp;
+        b += (y - b) * damp;
+    }
+    [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]
 }
 
 #[inline]
@@ -314,14 +385,113 @@ pub fn process_physics_rgb16(
     } else {
         requested_bal
     };
-    let lo_c = [0, 1, 2].map(|c| shared_lo + bal * (raw_lo_c[c] - shared_lo));
-    let hi_c = [0, 1, 2].map(|c| (shared_hi + bal * (robust_hi(&ds[c]) - shared_hi)).max(lo_c[c] + 0.08));
+    let (lo_c, hi_c) = if let Some(ref locked) = params.locked_anchors {
+        (
+            locked.lo_c,
+            [
+                locked.hi_c[0].max(locked.lo_c[0] + 0.08),
+                locked.hi_c[1].max(locked.lo_c[1] + 0.08),
+                locked.hi_c[2].max(locked.lo_c[2] + 0.08),
+            ],
+        )
+    } else {
+        let lo = [0, 1, 2].map(|c| shared_lo + bal * (raw_lo_c[c] - shared_lo));
+        let hi = [0, 1, 2].map(|c| (shared_hi + bal * (robust_hi(&ds[c]) - shared_hi)).max(lo[c] + 0.08));
+        (lo, hi)
+    };
     let inv_span = [0, 1, 2].map(|c| 1.0 / (hi_c[c] - lo_c[c]).max(0.08));
+
+    let curves_opt = params
+        .inv_d_log_e
+        .as_ref()
+        .filter(|c| c.r.len() >= 2 && c.g.len() >= 2 && c.b.len() >= 2);
+    let d_max_prof = curves_opt
+        .map(|c| [c.r[c.r.len() - 1][0], c.g[c.g.len() - 1][0], c.b[c.b.len() - 1][0]])
+        .unwrap_or([1.8, 1.8, 1.8]);
+    let ev_log_shift = ev * std::f32::consts::LOG10_E * std::f32::consts::LN_2;
+    let h_bounds = curves_opt.map(|c| {
+        let ch = [&c.r[..], &c.g[..], &c.b[..]];
+        let mut h_lo = [0.0f32; 3];
+        let mut h_inv = [1.0f32; 3];
+        for i in 0..3 {
+            let span = (hi_c[i] - lo_c[i]).max(0.08);
+            let scale = (0.76 * d_max_prof[i]) / span;
+            let lo_v = lookup_log_exposure(ch[i], 0.10 * d_max_prof[i]);
+            let hi_v = lookup_log_exposure(ch[i], 0.10 * d_max_prof[i] + span * scale).max(lo_v + 0.15);
+            h_lo[i] = lo_v;
+            h_inv[i] = 1.0 / (hi_v - lo_v);
+        }
+        (h_lo, h_inv)
+    });
 
     let ten_span_minus_1 = 10.0_f32.powf(LOG_SPAN) - 1.0;
     let inv_span_den = 1.0 / ten_span_minus_1;
     let mid_raw = (10.0_f32.powf(0.5 * LOG_SPAN) - 1.0) * inv_span_den;
     let anchor_pow = MID_TARGET_LIN.ln() / mid_raw.ln();
+
+    let map_pixel = |a: [f32; 3]| -> [f32; 3] {
+        if let (Some(c), Some((h_lo, h_inv))) = (curves_opt, h_bounds) {
+            let ch = [&c.r[..], &c.g[..], &c.b[..]];
+            [0, 1, 2].map(|i| {
+                let span = (hi_c[i] - lo_c[i]).max(0.08);
+                let mapped_d = (0.10 * d_max_prof[i] + ((a[i] - lo_c[i]) / span) * (0.76 * d_max_prof[i])).clamp(0.0, d_max_prof[i]);
+                let h_val = lookup_log_exposure(ch[i], mapped_d);
+                let rel_h = (h_val - h_lo[i]) * h_inv[i] + ev_log_shift * h_inv[i];
+                let raw_lin = ((10.0_f32.powf((rel_h * LOG_SPAN).clamp(-2.5, 2.2)) - 1.0) * inv_span_den).max(0.0);
+                let anchored = if raw_lin <= 0.0 { 0.0 } else { raw_lin.powf(anchor_pow) };
+                BLACK_TOE + (1.0 - BLACK_TOE) * anchored.max(0.0)
+            })
+        } else {
+            [0, 1, 2].map(|i| {
+                let norm_d = ((a[i] - lo_c[i]) * inv_span[i]).clamp(0.0, 1.35);
+                let scene = ((10.0_f32.powf(norm_d * LOG_SPAN) - 1.0) * inv_span_den).max(0.0) * lin_gain;
+                let anchored = if scene <= 0.0 { 0.0 } else { scene.powf(anchor_pow) };
+                BLACK_TOE + (1.0 - BLACK_TOE) * anchored.max(0.0)
+            })
+        }
+    };
+
+    // Optional Shades of Gray (Minkowski p=6) white balance in linear light
+    let sog_s = if params.shades_of_gray_strength.is_finite() {
+        params.shades_of_gray_strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut wb_gain = [1.0f32; 3];
+    if sog_s > 1e-4 {
+        let mut s_acc = [0.0f64; 3];
+        let mut cnt = 0usize;
+        let p_step = ((n_px as f32 / 12_000.0).sqrt().floor() as u32).max(1);
+        let mut yy = 0u32;
+        while yy < h {
+            let mut xx = 0u32;
+            while xx < w {
+                let idx = (yy as usize * w as usize + xx as usize) * 3;
+                let lin = map_pixel(read_analytical(xx, yy, &input[idx..idx + 3]));
+                let lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+                if lum >= 0.06 && lum <= 0.88 {
+                    for c in 0..3 {
+                        let v2 = (lin[c] as f64) * (lin[c] as f64);
+                        s_acc[c] += v2 * v2 * v2;
+                    }
+                    cnt += 1;
+                }
+                xx += p_step;
+            }
+            yy += p_step;
+        }
+        if cnt >= 16 {
+            let m = [0, 1, 2].map(|c| (s_acc[c] / cnt as f64).powf(1.0 / 6.0) as f32);
+            let avg = (m[0] + m[1] + m[2]) / 3.0;
+            if avg > 1e-4 && m[0] > 1e-4 && m[1] > 1e-4 && m[2] > 1e-4 {
+                for c in 0..3 {
+                    let g = (avg / m[c]).clamp(0.82, 1.22);
+                    wb_gain[c] = 1.0 + (g - 1.0) * sog_s;
+                }
+            }
+        }
+    }
+    let cc = params.color_checker_matrix.filter(|m| m.iter().all(|v| v.is_finite()));
 
     // Pass 2: parallel full-resolution f32 conversion -> single 16-bit rounding.
     let mut out = vec![0u16; expected];
@@ -334,17 +504,21 @@ pub fn process_physics_rgb16(
             for xx in 0..w as usize {
                 let o = xx * 3;
                 let a = read_analytical(xx as u32, y_u, &src_row[o..o + 3]);
+                let mut lin = map_pixel(a);
+                if sog_s > 1e-4 {
+                    for c in 0..3 { lin[c] *= wb_gain[c]; }
+                }
+                if let Some(m) = cc {
+                    let [r0, g0, b0] = lin;
+                    lin = [
+                        (m[0] * r0 + m[1] * g0 + m[2] * b0).max(0.0),
+                        (m[3] * r0 + m[4] * g0 + m[5] * b0).max(0.0),
+                        (m[6] * r0 + m[7] * g0 + m[8] * b0).max(0.0),
+                    ];
+                }
+                let fin = finish_linear_rgb(lin[0], lin[1], lin[2]);
                 for c in 0..3 {
-                    let norm_d = ((a[c] - lo_c[c]) * inv_span[c]).clamp(0.0, 1.35);
-                    let scene = ((10.0_f32.powf(norm_d * LOG_SPAN) - 1.0) * inv_span_den).max(0.0) * lin_gain;
-                    let anchored = if scene <= 0.0 { 0.0 } else { scene.powf(anchor_pow) };
-                    let rolled = if anchored <= SHOULDER {
-                        anchored
-                    } else {
-                        SHOULDER + SHOULDER_SPAN * (1.0 - (-(anchored - SHOULDER) / SHOULDER_SPAN).exp())
-                    };
-                    let lifted = (BLACK_TOE + (1.0 - BLACK_TOE) * rolled).clamp(0.0, 1.0);
-                    let gamma_lin = lifted.powf(inv_gamma);
+                    let gamma_lin = fin[c].powf(inv_gamma);
                     dst_row[o + c] = (linear_to_srgb(gamma_lin) * 65535.0).round().clamp(0.0, 65535.0) as u16;
                 }
             }
@@ -388,6 +562,10 @@ mod tests {
             channel_balance: 0.55,
             flat_field: None,
             neutral_pair: None,
+            inv_d_log_e: None,
+            locked_anchors: None,
+            shades_of_gray_strength: 0.0,
+            color_checker_matrix: None,
         };
         let out = process_physics_rgb16(&buf, w, h, &params).unwrap();
         let left_lum = (out[0] as u32 + out[1] as u32 + out[2] as u32) / 3;
@@ -435,6 +613,10 @@ mod tests {
             channel_balance: 0.0,
             flat_field: None,
             neutral_pair: Some(NeutralPointPair { dark_linear: px(8), light_linear: px(54) }),
+            inv_d_log_e: None,
+            locked_anchors: None,
+            shades_of_gray_strength: 0.0,
+            color_checker_matrix: None,
         };
         let out = process_physics_rgb16(&buf, w, h, &params).unwrap();
         let c1 = 16 * 3;

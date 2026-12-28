@@ -36,6 +36,12 @@ export interface NeutralPointPair {
   lightLinear: readonly [number, number, number];
 }
 
+/** Låste svart-/hvitpunkter i analytisk CMY-tetthet for konsistent eksponering over hele filmrullen. */
+export interface LockedDensityAnchors {
+  loC: readonly [number, number, number];
+  hiC: readonly [number, number, number];
+}
+
 export interface PhysicsConversionOptions {
   /** Filmbase i lineær float32 (0..∞). Hvis utelatt brukes sRGB `filmBaseSrgb`. */
   filmBaseLinear?: readonly [number, number, number];
@@ -55,6 +61,12 @@ export interface PhysicsConversionOptions {
   flatField?: FlatFieldGrid | null;
   /** Valgfritt mørkt + lyst nøytralpunkt for å løse eksakt kanalhelling/offset. */
   neutralPair?: NeutralPointPair | null;
+  /** Valgfrie låste svart-/hvitpunkter fra en referanserute på rullen. */
+  lockedAnchors?: LockedDensityAnchors | null;
+  /** Styrke (0..1) på mild Shades-of-Gray (Minkowski p=6) hvitbalanse i lineært lys. */
+  shadesOfGrayStrength?: number;
+  /** Valgfri kameraspesifikk 3x3-matrise løst fra 24-felts ColorChecker. */
+  colorCheckerMatrix?: Matrix3x3 | null;
   /** Eksakt geometri- og utsnittsregion (sirkler rundt speiling/oppretting). */
   region?: LinearAnalysisRegion;
 }
@@ -339,7 +351,7 @@ function estimateAutoLinearBase(
 export function convertNegativePhysics(
   src: LinearRgb,
   opts: PhysicsConversionOptions = {},
-): { image: ImageData; info: string } {
+): { image: ImageData; info: string; anchors: LockedDensityAnchors } {
   const { width, height, data } = src;
   const nPx = width * height;
   if (nPx === 0 || data.length < nPx * 3) {
@@ -460,12 +472,13 @@ export function convertNegativePhysics(
     : floorSpread > 0.25
       ? Math.max(requestedBal, clamp((floorSpread - 0.25) / 0.30, 0, 1) * 0.92)
       : requestedBal;
-  const loC: [number, number, number] = [0, 1, 2].map(
-    (c) => sharedLo + safeBal * (rawLoC[c]! - sharedLo),
-  ) as [number, number, number];
-  const hiC: [number, number, number] = [0, 1, 2].map(
-    (c) => Math.max(loC[c]! + 0.08, sharedHi + safeBal * (robustHi(dSamples[c]!) - sharedHi)),
-  ) as [number, number, number];
+  const locked = opts.lockedAnchors ?? null;
+  const loC: [number, number, number] = locked
+    ? [locked.loC[0], locked.loC[1], locked.loC[2]]
+    : ([0, 1, 2].map((c) => sharedLo + safeBal * (rawLoC[c]! - sharedLo)) as [number, number, number]);
+  const hiC: [number, number, number] = locked
+    ? [Math.max(locked.loC[0] + 0.08, locked.hiC[0]), Math.max(locked.loC[1] + 0.08, locked.hiC[1]), Math.max(locked.loC[2] + 0.08, locked.hiC[2])]
+    : ([0, 1, 2].map((c) => Math.max(loC[c]! + 0.08, sharedHi + safeBal * (robustHi(dSamples[c]!) - sharedHi))) as [number, number, number]);
 
   // Steg 2: beregn felles log-H arbeidsområde hvis D-logE-profil er aktiv.
   const curves = prof ? ([prof.invDLogE.r, prof.invDLogE.g, prof.invDLogE.b] as const) : null;
@@ -506,16 +519,42 @@ export function convertNegativePhysics(
   const SHOULDER = 0.70;
   const SHOULDER_SPAN = 1 - SHOULDER;
 
-  const applyDisplayToeShoulder = (x: number): number => {
+  const applyToneAnchored = (x: number): number => {
     const anchored = x <= 0 ? 0 : Math.pow(x, ANCHOR_POW);
-    const rolled =
-      anchored <= SHOULDER
-        ? anchored
-        : SHOULDER + SHOULDER_SPAN * (1 - Math.exp(-(anchored - SHOULDER) / SHOULDER_SPAN));
-    return BLACK_TOE + (1 - BLACK_TOE) * rolled;
+    return BLACK_TOE + (1 - BLACK_TOE) * Math.max(0, anchored);
   };
 
-  // Steg 4: kjør én sammenhengende float32-pipeline -> kun ÉN kvantisering til 8-bit Canvas!
+  // Steg 3b: Luminans-bevarende høylysrull + myk desaturering + diskret skygge-krominansdemping.
+  const finishLinearRgb = (rIn: number, gIn: number, bIn: number): [number, number, number] => {
+    let r = rIn;
+    let g = gIn;
+    let b = bIn;
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (y > SHOULDER) {
+      const rolledY = SHOULDER + SHOULDER_SPAN * (1 - Math.exp(-(y - SHOULDER) / SHOULDER_SPAN));
+      const scale = rolledY / Math.max(1e-6, y);
+      r *= scale;
+      g *= scale;
+      b *= scale;
+      // Myk RA-4-aktig metningskompresjon mot hvitt i ekstreme høylys
+      const hiT = clamp((y - SHOULDER) / 0.85, 0, 1);
+      const desat = hiT * hiT * 0.42;
+      r = r + (rolledY - r) * desat;
+      g = g + (rolledY - g) * desat;
+      b = b + (rolledY - b) * desat;
+    } else if (y < 0.09) {
+      // Roligere blå/magenta fargestøy i de dypeste C-41-skyggene
+      const t = clamp(y / 0.09, 0, 1);
+      const smooth = t * t * (3 - 2 * t);
+      const damp = (1 - smooth) * 0.38;
+      r = r + (y - r) * damp;
+      g = g + (y - g) * damp;
+      b = b + (y - b) * damp;
+    }
+    return [clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)];
+  };
+
+  // Steg 4: kjør én sammenhengende float32-pipeline -> valgfri Shades-of-Gray + ColorChecker -> 8-bit Canvas!
   const out = new Uint8ClampedArray(nPx * 4);
   const invSpanLin: [number, number, number] = [
     1 / Math.max(0.08, hiC[0] - loC[0]),
@@ -523,43 +562,94 @@ export function convertNegativePhysics(
     1 / Math.max(0.08, hiC[2] - loC[2]),
   ];
   const linGain = Math.pow(2, ev);
+  const mapPixel = (aR: number, aG: number, aB: number): [number, number, number] => {
+    if (curves && hBounds) {
+      const mapProf = (a: number, c: number): number => {
+        const span = Math.max(0.08, hiC[c]! - loC[c]!);
+        const mappedD = clamp(0.10 * dMaxProf[c]! + ((a - loC[c]!) / span) * (0.76 * dMaxProf[c]!), 0, dMaxProf[c]!);
+        const h = lookupLogExposure(curves[c]!, mappedD);
+        const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]! + evLogShift * hBounds.invSpan[c]!;
+        const rawLin = Math.max(0, (Math.pow(10, clamp(relH * LOG_SPAN, -2.5, 2.2)) - 1) * INV_SPAN_DEN);
+        return applyToneAnchored(rawLin);
+      };
+      return [mapProf(aR, 0), mapProf(aG, 1), mapProf(aB, 2)];
+    }
+    const mapLin = (a: number, c: number): number => {
+      const normD = clamp((a - loC[c]!) * invSpanLin[c]!, 0, 1.35);
+      const scene = Math.max(0, (Math.pow(10, normD * LOG_SPAN) - 1) * INV_SPAN_DEN);
+      return applyToneAnchored(scene * linGain);
+    };
+    return [mapLin(aR, 0), mapLin(aG, 1), mapLin(aB, 2)];
+  };
+
+  // Valgfri Shades of Gray (Minkowski p=6) hvitbalanse-estimering i lineært lys
+  const sogStrength = Number.isFinite(opts.shadesOfGrayStrength)
+    ? clamp(opts.shadesOfGrayStrength!, 0, 1)
+    : 0;
+  let wbGain: [number, number, number] = [1, 1, 1];
+  if (sogStrength > 1e-4) {
+    let sR = 0, sG = 0, sB = 0, cnt = 0;
+    const pStep = Math.max(1, Math.floor(Math.sqrt(nPx / 12000)));
+    for (let y = 0; y < height; y += pStep) {
+      for (let x = 0; x < width; x += pStep) {
+        const [aR, aG, aB] = readAnalytical(x, y, (y * width + x) * 3);
+        const [r, g, b] = mapPixel(aR, aG, aB);
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (lum < 0.06 || lum > 0.88) continue;
+        const r2 = r * r; const g2 = g * g; const b2 = b * b;
+        sR += r2 * r2 * r2;
+        sG += g2 * g2 * g2;
+        sB += b2 * b2 * b2;
+        cnt += 1;
+      }
+    }
+    if (cnt >= 16) {
+      const mR = Math.pow(sR / cnt, 1 / 6);
+      const mG = Math.pow(sG / cnt, 1 / 6);
+      const mB = Math.pow(sB / cnt, 1 / 6);
+      const avg = (mR + mG + mB) / 3;
+      if (avg > 1e-4 && mR > 1e-4 && mG > 1e-4 && mB > 1e-4) {
+        const rawG: [number, number, number] = [
+          clamp(avg / mR, 0.82, 1.22),
+          clamp(avg / mG, 0.82, 1.22),
+          clamp(avg / mB, 0.82, 1.22),
+        ];
+        wbGain = [
+          1 + (rawG[0] - 1) * sogStrength,
+          1 + (rawG[1] - 1) * sogStrength,
+          1 + (rawG[2] - 1) * sogStrength,
+        ];
+      }
+    }
+  }
+  const cc = opts.colorCheckerMatrix && opts.colorCheckerMatrix.length === 9
+    && opts.colorCheckerMatrix.every((v) => Number.isFinite(v))
+    ? opts.colorCheckerMatrix
+    : null;
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       const o = i * 4;
       const [aR, aG, aB] = readAnalytical(x, y, i * 3);
+      let [linR, linG, linB] = mapPixel(aR, aG, aB);
 
-      let linR: number;
-      let linG: number;
-      let linB: number;
-
-      if (curves && hBounds) {
-        const mapProf = (a: number, c: number): number => {
-          const span = Math.max(0.08, hiC[c]! - loC[c]!);
-          const mappedD = clamp(0.10 * dMaxProf[c]! + ((a - loC[c]!) / span) * (0.76 * dMaxProf[c]!), 0, dMaxProf[c]!);
-          const h = lookupLogExposure(curves[c]!, mappedD);
-          const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]! + evLogShift * hBounds.invSpan[c]!;
-          const rawLin = Math.max(0, (Math.pow(10, clamp(relH * LOG_SPAN, -2.5, 2.2)) - 1) * INV_SPAN_DEN);
-          return applyDisplayToeShoulder(rawLin);
-        };
-        linR = mapProf(aR, 0);
-        linG = mapProf(aG, 1);
-        linB = mapProf(aB, 2);
-      } else {
-        const mapLin = (a: number, c: number): number => {
-          const normD = clamp((a - loC[c]!) * invSpanLin[c]!, 0, 1.35);
-          const scene = Math.max(0, (Math.pow(10, normD * LOG_SPAN) - 1) * INV_SPAN_DEN);
-          return applyDisplayToeShoulder(scene * linGain);
-        };
-        linR = mapLin(aR, 0);
-        linG = mapLin(aG, 1);
-        linB = mapLin(aB, 2);
+      if (sogStrength > 1e-4) {
+        linR *= wbGain[0];
+        linG *= wbGain[1];
+        linB *= wbGain[2];
+      }
+      if (cc) {
+        const r0 = linR, g0 = linG, b0 = linB;
+        linR = Math.max(0, cc[0] * r0 + cc[1] * g0 + cc[2] * b0);
+        linG = Math.max(0, cc[3] * r0 + cc[4] * g0 + cc[5] * b0);
+        linB = Math.max(0, cc[6] * r0 + cc[7] * g0 + cc[8] * b0);
       }
 
-      const gR = Math.pow(Math.max(0, Math.min(1, linR)), invGamma);
-      const gG = Math.pow(Math.max(0, Math.min(1, linG)), invGamma);
-      const gB = Math.pow(Math.max(0, Math.min(1, linB)), invGamma);
+      const [fR, fG, fB] = finishLinearRgb(linR, linG, linB);
+      const gR = Math.pow(fR, invGamma);
+      const gG = Math.pow(fG, invGamma);
+      const gB = Math.pow(fB, invGamma);
 
       out[o] = Math.round(255 * linearToSrgb(gR));
       out[o + 1] = Math.round(255 * linearToSrgb(gG));
@@ -572,10 +662,13 @@ export function convertNegativePhysics(
   const tags = [
     prof?.unmixMatrix ? `spektral 3×3` : `3×3 avbl.`,
     ...(usedAutoBase ? ['auto-filmbase'] : []),
+    ...(locked ? ['låst rull'] : []),
     ...(flatField ? ['flattbilde'] : []),
+    ...(sogStrength > 1e-4 ? [`SoG ${Math.round(sogStrength * 100)} %`] : []),
+    ...(cc ? ['ColorChecker'] : []),
     ...(neutralFit ? ['2-pkt nøytral'] : [`bal. ${Math.round(safeBal * 100)} %`]),
     'f32',
   ];
   const info = ` · ${label} (${tags.join(', ')})`;
-  return { image: new ImageData(out, width, height), info };
+  return { image: new ImageData(out, width, height), info, anchors: { loC, hiC } };
 }

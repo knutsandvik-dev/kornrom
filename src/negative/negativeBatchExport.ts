@@ -8,6 +8,7 @@ import { RAW_EXTENSIONS } from '../library/query';
 import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { getFilmProfileById } from './filmProfileEngine';
 import { loadSavedFlatField } from './negativePhysicsState';
+import { loadSavedColorCheckerMatrix } from './colorCheckerCalibrate';
 import './negativeBatchExport.css';
 export interface BatchFile { id: number; fileName: string }
 interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
@@ -163,6 +164,10 @@ export function openNegativeBatchExport(
           channelBalance: typeof s.rawChannelBalance === 'number' ? Math.max(0, Math.min(1, s.rawChannelBalance / 100)) : 0.55,
           flatField: savedFf,
           neutralPair: s.neutralPair ?? null,
+          invDLogE: physProf?.invDLogE ?? null,
+          lockedAnchors: null,
+          shadesOfGrayStrength: 0,
+          colorCheckerMatrix: loadSavedColorCheckerMatrix(),
         } : {}) };
       output.textContent = `${progress.value + 1} / ${files.length}: ${f.fileName}`;
       try {
