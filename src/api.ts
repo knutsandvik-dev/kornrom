@@ -690,6 +690,10 @@ export function openReleaseUrl(url: string): Promise<void> {
   return invoke<void>("open_release_url", { url });
 }
 
+export async function openDocsUrl(url: string): Promise<void> {
+  return invoke<void>("open_docs_url", { url });
+}
+
 export interface ReleaseDownloadRow {
   tag: string;
   total: number;

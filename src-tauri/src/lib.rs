@@ -186,6 +186,7 @@ pub fn run() {
             library::commands::open_feedback_github_issue,
             update_check::check_for_updates,
             update_check::open_release_url,
+            update_check::open_docs_url,
             update_check::get_release_downloads,
             telemetry::send_anonymous_ping,
             telemetry::maybe_send_daily_ping,

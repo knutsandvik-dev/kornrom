@@ -12,6 +12,7 @@ const RELEASES_STATS_API_URL: &str =
 const MAX_RELEASE_PAGES: u32 = 3;
 const RELEASES_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const RELEASES_URL_PREFIX: &str = "https://github.com/knutsandvik-dev/kornrom/releases/";
+const DOCS_URL_PREFIX: &str = "https://skimre.photo/";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -350,6 +351,29 @@ pub async fn open_release_url(url: String) -> Result<(), String> {
     crate::library::commands::open_external_url(validated, "nettleseren")
 }
 
+pub fn validate_docs_url(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() > 512 {
+        return Err("Dokumentasjonslenken er for lang.".into());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '|' | '<' | '>' | '^'))
+    {
+        return Err("Ugyldige tegn i dokumentasjonslenken.".into());
+    }
+    if !trimmed.starts_with(DOCS_URL_PREFIX) {
+        return Err("Ugyldig dokumentasjonslenke.".into());
+    }
+    Ok(trimmed)
+}
+
+#[tauri::command]
+pub async fn open_docs_url(url: String) -> Result<(), String> {
+    let validated = validate_docs_url(&url)?;
+    crate::library::commands::open_external_url(validated, "nettleseren")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +509,8 @@ mod tests {
             "https://github.com/knutsandvik-dev/kornrom/releases/tag/v1\"foo"
         )
         .is_err());
+        assert!(validate_docs_url("https://skimre.photo/no/docs/negative-conversion/").is_ok());
+        assert!(validate_docs_url("https://evil.example/docs/").is_err());
+        assert!(validate_docs_url("http://skimre.photo/docs/").is_err());
     }
 }

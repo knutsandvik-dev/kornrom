@@ -1,6 +1,6 @@
 // Rich, searchable Help, About & Sortable Feedback module for Skimre.
 import "./helpDialog.css";
-import { api, getReleaseDownloads, getUsageStats, openBackupFolder, openDataFolder, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl, type ReleaseDownloadSummary, type StatEntry, type UsageStats } from "../api";
+import { api, getReleaseDownloads, getUsageStats, openBackupFolder, openDataFolder, openDocsUrl, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl, type ReleaseDownloadSummary, type StatEntry, type UsageStats } from "../api";
 import { t, getLocale, type I18nKey } from "../i18n";
 import { openOnboardingTour } from "./onboardingTour";
 import { openShortcutHelp } from "./shortcutHelp";
@@ -11,23 +11,30 @@ interface HelpSection {
   labelKey: I18nKey;
   bodyKey: I18nKey;
   tipKey?: I18nKey;
+  docSlug?: string;
   kind?: "normal" | "about" | "stats" | "feedback";
   sepBefore?: boolean;
 }
 
 const SECTIONS: HelpSection[] = [
-  { id: "start", labelKey: "help.tab.start", bodyKey: "help.start.body", tipKey: "help.start.tip" },
-  { id: "library", labelKey: "help.tab.library", bodyKey: "help.library.body" },
-  { id: "lightroom", labelKey: "help.tab.lightroom", bodyKey: "help.lightroom.body", tipKey: "help.lightroom.tip" },
-  { id: "develop", labelKey: "help.tab.develop", bodyKey: "help.develop.body" },
-  { id: "negative", labelKey: "help.tab.negative", bodyKey: "help.negative.body" },
-  { id: "layout", labelKey: "help.tab.layout", bodyKey: "help.layout.body" },
-  { id: "export", labelKey: "help.tab.export", bodyKey: "help.export.body" },
-  { id: "safety", labelKey: "help.tab.safety", bodyKey: "help.safety.body" },
+  { id: "start", labelKey: "help.tab.start", bodyKey: "help.start.body", tipKey: "help.start.tip", docSlug: "getting-started/" },
+  { id: "library", labelKey: "help.tab.library", bodyKey: "help.library.body", docSlug: "photo-library/" },
+  { id: "lightroom", labelKey: "help.tab.lightroom", bodyKey: "help.lightroom.body", tipKey: "help.lightroom.tip", docSlug: "photo-library/" },
+  { id: "develop", labelKey: "help.tab.develop", bodyKey: "help.develop.body", docSlug: "raw-editing/" },
+  { id: "negative", labelKey: "help.tab.negative", bodyKey: "help.negative.body", docSlug: "negative-conversion/" },
+  { id: "layout", labelKey: "help.tab.layout", bodyKey: "help.layout.body", docSlug: "" },
+  { id: "export", labelKey: "help.tab.export", bodyKey: "help.export.body", docSlug: "export/" },
+  { id: "safety", labelKey: "help.tab.safety", bodyKey: "help.safety.body", docSlug: "troubleshooting/" },
   { id: "about", labelKey: "help.tab.about", bodyKey: "help.about.moreBody", kind: "about", sepBefore: true },
   { id: "stats", labelKey: "help.tab.stats", bodyKey: "help.stats.intro", kind: "stats" },
   { id: "feedback", labelKey: "help.fb.btn", bodyKey: "help.fb.intro", kind: "feedback" },
 ];
+
+function buildDocsUrl(slug: string): string {
+  const loc = getLocale();
+  const prefix = loc === "nb" ? "/no/docs/" : loc === "se" ? "/se/docs/" : "/docs/";
+  return `https://skimre.photo${prefix}${slug}`;
+}
 
 const FEEDBACK_EMAIL = "knut@sandvik.bz";
 const GITHUB_ISSUES_URL = "https://github.com/knutsandvik-dev/kornrom/issues/new";
@@ -666,6 +673,19 @@ export function openHelpDialog(initialSection = "start"): void {
       tip.className = "kr-help-tip";
       tip.textContent = t(sec.tipKey);
       box.append(tip);
+    }
+    if (sec.docSlug !== undefined) {
+      const docsBtn = document.createElement("button");
+      docsBtn.type = "button";
+      docsBtn.className = "kr-help-btn";
+      docsBtn.style.marginTop = "12px";
+      docsBtn.textContent = t("help.openDocs");
+      const targetUrl = buildDocsUrl(sec.docSlug);
+      docsBtn.title = targetUrl;
+      docsBtn.addEventListener("click", () => {
+        void openDocsUrl(targetUrl).catch(() => {});
+      });
+      box.append(docsBtn);
     }
     return box;
   };
