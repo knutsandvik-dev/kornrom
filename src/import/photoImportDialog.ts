@@ -1,26 +1,60 @@
-// UI-22 + UX-2.4: trygg kopiering med miniatyrbilder og duplikatindikator.
+// UI-22 + UX-2.4: trygg og rask import med strømmende SHA-256, fremdrift, filter/sortering,
+// Shift+klikk områdevalg, detekterte minnekort og lightbox-forhåndsvisning.
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getAppConfig } from "../api";
 import { t } from "../i18n";
 import { FILM_STOCK_CATALOG, filmStockTags } from "../negative/filmStocks";
 import "./photoImportDialog.css";
 
-type Candidate = { relativePath: string; size: number };
+type Candidate = { relativePath: string; size: number; kind?: string; ext?: string };
 type Outcome = { relativePath: string; destRelativePath?: string; copied: boolean; message: string };
+type CopyBatchResult = { outcomes: Outcome[]; cancelled: boolean; error?: string | null; failedFile?: string | null };
+type ImportProgress = { done: number; total: number; bytesDone: number; bytesTotal: number; currentFile: string; cancelled: boolean };
 type DuplicateInfo = { relativePath: string; sameSize: boolean; existingSize: number };
 type RollOption = { id: number; name: string; filmStock: string };
+type DetectedSource = { label: string; path: string };
+type FilterMode = "all" | "new" | "raw" | "raster";
+type SortMode = "name" | "size_desc" | "size_asc";
 
 const THUMB_CONCURRENCY = 2;
+const LARGE_PREVIEW_SIDE = 1400;
 
-function formatMiB(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
-  return `${(bytes / 1048576).toFixed(1)} MiB`;
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1073741824).toFixed(2)} GiB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1048576).toFixed(1)} MiB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
 }
 
 function fileNameOnly(rel: string): string {
   const idx = rel.lastIndexOf("/");
   return idx >= 0 ? rel.slice(idx + 1) : rel;
+}
+
+function extOf(f: Candidate): string {
+  if (f.ext) return f.ext;
+  const dot = f.relativePath.lastIndexOf(".");
+  return dot >= 0 ? f.relativePath.slice(dot + 1).toUpperCase() : "";
+}
+
+function isRawCandidate(f: Candidate): boolean {
+  if (f.kind) return f.kind === "raw";
+  const ext = extOf(f);
+  return ["CR2", "CR3", "NEF", "NRW", "ARW", "SRF", "SR2", "RAF", "RW2", "ORF", "PEF", "DNG", "IIQ", "3FR", "RWZ", "ERF"].includes(ext);
+}
+
+function subfolderLabel(mode: string, template: string): string {
+  switch (mode) {
+    case "year_yymmdd": return "YYYY/YYMMDD";
+    case "year_date": return "YYYY/YYYY-MM-DD";
+    case "year_yyyymmdd": return "YYYY/YYYYMMDD";
+    case "year_month": return "YYYY/MM";
+    case "year_month_day": return "YYYY/MM/DD";
+    case "date_flat": return "YYYY-MM-DD";
+    case "custom": return template;
+    default: return "";
+  }
 }
 
 export function initPhotoImportDialog(register: (path: string) => Promise<void>): void {
@@ -38,18 +72,47 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   dialog.className = "kr22-dialog";
   dialog.setAttribute("aria-label", t("import.dialogAria"));
 
+  const header = document.createElement("div");
+  header.className = "kr22-header";
   const title = document.createElement("h2");
   title.textContent = t("import.title");
+  const subfolderHint = document.createElement("p");
+  subfolderHint.className = "kr22-subfolder-hint";
+  header.append(title, subfolderHint);
+
+  const pathsBox = document.createElement("div");
+  pathsBox.className = "kr22-paths";
+  const sourceLabel = document.createElement("span");
+  sourceLabel.className = "kr22-path-label";
+  sourceLabel.textContent = t("import.sourceLabel");
+  const sourceText = document.createElement("p");
+  sourceText.className = "kr22-path is-empty";
+  sourceText.textContent = t("import.noSource");
   const sourceBtn = document.createElement("button");
   sourceBtn.type = "button";
   sourceBtn.textContent = t("import.pickSource");
-  const sourceText = document.createElement("p");
-  sourceText.className = "kr22-path";
+
+  const destLabel = document.createElement("span");
+  destLabel.className = "kr22-path-label";
+  destLabel.textContent = t("import.destLabel");
+  const destText = document.createElement("p");
+  destText.className = "kr22-path is-empty";
+  destText.textContent = t("import.noDest");
   const destBtn = document.createElement("button");
   destBtn.type = "button";
   destBtn.textContent = t("import.pickDest");
-  const destText = document.createElement("p");
-  destText.className = "kr22-path";
+  pathsBox.append(sourceLabel, sourceText, sourceBtn, destLabel, destText, destBtn);
+
+  const cardsRow = document.createElement("div");
+  cardsRow.className = "kr22-cards-row";
+  cardsRow.hidden = true;
+
+  const analogDetails = document.createElement("details");
+  analogDetails.className = "kr22-analog";
+  const analogSummary = document.createElement("summary");
+  analogSummary.textContent = t("import.analogOptions");
+  const analogBody = document.createElement("div");
+  analogBody.className = "kr22-analog-body";
 
   const rollRow = document.createElement("div");
   rollRow.className = "kr22-roll-row";
@@ -108,6 +171,203 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     }
   });
   rollRow.append(rollLabel, rollSelect, newRollWrap);
+  analogBody.append(rollRow, filmTagRow);
+  analogDetails.append(analogSummary, analogBody);
+
+  // Filter- og sorteringslinje over rutenettet
+  const toolbar = document.createElement("div");
+  toolbar.className = "kr22-toolbar";
+  const filterGroup = document.createElement("div");
+  filterGroup.className = "kr22-filter-group";
+  const filterDefs: Array<{ id: FilterMode; label: string }> = [
+    { id: "all", label: t("import.filterAll") },
+    { id: "new", label: t("import.filterNew") },
+    { id: "raw", label: t("import.filterRaw") },
+    { id: "raster", label: t("import.filterRaster") },
+  ];
+  const filterBtns = new Map<FilterMode, HTMLButtonElement>();
+  for (const def of filterDefs) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = def.label;
+    b.classList.toggle("is-active", def.id === "all");
+    b.setAttribute("aria-pressed", String(def.id === "all"));
+    b.addEventListener("click", () => {
+      filterMode = def.id;
+      for (const [k, btn] of filterBtns) {
+        btn.classList.toggle("is-active", k === filterMode);
+        btn.setAttribute("aria-pressed", String(k === filterMode));
+      }
+      lastAnchorIndex = null;
+      statusNotice = null;
+      render(false);
+    });
+    filterBtns.set(def.id, b);
+    filterGroup.append(b);
+  }
+  const sortSelect = document.createElement("select");
+  sortSelect.ariaLabel = "Sort";
+  sortSelect.append(
+    new Option(t("import.sortName"), "name"),
+    new Option(t("import.sortSizeDesc"), "size_desc"),
+    new Option(t("import.sortSizeAsc"), "size_asc"),
+  );
+  sortSelect.addEventListener("change", () => {
+    sortMode = sortSelect.value as SortMode;
+    lastAnchorIndex = null;
+    render(false);
+  });
+  toolbar.append(filterGroup, sortSelect);
+
+  const list = document.createElement("div");
+  list.className = "kr22-list kr22-grid";
+  list.setAttribute("aria-label", t("import.gridAria"));
+
+  const choose = document.createElement("div");
+  choose.className = "kr22-choose";
+  const all = document.createElement("button");
+  all.type = "button";
+  all.textContent = t("import.selectAll");
+  const onlyNew = document.createElement("button");
+  onlyNew.type = "button";
+  onlyNew.textContent = t("import.selectOnlyNew");
+  const none = document.createElement("button");
+  none.type = "button";
+  none.textContent = t("import.selectNone");
+  const shiftHint = document.createElement("span");
+  shiftHint.className = "kr22-shift-hint";
+  shiftHint.textContent = t("import.shiftHint");
+  const previewToggle = document.createElement("label");
+  previewToggle.className = "kr22-preview-toggle";
+  const previewCheck = document.createElement("input");
+  previewCheck.type = "checkbox";
+  previewCheck.checked = true;
+  const previewText = document.createElement("span");
+  previewText.textContent = t("import.showPreviews");
+  previewToggle.append(previewCheck, previewText);
+  choose.append(all, onlyNew, none, shiftHint, previewToggle);
+
+  const summary = document.createElement("p");
+  summary.className = "kr22-summary";
+  summary.setAttribute("aria-live", "polite");
+  const busyBar = document.createElement("progress");
+  busyBar.className = "kr22-progress";
+  busyBar.hidden = true;
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "is-danger";
+  cancelBtn.textContent = t("import.cancelBtn");
+  cancelBtn.hidden = true;
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "is-primary";
+  copy.textContent = t("import.copyBtn");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = t("import.closeBtn");
+  const foot = document.createElement("div");
+  foot.className = "kr22-actions";
+  foot.append(cancelBtn, close, copy);
+
+  // Lightbox / hurtigforhåndsvisning
+  const lightbox = document.createElement("div");
+  lightbox.className = "kr22-lightbox";
+  lightbox.hidden = true;
+  const lbHead = document.createElement("div");
+  lbHead.className = "kr22-lb-head";
+  const lbTitle = document.createElement("span");
+  lbTitle.className = "kr22-lb-title";
+  const lbIncludeLabel = document.createElement("label");
+  lbIncludeLabel.className = "kr22-lb-include";
+  const lbIncludeCheck = document.createElement("input");
+  lbIncludeCheck.type = "checkbox";
+  const lbIncludeText = document.createElement("span");
+  lbIncludeText.textContent = t("import.zoomInclude");
+  lbIncludeLabel.append(lbIncludeCheck, lbIncludeText);
+  const lbClose = document.createElement("button");
+  lbClose.type = "button";
+  lbClose.textContent = t("import.zoomClose");
+  lbHead.append(lbTitle, lbIncludeLabel, lbClose);
+  const lbStage = document.createElement("div");
+  lbStage.className = "kr22-lb-stage";
+  const lbPrev = document.createElement("button");
+  lbPrev.type = "button";
+  lbPrev.className = "kr22-lb-nav";
+  lbPrev.textContent = "‹";
+  const lbImg = document.createElement("img");
+  lbImg.alt = "";
+  const lbNext = document.createElement("button");
+  lbNext.type = "button";
+  lbNext.className = "kr22-lb-nav";
+  lbNext.textContent = "›";
+  const lbStatus = document.createElement("span");
+  lbStatus.className = "kr22-lb-status";
+  lbStatus.hidden = true;
+  lbStage.append(lbPrev, lbImg, lbNext, lbStatus);
+  lightbox.append(lbHead, lbStage);
+
+  dialog.append(header, pathsBox, cardsRow, analogDetails, toolbar, list, choose, summary, busyBar, foot, lightbox);
+  document.body.append(dialog);
+
+  let source = "";
+  let destination = "";
+  let subfolderMode: string = "none";
+  let subfolderTemplate = "{YYYY}/{YY}{MM}{DD}";
+  let files: Candidate[] = [];
+  let visibleFiles: Candidate[] = [];
+  let fileSizeMap = new Map<string, number>();
+  let duplicates = new Map<string, DuplicateInfo>();
+  const selected = new Set<string>();
+  let selectedBytes = 0;
+  let lastAnchorIndex: number | null = null;
+  let filterMode: FilterMode = "all";
+  let sortMode: SortMode = "name";
+  const thumbUrls = new Map<string, string>();
+  const largeUrls = new Map<string, string>();
+  const thumbRequested = new Set<string>();
+  const thumbDone = new Set<string>();
+  const visibleRels = new Set<string>();
+  const cardRefs = new Map<string, { card: HTMLLabelElement; media: HTMLDivElement; check: HTMLInputElement; file: Candidate; img: HTMLImageElement; placeholder: HTMLSpanElement }>();
+  let thumbQueue: Array<{ rel: string; img: HTMLImageElement; placeholder: HTMLSpanElement }> = [];
+  let activeThumbs = 0;
+  let thumbEpoch = 0;
+  let dupEpoch = 0;
+  let lbEpoch = 0;
+  let lbIndex = -1;
+  let focusedRel: string | null = null;
+  let checkingDuplicates = false;
+  let previewsEnabled = true;
+  let observer: IntersectionObserver | null = null;
+  let busy = false;
+  let copying = false;
+  let cancelling = false;
+  let statusNotice: string | null = null;
+  let statusTone: "normal" | "error" | "done" = "normal";
+  let progressUnlisten: UnlistenFn | null = null;
+
+  const updateSubfolderHint = (): void => {
+    const label = subfolderLabel(subfolderMode, subfolderTemplate);
+    subfolderHint.textContent = label
+      ? t("import.subfolderActive", { rule: label })
+      : t("import.subfolderNone");
+  };
+
+  const recomputeSelectedBytes = (): void => {
+    let sum = 0;
+    for (const rel of selected) sum += fileSizeMap.get(rel) ?? 0;
+    selectedBytes = sum;
+  };
+
+  const getFilteredSorted = (): Candidate[] => {
+    let out = files;
+    if (filterMode === "new") out = out.filter((f) => !duplicates.has(f.relativePath));
+    else if (filterMode === "raw") out = out.filter((f) => isRawCandidate(f));
+    else if (filterMode === "raster") out = out.filter((f) => !isRawCandidate(f));
+    if (sortMode === "size_desc") return [...out].sort((a, b) => b.size - a.size || a.relativePath.localeCompare(b.relativePath));
+    if (sortMode === "size_asc") return [...out].sort((a, b) => a.size - b.size || a.relativePath.localeCompare(b.relativePath));
+    return out;
+  };
 
   const loadRolls = async (): Promise<void> => {
     const prev = rollSelect.value;
@@ -126,77 +386,6 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     }
   };
 
-  const choose = document.createElement("div");
-  choose.className = "kr22-choose";
-  const all = document.createElement("button");
-  all.type = "button";
-  all.textContent = t("import.selectAll");
-  const onlyNew = document.createElement("button");
-  onlyNew.type = "button";
-  onlyNew.textContent = t("import.selectOnlyNew");
-  const none = document.createElement("button");
-  none.type = "button";
-  none.textContent = t("import.selectNone");
-  const previewToggle = document.createElement("label");
-  previewToggle.className = "kr22-preview-toggle";
-  const previewCheck = document.createElement("input");
-  previewCheck.type = "checkbox";
-  previewCheck.checked = true;
-  const previewText = document.createElement("span");
-  previewText.textContent = t("import.showPreviews");
-  previewToggle.append(previewCheck, previewText);
-  const shiftHint = document.createElement("span");
-  shiftHint.className = "kr22-shift-hint";
-  shiftHint.textContent = t("import.shiftHint");
-  choose.append(all, onlyNew, none, shiftHint, previewToggle);
-
-  const list = document.createElement("div");
-  list.className = "kr22-list kr22-grid";
-  list.setAttribute("aria-label", t("import.gridAria"));
-
-  const summary = document.createElement("p");
-  summary.className = "kr22-summary";
-  summary.setAttribute("aria-live", "polite");
-  const busyBar = document.createElement("progress");
-  busyBar.hidden = true;
-  busyBar.style.width = "100%";
-
-  const copy = document.createElement("button");
-  copy.type = "button";
-  copy.className = "is-primary";
-  copy.textContent = t("import.copyBtn");
-  const close = document.createElement("button");
-  close.type = "button";
-  close.textContent = t("import.closeBtn");
-  const foot = document.createElement("div");
-  foot.className = "kr22-actions";
-  foot.append(close, copy);
-
-  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, filmTagRow, list, choose, summary, busyBar, foot);
-  document.body.append(dialog);
-
-  let source = "";
-  let destination = "";
-  let subfolderMode: string = "none";
-  let subfolderTemplate = "{YYYY}/{YY}{MM}{DD}";
-  let files: Candidate[] = [];
-  let duplicates = new Map<string, DuplicateInfo>();
-  const selected = new Set<string>();
-  let lastAnchorIndex: number | null = null;
-  const thumbUrls = new Map<string, string>();
-  const thumbRequested = new Set<string>();
-  const thumbDone = new Set<string>();
-  const visibleRels = new Set<string>();
-  const cardRefs = new Map<string, { card: HTMLLabelElement; media: HTMLDivElement; check: HTMLInputElement; file: Candidate; img: HTMLImageElement; placeholder: HTMLSpanElement }>();
-  let thumbQueue: Array<{ rel: string; img: HTMLImageElement; placeholder: HTMLSpanElement }> = [];
-  let activeThumbs = 0;
-  let thumbEpoch = 0;
-  let dupEpoch = 0;
-  let checkingDuplicates = false;
-  let previewsEnabled = true;
-  let observer: IntersectionObserver | null = null;
-  let busy = false;
-
   const clearThumbs = (): void => {
     thumbEpoch++;
     observer?.disconnect();
@@ -207,19 +396,57 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     visibleRels.clear();
     for (const url of thumbUrls.values()) URL.revokeObjectURL(url);
     thumbUrls.clear();
+    for (const url of largeUrls.values()) URL.revokeObjectURL(url);
+    largeUrls.clear();
   };
 
   const pauseAndDropQueuedThumbs = (): void => {
-    for (const job of thumbQueue) {
-      thumbRequested.delete(job.rel);
-    }
+    for (const job of thumbQueue) thumbRequested.delete(job.rel);
     thumbQueue = [];
+  };
+
+  const setNotice = (msg: string | null, tone: "normal" | "error" | "done" = "normal"): void => {
+    statusNotice = msg;
+    statusTone = tone;
+    summary.classList.toggle("is-error", Boolean(msg && tone === "error"));
+    summary.classList.toggle("is-done", Boolean(msg && tone === "done"));
+    if (msg !== null) summary.textContent = msg;
+  };
+
+  const update = (): void => {
+    const dupCount = duplicates.size;
+    if (statusNotice === null) {
+      const dupPart = checkingDuplicates
+        ? t("import.checkingDup")
+        : dupCount > 0
+          ? t("import.dupCount", { n: dupCount })
+          : "";
+      const thumbPart = previewsEnabled && files.length > 0 && (activeThumbs > 0 || thumbQueue.length > 0)
+        ? t("import.loadingThumbs", { done: thumbDone.size, total: files.length })
+        : "";
+      summary.classList.remove("is-error", "is-done");
+      summary.textContent = `${t("import.summary", { sel: selected.size, total: files.length, size: formatBytes(selectedBytes), dup: dupPart })}${thumbPart}`;
+    } else {
+      summary.classList.toggle("is-error", statusTone === "error");
+      summary.classList.toggle("is-done", statusTone === "done");
+      summary.textContent = statusNotice;
+    }
+    copy.disabled = busy || !source || !destination || selected.size === 0;
+    onlyNew.disabled = busy || checkingDuplicates || files.length === 0 || dupCount === 0;
+    all.disabled = busy || visibleFiles.length === 0;
+    none.disabled = busy || visibleFiles.length === 0;
+    sourceBtn.disabled = destBtn.disabled = busy;
+    close.disabled = busy;
+    cancelBtn.hidden = !copying;
+    cancelBtn.disabled = cancelling;
+    cancelBtn.textContent = cancelling ? t("import.cancelling") : t("import.cancelBtn");
+    busyBar.hidden = !busy;
+    dialog.setAttribute("aria-busy", String(busy));
   };
 
   const pumpThumbs = (epoch: number): void => {
     if (busy || !previewsEnabled) return;
     while (activeThumbs < THUMB_CONCURRENCY && thumbQueue.length > 0 && epoch === thumbEpoch && !busy && previewsEnabled) {
-      // LIFO: hent bildene brukeren nettopp scrollet til først, og hopp over kort som har rullet ut av syne.
       const job = thumbQueue.pop()!;
       if (!visibleRels.has(job.rel) || thumbUrls.has(job.rel) || thumbDone.has(job.rel)) {
         thumbRequested.delete(job.rel);
@@ -269,36 +496,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     pumpThumbs(epoch);
   };
 
-  const update = (): void => {
-    const size = files.filter((f) => selected.has(f.relativePath)).reduce((sum, f) => sum + f.size, 0);
-    const dupCount = duplicates.size;
-    const dupPart = checkingDuplicates
-      ? t("import.checkingDup")
-      : dupCount > 0
-        ? t("import.dupCount", { n: dupCount })
-        : "";
-    const thumbPart = previewsEnabled && files.length > 0 && (activeThumbs > 0 || thumbQueue.length > 0)
-      ? t("import.loadingThumbs", { done: thumbDone.size, total: files.length })
-      : "";
-    summary.textContent = `${t("import.summary", { sel: selected.size, total: files.length, size: formatMiB(size), dup: dupPart })}${thumbPart}`;
-    copy.disabled = busy || !source || !destination || selected.size === 0;
-    onlyNew.disabled = busy || checkingDuplicates || files.length === 0 || dupCount === 0;
-    all.disabled = busy || files.length === 0;
-    none.disabled = busy || files.length === 0;
-    sourceBtn.disabled = destBtn.disabled = busy;
-    close.disabled = busy;
-    busyBar.hidden = !busy;
-    dialog.setAttribute("aria-busy", String(busy));
-  };
-
   const patchDuplicatesInPlace = (): void => {
     for (const [rel, ref] of cardRefs) {
       const dup = duplicates.get(rel);
       ref.card.classList.toggle("is-duplicate", Boolean(dup?.sameSize));
       ref.card.classList.toggle("is-duplicate-diff", Boolean(dup && !dup.sameSize));
-      ref.card.title = dup
-        ? `${rel}\n${dup.sameSize ? t("import.dupSameTip") : t("import.dupDiffTip", { existing: formatMiB(dup.existingSize), incoming: formatMiB(ref.file.size) })}`
+      const tipBase = dup
+        ? `${rel}\n${dup.sameSize ? t("import.dupSameTip") : t("import.dupDiffTip", { existing: formatBytes(dup.existingSize), incoming: formatBytes(ref.file.size) })}`
         : rel;
+      ref.card.title = `${tipBase}\n${t("import.zoomOpenTip")}`;
       const isSelected = selected.has(rel);
       ref.check.checked = isSelected;
       ref.card.classList.toggle("is-selected", isSelected);
@@ -312,8 +518,73 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         existingBadge.remove();
       }
     }
+    recomputeSelectedBytes();
     update();
   };
+
+  const openLightbox = (idx: number): void => {
+    if (idx < 0 || idx >= visibleFiles.length) return;
+    lbIndex = idx;
+    const f = visibleFiles[idx];
+    focusedRel = f.relativePath;
+    lightbox.hidden = false;
+    lbTitle.textContent = `${fileNameOnly(f.relativePath)} · ${formatBytes(f.size)} (${idx + 1}/${visibleFiles.length})`;
+    lbIncludeCheck.checked = selected.has(f.relativePath);
+    lbPrev.disabled = idx <= 0;
+    lbNext.disabled = idx >= visibleFiles.length - 1;
+    const epoch = ++lbEpoch;
+    const cachedLarge = largeUrls.get(f.relativePath);
+    if (cachedLarge) {
+      lbImg.src = cachedLarge;
+      lbStatus.hidden = true;
+      return;
+    }
+    const cachedSmall = thumbUrls.get(f.relativePath);
+    if (cachedSmall) lbImg.src = cachedSmall;
+    else lbImg.removeAttribute("src");
+    lbStatus.textContent = t("import.zoomLoading");
+    lbStatus.hidden = false;
+    const reqSource = source;
+    invoke<ArrayBuffer>("import_preview_thumb", { source: reqSource, relativePath: f.relativePath, maxSide: LARGE_PREVIEW_SIDE })
+      .then((buf) => {
+        if (epoch !== lbEpoch || source !== reqSource || lightbox.hidden) return;
+        if (!buf || buf.byteLength === 0) {
+          lbStatus.textContent = t("import.noPreview");
+          return;
+        }
+        const url = URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
+        largeUrls.set(f.relativePath, url);
+        lbImg.src = url;
+        lbStatus.hidden = true;
+      })
+      .catch(() => {
+        if (epoch === lbEpoch) lbStatus.textContent = t("import.noPreview");
+      });
+  };
+
+  const closeLightbox = (): void => {
+    lbEpoch++;
+    lightbox.hidden = true;
+    lbIndex = -1;
+  };
+
+  lbClose.addEventListener("click", closeLightbox);
+  lbPrev.addEventListener("click", () => { if (lbIndex > 0) openLightbox(lbIndex - 1); });
+  lbNext.addEventListener("click", () => { if (lbIndex < visibleFiles.length - 1) openLightbox(lbIndex + 1); });
+  lbIncludeCheck.addEventListener("change", () => {
+    if (lbIndex < 0 || lbIndex >= visibleFiles.length) return;
+    const rel = visibleFiles[lbIndex].relativePath;
+    if (lbIncludeCheck.checked) selected.add(rel);
+    else selected.delete(rel);
+    const ref = cardRefs.get(rel);
+    if (ref) {
+      ref.check.checked = lbIncludeCheck.checked;
+      ref.card.classList.toggle("is-selected", lbIncludeCheck.checked);
+    }
+    statusNotice = null;
+    recomputeSelectedBytes();
+    update();
+  });
 
   const render = (resetThumbs = false): void => {
     if (resetThumbs) clearThumbs();
@@ -324,6 +595,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     }
     cardRefs.clear();
     const epoch = thumbEpoch;
+    visibleFiles = getFilteredSorted();
     list.replaceChildren();
     if (files.length === 0) {
       const empty = document.createElement("p");
@@ -333,6 +605,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       update();
       return;
     }
+    if (visibleFiles.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "kr22-empty";
+      empty.textContent = t("import.emptyFilter");
+      list.append(empty);
+      update();
+      return;
+    }
+
     const pendingJobs = new Map<Element, { rel: string; img: HTMLImageElement; placeholder: HTMLSpanElement }>();
     observer = new IntersectionObserver(
       (entries) => {
@@ -354,15 +635,16 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     );
 
     const frag = document.createDocumentFragment();
-    for (let idx = 0; idx < files.length; idx++) {
-      const f = files[idx];
+    for (let idx = 0; idx < visibleFiles.length; idx++) {
+      const f = visibleFiles[idx];
       const dup = duplicates.get(f.relativePath);
       const card = document.createElement("label");
       card.className = "kr22-card";
       if (dup) card.classList.add(dup.sameSize ? "is-duplicate" : "is-duplicate-diff");
-      card.title = dup
-        ? `${f.relativePath}\n${dup.sameSize ? t("import.dupSameTip") : t("import.dupDiffTip", { existing: formatMiB(dup.existingSize), incoming: formatMiB(f.size) })}`
+      const tipBase = dup
+        ? `${f.relativePath}\n${dup.sameSize ? t("import.dupSameTip") : t("import.dupDiffTip", { existing: formatBytes(dup.existingSize), incoming: formatBytes(f.size) })}`
         : f.relativePath;
+      card.title = `${tipBase}\n${t("import.zoomOpenTip")}`;
 
       const media = document.createElement("div");
       media.className = "kr22-thumb";
@@ -392,17 +674,23 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       let shiftPending = false;
       card.addEventListener("pointerdown", (ev) => {
         shiftPending = ev.shiftKey;
+        focusedRel = f.relativePath;
+      });
+      card.addEventListener("dblclick", (ev) => {
+        if (ev.target === check) return;
+        ev.preventDefault();
+        openLightbox(idx);
       });
       check.addEventListener("click", (ev) => {
         if (ev.shiftKey) shiftPending = true;
       });
       check.addEventListener("change", () => {
         const targetChecked = check.checked;
-        if (shiftPending && lastAnchorIndex !== null && lastAnchorIndex < files.length) {
+        if (shiftPending && lastAnchorIndex !== null && lastAnchorIndex < visibleFiles.length) {
           const from = Math.min(lastAnchorIndex, idx);
           const to = Math.max(lastAnchorIndex, idx);
           for (let i = from; i <= to; i++) {
-            const rel = files[i].relativePath;
+            const rel = visibleFiles[i].relativePath;
             if (targetChecked) selected.add(rel);
             else selected.delete(rel);
             const ref = cardRefs.get(rel);
@@ -418,10 +706,21 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         }
         shiftPending = false;
         lastAnchorIndex = idx;
+        focusedRel = f.relativePath;
+        statusNotice = null;
+        recomputeSelectedBytes();
         update();
       });
       card.classList.toggle("is-selected", check.checked);
       media.append(check);
+
+      const ext = extOf(f);
+      if (ext) {
+        const extBadge = document.createElement("span");
+        extBadge.className = isRawCandidate(f) ? "kr22-ext-badge is-raw" : "kr22-ext-badge";
+        extBadge.textContent = ext;
+        media.append(extBadge);
+      }
 
       if (dup) {
         const badge = document.createElement("span");
@@ -437,7 +736,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       name.textContent = fileNameOnly(f.relativePath);
       const sizeEl = document.createElement("span");
       sizeEl.className = "kr22-size";
-      sizeEl.textContent = formatMiB(f.size);
+      sizeEl.textContent = formatBytes(f.size);
       meta.append(name, sizeEl);
 
       card.append(media, meta);
@@ -478,13 +777,73 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     } catch (err) {
       if (epoch !== dupEpoch) return;
       duplicates = new Map();
-      summary.textContent = `Kunne ikke kontrollere duplikater: ${String(err)}`;
+      setNotice(t("import.dupErr", { err: String(err) }), "error");
     } finally {
       if (epoch === dupEpoch) {
         checkingDuplicates = false;
-        if (patchInPlace) patchDuplicatesInPlace();
-        else update();
+        recomputeSelectedBytes();
+        if (patchInPlace) {
+          if (filterMode === "new") render(false);
+          else patchDuplicatesInPlace();
+        } else update();
       }
+    }
+  };
+
+  const loadSource = async (path: string): Promise<void> => {
+    const isSameSource = path === source;
+    busy = true;
+    statusNotice = null;
+    pauseAndDropQueuedThumbs();
+    update();
+    try {
+      const found = await invoke<Candidate[]>("scan_import_source", { source: path });
+      source = path;
+      files = found;
+      fileSizeMap = new Map(found.map((f) => [f.relativePath, f.size]));
+      duplicates = new Map();
+      selected.clear();
+      lastAnchorIndex = null;
+      focusedRel = found[0]?.relativePath ?? null;
+      found.forEach((f) => selected.add(f.relativePath));
+      recomputeSelectedBytes();
+      sourceText.textContent = path;
+      sourceText.title = path;
+      sourceText.classList.remove("is-empty");
+      busy = false;
+      render(!isSameSource);
+      void refreshDuplicates(true, true);
+    } catch (e) {
+      busy = false;
+      setNotice(t("import.scanErr", { err: String(e) }), "error");
+      update();
+    }
+  };
+
+  const loadDetectedCards = async (): Promise<void> => {
+    try {
+      const cards = await invoke<DetectedSource[]>("detect_import_sources");
+      if (cards.length === 0) {
+        cardsRow.hidden = true;
+        return;
+      }
+      const label = document.createElement("span");
+      label.textContent = t("import.detectedCard");
+      cardsRow.replaceChildren(
+        label,
+        ...cards.map((c) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "kr22-card-chip";
+          btn.textContent = c.label;
+          btn.title = c.path;
+          btn.addEventListener("click", () => void loadSource(c.path));
+          return btn;
+        }),
+      );
+      cardsRow.hidden = false;
+    } catch {
+      cardsRow.hidden = true;
     }
   };
 
@@ -496,26 +855,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   sourceBtn.addEventListener("click", async () => {
     const path = await pick();
     if (!path) return;
-    busy = true;
-    pauseAndDropQueuedThumbs();
-    update();
-    try {
-      const found = await invoke<Candidate[]>("scan_import_source", { source: path });
-      source = path;
-      files = found;
-      duplicates = new Map();
-      selected.clear();
-      lastAnchorIndex = null;
-      found.forEach((f) => selected.add(f.relativePath));
-      sourceText.textContent = path;
-      busy = false;
-      render(true);
-      void refreshDuplicates(true, true);
-    } catch (e) {
-      busy = false;
-      summary.textContent = t("import.scanErr", { err: String(e) });
-      update();
-    }
+    await loadSource(path);
   });
 
   destBtn.addEventListener("click", async () => {
@@ -523,6 +863,9 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     if (!path) return;
     destination = path;
     destText.textContent = path;
+    destText.title = path;
+    destText.classList.remove("is-empty");
+    statusNotice = null;
     duplicates = new Map();
     patchDuplicatesInPlace();
     void refreshDuplicates(true, true);
@@ -547,7 +890,8 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   });
 
   all.addEventListener("click", () => {
-    files.forEach((f) => selected.add(f.relativePath));
+    visibleFiles.forEach((f) => selected.add(f.relativePath));
+    statusNotice = null;
     patchDuplicatesInPlace();
   });
   onlyNew.addEventListener("click", () => {
@@ -555,27 +899,63 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     files.forEach((f) => {
       if (!duplicates.has(f.relativePath)) selected.add(f.relativePath);
     });
+    statusNotice = null;
     patchDuplicatesInPlace();
   });
   none.addEventListener("click", () => {
-    selected.clear();
+    visibleFiles.forEach((f) => selected.delete(f.relativePath));
+    statusNotice = null;
     patchDuplicatesInPlace();
+  });
+
+  cancelBtn.addEventListener("click", () => {
+    if (!copying || cancelling) return;
+    cancelling = true;
+    update();
+    void invoke("cancel_import");
   });
 
   copy.addEventListener("click", async () => {
     if (busy || !source || !destination || !selected.size) return;
     busy = true;
+    copying = true;
+    cancelling = false;
     pauseAndDropQueuedThumbs();
+    busyBar.removeAttribute("value");
+    setNotice(t("import.copying"), "normal");
     update();
-    summary.textContent = t("import.copying");
+
+    progressUnlisten = await listen<ImportProgress>("import-progress", (ev) => {
+      const p = ev.payload;
+      if (p.bytesTotal > 0) {
+        busyBar.max = p.bytesTotal;
+        busyBar.value = p.bytesDone;
+      }
+      const pct = p.bytesTotal > 0 ? Math.min(100, Math.round((p.bytesDone / p.bytesTotal) * 100)) : 0;
+      if (p.currentFile && !cancelling) {
+        setNotice(
+          t("import.progress", {
+            done: Math.min(p.done + 1, p.total),
+            total: p.total,
+            pct,
+            bytes: formatBytes(p.bytesDone),
+            bytesTotal: formatBytes(p.bytesTotal),
+            file: p.currentFile,
+          }),
+          "normal",
+        );
+      }
+    });
+
     try {
-      const results = await invoke<Outcome[]>("copy_import_files", {
+      const batch = await invoke<CopyBatchResult>("copy_import_files", {
         source,
         destination,
         files: files.filter((f) => selected.has(f.relativePath)).map((f) => ({ relativePath: f.relativePath })),
         subfolderMode,
         subfolderTemplate,
       });
+      const results = batch.outcomes;
       const copiedItems = results.filter((r) => r.copied);
       const copied = copiedItems.length;
       if (copied) await register(destination);
@@ -613,7 +993,6 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
             if (Number.isInteger(parsed) && parsed > 0) rollId = parsed;
           }
           if (rollId !== null) {
-            // Gi skanneren et kort øyeblikk hvis mappen er helt ny.
             let linked = await invoke<number>("film_roll_add_by_paths", { rollId, destination, relativePaths: rels });
             if (linked === 0) {
               await new Promise((r) => window.setTimeout(r, 900));
@@ -629,20 +1008,104 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       }
       await refreshDuplicates(false);
       await loadRolls();
+      if (batch.error) {
+        setNotice(
+          t("import.partialErrSummary", {
+            file: batch.failedFile ?? "?",
+            err: batch.error,
+            copied,
+          }),
+          "error",
+        );
+      } else if (batch.cancelled) {
+        setNotice(
+          t("import.cancelledSummary", {
+            copied,
+            skipped: results.length - copied,
+            scan: copied ? ` ${t("import.doneScanSent")}` : "",
+            roll: rollNote,
+          }),
+          "normal",
+        );
+      } else {
+        setNotice(
+          t("import.doneSummary", {
+            copied,
+            skipped: results.length - copied,
+            scan: copied ? t("import.doneScanSent") : "",
+            roll: rollNote,
+          }),
+          "done",
+        );
+      }
       patchDuplicatesInPlace();
-      summary.textContent = t("import.doneSummary", { copied, skipped: results.length - copied, scan: copied ? t("import.doneScanSent") : "", roll: rollNote });
     } catch (e) {
-      summary.textContent = t("import.error", { err: String(e) });
+      setNotice(t("import.error", { err: String(e) }), "error");
     } finally {
+      progressUnlisten?.();
+      progressUnlisten = null;
       busy = false;
+      copying = false;
+      cancelling = false;
+      busyBar.removeAttribute("value");
       update();
       enqueueVisibleThumbs(thumbEpoch);
     }
   });
 
+  // Tastatursnarveier i dialogen: Escape lukker lightbox først, Space åpner lightbox, Ctrl+A velger synlige.
+  dialog.addEventListener("keydown", (ev) => {
+    const tag = (ev.target as HTMLElement | null)?.tagName;
+    const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (!lightbox.hidden) {
+      if (ev.key === "Escape" || ev.key === " ") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeLightbox();
+      } else if (ev.key === "ArrowLeft" && lbIndex > 0) {
+        ev.preventDefault();
+        openLightbox(lbIndex - 1);
+      } else if (ev.key === "ArrowRight" && lbIndex < visibleFiles.length - 1) {
+        ev.preventDefault();
+        openLightbox(lbIndex + 1);
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a" && !inInput) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      visibleFiles.forEach((f) => selected.add(f.relativePath));
+      statusNotice = null;
+      patchDuplicatesInPlace();
+    } else if (ev.key === " " && !inInput && tag !== "BUTTON" && visibleFiles.length > 0) {
+      const idx = focusedRel ? visibleFiles.findIndex((f) => f.relativePath === focusedRel) : 0;
+      if (idx >= 0) {
+        ev.preventDefault();
+        openLightbox(idx);
+      }
+    }
+  });
+
   close.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => clearThumbs());
+  dialog.addEventListener("cancel", (ev) => {
+    if (!lightbox.hidden) {
+      ev.preventDefault();
+      closeLightbox();
+    } else if (busy) {
+      ev.preventDefault();
+    }
+  });
+  dialog.addEventListener("close", () => {
+    closeLightbox();
+    // Behold cachede miniatyr-blob-er så gjenåpning av samme kort går umiddelbart; bare paus køen.
+    pauseAndDropQueuedThumbs();
+    observer?.disconnect();
+    observer = null;
+    visibleRels.clear();
+  });
+
   trigger.addEventListener("click", async () => {
+    const hadDest = Boolean(destination);
     try {
       const cfg = await getAppConfig();
       subfolderMode = cfg.importSubfolderMode;
@@ -650,12 +1113,22 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       if (!destination && cfg.importDestDir) {
         destination = cfg.importDestDir;
         destText.textContent = cfg.importDestDir;
+        destText.title = cfg.importDestDir;
+        destText.classList.remove("is-empty");
       }
     } catch { /* optional default */ }
+    updateSubfolderHint();
     void loadRolls();
-    if (files.length > 0 && thumbUrls.size === 0) render(false);
-    else update();
+    void loadDetectedCards();
+    if (files.length > 0) {
+      render(false);
+      if (!hadDest && destination) void refreshDuplicates(true, true);
+    } else {
+      update();
+    }
     dialog.showModal();
   });
+
+  updateSubfolderHint();
   render(false);
 }
