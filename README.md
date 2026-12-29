@@ -1,12 +1,22 @@
 # Skimre (tidl. Kornrom)
 
-En enkel, Lightroom-inspirert fotoeditor med analog filmlook.
-Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
+En rask, lokal og ikke-destruktiv fotoeditor med analog filmlook og trykkstudio.
+Bygget med **Tauri 2 (Rust)** + **TypeScript / Vite** + **WebGL2 (`RGBA16F`)**. Kjører på Linux, Windows og macOS.
 
 📖 Se [HELP.md](HELP.md) for brukerhåndbok (norsk og engelsk).
 
-> Status: **Trinn 3b** – bibliotek med rotmapper, skanning, filovervåking, frakoblede disker,
-> mappetre, virtualisert rutenett og miniatyrcache.
+---
+
+## Hovedfunksjoner (0.4.0)
+
+- **Bibliotek og katalog**: Rotmapper med bakgrunnsskanning, filovervåking (`notify`), frakoblede disker, mappetre, virtualisert rutenett, RAW+JPG-paring, flyttede mapper/rotmapper, **virtuelle kopier**, nøkkelord, samlinger og **Smarte album** (`iso:>3200`, `rating>=4`, `type:raw`, m.m.).
+- **Utvalg og vurdering**: Stjerner (`1–5`), flagg (`P`/`X`/`U`), fargeetiketter, **Sammenlign** (2–4 bilder), **Gjennomgangsmodus**, **Serier / duplikater** (burst/dHash/skarphetsscore), **Velg beste…** og **Lysbildeserie**.
+- **Rediger (WebGL2 `RGBA16F`)**: Ikke-destruktiv RAW/raster-fremkalling, hvitbalanse, Auto-tone, tonekurve, kompakt 8-fargers HSL, lokale pensel-/gradientmasker, **AI-motivmaskering** (lokal U2-Netp / valgfri Silueta HD-modell), spot healing/clone/patch, **Lensfun** objektivkorrigering, filmsimuleringer, `.cube`-LUT-er, splitt-toning, halation, vignett og deterministisk filmkorn.
+- **Negativlab**: Tredelt modusvelger (**Farge / S/H / Dias**), **Fysikk v2** hybrid float32-motor (spektral 3×3-avblanding, 2-punkts nøytral, D-logE, flat-field/ColorChecker), filmruller, valgfri lokal filmkant-OCR (`tesseract`), PNG-eksport og **batch 16-bit TIFF** (*kun RAW farge: Fysikk / Klassisk*).
+- **Layout & Trykk (beta)**: Zine-, bok- og utstillingsmaler, flersideoppsett, bladde-visning, hefte-/mini-zine-imposisjon og CMYK/RGB trykk-PDF med utfall og skjæremerker (*beta-begrensning: skriver foreløpig ut originale bildefiler uten justeringer fra Rediger/Negativ*).
+- **Kart & Ansikter**: **Kart** med EXIF-GPS, **GPX-spor** og manuell stedfesting; **Ansikter** med lokal deteksjon (YuNet/Haar), personmerking og XMP MWG-RS.
+- **Lightroom-import & Sikkerhetskopi**: Importer `.xmp`-sidecars, `.xmp`/`.lrtemplate`-presets og `.lrcat`-kataloger (*kun metadata og samlinger — ingen Develop-justeringer*), samt automatiske og manuelle SQLite-sikkerhetskopier.
+- **2. skjerm (`F2`), Hurtighandling (`Ctrl+K`) og språk**: Eget fullskjermvindu på skjerm 2, globalt `Ctrl+K`-kommandopalett, og grensesnitt på **Norsk**, **English** og **Davvisámegiella**.
 
 ---
 
@@ -14,23 +24,30 @@ Tauri 2 (Rust) + TypeScript/Vite + WebGL2. Kjører på Linux, Windows og macOS.
 
 | Verktøy | Versjon | Hvorfor |
 |---|---|---|
-| Rust (via rustup) | stable, ≥ 1.85 | Tauri-backend |
+| Rust (via `rustup`) | stable, **≥ 1.91** | Tauri-backend (`src-tauri/Cargo.toml`) |
 | Node.js | 20 LTS eller nyere | Vite/TypeScript-frontend |
 | C/C++-kompilator | – | LibRaw og SQLite bygges fra kildekode |
+| CMake | ≥ 3.16 | Bygging av native avhengigheter ved behov |
 | Git | – | Henter LibRaw-kildekoden |
+| `tesseract` *(valgfritt)* | – | Eksperimentell lokal lesing av filmkanttekst (OCR) i Negativlab |
 
 ## Linux (Pop!_OS 22.04 / 24.04, Ubuntu-baserte)
 
 ```bash
 sudo apt update
-sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config g++ git
+sudo apt install -y libwebkit2gtk-4.1-dev build-essential cmake curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config g++ git \
+  libheif-dev libheif-plugin-libde265
+
+# Valgfritt for filmkant-OCR i Negativlab:
+sudo apt install -y tesseract-ocr
 
 curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh   # IKKE apt-versjonen av Rust
 source "$HOME/.cargo/env"
 ```
 
-Node.js: `nvm install --lts` (se nvm-sh/nvm).
+- **HEIC/HEIF (`.heic`, `.heif`, `.hif`)**: Dekodes via `libheif-rs` + `libheif-plugin-libde265` og støttes **foreløpig kun på Linux**.
+- **Node.js**: `nvm install --lts` (se `nvm-sh/nvm`).
 
 **Feilsøking Linux**
 - Hvitt/blankt vindu: `WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev`
@@ -38,11 +55,13 @@ Node.js: `nvm install --lts` (se nvm-sh/nvm).
 
 ## Windows 10/11
 
-Visual Studio Build Tools («Desktop development with C++»), Rust (MSVC), `winget install OpenJS.NodeJS.LTS Git.Git`.
+- Visual Studio Build Tools («Desktop development with C++» + CMake), Rust (MSVC ≥ 1.91), `winget install OpenJS.NodeJS.LTS Git.Git`.
+- **SmartScreen (usignerte utgivelser)**: Beta-utgivelser for Windows er foreløpig ikke kode-signert. Hvis Windows Defender SmartScreen viser «Windows beskyttet PC-en din», klikk **Mer informasjon** → **Kjør likevel**.
 
 ## macOS
 
-`xcode-select --install`, Rust via rustup, `brew install node`.
+- `xcode-select --install`, Rust (≥ 1.91) via `rustup`, `brew install node cmake`.
+- **Gatekeeper (usignerte utgivelser)**: Beta-utgivelser for macOS er foreløpig ikke Apple-notarisert. Hvis macOS blokkerer appen ved første åpning, høyreklikk på `Skimre.app` → **Åpne**, eller fjern karanteneattributtet etter kontroll: `xattr -dr com.apple.quarantine /Applications/Skimre.app`.
 
 ---
 
@@ -50,13 +69,18 @@ Visual Studio Build Tools («Desktop development with C++»), Rust (MSVC), `wing
 
 ```bash
 ./scripts/fetch-libraw.sh          # én gang (Windows: .\scripts\fetch-libraw.ps1)
-npm install
+npm ci
 npm run tauri dev
 ```
 
 ## Tester
 
 ```bash
+# Frontend (TypeScript + Vitest)
+npx tsc --noEmit
+npm test
+
+# Backend (Rust)
 cd src-tauri
 cargo test -- --nocapture
 cargo run --example raw2tiff -- ../testbilder/FIL.CR3 ../testbilder/ut.tiff --srgb
@@ -66,41 +90,18 @@ Legg egne RAW-filer i `testbilder/` (ignorert av Git) for å teste ekte dekoding
 
 ---
 
-## Bibliotek (trinn 3)
+## Bibliotek & data på disk
 
-- **Legg til bildemappe…** åpner den native mappevelgeren. Flere mapper kan velges.
-  Mapper som overlapper med eksisterende rotmapper avvises med forklaring.
-- Skanning skjer i bakgrunnen (én skannetråd). Først registreres filene (raskt, bare filnavn,
-  størrelse og endringstid), deretter lages miniatyrer på CPU-kjerner − 1 tråder.
-- Miniatyrer som vises på skjermen lages **med en gang** i en egen liten trådpool, så du kan bla
-  mens bakgrunnsjobben pågår.
-- RAW: bruker kameraets innebygde JPEG-forhåndsvisning (rask). Mangler den, dekodes RAW i halv oppløsning.
-- Opptaksdato, kamera og dimensjoner leses mens miniatyren lages (LibRaw / EXIF).
-
-### Hvor ligger dataene?
+- **Rotmapper og skanning**: Bakgrunnsskanning registrerer først filer raskt og lager deretter miniatyrer parallelt (`CPU-kjerner − 1` tråder), mens synlige miniatyrer prioriteres først.
+- **Filovervåking og frakoblede disker**: Nye, endrede, flyttede og slettede filer oppdages automatisk; frakoblede disker vises grått med bufrede miniatyrer og skannes på nytt når de kobles til.
+- **Høyreklikk på rotmappe / undermappe**: *Skann på nytt*, *Inkluder undermapper*, *Vis i filbehandler*, *Flytt mappe*, *Koble til ny plassering* og *Fjern fra biblioteket…* (sletter kun katalogoppføringer og miniatyrer — aldri originalfiler).
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Katalog (`katalog.sqlite`) | `~/.local/share/no.kornrom.app/` | `%APPDATA%\no.kornrom.app\` | `~/Library/Application Support/no.kornrom.app/` |
 | Miniatyrer (`thumbs/`) | `~/.cache/no.kornrom.app/` | `%LOCALAPPDATA%\no.kornrom.app\` | `~/Library/Caches/no.kornrom.app/` |
 
-Stiene skrives også til terminalen ved oppstart. Slett begge for å starte med tomt bibliotek.
-
-### Vedlikehold av biblioteket (trinn 3b)
-
-- **Høyreklikk på en rotmappe** (eller Shift+F10): *Skann på nytt*, *Inkluder undermapper*,
-  *Vis i filbehandler* og *Fjern fra biblioteket…*.
-- **Fjern fra biblioteket** sletter bare katalogoppføringer og miniatyrer – aldri bildefiler eller sidecars.
-- **Inkrementell skanning:** ved oppstart og «Skann på nytt» registreres nye og endrede filer, og
-  oppføringer for slettede filer fjernes. Kunne noe ikke leses (f.eks. ustabil NAS), slettes ingenting.
-- **Filovervåking:** nye, endrede, flyttede og slettede filer oppdateres automatisk etter ca. 1,5 s.
-  Sidecar-filer (`*.kornrom.json`) oppdaterer «har redigering».
-- **Frakoblede disker:** sjekkes hvert 5. sekund. Frakoblede mapper vises grått med bufrede miniatyrer,
-  og redigering er slått av. Når disken kommer tilbake, skannes den automatisk.
-- **Visningsvalg huskes:** valgt mappe, «ta med undermapper», sortering og valgt bilde.
-
-**Linux med svært mange mapper:** filovervåking bruker inotify. Får du en melding om
-`max_user_watches` i terminalen, øk grensen:
+**Linux med svært mange mapper**: Filovervåking bruker `inotify`. Får du melding om `max_user_watches`, øk grensen:
 
 ```bash
 echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/90-inotify.conf
@@ -109,45 +110,14 @@ sudo sysctl --system
 
 ---
 
-## Prosjektstruktur
-
-```
-kornrom/
-├── index.html
-├── src/
-│   ├── main.ts                  # oppstart og sammenkobling
-│   ├── api.ts                   # typer + kall mot backend
-│   ├── styles.css
-│   └── library/
-│       ├── tree.ts              # mappetre
-│       ├── grid.ts              # virtualisert rutenett
-│       └── scanStatus.ts        # fremdrift
-├── scripts/fetch-libraw.{sh,ps1}
-├── src-tauri/
-│   ├── build.rs                 # bygger LibRaw + shim
-│   ├── src/lib.rs               # Tauri-oppsett, kommandoer, thumb://-protokoll
-│   ├── src/formats.rs           # sentral liste over filformater
-│   ├── src/timeutil.rs
-│   ├── src/raw/                 # LibRaw: mod.rs (trygt API), ffi.rs (all unsafe), shim.cpp
-│   ├── src/library/             # mod.rs, db.rs (SQLite), scan.rs, watch.rs, commands.rs
-│   ├── src/thumbs/              # mod.rs (generering + cache), protocol.rs
-│   ├── examples/raw2tiff.rs
-│   └── tests/raw_decode.rs
-└── testbilder/
-```
-
 ## Sikkerhetsprinsipper
 
 - All fil-I/O skjer i Rust. `tauri-plugin-fs` brukes ikke.
-- Frontend sender bare fil-ID-er for bibliotekoperasjoner, eksportkilder og `thumb://`-protokollen;
-  backend slår opp stien i katalogen, så bare registrerte bilder kan leses derfra. Enkelte kommandoer
-  (import, eksportmål, `add_library_roots`, `import_lut`) tar imot stier valgt i native dialoger.
-- Frontend har kun `core:default`, `dialog:allow-open` og `dialog:allow-ask`.
+- Frontend sender fil-ID-er for bibliotekoperasjoner, eksportkilder og `thumb://`-protokollen; backend slår opp stien i katalogen. Native dialoger brukes for import-, eksport- og opplastingsstier.
 - Originalfiler skrives aldri til.
 
 ## Lisens
 
 Skimre er lisensiert under **Mozilla Public License 2.0 (MPL-2.0)** — se [LICENSE](LICENSE).
 
-LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Skimre bruker LibRaw under CDDL 1.0 – se
-`src-tauri/THIRD_PARTY_NOTICES.md`.
+LibRaw er dobbeltlisensiert LGPL 2.1 / CDDL 1.0. Skimre bruker LibRaw under CDDL 1.0 — se `src-tauri/THIRD_PARTY_NOTICES.md`.

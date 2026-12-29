@@ -238,7 +238,13 @@ export class ExportDialog {
   }
 
   private syncFormat(): void {
-    this.qualityRow.hidden = this.format.value !== "jpeg" && this.format.value !== "avif" && this.format.value !== "webp";
+    const val = this.format.value;
+    // WebP uses lossless 8-bit encoding in the backend, so JPEG/AVIF quality slider does not apply.
+    this.qualityRow.hidden = val !== "jpeg" && val !== "avif";
+    const webpOpt = this.format.querySelector<HTMLOptionElement>('option[value="webp"]');
+    if (webpOpt) {
+      webpOpt.textContent = getLocale() === "en" ? "WebP (Lossless 8-bit)" : t("export.fmtWebp");
+    }
   }
 
   private showDir(): void {

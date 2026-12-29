@@ -1,4 +1,4 @@
-import { applyHtmlTranslations, intlLocale, setLocale, t } from "./i18n";
+import { applyHtmlTranslations, getLocale, intlLocale, setLocale, t } from "./i18n";
 import { getAppConfig } from "./api";
 import { initPhotoImportDialog } from "./import/photoImportDialog";
 import { initSettingsDialog } from "./ui/settingsDialog";
@@ -8,7 +8,7 @@ import { RAW_EXTENSIONS } from "./library/query";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
 import { inspectNegativeFrames } from './negative/negativeBatchAnalyse';
 import { openFilmrollWizard } from './negative/filmrollWizard';
-import "./ui/shortcutHelp";
+import { openShortcutHelp } from "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import "./ui/tokens.css";
 import { BackupPanel } from "./ui/backupPanel";
@@ -33,7 +33,7 @@ import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/
 import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
 import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { darkConfirm } from "./ui/darkDialogs";
-import { maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
+import { isOnboardingDismissed, maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
 import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
 import { maybeSendDailyPing } from "./api";
 import { openMapDialog } from "./library/mapView";
@@ -357,6 +357,7 @@ const grid = new VirtualGrid(el("grid"), {
 });
 
 let secondScreen: SecondScreenClient | null = null;
+let syncFilmstrip = (): void => {};
 
 const editor = new Editor(
 
@@ -394,7 +395,7 @@ const editor = new Editor(
 
   {
 
-    onClose: () => setMode("library"),
+    onClose: () => { setMode("library"); syncFilmstrip(); },
 
     onStatus: (text, isError) => setStatus(text, isError),
 
@@ -407,6 +408,8 @@ const editor = new Editor(
       if (file && file.hasEdit !== hasEdit) {
 
         file.hasEdit = hasEdit;
+
+        syncFilmstrip();
 
         refreshFilesSoon();
 
@@ -670,6 +673,8 @@ function setMode(mode: Mode): void {
 
     showInfo(state.selectedFile);
 
+    syncFilmstrip();
+
     el("grid").focus({ preventScroll: true });
 
   }
@@ -711,6 +716,8 @@ function openEditor(file: FileEntry): void {
 
   editor.open(file);
 
+  syncFilmstrip();
+
 }
 
 function openPhotoById(id: number): void {
@@ -741,6 +748,8 @@ function navigate(direction: 1 | -1): void {
   showInfo(next);
 
   editor.open(next);
+
+  syncFilmstrip();
 
 }
 
@@ -775,6 +784,8 @@ const batchExportButton = document.createElement("button");
 batchExportButton.type = "button";
 
 batchExportButton.className = "small";
+
+batchExportButton.dataset.tbGroup = "primary";
 
 batchExportButton.textContent = t("main.export");
 
@@ -920,7 +931,7 @@ const settingsClipboard = new SettingsClipboard({
 
   instances: (id) => fileInstances(id),
 
-  changed: () => grid.setFiles(state.files, false),
+  changed: () => { grid.setFiles(state.files, false); syncFilmstrip(); },
 
   status: (text, isError) => setStatus(text, isError),
 
@@ -932,6 +943,8 @@ copyButton.type = "button";
 
 copyButton.className = "small";
 
+copyButton.dataset.tbGroup = "batch";
+
 copyButton.textContent = t("main.copyBtn");
 
 copyButton.title = t("main.copyTip");
@@ -941,6 +954,8 @@ const pasteButton = document.createElement("button");
 pasteButton.type = "button";
 
 pasteButton.className = "small";
+
+pasteButton.dataset.tbGroup = "batch";
 
 pasteButton.textContent = t("main.pasteBtn");
 
@@ -1060,6 +1075,7 @@ function canGroupRawJpeg(): boolean {
 const pairToggle = document.createElement("button");
 pairToggle.type = "button";
 pairToggle.className = "small kr-pair-toggle";
+pairToggle.dataset.tbGroup = "org";
 pairToggle.textContent = t("main.pairOff");
 pairToggle.title = t("main.pairTip");
 pairToggle.setAttribute("aria-pressed", "false");
@@ -1108,6 +1124,7 @@ async function createVirtualCopiesForSelected(): Promise<void> {
     await refreshVirtualCopiesMap();
     state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
     grid.setFiles(state.files, false);
+    syncFilmstrip();
     setStatus(
       created.length === 1
         ? t("main.vcCreatedOne")
@@ -1121,6 +1138,7 @@ async function createVirtualCopiesForSelected(): Promise<void> {
 const vcButton = document.createElement("button");
 vcButton.type = "button";
 vcButton.className = "small";
+vcButton.dataset.tbGroup = "org";
 vcButton.textContent = t("main.vcBtn");
 vcButton.title = t("main.vcTip");
 vcButton.addEventListener("click", () => void createVirtualCopiesForSelected());
@@ -1130,6 +1148,7 @@ window.addEventListener("kornrom:virtual-copies-changed", () => {
   void refreshVirtualCopiesMap().then(() => {
     state.files = expandWithVirtualCopies(filterBar.apply(state.allFiles));
     grid.setFiles(state.files, false);
+    syncFilmstrip();
   });
 });
 
@@ -1283,6 +1302,8 @@ function applyFilter(resetScroll: boolean): void {
 
   updateCount();
 
+  syncFilmstrip();
+
 }
 
 // Trinn 27: sammenlign valgte bilder side ved side.
@@ -1297,6 +1318,8 @@ const compareView = new CompareView({
 
     showInfo(state.selectedFile);
 
+    syncFilmstrip();
+
   },
 
   status: (text, isError) => setStatus(text, isError),
@@ -1308,6 +1331,8 @@ const compareButton = document.createElement("button");
 compareButton.type = "button";
 
 compareButton.className = "small";
+
+compareButton.dataset.tbGroup = "visible";
 
 compareButton.textContent = t("main.compare");
 
@@ -1428,6 +1453,8 @@ function onMarked(file: FileEntry): void {
 
     grid.setFiles(state.files, false);
 
+    syncFilmstrip();
+
     return;
 
   }
@@ -1450,6 +1477,8 @@ function onMarked(file: FileEntry): void {
   }
 
   updateCount();
+
+  syncFilmstrip();
 
 }
 
@@ -1766,6 +1795,8 @@ async function refreshFiles(resetScroll: boolean): Promise<void> {
 
     }
 
+    syncFilmstrip();
+
   } catch (err) {
 
     setStatus(t("main.loadFilesErr", { err: errorText(err) }), true);
@@ -1904,15 +1935,46 @@ initCommandPalette(() => [
   { id: "dev", label: t("cmd.goDevelop"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-develop")?.click() },
   { id: "neg", label: t("cmd.goNegative"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-negative")?.click() },
   { id: "lay", label: t("cmd.goLayout"), category: t("cmd.cat.mode"), run: () => document.getElementById("mode-layout")?.click() },
-  { id: "exp", label: t("cmd.goExport"), category: t("cmd.cat.action"), run: () => document.getElementById("editor-export")?.click() },
+  {
+    id: "exp",
+    label: t("cmd.goExport"),
+    category: t("cmd.cat.action"),
+    run: () => {
+      if (state.mode === "develop") document.getElementById("editor-export")?.click();
+      else openBatchExport();
+    },
+  },
+  { id: "batch-exp", label: t("main.export"), category: t("cmd.cat.action"), run: openBatchExport },
+  { id: "import", label: t("import.open"), category: t("cmd.cat.action"), run: () => document.getElementById("kr22-import-open")?.click() },
+  { id: "add-folder", label: t("action.addFolderPrimary"), category: t("cmd.cat.action"), run: () => { void addFolders(); } },
+  { id: "compare", label: t("main.compare"), category: t("cmd.cat.action"), run: () => compareView.open(selectedFiles()) },
+  { id: "review", label: t("main.review"), category: t("cmd.cat.action"), run: () => reviewMode.open() },
+  { id: "cull", label: t("cull.title"), category: t("cmd.cat.action"), run: () => cullBtn.click() },
+  { id: "series", label: t("main.series"), category: t("cmd.cat.action"), run: () => seriesPicker.open() },
+  { id: "smart-collections", label: t("smart.title"), category: t("cmd.cat.action"), run: () => smartBtn.click() },
+  { id: "filmroll-wizard", label: t("main.wizardBtn"), category: t("cmd.cat.action"), run: () => filmrollButton.click() },
+  { id: "batch-neg-tiff", label: t("main.batchNegBtn"), category: t("cmd.cat.action"), run: () => batchNegativeButton.click() },
+  { id: "inspect-neg", label: t("main.inspectBtn"), category: t("cmd.cat.action"), run: () => inspectBatchButton.click() },
+  { id: "copy-settings", label: t("main.copyTip"), category: t("cmd.cat.action"), run: () => { void settingsClipboard.copy(); } },
+  { id: "paste-settings", label: t("main.pasteTip"), category: t("cmd.cat.action"), run: () => { void settingsClipboard.paste(); } },
+  { id: "virtual-copy", label: t("main.vcBtn"), category: t("cmd.cat.action"), run: () => { void createVirtualCopiesForSelected(); } },
+  { id: "raw-jpg-pair", label: t("main.pairTip"), category: t("cmd.cat.action"), run: () => pairToggle.click() },
+  {
+    id: "focus-search",
+    label: `${t("filter.searchAria")} (Ctrl+F)`,
+    category: t("cmd.cat.action"),
+    run: () => {
+      if (state.mode !== "library") setMode("library");
+      filterBar.focusSearch();
+    },
+  },
+  { id: "undo", label: t("main.undoTip"), category: t("cmd.cat.action"), run: () => editor.undo() },
+  { id: "redo", label: t("main.redoTip"), category: t("cmd.cat.action"), run: () => editor.redo() },
+  { id: "before-after", label: t("editor.beforeAfter"), category: t("cmd.cat.action"), run: () => document.getElementById("editor-before")?.click() },
+  { id: "grain-test", label: t("editor.grainTestTip"), category: t("cmd.cat.action"), run: () => document.getElementById("editor-grain-test")?.click() },
   { id: "ss", label: t("cmd.goSlideshow"), category: t("cmd.cat.action"), run: () => slideshowButton.click() },
+  { id: "second-screen", label: `${t("ss.btn")} (F2)`, category: t("cmd.cat.action"), run: () => document.getElementById("kr-second-screen-btn")?.click() },
   { id: "fs", label: t("cmd.goFullscreen"), category: t("cmd.cat.action"), run: () => { void toggleFullscreen(); } },
-  { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
-  { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
-  { id: "welcome", label: t("cmd.goWelcome"), category: t("cmd.cat.action"), run: showWelcomeScreen },
-  { id: "demo-neg", label: t("welcome.demoBtn"), category: t("cmd.cat.action"), run: openDemoNegative },
-  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")) },
-  { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
   {
     id: "map",
     label: t("map.title"),
@@ -1932,6 +1994,15 @@ initCommandPalette(() => [
       onOpenPhoto: openPhotoById,
     }),
   },
+  { id: "backup", label: t("backup.title"), category: t("cmd.cat.action"), run: () => backupPanel.open() },
+  { id: "relocate", label: t("settings.reloc.label"), category: t("cmd.cat.action"), run: () => settingsCtrl.open("paths") },
+  { id: "shortcuts", label: `${t("sc.title")} (F1)`, category: t("cmd.cat.action"), run: () => openShortcutHelp() },
+  { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
+  { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
+  { id: "welcome", label: t("cmd.goWelcome"), category: t("cmd.cat.action"), run: showWelcomeScreen },
+  { id: "demo-neg", label: t("welcome.demoBtn"), category: t("cmd.cat.action"), run: openDemoNegative },
+  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")) },
+  { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
 ]);
 const expTitleEl = document.getElementById("export-title");
 if (expTitleEl) {
@@ -2121,9 +2192,13 @@ void syncCatalogSettings();
 
   await listen("library-changed", () => refreshLater());
 
+  let appVersion = "current";
+
   try {
 
     const info = await api.appInfo();
+
+    appVersion = info.version;
 
     setStatus(t("main.ready", { version: info.version }));
     initBuildAndUpdateBar(info, () => openHelpDialog("about"));
@@ -2142,16 +2217,16 @@ void syncCatalogSettings();
   await refreshAll(true);
   // UI-24: show the library only after the initial refresh succeeds.
   document.getElementById("lumora-splash")?.remove();
-  // Show compact dismissible feedback bar in the startup Library screen once per version.
+  // Show compact dismissible feedback bar in the startup Library screen once per version,
+  // avoiding duplicate feedback prompts while welcome/setup/tour is active.
   {
     const fbBar = document.getElementById("kr-startup-feedback-bar");
     const fbSend = document.getElementById("kr-startup-fb-send");
     const fbClose = document.getElementById("kr-startup-fb-close");
-    const curVer = statusBar?.title?.split(" ")[1] || "current";
-    const key = `kornrom.fbBanner.dismissed.v${curVer}`;
+    const key = `kornrom.fbBanner.dismissed.v${appVersion}`;
     let dismissed = false;
     try { dismissed = localStorage.getItem(key) === "1"; } catch { dismissed = false; }
-    if (fbBar && !dismissed) {
+    if (fbBar && !dismissed && state.roots.length > 0 && isOnboardingDismissed()) {
       fbBar.hidden = false;
       fbSend?.addEventListener("click", () => openHelpDialog("feedback"));
       fbClose?.addEventListener("click", () => {
@@ -2160,8 +2235,11 @@ void syncCatalogSettings();
       });
     }
   }
-  if (!maybeOpenSetupWizard(state.roots.length, () => void refreshAll(true))) {
+  const startTourIfNeeded = (): void => {
     maybeOpenOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback"));
+  };
+  if (!maybeOpenSetupWizard(state.roots.length, () => { void refreshAll(true); startTourIfNeeded(); })) {
+    startTourIfNeeded();
   }
   void invoke<string | null>("take_pending_open_negative").then(async (extPath) => {
     if (!extPath) return;
@@ -2224,8 +2302,13 @@ void init().catch((error: unknown) => {
         (next === "adjust" ? adjustTab : infoTab).focus();
       });
     }
-    // UI-25G: Info i Bibliotek, Juster i Rediger.
-    const preferred = state.mode === "develop" ? "adjust" : "info";
+    // UX-10: restore persisted right panel tab before falling back to mode default.
+    let savedTab: "adjust" | "info" | null = null;
+    try {
+      const raw = localStorage.getItem("kornrom.ui20.rightTab.v1");
+      if (raw === "adjust" || raw === "info") savedTab = raw;
+    } catch { /* optional */ }
+    const preferred = savedTab ?? (state.mode === "develop" ? "adjust" : "info");
     select(preferred);
 
     document.getElementById("mode-library")?.addEventListener("click", () => {
@@ -2294,33 +2377,46 @@ secondScreen = initSecondScreenClient({
 });
 initHelpButton();
 {
-  const mapBtn = document.createElement("button");
-  mapBtn.id = "kr-map-btn";
-  mapBtn.type = "button";
-  mapBtn.className = "mode";
-  mapBtn.textContent = t("map.btn");
-  mapBtn.title = t("map.title");
-  mapBtn.addEventListener("click", () => {
-    openMapDialog({
-      selectedIds: () => grid.selectedIds(),
-      onOpenPhoto: openPhotoById,
+  const modesNav = document.querySelector(".topbar .modes");
+  if (modesNav) {
+    const dialogGroup = document.createElement("div");
+    dialogGroup.className = "kr-topbar-dialogs";
+    dialogGroup.setAttribute("role", "group");
+    dialogGroup.style.cssText =
+      "display:inline-flex;align-items:center;gap:6px;margin-left:4px;padding-left:10px;border-left:1px solid var(--border-subtle, rgba(255,255,255,0.12));";
+
+    const mapBtn = document.createElement("button");
+    mapBtn.id = "kr-map-btn";
+    mapBtn.type = "button";
+    mapBtn.className = "kr-settings-btn";
+    mapBtn.setAttribute("aria-haspopup", "dialog");
+    mapBtn.textContent = t("map.btn");
+    mapBtn.title = t("map.title");
+    mapBtn.addEventListener("click", () => {
+      openMapDialog({
+        selectedIds: () => grid.selectedIds(),
+        onOpenPhoto: openPhotoById,
+      });
     });
-  });
-  document.querySelector(".topbar .modes")?.append(mapBtn);
-  const facesBtn = document.createElement("button");
-  facesBtn.id = "kr-faces-btn";
-  facesBtn.type = "button";
-  facesBtn.className = "mode";
-  facesBtn.textContent = t("faces.btn");
-  facesBtn.title = t("faces.title");
-  facesBtn.addEventListener("click", () => {
-    openFacesDialog({
-      selectedIds: () => grid.selectedIds(),
-      folderIds: () => state.files.map((f) => f.id),
-      onOpenPhoto: openPhotoById,
+
+    const facesBtn = document.createElement("button");
+    facesBtn.id = "kr-faces-btn";
+    facesBtn.type = "button";
+    facesBtn.className = "kr-settings-btn";
+    facesBtn.setAttribute("aria-haspopup", "dialog");
+    facesBtn.textContent = t("faces.btn");
+    facesBtn.title = t("faces.title");
+    facesBtn.addEventListener("click", () => {
+      openFacesDialog({
+        selectedIds: () => grid.selectedIds(),
+        folderIds: () => state.files.map((f) => f.id),
+        onOpenPhoto: openPhotoById,
+      });
     });
-  });
-  document.querySelector(".topbar .modes")?.append(facesBtn);
+
+    dialogGroup.append(mapBtn, facesBtn);
+    modesNav.after(dialogGroup);
+  }
 }
 
 // Trinn 31B-2: filmstripe, kun i redigeringsvisningen.
@@ -2333,6 +2429,7 @@ if (krFilmstripContainer) {
     changed: (file) => {
       syncFileMarks(file);
       grid.setFiles(state.files, false);
+      filmstrip.sync();
     },
     status: (text, error) => setStatus(text, error),
     onSelectionChanged: (ids) => {
@@ -2365,8 +2462,8 @@ if (krFilmstripContainer) {
       showContextMenu(ev.clientX, ev.clientY, items);
     },
   });
-  // Only refresh visible thumbnails while editing and visible; avoids idle background wakes.
-  window.setInterval(() => { if (editor.active && !document.hidden) filmstrip.sync(); }, 750);
+  syncFilmstrip = () => filmstrip.sync();
+  syncFilmstrip();
 }
 
 // Trinn 32: gjennomgangsmodus, uforstyrret vurdering av bilder.
@@ -2376,6 +2473,7 @@ const reviewMode = new ReviewMode({
   updated: (file) => {
     syncFileMarks(file);
     grid.setFiles(state.files, false);
+    syncFilmstrip();
   },
   status: (text, error) => setStatus(text, error),
   compare: (first, second) => compareView.open([first, second]),
@@ -2383,6 +2481,7 @@ const reviewMode = new ReviewMode({
 const reviewButton = document.createElement('button');
 reviewButton.type = 'button';
 reviewButton.className = 'small';
+reviewButton.dataset.tbGroup = 'visible';
 reviewButton.textContent = t('main.review');
 reviewButton.title = t('main.reviewTip');
 reviewButton.addEventListener('click', () => reviewMode.open());
@@ -2396,6 +2495,7 @@ const slideshow = new Slideshow({
 const slideshowButton = document.createElement('button');
 slideshowButton.type = 'button';
 slideshowButton.className = 'small';
+slideshowButton.dataset.tbGroup = 'visible';
 slideshowButton.textContent = t('slide.btn');
 slideshowButton.title = t('slide.btnTip');
 slideshowButton.addEventListener('click', () => slideshow.open());
@@ -2404,6 +2504,7 @@ el('library-view').querySelector('.toolbar')?.append(slideshowButton);
 const smartBtn = document.createElement('button');
 smartBtn.type = 'button';
 smartBtn.className = 'small';
+smartBtn.dataset.tbGroup = 'org';
 smartBtn.textContent = t('smart.btn');
 smartBtn.title = t('smart.btnTip');
 smartBtn.addEventListener('click', () => {
@@ -2421,6 +2522,7 @@ el('library-view').querySelector('.toolbar')?.append(smartBtn);
 const cullBtn = document.createElement('button');
 cullBtn.type = 'button';
 cullBtn.className = 'small';
+cullBtn.dataset.tbGroup = 'cull';
 cullBtn.textContent = t('cull.btn');
 cullBtn.title = t('cull.btnTip');
 cullBtn.addEventListener('click', () => {
@@ -2429,6 +2531,7 @@ cullBtn.addEventListener('click', () => {
     updated: (file) => {
       syncFileMarks(file);
       grid.setFiles(state.files, false);
+      syncFilmstrip();
     },
     compare: (a, b) => compareView.open([a, b]),
     status: (text, error) => setStatus(text, error),
@@ -2481,44 +2584,41 @@ const seriesPicker = new SeriesPicker({
   updated: (file) => {
     syncFileMarks(file);
     grid.setFiles(state.files, false);
+    syncFilmstrip();
   },
   status: (text, error) => setStatus(text, error),
 });
 const seriesButton = document.createElement('button');
 seriesButton.type = 'button';
 seriesButton.className = 'small';
+seriesButton.dataset.tbGroup = 'cull';
 seriesButton.textContent = t('main.series');
 seriesButton.title = t('main.seriesTip');
 seriesButton.addEventListener('click', () => seriesPicker.open());
 el('library-view').querySelector('.toolbar')?.append(seriesButton);
 
-// Negativkonvertering v1: separat arbeidsflate for skannede negativfiler.
-const negativeButton = document.createElement('button');
-// v4.6C-1: Capture the current library order when Negativlab opens.
-negativeButton.addEventListener('click', () => {
-  setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map(f => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
-}, { capture: true });
+// Negativkonvertering v1: separat arbeidsflate for skannede negativfiler (#mode-negative i topplinjen).
 window.addEventListener('kornrom:negative-roll-open', (event: Event) => {
   const id = (event as CustomEvent<{ id: number }>).detail?.id;
   const file = state.allFiles.find(f => f.id === id);
   if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
 });
 
-negativeButton.type = 'button';
-negativeButton.className = 'small';
-negativeButton.textContent = t('main.negative');
-negativeButton.title = t('main.negativeTip');
-negativeButton.addEventListener('click', () => {
-  const file = selectedFiles()[0] ?? state.selectedFile;
-  if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
-  else openNegativeConverter();
-});
-el('library-view').querySelector('.toolbar')?.append(negativeButton);
+const negRawScopeShort = (): string => {
+  const loc = getLocale();
+  return loc === 'en'
+    ? 'RAW Color: Fysikk/Klassisk only'
+    : loc === 'se'
+      ? 'Dušše RAW ivdni: Fysikk/Klassisk'
+      : 'Kun RAW farge: Fysikk/Klassisk';
+};
+
 // Paste negative settings to selected photos, or all visible photos after confirmation.
 const pasteNegativeButton = document.createElement('button');
 pasteNegativeButton.type = 'button'; pasteNegativeButton.className = 'small';
 pasteNegativeButton.dataset.tbGroup = 'negative';
-pasteNegativeButton.textContent = t('main.pasteNeg');
+pasteNegativeButton.textContent = `${t('main.pasteNeg')} (${negRawScopeShort()})`;
+pasteNegativeButton.title = negRawScopeShort();
 pasteNegativeButton.addEventListener('click', async () => {
   const selected = selectedFiles();
   const targets = selected.length ? selected : (state.selectedFile ? [state.selectedFile] : []);
@@ -2533,8 +2633,8 @@ pasteNegativeButton.addEventListener('click', async () => {
 const pasteAllNegativeButton = document.createElement('button');
 pasteAllNegativeButton.type = 'button'; pasteAllNegativeButton.className = 'small';
 pasteAllNegativeButton.dataset.tbGroup = 'negative';
-pasteAllNegativeButton.textContent = t('main.pasteNegAll');
-pasteAllNegativeButton.title = t('main.pasteNegAllTip');
+pasteAllNegativeButton.textContent = `${t('main.pasteNegAll')} (${negRawScopeShort()})`;
+pasteAllNegativeButton.title = `${t('main.pasteNegAllTip')} — ${negRawScopeShort()}`;
 pasteAllNegativeButton.addEventListener('click', async () => {
   const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus(t('main.pasteNegAllNoRaw'), true); return; }
@@ -2548,7 +2648,8 @@ el('library-view').querySelector('.toolbar')?.append(pasteNegativeButton, pasteA
 const pasteBaseButton = document.createElement('button');
 pasteBaseButton.type = 'button'; pasteBaseButton.className = 'small';
 pasteBaseButton.dataset.tbGroup = 'negative';
-pasteBaseButton.textContent = t('main.pasteBase');
+pasteBaseButton.textContent = `${t('main.pasteBase')} (${negRawScopeShort()})`;
+pasteBaseButton.title = negRawScopeShort();
 pasteBaseButton.addEventListener('click', async () => {
   const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
   const base = getRollFilmBase();
@@ -2567,7 +2668,9 @@ el('library-view').querySelector('.toolbar')?.append(pasteBaseButton);
 // KR-BATCH-ANALYSE-V1: Preview only, never writes sidecars.
 const inspectBatchButton = document.createElement('button');
 inspectBatchButton.type = 'button'; inspectBatchButton.className = 'small';
-inspectBatchButton.textContent = t('main.inspectBtn');
+inspectBatchButton.dataset.tbGroup = 'negative';
+inspectBatchButton.textContent = `${t('main.inspectBtn')} (${negRawScopeShort()})`;
+inspectBatchButton.title = negRawScopeShort();
 inspectBatchButton.addEventListener('click', async () => {
   const files = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus(t('main.inspectNeedRaw'), true); return; }
@@ -2592,8 +2695,9 @@ inspectBatchButton.addEventListener('click', async () => {
 el('library-view').querySelector('.toolbar')?.append(inspectBatchButton);
 const batchNegativeButton = document.createElement('button');
 batchNegativeButton.type = 'button'; batchNegativeButton.className = 'small';
-batchNegativeButton.textContent = t('main.batchNegBtn');
-batchNegativeButton.title = t('main.batchNegTip');
+batchNegativeButton.dataset.tbGroup = 'negative';
+batchNegativeButton.textContent = `${t('main.batchNegBtn')} (${negRawScopeShort()})`;
+batchNegativeButton.title = `${t('main.batchNegTip')} — ${negRawScopeShort()}`;
 batchNegativeButton.addEventListener('click', () =>
   openNegativeBatchExport(selectedFiles(), state.files, async (savedCount) => {
     // kr45cAfterExport: queue one rescan per online library root, not per TIFF.
@@ -2612,8 +2716,9 @@ el('library-view').querySelector('.toolbar')?.append(batchNegativeButton);
 const filmrollButton = document.createElement('button');
 filmrollButton.type = 'button';
 filmrollButton.className = 'small';
+filmrollButton.dataset.tbGroup = 'negative';
 filmrollButton.textContent = t('main.wizardBtn');
-filmrollButton.title = t('main.wizardTip');
+filmrollButton.title = `${t('main.wizardTip')} (${negRawScopeShort()})`;
 filmrollButton.addEventListener('click', () =>
   openFilmrollWizard({
     selected: selectedFiles(),

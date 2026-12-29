@@ -53,7 +53,7 @@ function formatMb(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: boolean) => void): { open: () => void } {
+export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: boolean) => void): { open: (tab?: TabId) => void } {
   const existing = document.getElementById("kr-settings-open");
   if (existing) return { open: () => existing.click() };
 
@@ -752,12 +752,12 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   const expFormatSelect = document.createElement("select");
   expFormatSelect.id = "kr-settings-exp-format";
   expFormatSelect.className = "kr-settings-number";
-  expFormatSelect.style.width = "120px";
+  expFormatSelect.style.width = "195px";
   expFormatSelect.append(
     new Option("JPEG", "jpeg"),
     new Option("PNG", "png"),
     new Option("TIFF", "tiff"),
-    new Option("WebP", "webp"),
+    new Option(getLocale() === "en" ? "WebP (Lossless 8-bit)" : t("export.fmtWebp"), "webp"),
     new Option("AVIF", "avif"),
   );
   expFormatSelect.addEventListener("change", () => {
@@ -994,14 +994,26 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   lrXmpRow.append(lrScanBtn, lrImportBtn);
   lrXmpField.append(lrXmpLabel, lrXmpHint, cbMeta.lbl, cbEdits.lbl, cbSkipExisting.lbl, lrXmpRow, lrXmpReport);
 
+  const lrcatScopeText = (): string => {
+    const loc = getLocale();
+    if (loc === "en") return "Metadata & collections only (no Develop adjustments) — flags, ratings, color labels, keywords, and collections.";
+    if (loc === "se") return "Dušše metadata ja čoakkáldagat (eai Develop-heivehusat) — leavggat, násttit, ivdnegilkorat, čoavddasánit ja čoakkáldagat.";
+    return "Kun metadata og samlinger (ingen Develop-justeringer) — flagg, stjerner, fargeetiketter, nøkkelord og samlinger.";
+  };
+  const lrcatLabelText = (): string => {
+    const loc = getLocale();
+    if (loc === "en") return "Lightroom catalog (.lrcat) — Metadata & collections only (no Develop adjustments)";
+    if (loc === "se") return "Lightroom-kataloga (.lrcat) — dušše metadata ja čoakkáldagat (eai Develop-heivehusat)";
+    return "Lightroom-katalog (.lrcat) — kun metadata og samlinger (ingen Develop-justeringer)";
+  };
   const lrcatField = document.createElement("div");
   lrcatField.className = "kr-settings-field";
   const lrcatLabel = document.createElement("div");
   lrcatLabel.className = "kr-settings-label";
-  lrcatLabel.textContent = t("settings.lrcat.label");
+  lrcatLabel.textContent = lrcatLabelText();
   const lrcatHint = document.createElement("p");
   lrcatHint.className = "kr-settings-hint";
-  lrcatHint.textContent = t("settings.lrcat.hint");
+  lrcatHint.textContent = `${lrcatScopeText()} ${t("settings.lrcat.hint")}`;
   const cbCatFlags = mkCheck(t("settings.lrcat.cbFlags"), true);
   const cbCatCols = mkCheck(t("settings.lrcat.cbCols"), true);
   const cbCatKw = mkCheck(t("settings.lrcat.cbKw"), true);
@@ -1153,8 +1165,13 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     bgSeg.sync();
   };
 
-  const openModal = async () => {
+  const openModal = async (tab?: TabId) => {
     if (dialog.open) return;
+    if (tab) activeTab = tab;
+    lrcatLabel.textContent = lrcatLabelText();
+    lrcatHint.textContent = `${lrcatScopeText()} ${t("settings.lrcat.hint")}`;
+    const webpOpt = expFormatSelect.querySelector<HTMLOptionElement>('option[value="webp"]');
+    if (webpOpt) webpOpt.textContent = getLocale() === "en" ? "WebP (Lossless 8-bit)" : t("export.fmtWebp");
     healthEl.hidden = true;
     setStatus(t("settings.loading"));
     saveBtn.disabled = true;
@@ -1244,5 +1261,5 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   dialog.append(shell);
   document.body.append(dialog);
 
-  return { open: () => void openModal() };
+  return { open: (tab?: TabId) => void openModal(tab) };
 }

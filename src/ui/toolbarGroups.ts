@@ -71,33 +71,54 @@ function ensureGroup(toolbar: HTMLElement, rule: Rule, before: Element): HTMLEle
   return menu;
 }
 
-function sectionFor(text: string): "selection" | "negative" | "tools" {
+export type ToolbarMenuSection = "selection" | "negative" | "tools";
+export type ToolbarPlacement = "primary" | "visible" | ToolbarMenuSection;
+
+function sectionFor(text: string): ToolbarMenuSection {
   if (/sammenlign|gjennomsyn|gjennomgang|serie|beste|merk|plukk|flagg|lysbilde|slideshow|compare|review|pick best|buohtastahte|čađačájehus|buoremus|válljen|govvačájáhus/i.test(text)) return "selection";
   if (/negativ|filmbase|smart analyse|smart analyze|filmrull|film roll|negative|negatiiv|filbmabás|filbmarull|jierpmálaš/i.test(text)) return "negative";
   return "tools";
 }
 
-const SECTION_META: Array<{ id: "selection" | "negative" | "tools"; readonly label: string }> = [
+export function resolveMenuSection(tbGroup: string | undefined, text: string): ToolbarMenuSection {
+  if (tbGroup === "cull" || tbGroup === "selection") return "selection";
+  if (tbGroup === "negative") return "negative";
+  if (tbGroup === "batch" || tbGroup === "org" || tbGroup === "tools") return "tools";
+  return sectionFor(text);
+}
+
+export function resolveToolbarPlacement(tbGroup: string | undefined, text: string): ToolbarPlacement {
+  if (tbGroup === "primary") return "primary";
+  if (tbGroup === "visible") return "visible";
+  if (tbGroup === "cull" || tbGroup === "selection") return "selection";
+  if (tbGroup === "negative") return "negative";
+  if (tbGroup === "batch" || tbGroup === "org" || tbGroup === "tools") return "tools";
+  // Fallback for unannotated buttons only.
+  if (/^(eksporter|export|sádde olggos)/i.test(text) && !/negativ|konverter|convert|negatiiv/i.test(text)) {
+    return "primary";
+  }
+  if (/^(gjennomgang|sammenlign|lysbilde|slideshow|review|compare|čađačájehus|buohtastahte|govvačájáhus)/i.test(text)) {
+    return "visible";
+  }
+  return sectionFor(text);
+}
+
+const SECTION_META: Array<{ id: ToolbarMenuSection; readonly label: string }> = [
   { id: "selection", get label() { return t("tb.sec.selection"); } },
   { id: "negative", get label() { return t("tb.sec.negative"); } },
   { id: "tools", get label() { return t("tb.sec.tools"); } },
 ];
 
-function rebuildMenuSections(menu: HTMLElement): void {
+export function rebuildMenuSections(menu: HTMLElement): void {
   const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>("button"));
-  const buckets: Record<"selection" | "negative" | "tools", HTMLButtonElement[]> = {
+  const buckets: Record<ToolbarMenuSection, HTMLButtonElement[]> = {
     selection: [],
     negative: [],
     tools: [],
   };
   for (const btn of buttons) {
-    const explicit = btn.dataset.tbGroup;
-    if (explicit === "selection" || explicit === "negative" || explicit === "tools") {
-      buckets[explicit].push(btn);
-    } else {
-      const label = (btn.textContent ?? "").trim();
-      buckets[sectionFor(label)].push(btn);
-    }
+    const label = (btn.textContent ?? "").trim();
+    buckets[resolveMenuSection(btn.dataset.tbGroup, label)].push(btn);
   }
   const nodes: HTMLElement[] = [];
   for (const sec of SECTION_META) {
@@ -111,34 +132,28 @@ function rebuildMenuSections(menu: HTMLElement): void {
   menu.replaceChildren(...nodes);
 }
 
-function processToolbar(toolbar: HTMLElement): void {
+export function processToolbar(toolbar: HTMLElement): void {
   let touchedMenu: HTMLElement | null = null;
   for (const child of Array.from(toolbar.children)) {
-    if (!(child instanceof HTMLButtonElement) || child.dataset.krTb) continue;
-    const text = (child.textContent ?? "").trim();
-    child.dataset.krTb = "1";
+    if (child.tagName !== "BUTTON") continue;
+    const btn = child as HTMLButtonElement;
+    if (btn.dataset?.krTb) continue;
+    const text = (btn.textContent ?? "").trim();
+    btn.dataset.krTb = "1";
 
-    const explicitGroup = child.dataset.tbGroup;
-    if (explicitGroup === "primary") {
-      child.classList.add("kr-tb-primary");
+    const placement = resolveToolbarPlacement(btn.dataset.tbGroup, text);
+    if (placement === "primary") {
+      btn.classList.add("kr-tb-primary");
       continue;
     }
-    if (explicitGroup === "visible") {
-      continue;
-    }
-    // UI-25E / UX-1: Eksport er hovedhandling; Gjennomgang og Sammenlign ligger synlig på verktøylinjen.
-    if (!explicitGroup && /^(eksporter|export|sádde olggos)/i.test(text) && !/negativ|konverter|convert|negatiiv/i.test(text)) {
-      child.classList.add("kr-tb-primary");
-      continue;
-    }
-    if (!explicitGroup && /^(gjennomgang|sammenlign|lysbilde|slideshow|review|compare|čađačájehus|buohtastahte|govvačájáhus)/i.test(text)) {
+    if (placement === "visible") {
       continue;
     }
 
     const rule = RULES[0];
-    const menu = ensureGroup(toolbar, rule, child);
-    child.setAttribute("role", "menuitem");
-    menu.append(child);
+    const menu = ensureGroup(toolbar, rule, btn);
+    btn.setAttribute("role", "menuitem");
+    menu.append(btn);
     touchedMenu = menu;
   }
   if (touchedMenu) rebuildMenuSections(touchedMenu);
@@ -158,5 +173,7 @@ function init(attempt = 0): void {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => init());
-else init();
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => init());
+  else init();
+}

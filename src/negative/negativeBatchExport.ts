@@ -1,5 +1,5 @@
 import { installNegativeHistoryButton } from './negativeHistoryPanel';
-import { t } from '../i18n';
+import { getLocale, t } from '../i18n';
 /** v4.4 batch TIFF: per-image progress, cancellation between images and safe output. */
 import { invoke } from '@tauri-apps/api/core';
 import { ask } from '@tauri-apps/plugin-dialog';
@@ -20,9 +20,20 @@ export function openNegativeBatchExport(
   kr45cAfterExport?: (savedCount: number) => Promise<void>,
 ): void {
   const dialog = document.createElement('dialog'); dialog.className = 'kr-neg-batch';
-  const title = document.createElement('h2'); title.textContent = t('nbe.title');
+  const loc = getLocale();
+  const scopeOnlyText = loc === 'en'
+    ? 'RAW Color (Fysikk / Klassisk) only — raster files (JPEG/PNG/TIFF) and B&W/Slide are not yet supported in batch.'
+    : loc === 'se'
+      ? 'Dušše RAW ivdni (Fysikk / Klassisk) — rasterfiillat (JPEG/PNG/TIFF) ja Č/V/Dias eai vel dorjojuvvo batchas.'
+      : 'Kun RAW farge (Fysikk / Klassisk) — rasterfiler (JPEG/PNG/TIFF) og S/H/Dias støttes ikke i batch ennå.';
+  const title = document.createElement('h2');
+  title.textContent = `${t('nbe.title')} (${loc === 'en' ? 'RAW Color: Fysikk/Klassisk only' : loc === 'se' ? 'Dušše RAW ivdni: Fysikk/Klassisk' : 'Kun RAW farge: Fysikk/Klassisk'})`;
   const note = document.createElement('p');
-  note.textContent = t('nbe.note');
+  note.textContent = `${t('nbe.note')} ${scopeOnlyText}`;
+  const scopeNotice = document.createElement('p');
+  scopeNotice.setAttribute('role', 'note');
+  scopeNotice.style.cssText = 'margin:6px 0 8px;padding:7px 10px;border-radius:6px;border:1px solid rgba(201,162,107,0.4);background:rgba(201,162,107,0.12);color:#f0d7ae;font-size:12px;';
+  scopeNotice.textContent = scopeOnlyText;
   const scope = document.createElement('select'); scope.setAttribute('aria-label', t('nbe.scopeAria'));
   scope.add(new Option(t('nbe.scopeSelected'), 'selected'));
   scope.add(new Option(t('nbe.scopeReviewed'), 'reviewed'));
@@ -238,7 +249,7 @@ export function openNegativeBatchExport(
     busy = false; close.disabled = false; scope.disabled = false; existing.disabled = false; cancel.disabled = true; update();
   });
   dialog.addEventListener('close',() => dialog.remove());
-  dialog.append(title,note,scope,existing,summary,kr46dStatus,kr46dRefresh,progress,start,cancel,close,output);
+  dialog.append(title,note,scopeNotice,scope,existing,summary,kr46dStatus,kr46dRefresh,progress,start,cancel,close,output);
   document.body.append(dialog); update(); dialog.showModal(); installNegativeHistoryButton(dialog, (names) => {
     if (busy) return false;
     const matches: BatchFile[] = [];

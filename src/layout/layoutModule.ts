@@ -23,7 +23,7 @@ import {
   type PrintStyleKind,
   type PrintTextBlockInput,
 } from "../api";
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
 import { createHelpBadge } from "../ui/helpDialog";
 import { darkConfirm } from "../ui/darkDialogs";
 import { PUBLICATION_PRESETS, type PageTemplateId, type PublicationPreset } from "./layoutPresets";
@@ -586,6 +586,8 @@ export class LayoutModule {
   private lastTrimEl: HTMLElement | null = null;
   private lastScalePxPerMm = 1;
 
+  private readonly scopeNotice = document.createElement("div");
+  private readonly scopeFootNote = document.createElement("span");
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private activeCatalogProjectId: number | null = null;
@@ -616,7 +618,8 @@ export class LayoutModule {
       btn.addEventListener("click", () => {
         this.viewMode = mode;
         if (mode === "flip") this.activeSpread = 0;
-        this.syncViewBtns();
+        this.refreshScopeNotice();
+    this.syncViewBtns();
         this.renderAll();
       });
       headMid.append(btn);
@@ -792,7 +795,12 @@ export class LayoutModule {
     this.sheet.className = "kr-lay-sheet";
     this.readerWrap.className = "kr-lay-reader";
     this.readerWrap.hidden = true;
-    this.pasteboard.append(this.sheetNav, this.sheet, this.readerWrap);
+    this.scopeNotice.className = "kr-lay-scope-notice";
+    this.scopeNotice.setAttribute("role", "note");
+    this.scopeNotice.style.cssText =
+      "width:min(760px,100%);box-sizing:border-box;padding:7px 12px;border-radius:6px;border:1px solid rgba(201,162,107,0.42);background:rgba(201,162,107,0.12);color:#f0d7ae;font-size:12px;line-height:1.4;flex-shrink:0;";
+    this.refreshScopeNotice();
+    this.pasteboard.append(this.scopeNotice, this.sheetNav, this.sheet, this.readerWrap);
     this.pasteboard.addEventListener("scroll", () => this.renderRulers());
     this.pasteboard.addEventListener("pointermove", (ev) => this.updateRulerCursor(ev));
     this.pasteboard.addEventListener("pointerleave", () => {
@@ -837,7 +845,8 @@ export class LayoutModule {
     this.coordsEl.textContent = "X: —  Y: —";
     this.statusEl.className = "kr-layout-status";
     leftFoot.append(this.coordsEl, this.statusEl);
-    foot.append(leftFoot);
+    this.scopeFootNote.style.cssText = "font-size:11.5px;color:#d6b889;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+    foot.append(leftFoot, this.scopeFootNote);
 
     shell.append(head, ribbon, this.presetsBar, main, foot);
     this.dialog.append(shell);
@@ -1682,6 +1691,23 @@ export class LayoutModule {
     this.renderPreview();
   }
 
+  private refreshScopeNotice(): void {
+    const loc = getLocale();
+    const full = loc === "en"
+      ? "Beta limitation: Layout Print PDF currently prints original source files without Develop or Negative adjustments."
+      : loc === "se"
+        ? "Beta-ráddjehus: Hábmen-PDF čállá dál olggos álgofiillaid almmá Rievdadit- dahje Negatiiva-heivehemiid haga."
+        : "Beta-begrensning: Layout PDF skriver foreløpig ut originale bildefiler uten justeringer fra Rediger eller Negativ.";
+    const short = loc === "en"
+      ? "PDF prints original files (without Develop/Negative edits)"
+      : loc === "se"
+        ? "PDF čállá álgofiillaid (almmá heivehemiid haga)"
+        : "PDF bruker originalfiler (uten Rediger-/Negativ-justeringer)";
+    this.scopeNotice.textContent = full;
+    this.scopeFootNote.textContent = short;
+    this.exportBtn.title = `${t("lay.exportPdf")} — ${full}`;
+  }
+
   open(): void {
     const sel = this.host.selected();
     const all = this.host.files();
@@ -1693,6 +1719,7 @@ export class LayoutModule {
     this.activePage = clamp(this.activePage, 0, this.pages.length - 1);
     this.activeSlot = 0;
     this.selectionKind = this.effectiveSlots(this.pages[this.activePage]!).length ? "slot" : "mainText";
+    this.refreshScopeNotice();
     this.syncViewBtns();
     this.statusEl.textContent = t("lay.toolHint.select");
     document.body.classList.add("kr-layout-mode");
@@ -2463,7 +2490,8 @@ export class LayoutModule {
     this.activePage = 0; this.activeSlot = 0; this.activeSheet = 0;
     if (keepView) {
       this.viewMode = preset.imposition === "mini_zine_8" ? "sheet" : "page";
-      this.syncViewBtns(); this.renderAll();
+      this.refreshScopeNotice();
+    this.syncViewBtns(); this.renderAll();
     }
   }
   private renderPresetsBar(): void {
