@@ -145,7 +145,10 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const previewText = document.createElement("span");
   previewText.textContent = t("import.showPreviews");
   previewToggle.append(previewCheck, previewText);
-  choose.append(all, onlyNew, none, previewToggle);
+  const shiftHint = document.createElement("span");
+  shiftHint.className = "kr22-shift-hint";
+  shiftHint.textContent = t("import.shiftHint");
+  choose.append(all, onlyNew, none, shiftHint, previewToggle);
 
   const list = document.createElement("div");
   list.className = "kr22-list kr22-grid";
@@ -169,7 +172,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   foot.className = "kr22-actions";
   foot.append(close, copy);
 
-  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, filmTagRow, choose, list, summary, busyBar, foot);
+  dialog.append(title, sourceBtn, sourceText, destBtn, destText, rollRow, filmTagRow, list, choose, summary, busyBar, foot);
   document.body.append(dialog);
 
   let source = "";
@@ -179,6 +182,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   let files: Candidate[] = [];
   let duplicates = new Map<string, DuplicateInfo>();
   const selected = new Set<string>();
+  let lastAnchorIndex: number | null = null;
   const thumbUrls = new Map<string, string>();
   const thumbRequested = new Set<string>();
   const thumbDone = new Set<string>();
@@ -350,7 +354,8 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     );
 
     const frag = document.createDocumentFragment();
-    for (const f of files) {
+    for (let idx = 0; idx < files.length; idx++) {
+      const f = files[idx];
       const dup = duplicates.get(f.relativePath);
       const card = document.createElement("label");
       card.className = "kr22-card";
@@ -384,10 +389,35 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       check.type = "checkbox";
       check.className = "kr22-check";
       check.checked = selected.has(f.relativePath);
+      let shiftPending = false;
+      card.addEventListener("pointerdown", (ev) => {
+        shiftPending = ev.shiftKey;
+      });
+      check.addEventListener("click", (ev) => {
+        if (ev.shiftKey) shiftPending = true;
+      });
       check.addEventListener("change", () => {
-        if (check.checked) selected.add(f.relativePath);
-        else selected.delete(f.relativePath);
-        card.classList.toggle("is-selected", check.checked);
+        const targetChecked = check.checked;
+        if (shiftPending && lastAnchorIndex !== null && lastAnchorIndex < files.length) {
+          const from = Math.min(lastAnchorIndex, idx);
+          const to = Math.max(lastAnchorIndex, idx);
+          for (let i = from; i <= to; i++) {
+            const rel = files[i].relativePath;
+            if (targetChecked) selected.add(rel);
+            else selected.delete(rel);
+            const ref = cardRefs.get(rel);
+            if (ref) {
+              ref.check.checked = targetChecked;
+              ref.card.classList.toggle("is-selected", targetChecked);
+            }
+          }
+        } else {
+          if (targetChecked) selected.add(f.relativePath);
+          else selected.delete(f.relativePath);
+          card.classList.toggle("is-selected", targetChecked);
+        }
+        shiftPending = false;
+        lastAnchorIndex = idx;
         update();
       });
       card.classList.toggle("is-selected", check.checked);
@@ -475,6 +505,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       files = found;
       duplicates = new Map();
       selected.clear();
+      lastAnchorIndex = null;
       found.forEach((f) => selected.add(f.relativePath));
       sourceText.textContent = path;
       busy = false;
