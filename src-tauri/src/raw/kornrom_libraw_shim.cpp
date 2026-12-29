@@ -305,6 +305,44 @@ int kr_unpack_thumb(void *p, KrThumbInfo *out) {
     }
 }
 
+// Leser JPEG-dimensjoner fra SOF-markør uten å dekode hele bildet.
+static bool kr_jpeg_dimensions(const uint8_t *data, size_t len, int32_t *w_out, int32_t *h_out) {
+    if (!data || len < 4 || data[0] != 0xFF || data[1] != 0xD8) return false;
+    size_t i = 2;
+    while (i + 1 < len) {
+        if (data[i] != 0xFF) {
+            ++i;
+            continue;
+        }
+        while (i < len && data[i] == 0xFF) ++i;
+        if (i >= len) break;
+        uint8_t marker = data[i++];
+        if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            continue;
+        }
+        if (marker == 0xD8 || marker == 0xD9 || marker == 0xDA) {
+            break;
+        }
+        if (i + 2 > len) break;
+        uint16_t seg_len = (static_cast<uint16_t>(data[i]) << 8) | data[i + 1];
+        if (seg_len < 2 || i + seg_len > len) break;
+        bool is_sof = (marker >= 0xC0 && marker <= 0xCF) &&
+                      marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
+        if (is_sof && seg_len >= 7) {
+            int32_t h = (static_cast<int32_t>(data[i + 3]) << 8) | data[i + 4];
+            int32_t w = (static_cast<int32_t>(data[i + 5]) << 8) | data[i + 6];
+            if (w > 0 && h > 0) {
+                *w_out = w;
+                *h_out = h;
+                return true;
+            }
+            return false;
+        }
+        i += seg_len;
+    }
+    return false;
+}
+
 // Velger den minste innebygde JPEG-forhåndsvisningen som minst er `min_side` piksler bred/høy
 // (mye raskere over minnekort enn å lese fullstørrelse embedded JPEG på 3–8 MB).
 // Faller tilbake til standard unpack_thumb() hvis ingen passende finnes.
@@ -314,6 +352,7 @@ int kr_unpack_thumb_min_side(void *p, int32_t min_side, KrThumbInfo *out) {
     try {
         std::memset(out, 0, sizeof(KrThumbInfo));
         const libraw_thumbnail_list_t &list = ctx->lr.imgdata.thumbs_list;
+        const int32_t min_fallback_dim = (min_side > 0 && min_side < 256) ? min_side : 256;
         int best_idx = -1;
         unsigned best_len = 0;
         int fallback_idx = -1;
@@ -328,7 +367,8 @@ int kr_unpack_thumb_min_side(void *p, int32_t min_side, KrThumbInfo *out) {
                     best_idx = i;
                     best_len = it.tlength;
                 }
-            } else if (it.tlength >= 8192 && it.tlength <= 450 * 1024) {
+            } else if (it.tlength >= 8192 && it.tlength <= 450 * 1024 &&
+                       (max_dim == 0 || max_dim >= min_fallback_dim)) {
                 if (fallback_idx < 0 || it.tlength < fallback_len) {
                     fallback_idx = i;
                     fallback_len = it.tlength;
@@ -337,8 +377,10 @@ int kr_unpack_thumb_min_side(void *p, int32_t min_side, KrThumbInfo *out) {
         }
 
         int chosen = best_idx >= 0 ? best_idx : fallback_idx;
+        bool using_fallback = (best_idx < 0 && fallback_idx >= 0);
         int rc = (chosen >= 0) ? ctx->lr.unpack_thumb_ex(chosen) : ctx->lr.unpack_thumb();
         if (rc != LIBRAW_SUCCESS && chosen >= 0) {
+            using_fallback = false;
             rc = ctx->lr.unpack_thumb();
         }
         if (rc != LIBRAW_SUCCESS) return rc;
@@ -350,6 +392,24 @@ int kr_unpack_thumb_min_side(void *p, int32_t min_side, KrThumbInfo *out) {
         int err = LIBRAW_SUCCESS;
         ctx->thumb = ctx->lr.dcraw_make_mem_thumb(&err);
         if (!ctx->thumb) return err != LIBRAW_SUCCESS ? err : LIBRAW_UNSPECIFIED_ERROR;
+
+        if (using_fallback) {
+            int32_t dec_w = ctx->thumb->width;
+            int32_t dec_h = ctx->thumb->height;
+            if (ctx->thumb->type == LIBRAW_IMAGE_JPEG) {
+                (void)kr_jpeg_dimensions(ctx->thumb->data, ctx->thumb->data_size, &dec_w, &dec_h);
+            }
+            int32_t dec_max = dec_w > dec_h ? dec_w : dec_h;
+            if (dec_max < min_fallback_dim) {
+                LibRaw::dcraw_clear_mem(ctx->thumb);
+                ctx->thumb = nullptr;
+                int fb_rc = ctx->lr.unpack_thumb();
+                if (fb_rc != LIBRAW_SUCCESS) return fb_rc;
+                err = LIBRAW_SUCCESS;
+                ctx->thumb = ctx->lr.dcraw_make_mem_thumb(&err);
+                if (!ctx->thumb) return err != LIBRAW_SUCCESS ? err : LIBRAW_UNSPECIFIED_ERROR;
+            }
+        }
 
         const libraw_processed_image_t *t = ctx->thumb;
         out->format = t->type == LIBRAW_IMAGE_JPEG ? 1 : (t->type == LIBRAW_IMAGE_BITMAP ? 2 : 0);

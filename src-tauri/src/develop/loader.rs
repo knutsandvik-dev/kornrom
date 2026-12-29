@@ -12,23 +12,59 @@ use super::preview::{downscale, encode_rgba16f, PreviewKey, FLAG_RAW};
 use crate::decode::{self, DecodeHints};
 use crate::formats::FileKind;
 
-/// Gjeldende + neste + forrige + litt slakk. Hver ≈ 35 MB ved 2560 px.
+/// Maks antall bufrede forhåndsvisninger.
 // NEGATIVLAB8K-PREFETCH2: current + 2 ahead + 2 back + slack. About 42 MB each at 2800 px (~300 MB).
 const CACHE_ENTRIES: usize = 7;
+/// Maks samlet minnebudsjett for forhåndsvisningscachen (320 MiB), slik at 4K-zoom
+/// (~90 MB hver) ikke presser RSS forbi ~750 MB. Minst én entry beholdes alltid.
+const MAX_CACHE_BYTES: usize = 320 * 1024 * 1024;
 
 type Shared = Arc<Vec<u8>>;
 type Outcome = Result<Shared, String>;
 type Slot = Arc<(Mutex<Option<Outcome>>, Condvar)>;
 
-#[derive(Default)]
 struct Inner {
     cache: Mutex<VecDeque<(PreviewKey, Shared)>>,
     inflight: Mutex<Vec<(PreviewKey, Slot)>>,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Default for Inner {
+    fn default() -> Self {
+        Self {
+            cache: Mutex::new(VecDeque::new()),
+            inflight: Mutex::new(Vec::new()),
+            max_entries: CACHE_ENTRIES,
+            max_bytes: MAX_CACHE_BYTES,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct PreviewLoader {
     inner: Arc<Inner>,
+}
+
+fn insert_cache(
+    cache: &mut VecDeque<(PreviewKey, Shared)>,
+    key: PreviewKey,
+    bytes: Shared,
+    max_entries: usize,
+    max_bytes: usize,
+) {
+    cache.retain(|(k, _)| *k != key);
+    cache.push_front((key, bytes));
+    let entry_cap = max_entries.max(1);
+    while cache.len() > entry_cap {
+        cache.pop_back();
+    }
+    let mut total_bytes: usize = cache.iter().map(|(_, b)| b.len()).sum();
+    while cache.len() > 1 && total_bytes > max_bytes {
+        if let Some((_, evicted)) = cache.pop_back() {
+            total_bytes = total_bytes.saturating_sub(evicted.len());
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -87,9 +123,13 @@ impl PreviewLoader {
                     let mut inflight = lock(&self.inner.inflight);
                     if let Ok(bytes) = &result {
                         let mut cache = lock(&self.inner.cache);
-                        cache.retain(|(k, _)| *k != key);
-                        cache.push_front((key, Arc::clone(bytes)));
-                        cache.truncate(CACHE_ENTRIES);
+                        insert_cache(
+                            &mut cache,
+                            key,
+                            Arc::clone(bytes),
+                            self.inner.max_entries,
+                            self.inner.max_bytes,
+                        );
                     }
                     inflight.retain(|(k, _)| *k != key);
                 }
@@ -184,6 +224,46 @@ mod tests {
         }
         assert!(loader.cached(&PreviewKey { file_id: 0, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 }).is_none());
         assert!(loader.cached(&PreviewKey { file_id: 7, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 }).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_evicts_by_byte_budget() {
+        let dir = std::env::temp_dir().join(format!("kornrom-loader-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmp");
+        let path = png(&dir, "c.png");
+        // 64x32 RGBA16F KRP1 entry = 16 + 64*32*8 = 16_400 bytes.
+        // Budget 35_000 bytes holds 2 entries (32_800), evicts oldest on 3rd (49_200 > 35_000).
+        let loader = PreviewLoader {
+            inner: Arc::new(Inner {
+                max_entries: CACHE_ENTRIES,
+                max_bytes: 35_000,
+                ..Inner::default()
+            }),
+        };
+        let key = |file_id| PreviewKey { file_id, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 };
+        let b0 = loader.get_or_build(key(0), &path, FileKind::Raster).expect("ok");
+        assert_eq!(b0.len(), 16_400);
+        loader.get_or_build(key(1), &path, FileKind::Raster).expect("ok");
+        // Cache now holds [key(1), key(0)] (32_800 <= 35_000). Inserting key(2) evicts LRU key(0).
+        loader.get_or_build(key(2), &path, FileKind::Raster).expect("ok");
+        assert!(loader.cached(&key(0)).is_none(), "eldste skal kastes når bytebudsjettet overskrides");
+        assert!(loader.cached(&key(1)).is_some());
+        assert!(loader.cached(&key(2)).is_some());
+
+        // Even if budget is smaller than a single entry, at least 1 entry stays cached.
+        let tiny_loader = PreviewLoader {
+            inner: Arc::new(Inner {
+                max_entries: CACHE_ENTRIES,
+                max_bytes: 1_024,
+                ..Inner::default()
+            }),
+        };
+        tiny_loader.get_or_build(key(10), &path, FileKind::Raster).expect("ok");
+        assert!(tiny_loader.cached(&key(10)).is_some(), "minst én entry skal beholdes selv over budsjett");
+        tiny_loader.get_or_build(key(11), &path, FileKind::Raster).expect("ok");
+        assert!(tiny_loader.cached(&key(10)).is_none());
+        assert!(tiny_loader.cached(&key(11)).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

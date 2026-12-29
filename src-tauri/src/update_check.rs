@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 
 const RELEASES_API_BASE_URL: &str =
     "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=100";
+const LATEST_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/knutsandvik-dev/kornrom/releases/latest";
 const RELEASES_STATS_API_URL: &str =
     "https://api.github.com/repos/knutsandvik-dev/kornrom/releases?per_page=100";
-const MAX_RELEASE_PAGES: u32 = 3;
+const MAX_RELEASE_PAGES: u32 = 10;
 const RELEASES_MAX_BYTES: u64 = 4 * 1024 * 1024;
-const RELEASES_URL_PREFIX: &str = "https://github.com/knutsandvik-dev/kornrom/releases/";
-const DOCS_URL_PREFIX: &str = "https://skimre.photo/";
+const RELEASES_URL_PREFIX: &str = "https://github.com/knutsandvik-dev/kornrom/releases";
+const DOCS_URL_PREFIX: &str = "https://skimre.photo";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,21 +74,43 @@ struct GhRelease {
     assets: Vec<GhAsset>,
 }
 
-pub fn validate_release_url(raw: &str) -> Result<&str, String> {
+fn validate_prefixed_url<'a>(
+    raw: &'a str,
+    prefix: &str,
+    max_len: usize,
+    too_long_msg: &str,
+    bad_chars_msg: &str,
+    invalid_prefix_msg: &str,
+) -> Result<&'a str, String> {
     let trimmed = raw.trim();
-    if trimmed.len() > 1024 {
-        return Err("Nedlastingslenken er for lang.".into());
+    if trimmed.len() > max_len {
+        return Err(too_long_msg.into());
     }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '"' | '|' | '<' | '>' | '^'))
-    {
-        return Err("Ugyldige tegn i nedlastingslenken.".into());
+    if trimmed.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '"' | '|' | '<' | '>' | '^' | '\\')
+    }) {
+        return Err(bad_chars_msg.into());
     }
-    if !trimmed.starts_with(RELEASES_URL_PREFIX) {
-        return Err("Ugyldig nedlastingslenke.".into());
+    let Some(rest) = trimmed.strip_prefix(prefix) else {
+        return Err(invalid_prefix_msg.into());
+    };
+    if !(rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')) {
+        return Err(invalid_prefix_msg.into());
     }
     Ok(trimmed)
+}
+
+pub fn validate_release_url(raw: &str) -> Result<&str, String> {
+    validate_prefixed_url(
+        raw,
+        RELEASES_URL_PREFIX,
+        1024,
+        "Nedlastingslenken er for lang.",
+        "Ugyldige tegn i nedlastingslenken.",
+        "Ugyldig nedlastingslenke.",
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -154,21 +178,104 @@ fn compare_versions(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn pick_asset_for_os<'a>(assets: &'a [GhAsset], target_os: &str) -> Option<&'a GhAsset> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CpuArch {
+    X86_64,
+    Aarch64,
+    Universal,
+    Other,
+}
+
+fn parse_target_arch(arch: &str) -> Option<CpuArch> {
+    match arch.to_ascii_lowercase().as_str() {
+        "x86_64" | "amd64" | "x64" => Some(CpuArch::X86_64),
+        "aarch64" | "arm64" => Some(CpuArch::Aarch64),
+        _ => None,
+    }
+}
+
+fn has_arch_token(name_lower: &str, token: &str) -> bool {
+    let bytes = name_lower.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = name_lower[start..].find(token) {
+        let abs = start + pos;
+        let end = abs + token.len();
+        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn detect_asset_arch(name: &str) -> Option<CpuArch> {
+    let lower = name.to_ascii_lowercase();
+    if has_arch_token(&lower, "universal") {
+        Some(CpuArch::Universal)
+    } else if has_arch_token(&lower, "x86_64")
+        || has_arch_token(&lower, "x86-64")
+        || has_arch_token(&lower, "amd64")
+        || has_arch_token(&lower, "x64")
+    {
+        Some(CpuArch::X86_64)
+    } else if has_arch_token(&lower, "aarch64") || has_arch_token(&lower, "arm64") {
+        Some(CpuArch::Aarch64)
+    } else if has_arch_token(&lower, "i386")
+        || has_arch_token(&lower, "i686")
+        || has_arch_token(&lower, "x86")
+        || has_arch_token(&lower, "armhf")
+        || has_arch_token(&lower, "armv7")
+    {
+        Some(CpuArch::Other)
+    } else {
+        None
+    }
+}
+
+fn pick_asset_for_os<'a>(
+    assets: &'a [GhAsset],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<&'a GhAsset> {
     let preferred: &[&str] = match target_os {
         "linux" => &[".deb", ".appimage"],
         "windows" => &[".exe", ".msi"],
         "macos" => &[".dmg"],
         _ => &[],
     };
+    let wanted_arch = parse_target_arch(target_arch);
+    let matches_ext = |a: &GhAsset, ext: &str| {
+        a.name.to_ascii_lowercase().ends_with(ext)
+            && validate_release_url(&a.browser_download_url).is_ok()
+    };
+
+    if let Some(wanted) = wanted_arch {
+        for ext in preferred {
+            if let Some(asset) = assets
+                .iter()
+                .find(|a| matches_ext(a, ext) && detect_asset_arch(&a.name) == Some(wanted))
+            {
+                return Some(asset);
+            }
+        }
+        for ext in preferred {
+            if let Some(asset) = assets.iter().find(|a| {
+                matches_ext(a, ext) && detect_asset_arch(&a.name) == Some(CpuArch::Universal)
+            }) {
+                return Some(asset);
+            }
+        }
+    }
+
+    // Fall back gracefully only when an asset filename has no architecture token.
     for ext in preferred {
         if let Some(asset) = assets
             .iter()
-            .find(|a| a.name.to_ascii_lowercase().ends_with(ext))
+            .find(|a| matches_ext(a, ext) && detect_asset_arch(&a.name).is_none())
         {
-            if validate_release_url(&asset.browser_download_url).is_ok() {
-                return Some(asset);
-            }
+            return Some(asset);
         }
     }
     None
@@ -200,9 +307,25 @@ pub fn parse_latest_release(
     current_build: &str,
     target_os: &str,
 ) -> Result<UpdateCheckResult, String> {
+    parse_latest_release_for_arch(
+        json,
+        current_version,
+        current_build,
+        target_os,
+        std::env::consts::ARCH,
+    )
+}
+
+pub fn parse_latest_release_for_arch(
+    json: &str,
+    current_version: &str,
+    current_build: &str,
+    target_os: &str,
+    target_arch: &str,
+) -> Result<UpdateCheckResult, String> {
     let releases: Vec<GhRelease> =
         serde_json::from_str(json).map_err(|e| format!("Ugyldig svar fra GitHub: {e}"))?;
-    select_latest_release(releases, current_version, current_build, target_os)
+    select_latest_release(releases, current_version, current_build, target_os, target_arch)
 }
 
 fn select_latest_release(
@@ -210,6 +333,7 @@ fn select_latest_release(
     current_version: &str,
     current_build: &str,
     target_os: &str,
+    target_arch: &str,
 ) -> Result<UpdateCheckResult, String> {
     let best = releases
         .into_iter()
@@ -218,7 +342,7 @@ fn select_latest_release(
         .ok_or_else(|| "Fant ingen publiserte versjoner på GitHub.".to_string())?;
 
     let release_url = validate_release_url(&best.html_url)?.to_string();
-    let asset = pick_asset_for_os(&best.assets, target_os);
+    let asset = pick_asset_for_os(&best.assets, target_os, target_arch);
     let download_url = asset
         .map(|a| a.browser_download_url.clone())
         .unwrap_or_else(|| release_url.clone());
@@ -252,6 +376,23 @@ fn fetch_url_json(url: &str, max_bytes: u64) -> Result<String, String> {
         max_bytes,
     )
     .map_err(|e| format!("GitHub-forespørsel feilet: {e}"))
+}
+
+fn is_stable_version(raw: &str) -> bool {
+    parse_version(raw).is_some_and(|v| v.pre.is_none())
+}
+
+fn fetch_releases_for_version(current_version: &str) -> Result<Vec<GhRelease>, String> {
+    if is_stable_version(current_version) {
+        if let Ok(json) = fetch_url_json(LATEST_RELEASE_API_URL, RELEASES_MAX_BYTES) {
+            if let Ok(rel) = serde_json::from_str::<GhRelease>(&json) {
+                if !rel.draft && parse_version(&rel.tag_name).is_some() {
+                    return Ok(vec![rel]);
+                }
+            }
+        }
+    }
+    fetch_all_releases()
 }
 
 fn fetch_all_releases() -> Result<Vec<GhRelease>, String> {
@@ -334,14 +475,17 @@ pub async fn get_release_downloads() -> Result<ReleaseDownloadSummary, String> {
 
 #[tauri::command]
 pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
-    let releases = tauri::async_runtime::spawn_blocking(fetch_all_releases)
-        .await
-        .map_err(|e| format!("Oppdateringssjekk avbrutt: {e}"))??;
+    let releases = tauri::async_runtime::spawn_blocking(|| {
+        fetch_releases_for_version(env!("CARGO_PKG_VERSION"))
+    })
+    .await
+    .map_err(|e| format!("Oppdateringssjekk avbrutt: {e}"))??;
     select_latest_release(
         releases,
         env!("CARGO_PKG_VERSION"),
         env!("SKIMRE_BUILD_SHA"),
         std::env::consts::OS,
+        std::env::consts::ARCH,
     )
 }
 
@@ -352,20 +496,14 @@ pub async fn open_release_url(url: String) -> Result<(), String> {
 }
 
 pub fn validate_docs_url(raw: &str) -> Result<&str, String> {
-    let trimmed = raw.trim();
-    if trimmed.len() > 512 {
-        return Err("Dokumentasjonslenken er for lang.".into());
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '"' | '|' | '<' | '>' | '^'))
-    {
-        return Err("Ugyldige tegn i dokumentasjonslenken.".into());
-    }
-    if !trimmed.starts_with(DOCS_URL_PREFIX) {
-        return Err("Ugyldig dokumentasjonslenke.".into());
-    }
-    Ok(trimmed)
+    validate_prefixed_url(
+        raw,
+        DOCS_URL_PREFIX,
+        512,
+        "Dokumentasjonslenken er for lang.",
+        "Ugyldige tegn i dokumentasjonslenken.",
+        "Ugyldig dokumentasjonslenke.",
+    )
 }
 
 #[tauri::command]
@@ -443,24 +581,97 @@ mod tests {
             "assets": []
           }
         ]"###;
-        let linux = parse_latest_release(json, "0.3.0-beta.37", "e2da1d7", "linux").unwrap();
+        let linux = parse_latest_release_for_arch(json, "0.3.0-beta.37", "e2da1d7", "linux", "x86_64").unwrap();
         assert!(linux.update_available);
         assert_eq!(linux.latest_version, "0.3.0-beta.38");
         assert_eq!(
             linux.asset_name.as_deref(),
             Some("Skimre_0.3.0-beta.38_amd64.deb")
         );
-        let win = parse_latest_release(json, "0.3.0-beta.37", "e2da1d7", "windows").unwrap();
+        let win = parse_latest_release_for_arch(json, "0.3.0-beta.37", "e2da1d7", "windows", "x86_64").unwrap();
         assert_eq!(
             win.asset_name.as_deref(),
             Some("Skimre_0.3.0-beta.38_x64-setup.exe")
         );
-        let mac = parse_latest_release(json, "0.3.0-beta.37", "e2da1d7", "macos").unwrap();
+        let mac = parse_latest_release_for_arch(json, "0.3.0-beta.37", "e2da1d7", "macos", "x86_64").unwrap();
         assert!(mac.asset_name.is_none());
         assert_eq!(mac.download_url, mac.release_url);
 
-        let up_to_date = parse_latest_release(json, "0.3.0-beta.38", "abc1234", "linux").unwrap();
+        let up_to_date = parse_latest_release_for_arch(json, "0.3.0-beta.38", "abc1234", "linux", "x86_64").unwrap();
         assert!(!up_to_date.update_available);
+    }
+
+    #[test]
+    fn picks_matching_arch_for_macos_and_linux_and_falls_back_only_when_archless() {
+        let json = r###"[
+          {
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/knutsandvik-dev/kornrom/releases/tag/v0.4.0",
+            "draft": false,
+            "prerelease": false,
+            "body": "Release 0.4.0",
+            "assets": [
+              {
+                "name": "Skimre_0.4.0_x64.dmg",
+                "browser_download_url": "https://github.com/knutsandvik-dev/kornrom/releases/download/v0.4.0/Skimre_0.4.0_x64.dmg"
+              },
+              {
+                "name": "Skimre_0.4.0_aarch64.dmg",
+                "browser_download_url": "https://github.com/knutsandvik-dev/kornrom/releases/download/v0.4.0/Skimre_0.4.0_aarch64.dmg"
+              },
+              {
+                "name": "Skimre_0.4.0_amd64.deb",
+                "browser_download_url": "https://github.com/knutsandvik-dev/kornrom/releases/download/v0.4.0/Skimre_0.4.0_amd64.deb"
+              },
+              {
+                "name": "Skimre_0.4.0_arm64.AppImage",
+                "browser_download_url": "https://github.com/knutsandvik-dev/kornrom/releases/download/v0.4.0/Skimre_0.4.0_arm64.AppImage"
+              }
+            ]
+          }
+        ]"###;
+
+        let mac_arm = parse_latest_release_for_arch(json, "0.3.0-beta.124", "abc", "macos", "aarch64").unwrap();
+        assert_eq!(mac_arm.asset_name.as_deref(), Some("Skimre_0.4.0_aarch64.dmg"));
+
+        let mac_x64 = parse_latest_release_for_arch(json, "0.3.0-beta.124", "abc", "macos", "x86_64").unwrap();
+        assert_eq!(mac_x64.asset_name.as_deref(), Some("Skimre_0.4.0_x64.dmg"));
+
+        let linux_x64 = parse_latest_release_for_arch(json, "0.3.0-beta.124", "abc", "linux", "x86_64").unwrap();
+        assert_eq!(linux_x64.asset_name.as_deref(), Some("Skimre_0.4.0_amd64.deb"));
+
+        let linux_arm = parse_latest_release_for_arch(json, "0.3.0-beta.124", "abc", "linux", "aarch64").unwrap();
+        assert_eq!(linux_arm.asset_name.as_deref(), Some("Skimre_0.4.0_arm64.AppImage"));
+
+        // Do not serve Apple Silicon DMG to Intel Mac when only aarch64 DMG is present.
+        let arm_only_json = r###"[{
+          "tag_name": "v0.4.0",
+          "html_url": "https://github.com/knutsandvik-dev/kornrom/releases/tag/v0.4.0",
+          "draft": false,
+          "prerelease": false,
+          "body": "",
+          "assets": [{
+            "name": "Skimre_0.4.0_aarch64.dmg",
+            "browser_download_url": "https://github.com/knutsandvik-dev/kornrom/releases/download/v0.4.0/Skimre_0.4.0_aarch64.dmg"
+          }]
+        }]"###;
+        let intel_mismatch = parse_latest_release_for_arch(arm_only_json, "0.3.0", "abc", "macos", "x86_64").unwrap();
+        assert!(intel_mismatch.asset_name.is_none());
+
+        // Fall back gracefully if an asset filename has no arch token.
+        let archless_json = r###"[{
+          "tag_name": "v0.4.0",
+          "html_url": "https://github.com/knutsandvik-dev/kornrom/releases/tag/v0.4.0",
+          "draft": false,
+          "prerelease": false,
+          "body": "",
+          "assets": [{
+            "name": "Skimre_0.4.0.dmg",
+            "browser_download_url": "https://github.com/knutsandvik-dev/kornrom/releases/download/v0.4.0/Skimre_0.4.0.dmg"
+          }]
+        }]"###;
+        let intel_fallback = parse_latest_release_for_arch(archless_json, "0.3.0", "abc", "macos", "x86_64").unwrap();
+        assert_eq!(intel_fallback.asset_name.as_deref(), Some("Skimre_0.4.0.dmg"));
     }
 
     #[test]
@@ -509,7 +720,34 @@ mod tests {
             "https://github.com/knutsandvik-dev/kornrom/releases/tag/v1\"foo"
         )
         .is_err());
+        assert!(validate_release_url(
+            "https://github.com/knutsandvik-dev/kornrom/releases"
+        )
+        .is_ok());
+        assert!(validate_release_url(
+            "https://github.com/knutsandvik-dev/kornrom/releases?page=2"
+        )
+        .is_ok());
+        assert!(validate_release_url(
+            "https://github.com/knutsandvik-dev/kornrom/releases.evil.com/v1"
+        )
+        .is_err());
+        assert!(validate_release_url(
+            "https://github.com/knutsandvik-dev/kornrom/releases/tag/v1 foo"
+        )
+        .is_err());
+        assert!(validate_release_url(
+            "https://github.com/knutsandvik-dev/kornrom/releases\\tag\\v1"
+        )
+        .is_err());
+
+        assert!(validate_docs_url("https://skimre.photo").is_ok());
+        assert!(validate_docs_url("https://skimre.photo?lang=no").is_ok());
         assert!(validate_docs_url("https://skimre.photo/no/docs/negative-conversion/").is_ok());
+        assert!(validate_docs_url("https://skimre.photo.evil.com/docs/").is_err());
+        assert!(validate_docs_url("https://skimre.photo@evil.com/docs/").is_err());
+        assert!(validate_docs_url("https://skimre.photo/docs/a b").is_err());
+        assert!(validate_docs_url("https://skimre.photo\\docs\\").is_err());
         assert!(validate_docs_url("https://evil.example/docs/").is_err());
         assert!(validate_docs_url("http://skimre.photo/docs/").is_err());
     }

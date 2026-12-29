@@ -43,15 +43,27 @@ jobs:
       - name: Hent LibRaw
         run: bash scripts/fetch-libraw.sh
 
+      - name: Verifiser versjon i manifester og tagg
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_NAME" == v* ]]; then
+            python3 scripts/set-version.py --check --tag "$REF_NAME"
+          else
+            python3 scripts/set-version.py --check
+          fi
+
       - name: Frontend (TypeScript + Vite + Vitest)
         run: |
           npm ci
           npm run build
           npm test
 
-      - name: Rust-tester
+      - name: Rust-tester og ort-ai-sjekk
         working-directory: src-tauri
-        run: cargo test --lib
+        run: |
+          cargo test --lib --tests
+          cargo check --features ort-ai
 
   prepare-release:
     name: Opprett utgivelse

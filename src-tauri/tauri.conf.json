@@ -60,6 +60,9 @@
         "depends": [
           "libgomp",
           "libheif"
+        ],
+        "recommends": [
+          "libheif-freeworld"
         ]
       }
     }

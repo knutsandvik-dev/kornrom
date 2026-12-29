@@ -15,6 +15,7 @@ jobs:
           - os: windows-latest
             name: windows-x64
             target: x86_64-pc-windows-msvc
+            args: "--bundles nsis"
           - os: ubuntu-24.04
             name: linux-x64
             target: x86_64-unknown-linux-gnu
@@ -64,14 +65,13 @@ jobs:
 
       - name: Build Tauri bundles
         shell: bash
-        run: npm run tauri build -- --target '${{ matrix.target }}'
+        run: npm run tauri build -- --target '${{ matrix.target }}' ${{ matrix.args }}
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
           name: lumora-${{ matrix.name }}
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/**/*.exe
             src-tauri/target/${{ matrix.target }}/release/bundle/**/*.deb
             src-tauri/target/${{ matrix.target }}/release/bundle/**/*.rpm
