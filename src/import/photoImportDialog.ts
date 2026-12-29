@@ -122,6 +122,35 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   cardsRow.className = "kr22-cards-row";
   cardsRow.hidden = true;
 
+  const subfolderRow = document.createElement("div");
+  subfolderRow.className = "kr22-subfolder-row";
+  const subfolderLabelEl = document.createElement("label");
+  subfolderLabelEl.htmlFor = "kr22-subfolder-select";
+  subfolderLabelEl.textContent = t("settings.subfolder.label");
+  const subfolderSelect = document.createElement("select");
+  subfolderSelect.id = "kr22-subfolder-select";
+  subfolderSelect.append(
+    new Option(t("settings.subfolder.none"), "none"),
+    new Option(t("settings.subfolder.opt.year_yymmdd"), "year_yymmdd"),
+    new Option(t("settings.subfolder.opt.year_date"), "year_date"),
+    new Option(t("settings.subfolder.opt.year_yyyymmdd"), "year_yyyymmdd"),
+    new Option(t("settings.subfolder.opt.year_month"), "year_month"),
+    new Option(t("settings.subfolder.opt.year_month_day"), "year_month_day"),
+    new Option(t("settings.subfolder.opt.date_flat"), "date_flat"),
+    new Option(t("settings.subfolder.custom"), "custom"),
+  );
+  const subfolderTemplateInput = document.createElement("input");
+  subfolderTemplateInput.id = "kr22-subfolder-template";
+  subfolderTemplateInput.type = "text";
+  subfolderTemplateInput.maxLength = 80;
+  subfolderTemplateInput.placeholder = "{YYYY}/{YY}{MM}{DD}";
+  subfolderTemplateInput.title = t("settings.subfolder.hint");
+  subfolderTemplateInput.setAttribute("aria-label", t("settings.subfolder.customAria"));
+  subfolderTemplateInput.hidden = true;
+  const subfolderExample = document.createElement("span");
+  subfolderExample.className = "kr22-subfolder-example";
+  subfolderRow.append(subfolderLabelEl, subfolderSelect, subfolderTemplateInput, subfolderExample);
+
   const keywordsRow = document.createElement("div");
   keywordsRow.className = "kr22-keywords-row";
   const keywordsLabel = document.createElement("label");
@@ -338,13 +367,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   lbStage.append(lbPrev, lbImg, lbNext, lbStatus);
   lightbox.append(lbHead, lbStage);
 
-  dialog.append(header, pathsBox, cardsRow, keywordsRow, analogDetails, toolbar, list, choose, summary, busyBar, foot, lightbox);
+  dialog.append(header, pathsBox, cardsRow, subfolderRow, keywordsRow, analogDetails, toolbar, list, choose, summary, busyBar, foot, lightbox);
   document.body.append(dialog);
 
   let source = "";
   let destination = "";
   let subfolderMode: string = "none";
   let subfolderTemplate = "{YYYY}/{YY}{MM}{DD}";
+  let subfolderDirty = false;
+  let subfolderDupTimer: number | null = null;
   let files: Candidate[] = [];
   let visibleFiles: Candidate[] = [];
   let fileSizeMap = new Map<string, number>();
@@ -382,7 +413,48 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     subfolderHint.textContent = label
       ? t("import.subfolderActive", { rule: label })
       : t("import.subfolderNone");
+    subfolderSelect.value = subfolderMode;
+    if (document.activeElement !== subfolderTemplateInput) {
+      subfolderTemplateInput.value = subfolderTemplate;
+    }
+    subfolderTemplateInput.hidden = subfolderMode !== "custom";
+    const sampleRule = label
+      ? (subfolderMode === "custom" ? (subfolderTemplate.trim() || "{YYYY}/{YY}{MM}{DD}") : label)
+          .replace(/\{YYYY\}|YYYY/g, "2026")
+          .replace(/\{YY\}|YY/g, "26")
+          .replace(/\{MM\}|MM/g, "12")
+          .replace(/\{DD\}|DD/g, "23")
+      : "";
+    subfolderExample.textContent = sampleRule
+      ? `${sampleRule}/IMG_0001.RAF`
+      : t("settings.subfolder.noneExample");
   };
+
+  const scheduleSubfolderDupRefresh = (): void => {
+    if (subfolderDupTimer !== null) window.clearTimeout(subfolderDupTimer);
+    if (!source || !destination || files.length === 0) return;
+    subfolderDupTimer = window.setTimeout(() => {
+      subfolderDupTimer = null;
+      statusNotice = null;
+      duplicates = new Map();
+      patchDuplicatesInPlace();
+      void refreshDuplicates(true, true);
+    }, 300);
+  };
+
+  subfolderSelect.addEventListener("change", () => {
+    subfolderMode = subfolderSelect.value;
+    subfolderDirty = true;
+    updateSubfolderHint();
+    scheduleSubfolderDupRefresh();
+  });
+
+  subfolderTemplateInput.addEventListener("input", () => {
+    subfolderTemplate = subfolderTemplateInput.value;
+    subfolderDirty = true;
+    updateSubfolderHint();
+    scheduleSubfolderDupRefresh();
+  });
 
   const recomputeSelectedBytes = (): void => {
     let sum = 0;
@@ -1164,8 +1236,10 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     const hadDest = Boolean(destination);
     try {
       const cfg = await getAppConfig();
-      subfolderMode = cfg.importSubfolderMode;
-      subfolderTemplate = cfg.importSubfolderTemplate;
+      if (!subfolderDirty) {
+        subfolderMode = cfg.importSubfolderMode;
+        subfolderTemplate = cfg.importSubfolderTemplate;
+      }
       if (!destination && cfg.importDestDir) {
         destination = cfg.importDestDir;
         destText.textContent = cfg.importDestDir;

@@ -104,6 +104,48 @@
   color: var(--muted);
 }
 .kr22-cards-row[hidden] { display: none; }
+.kr22-subfolder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  font-size: 12px;
+}
+.kr22-subfolder-row label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.kr22-subfolder-row select,
+.kr22-subfolder-row input {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong, var(--panel-border));
+  background: var(--surface-1, #141416);
+  color: var(--text);
+  font-size: 12px;
+}
+.kr22-subfolder-row input {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+.kr22-subfolder-row input[hidden] { display: none; }
+.kr22-subfolder-example {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
 .kr22-keywords-row {
   display: flex;
   align-items: center;
