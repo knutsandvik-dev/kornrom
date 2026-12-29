@@ -282,6 +282,67 @@ int kr_unpack_thumb(void *p, KrThumbInfo *out) {
     }
 }
 
+// Velger den minste innebygde JPEG-forhåndsvisningen som minst er `min_side` piksler bred/høy
+// (mye raskere over minnekort enn å lese fullstørrelse embedded JPEG på 3–8 MB).
+// Faller tilbake til standard unpack_thumb() hvis ingen passende finnes.
+int kr_unpack_thumb_min_side(void *p, int32_t min_side, KrThumbInfo *out) {
+    if (!p || !out) return LIBRAW_UNSPECIFIED_ERROR;
+    KrCtx *ctx = static_cast<KrCtx *>(p);
+    try {
+        std::memset(out, 0, sizeof(KrThumbInfo));
+        const libraw_thumbnail_list_t &list = ctx->lr.imgdata.thumbs_list;
+        int best_idx = -1;
+        unsigned best_len = 0;
+        int fallback_idx = -1;
+        unsigned fallback_len = 0;
+
+        for (int i = 0; i < list.thumbcount && i < LIBRAW_THUMBNAIL_MAXCOUNT; ++i) {
+            const libraw_thumbnail_item_t &it = list.thumblist[i];
+            if (it.tlength == 0 || it.tformat != LIBRAW_INTERNAL_THUMBNAIL_JPEG) continue;
+            int max_dim = it.twidth > it.theight ? it.twidth : it.theight;
+            if (max_dim >= min_side) {
+                if (best_idx < 0 || it.tlength < best_len) {
+                    best_idx = i;
+                    best_len = it.tlength;
+                }
+            } else if (it.tlength >= 8192 && it.tlength <= 450 * 1024) {
+                if (fallback_idx < 0 || it.tlength < fallback_len) {
+                    fallback_idx = i;
+                    fallback_len = it.tlength;
+                }
+            }
+        }
+
+        int chosen = best_idx >= 0 ? best_idx : fallback_idx;
+        int rc = (chosen >= 0) ? ctx->lr.unpack_thumb_ex(chosen) : ctx->lr.unpack_thumb();
+        if (rc != LIBRAW_SUCCESS && chosen >= 0) {
+            rc = ctx->lr.unpack_thumb();
+        }
+        if (rc != LIBRAW_SUCCESS) return rc;
+
+        if (ctx->thumb) {
+            LibRaw::dcraw_clear_mem(ctx->thumb);
+            ctx->thumb = nullptr;
+        }
+        int err = LIBRAW_SUCCESS;
+        ctx->thumb = ctx->lr.dcraw_make_mem_thumb(&err);
+        if (!ctx->thumb) return err != LIBRAW_SUCCESS ? err : LIBRAW_UNSPECIFIED_ERROR;
+
+        const libraw_processed_image_t *t = ctx->thumb;
+        out->format = t->type == LIBRAW_IMAGE_JPEG ? 1 : (t->type == LIBRAW_IMAGE_BITMAP ? 2 : 0);
+        out->width = t->width;
+        out->height = t->height;
+        out->colors = t->colors;
+        out->bits = t->bits;
+        out->data_size = t->data_size;
+        return LIBRAW_SUCCESS;
+    } catch (const std::bad_alloc &) {
+        return LIBRAW_UNSUFFICIENT_MEMORY;
+    } catch (...) {
+        return LIBRAW_UNSPECIFIED_ERROR;
+    }
+}
+
 int kr_copy_thumb(void *p, uint8_t *dst, size_t len) {
     if (!p || !dst) return LIBRAW_UNSPECIFIED_ERROR;
     const libraw_processed_image_t *t = static_cast<KrCtx *>(p)->thumb;

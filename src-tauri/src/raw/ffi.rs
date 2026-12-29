@@ -67,6 +67,7 @@ extern "C" {
     fn kr_process(ctx: *mut c_void, params: *const KrDecodeParams, out: *mut KrImageInfo) -> c_int;
     fn kr_copy_image_u16(ctx: *mut c_void, dst: *mut u16, len: usize) -> c_int;
     fn kr_unpack_thumb(ctx: *mut c_void, out: *mut KrThumbInfo) -> c_int;
+    fn kr_unpack_thumb_min_side(ctx: *mut c_void, min_side: i32, out: *mut KrThumbInfo) -> c_int;
     fn kr_copy_thumb(ctx: *mut c_void, dst: *mut u8, len: usize) -> c_int;
     fn kr_strerror(code: c_int) -> *const c_char;
     fn kr_version() -> *const c_char;
@@ -209,9 +210,22 @@ impl Processor {
 
     /// Henter innebygd forhåndsvisning.
     pub fn thumbnail(&mut self) -> Result<ThumbData, RawError> {
+        self.thumbnail_with_min_side(None)
+    }
+
+    /// Henter minste innebygde JPEG-forhåndsvisning >= `min_side` piksler (raskere fra minnekort).
+    pub fn thumbnail_fast(&mut self, min_side: u32) -> Result<ThumbData, RawError> {
+        self.thumbnail_with_min_side(Some(min_side))
+    }
+
+    fn thumbnail_with_min_side(&mut self, min_side: Option<u32>) -> Result<ThumbData, RawError> {
         let mut info = KrThumbInfo::default();
         // SAFETY: ctx gyldig, info er skrivbar.
-        check(unsafe { kr_unpack_thumb(self.ctx.as_ptr(), &mut info) })?;
+        let rc = match min_side {
+            Some(side) => unsafe { kr_unpack_thumb_min_side(self.ctx.as_ptr(), side.min(i32::MAX as u32) as i32, &mut info) },
+            None => unsafe { kr_unpack_thumb(self.ctx.as_ptr(), &mut info) },
+        };
+        check(rc)?;
         let len = usize::try_from(info.data_size).map_err(|_| RawError::InvalidSize)?;
         if len == 0 || len > MAX_THUMB_BYTES {
             return Err(RawError::InvalidSize);

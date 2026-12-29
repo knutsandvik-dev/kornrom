@@ -11,7 +11,7 @@ type Outcome = { relativePath: string; destRelativePath?: string; copied: boolea
 type DuplicateInfo = { relativePath: string; sameSize: boolean; existingSize: number };
 type RollOption = { id: number; name: string; filmStock: string };
 
-const THUMB_CONCURRENCY = 4;
+const THUMB_CONCURRENCY = 2;
 
 function formatMiB(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
@@ -137,7 +137,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const none = document.createElement("button");
   none.type = "button";
   none.textContent = t("import.selectNone");
-  choose.append(all, onlyNew, none);
+  const previewToggle = document.createElement("label");
+  previewToggle.className = "kr22-preview-toggle";
+  const previewCheck = document.createElement("input");
+  previewCheck.type = "checkbox";
+  previewCheck.checked = true;
+  const previewText = document.createElement("span");
+  previewText.textContent = t("import.showPreviews");
+  previewToggle.append(previewCheck, previewText);
+  choose.append(all, onlyNew, none, previewToggle);
 
   const list = document.createElement("div");
   list.className = "kr22-list kr22-grid";
@@ -173,9 +181,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const selected = new Set<string>();
   const thumbUrls = new Map<string, string>();
   const thumbRequested = new Set<string>();
+  const thumbDone = new Set<string>();
+  const visibleRels = new Set<string>();
+  const cardRefs = new Map<string, { card: HTMLLabelElement; media: HTMLDivElement; check: HTMLInputElement; file: Candidate; img: HTMLImageElement; placeholder: HTMLSpanElement }>();
   let thumbQueue: Array<{ rel: string; img: HTMLImageElement; placeholder: HTMLSpanElement }> = [];
   let activeThumbs = 0;
   let thumbEpoch = 0;
+  let dupEpoch = 0;
+  let checkingDuplicates = false;
+  let previewsEnabled = true;
   let observer: IntersectionObserver | null = null;
   let busy = false;
 
@@ -185,18 +199,34 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     observer = null;
     thumbQueue = [];
     thumbRequested.clear();
+    thumbDone.clear();
+    visibleRels.clear();
     for (const url of thumbUrls.values()) URL.revokeObjectURL(url);
     thumbUrls.clear();
   };
 
+  const pauseAndDropQueuedThumbs = (): void => {
+    for (const job of thumbQueue) {
+      thumbRequested.delete(job.rel);
+    }
+    thumbQueue = [];
+  };
+
   const pumpThumbs = (epoch: number): void => {
-    while (activeThumbs < THUMB_CONCURRENCY && thumbQueue.length > 0 && epoch === thumbEpoch) {
-      const job = thumbQueue.shift()!;
+    if (busy || !previewsEnabled) return;
+    while (activeThumbs < THUMB_CONCURRENCY && thumbQueue.length > 0 && epoch === thumbEpoch && !busy && previewsEnabled) {
+      // LIFO: hent bildene brukeren nettopp scrollet til først, og hopp over kort som har rullet ut av syne.
+      const job = thumbQueue.pop()!;
+      if (!visibleRels.has(job.rel) || thumbUrls.has(job.rel) || thumbDone.has(job.rel)) {
+        thumbRequested.delete(job.rel);
+        continue;
+      }
       activeThumbs++;
       const currentSource = source;
       invoke<ArrayBuffer>("import_preview_thumb", { source: currentSource, relativePath: job.rel })
         .then((buf) => {
           if (epoch !== thumbEpoch || source !== currentSource) return;
+          thumbDone.add(job.rel);
           if (!buf || buf.byteLength === 0) {
             job.placeholder.textContent = t("import.noPreview");
             return;
@@ -208,22 +238,47 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
           job.placeholder.hidden = true;
         })
         .catch(() => {
-          if (epoch === thumbEpoch) job.placeholder.textContent = "—";
+          if (epoch === thumbEpoch) {
+            thumbDone.add(job.rel);
+            job.placeholder.textContent = "—";
+          }
         })
         .finally(() => {
           activeThumbs--;
-          if (epoch === thumbEpoch) pumpThumbs(epoch);
+          if (epoch === thumbEpoch) {
+            update();
+            pumpThumbs(epoch);
+          }
         });
     }
+  };
+
+  const enqueueVisibleThumbs = (epoch: number): void => {
+    if (!previewsEnabled || busy) return;
+    for (const rel of visibleRels) {
+      if (thumbUrls.has(rel) || thumbDone.has(rel) || thumbRequested.has(rel)) continue;
+      const ref = cardRefs.get(rel);
+      if (!ref) continue;
+      thumbRequested.add(rel);
+      thumbQueue.push({ rel, img: ref.img, placeholder: ref.placeholder });
+    }
+    pumpThumbs(epoch);
   };
 
   const update = (): void => {
     const size = files.filter((f) => selected.has(f.relativePath)).reduce((sum, f) => sum + f.size, 0);
     const dupCount = duplicates.size;
-    const dupPart = dupCount > 0 ? t("import.dupCount", { n: dupCount }) : "";
-    summary.textContent = t("import.summary", { sel: selected.size, total: files.length, size: formatMiB(size), dup: dupPart });
+    const dupPart = checkingDuplicates
+      ? t("import.checkingDup")
+      : dupCount > 0
+        ? t("import.dupCount", { n: dupCount })
+        : "";
+    const thumbPart = previewsEnabled && files.length > 0 && (activeThumbs > 0 || thumbQueue.length > 0)
+      ? t("import.loadingThumbs", { done: thumbDone.size, total: files.length })
+      : "";
+    summary.textContent = `${t("import.summary", { sel: selected.size, total: files.length, size: formatMiB(size), dup: dupPart })}${thumbPart}`;
     copy.disabled = busy || !source || !destination || selected.size === 0;
-    onlyNew.disabled = busy || files.length === 0 || dupCount === 0;
+    onlyNew.disabled = busy || checkingDuplicates || files.length === 0 || dupCount === 0;
     all.disabled = busy || files.length === 0;
     none.disabled = busy || files.length === 0;
     sourceBtn.disabled = destBtn.disabled = busy;
@@ -232,12 +287,38 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     dialog.setAttribute("aria-busy", String(busy));
   };
 
+  const patchDuplicatesInPlace = (): void => {
+    for (const [rel, ref] of cardRefs) {
+      const dup = duplicates.get(rel);
+      ref.card.classList.toggle("is-duplicate", Boolean(dup?.sameSize));
+      ref.card.classList.toggle("is-duplicate-diff", Boolean(dup && !dup.sameSize));
+      ref.card.title = dup
+        ? `${rel}\n${dup.sameSize ? t("import.dupSameTip") : t("import.dupDiffTip", { existing: formatMiB(dup.existingSize), incoming: formatMiB(ref.file.size) })}`
+        : rel;
+      const isSelected = selected.has(rel);
+      ref.check.checked = isSelected;
+      ref.card.classList.toggle("is-selected", isSelected);
+      const existingBadge = ref.media.querySelector(".kr22-dup-badge");
+      if (dup) {
+        const badge = (existingBadge as HTMLSpanElement | null) ?? document.createElement("span");
+        badge.className = dup.sameSize ? "kr22-dup-badge" : "kr22-dup-badge diff";
+        badge.textContent = dup.sameSize ? t("import.dupBadgeSame") : t("import.dupBadgeDiff");
+        if (!existingBadge) ref.media.append(badge);
+      } else if (existingBadge) {
+        existingBadge.remove();
+      }
+    }
+    update();
+  };
+
   const render = (resetThumbs = false): void => {
     if (resetThumbs) clearThumbs();
     else {
       observer?.disconnect();
       observer = null;
+      visibleRels.clear();
     }
+    cardRefs.clear();
     const epoch = thumbEpoch;
     list.replaceChildren();
     if (files.length === 0) {
@@ -252,11 +333,14 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
           const job = pendingJobs.get(entry.target);
           if (!job) continue;
-          observer?.unobserve(entry.target);
-          if (thumbRequested.has(job.rel)) continue;
+          if (!entry.isIntersecting) {
+            visibleRels.delete(job.rel);
+            continue;
+          }
+          visibleRels.add(job.rel);
+          if (!previewsEnabled || thumbUrls.has(job.rel) || thumbDone.has(job.rel) || thumbRequested.has(job.rel)) continue;
           thumbRequested.add(job.rel);
           thumbQueue.push(job);
         }
@@ -279,7 +363,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       media.className = "kr22-thumb";
       const placeholder = document.createElement("span");
       placeholder.className = "kr22-thumb-ph";
-      placeholder.textContent = "…";
+      placeholder.textContent = previewsEnabled ? "…" : "—";
       const img = document.createElement("img");
       img.alt = "";
       img.loading = "lazy";
@@ -327,25 +411,34 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       meta.append(name, sizeEl);
 
       card.append(media, meta);
+      cardRefs.set(f.relativePath, { card, media, check, file: f, img, placeholder });
       frag.append(card);
     }
     list.append(frag);
     update();
   };
 
-  const refreshDuplicates = async (autoUncheckExact: boolean): Promise<void> => {
+  const refreshDuplicates = async (autoUncheckExact: boolean, patchInPlace = false): Promise<void> => {
+    const epoch = ++dupEpoch;
     if (!source || !destination || files.length === 0) {
       duplicates = new Map();
+      checkingDuplicates = false;
+      if (patchInPlace) patchDuplicatesInPlace();
       return;
     }
+    const reqSource = source;
+    const reqDest = destination;
+    checkingDuplicates = true;
+    if (patchInPlace) update();
     try {
       const found = await invoke<DuplicateInfo[]>("check_import_duplicates", {
-        source,
-        destination,
+        source: reqSource,
+        destination: reqDest,
         files: files.map((f) => ({ relativePath: f.relativePath })),
         subfolderMode,
         subfolderTemplate,
       });
+      if (epoch !== dupEpoch || source !== reqSource || destination !== reqDest) return;
       duplicates = new Map(found.map((d) => [d.relativePath, d]));
       if (autoUncheckExact) {
         for (const d of found) {
@@ -353,8 +446,15 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         }
       }
     } catch (err) {
+      if (epoch !== dupEpoch) return;
       duplicates = new Map();
       summary.textContent = `Kunne ikke kontrollere duplikater: ${String(err)}`;
+    } finally {
+      if (epoch === dupEpoch) {
+        checkingDuplicates = false;
+        if (patchInPlace) patchDuplicatesInPlace();
+        else update();
+      }
     }
   };
 
@@ -367,20 +467,22 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     const path = await pick();
     if (!path) return;
     busy = true;
+    pauseAndDropQueuedThumbs();
     update();
     try {
       const found = await invoke<Candidate[]>("scan_import_source", { source: path });
       source = path;
       files = found;
+      duplicates = new Map();
       selected.clear();
       found.forEach((f) => selected.add(f.relativePath));
       sourceText.textContent = path;
-      await refreshDuplicates(true);
-      render(true);
-    } catch (e) {
-      summary.textContent = t("import.scanErr", { err: String(e) });
-    } finally {
       busy = false;
+      render(true);
+      void refreshDuplicates(true, true);
+    } catch (e) {
+      busy = false;
+      summary.textContent = t("import.scanErr", { err: String(e) });
       update();
     }
   });
@@ -390,36 +492,49 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     if (!path) return;
     destination = path;
     destText.textContent = path;
-    busy = true;
-    update();
-    try {
-      await refreshDuplicates(true);
-      render(false);
-    } finally {
-      busy = false;
-      update();
+    duplicates = new Map();
+    patchDuplicatesInPlace();
+    void refreshDuplicates(true, true);
+  });
+
+  previewCheck.addEventListener("change", () => {
+    previewsEnabled = previewCheck.checked;
+    if (!previewsEnabled) {
+      pauseAndDropQueuedThumbs();
+      for (const ref of cardRefs.values()) {
+        if (!thumbUrls.has(ref.file.relativePath)) ref.placeholder.textContent = "—";
+      }
+    } else {
+      for (const ref of cardRefs.values()) {
+        if (!thumbUrls.has(ref.file.relativePath) && !thumbDone.has(ref.file.relativePath)) {
+          ref.placeholder.textContent = "…";
+        }
+      }
+      enqueueVisibleThumbs(thumbEpoch);
     }
+    update();
   });
 
   all.addEventListener("click", () => {
     files.forEach((f) => selected.add(f.relativePath));
-    render(false);
+    patchDuplicatesInPlace();
   });
   onlyNew.addEventListener("click", () => {
     selected.clear();
     files.forEach((f) => {
       if (!duplicates.has(f.relativePath)) selected.add(f.relativePath);
     });
-    render(false);
+    patchDuplicatesInPlace();
   });
   none.addEventListener("click", () => {
     selected.clear();
-    render(false);
+    patchDuplicatesInPlace();
   });
 
   copy.addEventListener("click", async () => {
     if (busy || !source || !destination || !selected.size) return;
     busy = true;
+    pauseAndDropQueuedThumbs();
     update();
     summary.textContent = t("import.copying");
     try {
@@ -483,13 +598,14 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       }
       await refreshDuplicates(false);
       await loadRolls();
-      render(false);
+      patchDuplicatesInPlace();
       summary.textContent = t("import.doneSummary", { copied, skipped: results.length - copied, scan: copied ? t("import.doneScanSent") : "", roll: rollNote });
     } catch (e) {
       summary.textContent = t("import.error", { err: String(e) });
     } finally {
       busy = false;
       update();
+      enqueueVisibleThumbs(thumbEpoch);
     }
   });
 

@@ -154,6 +154,20 @@ pub fn extract_preview(path: &Path) -> Result<RawPreview, RawError> {
     Ok(RawPreview { preview, metadata })
 }
 
+/// Metadata + minste innebygde JPEG >= `min_side` piksler (rask for miniatyrer fra minnekort).
+pub fn extract_preview_fast(path: &Path, min_side: u32) -> Result<RawPreview, RawError> {
+    let mut processor = ffi::Processor::open_file(path)?;
+    let metadata = convert_meta(&processor.metadata()?);
+    let preview = match processor.thumbnail_fast(min_side) {
+        Ok(ffi::ThumbData::Jpeg(data)) => Some(EmbeddedPreview::Jpeg(data)),
+        Ok(ffi::ThumbData::Bitmap { width, height, colors, bits, data }) => {
+            bitmap_to_rgb8(width, height, colors, bits, data)
+        }
+        Err(_) => None,
+    };
+    Ok(RawPreview { preview, metadata })
+}
+
 pub fn decode_file(path: &Path, options: &DecodeOptions) -> Result<RawImage, RawError> {
     let open_start = std::time::Instant::now();
     // Open directly from disk via LibRaw to avoid duplicating the full 60-120 MB RAW file in RAM.

@@ -3,6 +3,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -263,11 +265,39 @@ pub async fn check_import_duplicates(
             Ok(p) if p.is_dir() => p,
             _ => return Ok(Vec::new()),
         };
+        // Når undermapper er basert på opptaksdato må vi ellers lese EXIF/LibRaw fra minnekortet
+        // for HVER fil. Bygg et raskt filnavn-sett fra målmappen først slik at nye filer hoppes over
+        // uten disk-/RAW-lesing på minnekortet.
+        let dest_names: Option<HashSet<OsString>> = if mode != "none" {
+            let mut set = HashSet::new();
+            let mut ok = true;
+            for entry in WalkDir::new(&dest_root).follow_links(false).into_iter().flatten() {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                set.insert(entry.file_name().to_os_string());
+                if set.len() > 250_000 {
+                    ok = false;
+                    break;
+                }
+            }
+            ok.then_some(set)
+        } else {
+            None
+        };
         let mut duplicates = Vec::new();
         for item in files {
             let Ok(rel) = safe_relative(&item.relative_path) else {
                 continue;
             };
+            if let Some(names) = &dest_names {
+                let Some(fname) = rel.file_name() else {
+                    continue;
+                };
+                if !names.contains(fname) {
+                    continue;
+                }
+            }
             let src_file = source_root.join(&rel);
             let dest_rel = dest_relative_path(&src_file, &rel, &mode, &template);
             let to = dest_root.join(&dest_rel);
@@ -319,7 +349,7 @@ fn apply_raw_flip(img: image::DynamicImage, flip: i32) -> image::DynamicImage {
 fn build_import_thumb(path: &Path, kind: FileKind) -> Result<Vec<u8>, String> {
     match kind {
         FileKind::Raw => {
-            let preview = raw::extract_preview(path).map_err(|e| e.to_string())?;
+            let preview = raw::extract_preview_fast(path, THUMB_MAX_SIDE).map_err(|e| e.to_string())?;
             let flip = preview.metadata.flip;
             match preview.preview {
                 Some(EmbeddedPreview::Jpeg(bytes)) => {
@@ -460,6 +490,39 @@ mod tests {
         assert_eq!(dups[1].relative_path, "diff.jpg");
         assert!(!dups[1].same_size);
         assert_eq!(dups[1].existing_size, 4);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn detects_duplicates_with_date_subfolder_fast_index() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-ui24-dup-date-{}-{nonce}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        let src_file = src.join("shot.jpg");
+        fs::write(&src_file, b"123456").unwrap();
+        fs::write(src.join("brand_new.jpg"), b"789").unwrap();
+        let dest_rel = dest_relative_path(&src_file, Path::new("shot.jpg"), "year_yymmdd", "");
+        let target = dst.join(&dest_rel);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"123456").unwrap();
+        let req = vec![
+            CopyRequest { relative_path: "shot.jpg".into() },
+            CopyRequest { relative_path: "brand_new.jpg".into() },
+        ];
+        let dups = tauri::async_runtime::block_on(check_import_duplicates(
+            src.to_string_lossy().into_owned(),
+            dst.to_string_lossy().into_owned(),
+            req,
+            Some("year_yymmdd".into()),
+            None,
+        ))
+        .unwrap();
+        assert_eq!(dups.len(), 1);
+        assert_eq!(dups[0].relative_path, "shot.jpg");
+        assert!(dups[0].same_size);
         fs::remove_dir_all(&base).unwrap();
     }
 
