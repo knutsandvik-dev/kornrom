@@ -40,7 +40,7 @@ import {
   saveUserFilmPreset,
   type FilmPresetValues,
 } from './negativePresets';
-import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCrop';
+import { detectFrame, insetRect, type CropRect } from './negativeCrop';
 import { CROP_ASPECTS, fitAspectInRect, populateAspectSelect } from '../develop/cropAspects';
 import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 import { FILM_STOCK_CATALOG } from './filmStocks';
@@ -356,6 +356,198 @@ export function computeFullGeometryTransform(
     e: w / 2,
     f: h / 2,
   };
+}
+
+/**
+ * PERF-02: Compute transformed output dimensions and DOMMatrix purely from source
+ * dimensions and geometry, avoiding full-frame offscreen canvas allocations.
+ */
+export function computeGeometryOutputMatrix(
+  srcW: number,
+  srcH: number,
+  g: Geometry,
+): { width: number; height: number; matrix: DOMMatrix } {
+  const full = computeFullGeometryTransform(srcW, srcH, g);
+  const matrix = typeof DOMMatrix !== 'undefined'
+    ? new DOMMatrix([full.a, full.b, full.c, full.d, full.e, full.f])
+    : ({ a: full.a, b: full.b, c: full.c, d: full.d, e: full.e, f: full.f } as unknown as DOMMatrix);
+  return { width: full.w, height: full.h, matrix };
+}
+
+/**
+ * PERF-02: Compute clamped integer pixel rectangle in transformed output coordinates
+ * corresponding to a normalized ROI `[0..1]`.
+ */
+export function computeTransformedRoiRect(
+  outW: number,
+  outH: number,
+  rect: { x: number; y: number; w: number; h: number },
+): CropRect {
+  const safeW = Math.max(1, outW);
+  const safeH = Math.max(1, outH);
+  const x = Math.max(0, Math.min(safeW - 1, Math.floor(rect.x * safeW)));
+  const y = Math.max(0, Math.min(safeH - 1, Math.floor(rect.y * safeH)));
+  const w = Math.max(1, Math.min(safeW - x, Math.floor(rect.w * safeW)));
+  const h = Math.max(1, Math.min(safeH - y, Math.floor(rect.h * safeH)));
+  return { x, y, w, h };
+}
+
+/**
+ * PERF-02: Map a pixel point `(ox, oy)` in transformed output space back to
+ * source image coordinates `(sx, sy)` via the inverse affine geometry transform.
+ */
+export function mapTransformedPointToSource(
+  ox: number,
+  oy: number,
+  srcW: number,
+  srcH: number,
+  fullGeom: { a: number; b: number; c: number; d: number; e: number; f: number },
+): { sx: number; sy: number } {
+  const det = fullGeom.a * fullGeom.d - fullGeom.b * fullGeom.c;
+  const tx = ox - fullGeom.e;
+  const ty = oy - fullGeom.f;
+  const dx = (fullGeom.d * tx - fullGeom.c * ty) / det;
+  const dy = (-fullGeom.b * tx + fullGeom.a * ty) / det;
+  return { sx: dx + srcW / 2, sy: dy + srcH / 2 };
+}
+
+export interface GeometryWorkEntry {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  matrix: DOMMatrix;
+}
+
+export interface GeometryWorkSurface {
+  ensureTransformed: (img: ImageData, g: Geometry) => GeometryWorkEntry | null;
+  sampleRoi: (img: ImageData, g: Geometry, rect: { x: number; y: number; w: number; h: number }) => ImageData | undefined;
+  cropToScratch: (crop: CropRect) => HTMLCanvasElement | null;
+  hasTransformed: (img: ImageData, g: Geometry) => boolean;
+  reset: () => void;
+  release: () => void;
+}
+
+function sameGeometry(a: Geometry | null, b: Geometry): boolean {
+  return (
+    a !== null &&
+    a.quarterTurns === b.quarterTurns &&
+    a.mirrorX === b.mirrorX &&
+    a.mirrorY === b.mirrorY &&
+    a.straighten === b.straighten
+  );
+}
+
+/**
+ * PERF-02: Persistent offscreen scratch canvas pool and per-frame geometry cache.
+ * Reuses scratch canvases across renders and shares a single `putImageData` +
+ * `drawGeometry` pass (and ROI `getImageData` readback) across motif, roll, and display.
+ */
+export function createGeometryWorkSurface(opts?: {
+  createCanvas?: () => HTMLCanvasElement;
+  transform?: typeof drawGeometry;
+}): GeometryWorkSurface {
+  const makeCanvas = opts?.createCanvas ?? (() => document.createElement('canvas'));
+  const runTransform = opts?.transform ?? drawGeometry;
+
+  let srcCanvas: HTMLCanvasElement | null = null;
+  let srcCtx: CanvasRenderingContext2D | null = null;
+  let geoCanvas: HTMLCanvasElement | null = null;
+  let geoCtx: CanvasRenderingContext2D | null = null;
+  let cropCanvasEl: HTMLCanvasElement | null = null;
+  let cropCtx: CanvasRenderingContext2D | null = null;
+
+  let cachedImg: ImageData | null = null;
+  let cachedGeom: Geometry | null = null;
+  let cachedMatrix: DOMMatrix | null = null;
+  let cachedRoiRect: CropRect | null = null;
+  let cachedRoiImg: ImageData | undefined = undefined;
+
+  const hasTransformed = (img: ImageData, g: Geometry): boolean =>
+    cachedImg === img && sameGeometry(cachedGeom, g) && geoCanvas !== null && geoCtx !== null && cachedMatrix !== null;
+
+  const ensureTransformed = (img: ImageData, g: Geometry): GeometryWorkEntry | null => {
+    if (hasTransformed(img, g)) {
+      return { canvas: geoCanvas!, ctx: geoCtx!, matrix: cachedMatrix! };
+    }
+    if (!srcCanvas) {
+      srcCanvas = makeCanvas();
+      srcCtx = srcCanvas.getContext('2d');
+    }
+    if (!geoCanvas) {
+      geoCanvas = makeCanvas();
+      geoCtx = geoCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!srcCtx || !geoCtx) return null;
+    if (srcCanvas.width !== img.width) srcCanvas.width = img.width;
+    if (srcCanvas.height !== img.height) srcCanvas.height = img.height;
+    srcCtx.putImageData(img, 0, 0);
+    const matrix = runTransform(geoCtx, srcCanvas, g);
+    cachedImg = img;
+    cachedGeom = { ...g };
+    cachedMatrix = matrix;
+    cachedRoiRect = null;
+    cachedRoiImg = undefined;
+    return { canvas: geoCanvas, ctx: geoCtx, matrix };
+  };
+
+  const sampleRoi = (
+    img: ImageData,
+    g: Geometry,
+    rect: { x: number; y: number; w: number; h: number },
+  ): ImageData | undefined => {
+    const entry = ensureTransformed(img, g);
+    if (!entry) return undefined;
+    const roi = computeTransformedRoiRect(entry.canvas.width, entry.canvas.height, rect);
+    if (
+      cachedRoiImg &&
+      cachedRoiRect &&
+      cachedRoiRect.x === roi.x &&
+      cachedRoiRect.y === roi.y &&
+      cachedRoiRect.w === roi.w &&
+      cachedRoiRect.h === roi.h
+    ) {
+      return cachedRoiImg;
+    }
+    cachedRoiImg = entry.ctx.getImageData(roi.x, roi.y, roi.w, roi.h);
+    cachedRoiRect = roi;
+    return cachedRoiImg;
+  };
+
+  const cropToScratch = (crop: CropRect): HTMLCanvasElement | null => {
+    if (!geoCanvas) return null;
+    if (!cropCanvasEl) {
+      cropCanvasEl = makeCanvas();
+      cropCtx = cropCanvasEl.getContext('2d');
+    }
+    if (!cropCtx) return null;
+    if (cropCanvasEl.width !== crop.w) cropCanvasEl.width = crop.w;
+    if (cropCanvasEl.height !== crop.h) cropCanvasEl.height = crop.h;
+    cropCtx.clearRect(0, 0, crop.w, crop.h);
+    cropCtx.drawImage(geoCanvas, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
+    return cropCanvasEl;
+  };
+
+  const reset = (): void => {
+    cachedImg = null;
+    cachedGeom = null;
+    cachedMatrix = null;
+    cachedRoiRect = null;
+    cachedRoiImg = undefined;
+  };
+
+  const release = (): void => {
+    reset();
+    if (srcCanvas) { srcCanvas.width = 0; srcCanvas.height = 0; }
+    if (geoCanvas) { geoCanvas.width = 0; geoCanvas.height = 0; }
+    if (cropCanvasEl) { cropCanvasEl.width = 0; cropCanvasEl.height = 0; }
+    srcCanvas = null;
+    srcCtx = null;
+    geoCanvas = null;
+    geoCtx = null;
+    cropCanvasEl = null;
+    cropCtx = null;
+  };
+
+  return { ensureTransformed, sampleRoi, cropToScratch, hasTransformed, reset, release };
 }
 
 export interface FastSettleScheduler {
@@ -1340,21 +1532,18 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   const remapCropAfterGeometry = (
     rect: CropRect, before: Geometry, after: Geometry, w: number, h: number,
   ): CropRect | null => {
-    const dummy = document.createElement('canvas'); dummy.width = w; dummy.height = h;
-    const oldOut = document.createElement('canvas'), newOut = document.createElement('canvas');
-    const oldCtx = oldOut.getContext('2d'), newCtx = newOut.getContext('2d');
-    if (!oldCtx || !newCtx) return null;
-    const oldMatrix = drawGeometry(oldCtx, dummy, before);
-    const newMatrix = drawGeometry(newCtx, dummy, after);
+    const oldGeo = computeGeometryOutputMatrix(w, h, before);
+    const newGeo = computeGeometryOutputMatrix(w, h, after);
+    const oldInverse = oldGeo.matrix.inverse();
     const corners = [
       [rect.x, rect.y], [rect.x + rect.w, rect.y],
       [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h],
     ];
     const points = corners.map(([x, y]) => {
-      const sourcePoint = new DOMPoint(x * oldOut.width, y * oldOut.height)
-        .matrixTransform(oldMatrix.inverse());
-      const p = sourcePoint.matrixTransform(newMatrix);
-      return [p.x / newOut.width, p.y / newOut.height];
+      const sourcePoint = new DOMPoint(x * oldGeo.width, y * oldGeo.height)
+        .matrixTransform(oldInverse);
+      const p = sourcePoint.matrixTransform(newGeo.matrix);
+      return [p.x / newGeo.width, p.y / newGeo.height];
     });
     const x0 = Math.max(0, Math.min(...points.map(p => p[0])));
     const y0 = Math.max(0, Math.min(...points.map(p => p[1])));
@@ -2203,26 +2392,13 @@ cropMode = 'auto';
     if (!lin || !rawRoiCheck.checked || !visualRect || visualRect.w <= 0.02 || visualRect.h <= 0.02) {
       return undefined;
     }
-    const scratchRoi = document.createElement('canvas');
-    scratchRoi.width = lin.width;
-    scratchRoi.height = lin.height;
-    const transformed = document.createElement('canvas');
-    const roiCtx = transformed.getContext('2d');
-    if (!roiCtx) {
-      scratchRoi.width = 0; scratchRoi.height = 0;
-      transformed.width = 0; transformed.height = 0;
-      return undefined;
-    }
-    const matrix = drawGeometry(roiCtx, scratchRoi, geometry);
-    const out: LinearAnalysisRegion = {
+    const geo = computeGeometryOutputMatrix(lin.width, lin.height, geometry);
+    return {
       rect: { ...visualRect },
-      matrix,
-      outputWidth: transformed.width,
-      outputHeight: transformed.height,
+      matrix: geo.matrix,
+      outputWidth: geo.width,
+      outputHeight: geo.height,
     };
-    scratchRoi.width = 0; scratchRoi.height = 0;
-    transformed.width = 0; transformed.height = 0;
-    return out;
   };
 
   const addCurrentAsReference = (): void => {
@@ -3062,7 +3238,9 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   let rawLinear: LinearRgb | null = null; // NEGATIVLAB7B-LINEAR: uklippet lineær RAW-kopi
   let fastSource: ImageData | null = null;
   let fastRawLinear: LinearRgb | null = null;
+  const renderWorkSurface = createGeometryWorkSurface();
   const rebuildFastPreviewBuffers = (): void => {
+    renderWorkSurface.reset();
     if (!source) {
       fastSource = null;
       fastRawLinear = null;
@@ -3089,23 +3267,18 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
      return;
    }
    // Measure crop in the same transformed coordinate system as export.
-   const srcCanvas = document.createElement('canvas');
-   srcCanvas.width = source.width; srcCanvas.height = source.height;
-   const srcCtx = srcCanvas.getContext('2d');
-   const geoCanvas = document.createElement('canvas');
-   const geoCtx = geoCanvas.getContext('2d', { willReadFrequently: true });
-   if (!srcCtx || !geoCtx) { status.textContent = t('neg.status.canvasUnavail'); return; }
-   srcCtx.putImageData(source, 0, 0);
    const proposedGeometry = { ...geometry, straighten: proposedAngle };
-   drawGeometry(geoCtx, srcCanvas, proposedGeometry);
-   const cropFrame = analyzeFilmFrame(geoCtx.getImageData(0, 0, geoCanvas.width, geoCanvas.height));
+   const geoEntry = renderWorkSurface.ensureTransformed(source, proposedGeometry);
+   if (!geoEntry) { status.textContent = t('neg.status.canvasUnavail'); return; }
+   const geoW = geoEntry.canvas.width, geoH = geoEntry.canvas.height;
+   const cropFrame = analyzeFilmFrame(geoEntry.ctx.getImageData(0, 0, geoW, geoH));
    if (!cropFrame || cropFrame.confidence < 0.65) {
      status.textContent = t('neg.smartCropUncertain');
      return;
    }
    const proposedCrop = {
-     x: cropFrame.x / geoCanvas.width, y: cropFrame.y / geoCanvas.height,
-     w: cropFrame.w / geoCanvas.width, h: cropFrame.h / geoCanvas.height,
+     x: cropFrame.x / geoW, y: cropFrame.y / geoH,
+     w: cropFrame.w / geoW, h: cropFrame.h / geoH,
    };
    if (proposedCrop.x < 0 || proposedCrop.y < 0 || proposedCrop.w < 0.55 ||
        proposedCrop.h < 0.55 || proposedCrop.x + proposedCrop.w > 1 ||
@@ -3403,20 +3576,15 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   let imageTransform = new DOMMatrix();
   let activeCrop: CropRect | null = null;
   updateReadiness();
-  const scratch = document.createElement('canvas');
-  const fastGeoCanvas = document.createElement('canvas');
   const render = (fast = false) => {
     updateCursorForPick();
     if (showOriginalNegative && source) {
       // KR-NEG-GEOMETRY-FIX-1: Apply the same geometry and crop in negative view.
-      const negSource = document.createElement('canvas');
-      negSource.width = source.width; negSource.height = source.height;
-      const srcCtx = negSource.getContext('2d');
       const negCtx = canvas.getContext('2d');
-      if (!srcCtx || !negCtx) return;
-      srcCtx.putImageData(source, 0, 0);
-      imageTransform = drawGeometry(negCtx, negSource, geometry);
-      const fullW = canvas.width, fullH = canvas.height;
+      const negEntry = renderWorkSurface.ensureTransformed(source, geometry);
+      if (!negCtx || !negEntry) return;
+      imageTransform = negEntry.matrix;
+      const fullW = negEntry.canvas.width, fullH = negEntry.canvas.height;
       activeCrop = null;
       if (cropMode === 'auto') {
         const frame = analyzeFilmFrame(source);
@@ -3439,7 +3607,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
           }
         }
         if (cropMode === 'auto') {
-          const found = detectFrame(negCtx.getImageData(0, 0, fullW, fullH));
+          const found = detectFrame(negEntry.ctx.getImageData(0, 0, fullW, fullH));
           if (found) {
             visualRect = { x: found.x / fullW, y: found.y / fullH,
               w: found.w / fullW, h: found.h / fullH };
@@ -3456,16 +3624,18 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
           h: Math.max(1, Math.min(fullH - y, Math.round(visualRect.h * fullH))) };
       }
       if (activeCrop) {
-        const full = document.createElement('canvas');
-        full.width = fullW; full.height = fullH;
-        const fullCtx = full.getContext('2d');
-        if (!fullCtx) return;
-        fullCtx.drawImage(canvas, 0, 0);
-        const cut = cropCanvas(full, activeCrop);
-        canvas.width = cut.width; canvas.height = cut.height;
-        negCtx.drawImage(cut, 0, 0);
-        cropInfo.textContent = t('neg.cropSize', { w: cut.width, h: cut.height });
-      } else if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
+        if (canvas.width !== activeCrop.w) canvas.width = activeCrop.w;
+        if (canvas.height !== activeCrop.h) canvas.height = activeCrop.h;
+        negCtx.clearRect(0, 0, activeCrop.w, activeCrop.h);
+        negCtx.drawImage(negEntry.canvas, activeCrop.x, activeCrop.y, activeCrop.w, activeCrop.h, 0, 0, activeCrop.w, activeCrop.h);
+        cropInfo.textContent = t('neg.cropSize', { w: activeCrop.w, h: activeCrop.h });
+      } else {
+        if (canvas.width !== fullW) canvas.width = fullW;
+        if (canvas.height !== fullH) canvas.height = fullH;
+        negCtx.clearRect(0, 0, fullW, fullH);
+        negCtx.drawImage(negEntry.canvas, 0, 0);
+        if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
+      }
       showSelection();
       status.textContent = t('neg.showingNeg');
       return;
@@ -3567,20 +3737,9 @@ if (colorMode.value === 'density') {
       // Crop coordinates belong to the full rotated image, not the original RAW axes.
       let motifSample: ImageData | undefined;
       if (useMotifBox.checked && visualRect && visualRect.w >= .02 && visualRect.h >= .02 /* NEGATIVLAB5D-ROI: analysis selection independent of export crop */) {
-        const analysisCanvas = document.createElement('canvas');
-        const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
-        if (!analysisCtx) throw new Error(t('neg.err.noAnalysisCanvas'));
-        const inputCanvas = document.createElement('canvas');
-        inputCanvas.width = converted.width; inputCanvas.height = converted.height;
-        const inputCtx = inputCanvas.getContext('2d');
-        if (!inputCtx) throw new Error(t('neg.err.noAnalysisCanvas'));
-        inputCtx.putImageData(converted, 0, 0);
-        drawGeometry(analysisCtx, inputCanvas, geometry);
-        const x = Math.max(0, Math.floor(visualRect.x * analysisCanvas.width));
-        const y = Math.max(0, Math.floor(visualRect.y * analysisCanvas.height));
-        const w = Math.max(1, Math.min(analysisCanvas.width - x, Math.floor(visualRect.w * analysisCanvas.width)));
-        const h = Math.max(1, Math.min(analysisCanvas.height - y, Math.floor(visualRect.h * analysisCanvas.height)));
-        motifSample = analysisCtx.getImageData(x, y, w, h);
+        const sampled = renderWorkSurface.sampleRoi(converted, geometry, visualRect);
+        if (!sampled) throw new Error(t('neg.err.noAnalysisCanvas'));
+        motifSample = sampled;
       }
       // NEGATIVLAB8F-PRESET: the roll profile was learned without auto balance; stored values must not leak in.
 const usedBalance = (isBwMode || isSlideMode || (linearResult !== null && (activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')))) ? 0 : Number(balanceStrength.value) / 100;
@@ -3592,19 +3751,9 @@ const colorTuned = colorMode.value === 'density' ? tuneDensityColor(toned, Numbe
 let rollInput = colorTuned;
 if (rollCheck.checked && colorMode.value === 'rawlinear' && linearResult) {
   if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) {
-    const rollSrc = document.createElement('canvas');
-    rollSrc.width = colorTuned.width; rollSrc.height = colorTuned.height;
-    const rollSrcCtx = rollSrc.getContext('2d');
-    const rollGeo = document.createElement('canvas');
-    const rollGeoCtx = rollGeo.getContext('2d', { willReadFrequently: true });
-    if (rollSrcCtx && rollGeoCtx) {
-      rollSrcCtx.putImageData(colorTuned, 0, 0);
-      drawGeometry(rollGeoCtx, rollSrc, geometry);
-      const rx = Math.max(0, Math.floor(visualRect.x * rollGeo.width));
-      const ry = Math.max(0, Math.floor(visualRect.y * rollGeo.height));
-      const rw = Math.max(1, Math.min(rollGeo.width - rx, Math.floor(visualRect.w * rollGeo.width)));
-      const rh = Math.max(1, Math.min(rollGeo.height - ry, Math.floor(visualRect.h * rollGeo.height)));
-      const rolled = applyRollProfile(colorTuned, rollGeoCtx.getImageData(rx, ry, rw, rh));
+    const rollRoi = renderWorkSurface.sampleRoi(colorTuned, geometry, visualRect);
+    if (rollRoi) {
+      const rolled = applyRollProfile(colorTuned, rollRoi);
       rollInput = rolled.image;
       linearInfo += rolled.info;
     }
@@ -3629,16 +3778,11 @@ const roiState = useMotifBox.checked
   ? (motifSample ? t('neg.diag.roiActive') : `ikke aktiv (cropMode=${cropMode}, markering=${visualRect ? 'ja' : 'nei'})`)
   : 'av';
 const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), analysis: motifSample ? 'ROI' : excludeTopBox.checked ? '-top12%' : 'full', roi: roiState, sh: bounds.shadows.join('/'), hi: bounds.highlights.join('/'), ch: changedChannels, max: maxDelta });
-      scratch.width = workSource.width; scratch.height = workSource.height;
-      const scratchCtx = scratch.getContext('2d');
-      if (!scratchCtx) throw new Error(t('neg.err.noCanvas'));
       const spots = healPanel.getSpots();
       const healed = spots.length > 0 ? applyHealSpots(balanced, spots) : balanced;
-      scratchCtx.putImageData(healed, 0, 0);
+      const geoEntry = renderWorkSurface.ensureTransformed(healed, geometry);
+      if (!geoEntry) throw new Error(t('neg.err.noCanvas'));
       if (useFastPreview) {
-        const fastGeoCtx = fastGeoCanvas.getContext('2d');
-        if (!fastGeoCtx) throw new Error(t('neg.err.noCanvas'));
-        drawGeometry(fastGeoCtx, scratch, geometry);
         const fullGeom = computeFullGeometryTransform(source.width, source.height, geometry);
         const fullW = fullGeom.w, fullH = fullGeom.h;
         imageTransform = new DOMMatrix([fullGeom.a, fullGeom.b, fullGeom.c, fullGeom.d, fullGeom.e, fullGeom.f]);
@@ -3658,85 +3802,86 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
           if (canvas.width !== outW) canvas.width = outW;
           if (canvas.height !== outH) canvas.height = outH;
           ctx.clearRect(0, 0, outW, outH);
-          const sx = (activeCrop.x / fullW) * fastGeoCanvas.width;
-          const sy = (activeCrop.y / fullH) * fastGeoCanvas.height;
-          const sw = Math.max(1, (activeCrop.w / fullW) * fastGeoCanvas.width);
-          const sh = Math.max(1, (activeCrop.h / fullH) * fastGeoCanvas.height);
-          ctx.drawImage(fastGeoCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+          const sx = (activeCrop.x / fullW) * geoEntry.canvas.width;
+          const sy = (activeCrop.y / fullH) * geoEntry.canvas.height;
+          const sw = Math.max(1, (activeCrop.w / fullW) * geoEntry.canvas.width);
+          const sh = Math.max(1, (activeCrop.h / fullH) * geoEntry.canvas.height);
+          ctx.drawImage(geoEntry.canvas, sx, sy, sw, sh, 0, 0, outW, outH);
           cropInfo.textContent = t('neg.cropSize', { w: outW, h: outH });
         } else {
           if (canvas.width !== fullW) canvas.width = fullW;
           if (canvas.height !== fullH) canvas.height = fullH;
           ctx.clearRect(0, 0, fullW, fullH);
-          ctx.drawImage(fastGeoCanvas, 0, 0, fullW, fullH);
+          ctx.drawImage(geoEntry.canvas, 0, 0, fullW, fullH);
           if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
         }
       } else {
-      imageTransform = drawGeometry(ctx, scratch, geometry);
-      // Keep original geometry transform for film-base sampling, and track crop offset.
-      // Only duplicate the rendered canvas when a crop actually needs to cut from it.
-      const fullW = canvas.width, fullH = canvas.height;
-      activeCrop = null;
-      if (cropMode === 'auto') {
-  // KR-AUTOCROP-ORIGINAL-V3-FIX: Detect frame in original negative, not color-converted positive.
-  // Map its corners through the same transform used for the rendered positive.
-  const frame = analyzeFilmFrame(source);
-  autoCrop = null;
-  if (frame && frame.confidence >= 0.35) {
-    const corners = [
-      [frame.x, frame.y], [frame.x + frame.w, frame.y],
-      [frame.x, frame.y + frame.h], [frame.x + frame.w, frame.y + frame.h],
-    ].map(([x,y]) => new DOMPoint(x - source!.width / 2, y - source!.height / 2)
-      .matrixTransform(imageTransform));
-    const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
-    const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(fullW, Math.max(...xs));
-    const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(fullH, Math.max(...ys));
-    // Conservative inset, no assumptions about color after conversion.
-    const marginX = (maxX - minX) * 0.015, marginY = (maxY - minY) * 0.015;
-    const x = Math.ceil(minX + marginX), y = Math.ceil(minY + marginY);
-    const right = Math.floor(maxX - marginX), bottom = Math.floor(maxY - marginY);
-    if ([x,y,right,bottom].every(Number.isFinite) && right > x && bottom > y &&
-        right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
-      autoCrop = { x, y, w: right - x, h: bottom - y };
-    }
-  }
-  if (!autoCrop) {
-    const fallback = detectFrame(ctx.getImageData(0, 0, fullW, fullH));
-    if (fallback && fallback.w >= fullW * 0.2 && fallback.h >= fullH * 0.2) {
-      autoCrop = fallback;
-    }
-  }
-        if (!autoCrop) {
-          cropInfo.textContent = t('neg.crop.noSafeFrameManual');
-        } else {
+        imageTransform = geoEntry.matrix;
+        // Keep original geometry transform for film-base sampling, and track crop offset.
+        const fullW = geoEntry.canvas.width, fullH = geoEntry.canvas.height;
+        activeCrop = null;
+        if (cropMode === 'auto') {
+          // KR-AUTOCROP-ORIGINAL-V3-FIX: Detect frame in original negative, not color-converted positive.
+          // Map its corners through the same transform used for the rendered positive.
+          const frame = analyzeFilmFrame(source);
+          autoCrop = null;
+          if (frame && frame.confidence >= 0.35) {
+            const corners = [
+              [frame.x, frame.y], [frame.x + frame.w, frame.y],
+              [frame.x, frame.y + frame.h], [frame.x + frame.w, frame.y + frame.h],
+            ].map(([x, y]) => new DOMPoint(x - source!.width / 2, y - source!.height / 2)
+              .matrixTransform(imageTransform));
+            const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
+            const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(fullW, Math.max(...xs));
+            const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(fullH, Math.max(...ys));
+            // Conservative inset, no assumptions about color after conversion.
+            const marginX = (maxX - minX) * 0.015, marginY = (maxY - minY) * 0.015;
+            const x = Math.ceil(minX + marginX), y = Math.ceil(minY + marginY);
+            const right = Math.floor(maxX - marginX), bottom = Math.floor(maxY - marginY);
+            if ([x, y, right, bottom].every(Number.isFinite) && right > x && bottom > y &&
+                right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
+              autoCrop = { x, y, w: right - x, h: bottom - y };
+            }
+          }
+          if (!autoCrop) {
+            const fallback = detectFrame(geoEntry.ctx.getImageData(0, 0, fullW, fullH));
+            if (fallback && fallback.w >= fullW * 0.2 && fallback.h >= fullH * 0.2) {
+              autoCrop = fallback;
+            }
+          }
+          if (!autoCrop) {
+            cropInfo.textContent = t('neg.crop.noSafeFrameManual');
+          } else {
             activeCrop = autoCrop;
             visualRect = { x: autoCrop.x / fullW, y: autoCrop.y / fullH,
               w: autoCrop.w / fullW, h: autoCrop.h / fullH };
             cropMode = 'visual'; // NEGATIVLAB8L-V4: editable crop
-// KR-ULTRAMAX-AFTER-CROP-FIX-V1: Only re-render when ROI/roll/motif analysis actually depends on visualRect.
-if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
-  window.setTimeout(() => {
-    if (cropMode === 'visual' && visualRect && source) schedule();
-  }, 0);
-}
+            // KR-ULTRAMAX-AFTER-CROP-FIX-V1: Only re-render when ROI/roll/motif analysis actually depends on visualRect.
+            if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
+              window.setTimeout(() => {
+                if (cropMode === 'visual' && visualRect && source) schedule();
+              }, 0);
+            }
           }
-      } else if (cropMode === 'manual') activeCrop = insetRect(fullW, fullH, Number(inset.value) / 100);
-      else if (cropMode === 'visual' && visualRect) {
-        const x = Math.floor(visualRect.x * fullW), y = Math.floor(visualRect.y * fullH);
-        activeCrop = { x, y, w: Math.max(1, Math.min(fullW - x, Math.round(visualRect.w * fullW))),
-          h: Math.max(1, Math.min(fullH - y, Math.round(visualRect.h * fullH))) };
-      }
-      if (activeCrop) {
-        const full = document.createElement('canvas');
-        full.width = fullW; full.height = fullH;
-        const fullCtx = full.getContext('2d');
-        if (!fullCtx) throw new Error(t('neg.err.noCanvas'));
-        fullCtx.drawImage(canvas, 0, 0);
-        const cropped = cropCanvas(full, activeCrop);
-        canvas.width = cropped.width; canvas.height = cropped.height;
-        ctx.drawImage(cropped, 0, 0);
-        cropInfo.textContent = t('neg.cropSize', { w: canvas.width, h: canvas.height });
-      } else if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
+        } else if (cropMode === 'manual') activeCrop = insetRect(fullW, fullH, Number(inset.value) / 100);
+        else if (cropMode === 'visual' && visualRect) {
+          const x = Math.floor(visualRect.x * fullW), y = Math.floor(visualRect.y * fullH);
+          activeCrop = { x, y, w: Math.max(1, Math.min(fullW - x, Math.round(visualRect.w * fullW))),
+            h: Math.max(1, Math.min(fullH - y, Math.round(visualRect.h * fullH))) };
+        }
+        if (activeCrop) {
+          if (canvas.width !== activeCrop.w) canvas.width = activeCrop.w;
+          if (canvas.height !== activeCrop.h) canvas.height = activeCrop.h;
+          ctx.clearRect(0, 0, activeCrop.w, activeCrop.h);
+          ctx.drawImage(geoEntry.canvas, activeCrop.x, activeCrop.y, activeCrop.w, activeCrop.h, 0, 0, activeCrop.w, activeCrop.h);
+          cropInfo.textContent = t('neg.cropSize', { w: canvas.width, h: canvas.height });
+        } else {
+          if (canvas.width !== fullW) canvas.width = fullW;
+          if (canvas.height !== fullH) canvas.height = fullH;
+          ctx.clearRect(0, 0, fullW, fullH);
+          ctx.drawImage(geoEntry.canvas, 0, 0);
+          if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
+        }
       }
       showSelection();
       status.textContent = t('neg.converted', { w: source.width, h: source.height });
@@ -4749,7 +4894,6 @@ negativeViewButton.addEventListener('click', () => {
 
   // UX-4.6: Høyoppløselig eksport/kopi (maks 4096 px / 24 MP) uten å fryse UI eller sprenge RAM.
   const yieldFrame = (): Promise<void> => new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-  const releaseCanvas = (c: HTMLCanvasElement): void => { c.width = 0; c.height = 0; };
   const MAX_COPY_LONG_EDGE = 4096;
   const MAX_COPY_PIXELS = 24_000_000;
   const ensurePositiveRenderedForSave = (): void => {
@@ -4764,41 +4908,35 @@ negativeViewButton.addEventListener('click', () => {
     }
   };
   const renderGeometryAndCropToPng = async (imgData: ImageData): Promise<{ blob: Blob; width: number; height: number }> => {
-    const srcC = document.createElement('canvas');
-    srcC.width = imgData.width; srcC.height = imgData.height;
-    const srcCtx = srcC.getContext('2d');
-    if (!srcCtx) throw new Error(t('neg.err.noCanvas'));
-    srcCtx.putImageData(imgData, 0, 0);
-
-    const geoC = document.createElement('canvas');
-    const geoCtx = geoC.getContext('2d');
-    if (!geoCtx) {
-      releaseCanvas(srcC);
-      throw new Error(t('neg.err.noCanvas'));
+    const surface = createGeometryWorkSurface();
+    try {
+      const geoEntry = surface.ensureTransformed(imgData, geometry);
+      if (!geoEntry) throw new Error(t('neg.err.noCanvas'));
+      const geoC = geoEntry.canvas;
+      let outC = geoC;
+      const fW = geoC.width, fH = geoC.height;
+      let cropRect: CropRect | null = null;
+      if (cropMode === 'manual') cropRect = insetRect(fW, fH, Number(inset.value) / 100);
+      else if (cropMode === 'visual' && visualRect) {
+        const x = Math.floor(visualRect.x * fW), y = Math.floor(visualRect.y * fH);
+        cropRect = {
+          x,
+          y,
+          w: Math.max(1, Math.min(fW - x, Math.round(visualRect.w * fW))),
+          h: Math.max(1, Math.min(fH - y, Math.round(visualRect.h * fH))),
+        };
+      }
+      if (cropRect) {
+        const cropped = surface.cropToScratch(cropRect);
+        if (!cropped) throw new Error(t('neg.err.noCanvas'));
+        outC = cropped;
+      }
+      await yieldFrame();
+      const blob = await canvasToPngBlob(outC);
+      return { blob, width: outC.width, height: outC.height };
+    } finally {
+      surface.release();
     }
-    drawGeometry(geoCtx, srcC, geometry);
-
-    let outC = geoC;
-    const fW = geoC.width, fH = geoC.height;
-    let cropRect: CropRect | null = null;
-    if (cropMode === 'manual') cropRect = insetRect(fW, fH, Number(inset.value) / 100);
-    else if (cropMode === 'visual' && visualRect) {
-      const x = Math.floor(visualRect.x * fW), y = Math.floor(visualRect.y * fH);
-      cropRect = {
-        x,
-        y,
-        w: Math.max(1, Math.min(fW - x, Math.round(visualRect.w * fW))),
-        h: Math.max(1, Math.min(fH - y, Math.round(visualRect.h * fH))),
-      };
-    }
-    if (cropRect) outC = cropCanvas(geoC, cropRect);
-    await yieldFrame();
-    const blob = await canvasToPngBlob(outC);
-    const outW = outC.width, outH = outC.height;
-    releaseCanvas(srcC);
-    releaseCanvas(geoC);
-    if (outC !== geoC) releaseCanvas(outC);
-    return { blob, width: outW, height: outH };
   };
 
   const renderFullResPngBlob = async (includeNegative = false, onProgress?: SaveProgressFn): Promise<{ blob: Blob; negativeBlob?: Blob; width: number; height: number; fullRes: boolean }> => {
@@ -4840,19 +4978,11 @@ negativeViewButton.addEventListener('click', () => {
       zoneGridCopy: zoneGridMode,
       ccCopy: activeColorChecker,
     };
+    const exportSurface = createGeometryWorkSurface();
     const renderGeoCropFromFrozen = async (imgData: ImageData): Promise<{ blob: Blob; width: number; height: number }> => {
-      const srcC = document.createElement('canvas');
-      srcC.width = imgData.width; srcC.height = imgData.height;
-      const srcCtx = srcC.getContext('2d');
-      if (!srcCtx) throw new Error(t('neg.err.noCanvas'));
-      srcCtx.putImageData(imgData, 0, 0);
-      const geoC = document.createElement('canvas');
-      const geoCtx = geoC.getContext('2d');
-      if (!geoCtx) {
-        releaseCanvas(srcC);
-        throw new Error(t('neg.err.noCanvas'));
-      }
-      drawGeometry(geoCtx, srcC, frozen.geomCopy);
+      const geoEntry = exportSurface.ensureTransformed(imgData, frozen.geomCopy);
+      if (!geoEntry) throw new Error(t('neg.err.noCanvas'));
+      const geoC = geoEntry.canvas;
       let outC = geoC;
       const fW = geoC.width, fH = geoC.height;
       let cropRect: CropRect | null = null;
@@ -4866,13 +4996,14 @@ negativeViewButton.addEventListener('click', () => {
           h: Math.max(1, Math.min(fH - y, Math.round(frozen.visualCopy.h * fH))),
         };
       }
-      if (cropRect) outC = cropCanvas(geoC, cropRect);
+      if (cropRect) {
+        const cropped = exportSurface.cropToScratch(cropRect);
+        if (!cropped) throw new Error(t('neg.err.noCanvas'));
+        outC = cropped;
+      }
       await yieldFrame();
       const blob = await canvasToPngBlob(outC);
-      const outW = outC.width, outH = outC.height;
-      releaseCanvas(srcC); releaseCanvas(geoC);
-      if (outC !== geoC) releaseCanvas(outC);
-      return { blob, width: outW, height: outH };
+      return { blob, width: outC.width, height: outC.height };
     };
     if (!source || frozen.fileId == null) {
       onProgress?.(70, t('neg.saveQ.encoding'));
@@ -4927,15 +5058,8 @@ negativeViewButton.addEventListener('click', () => {
               colorCheckerMatrix: frozen.ccCopy,
               region: frozen.roiChk && frozen.visualCopy && frozen.visualCopy.w > .02 && frozen.visualCopy.h > .02
                 ? (() => {
-                    const sr = document.createElement('canvas');
-                    sr.width = fullLin.width; sr.height = fullLin.height;
-                    const tr = document.createElement('canvas');
-                    const rctx = tr.getContext('2d');
-                    if (!rctx) return undefined;
-                    const matrix = drawGeometry(rctx, sr, frozen.geomCopy);
-                    const out = { rect: { ...frozen.visualCopy }, matrix, outputWidth: tr.width, outputHeight: tr.height };
-                    releaseCanvas(sr); releaseCanvas(tr);
-                    return out;
+                    const geo = computeGeometryOutputMatrix(fullLin.width, fullLin.height, frozen.geomCopy);
+                    return { rect: { ...frozen.visualCopy }, matrix: geo.matrix, outputWidth: geo.width, outputHeight: geo.height };
                   })()
                 : undefined,
             })
@@ -4967,15 +5091,8 @@ negativeViewButton.addEventListener('click', () => {
               gam,
               frozen.roiChk && frozen.visualCopy && frozen.visualCopy.w > .02 && frozen.visualCopy.h > .02
                 ? (() => {
-                    const sr = document.createElement('canvas');
-                    sr.width = fullLin.width; sr.height = fullLin.height;
-                    const tr = document.createElement('canvas');
-                    const rctx = tr.getContext('2d');
-                    if (!rctx) return undefined;
-                    const matrix = drawGeometry(rctx, sr, frozen.geomCopy);
-                    const out = { rect: { ...frozen.visualCopy }, matrix, outputWidth: tr.width, outputHeight: tr.height };
-                    releaseCanvas(sr); releaseCanvas(tr);
-                    return out;
+                    const geo = computeGeometryOutputMatrix(fullLin.width, fullLin.height, frozen.geomCopy);
+                    return { rect: { ...frozen.visualCopy }, matrix: geo.matrix, outputWidth: geo.width, outputHeight: geo.height };
                   })()
                 : undefined,
             )
@@ -5004,21 +5121,7 @@ negativeViewButton.addEventListener('click', () => {
       }
       let fullMotif: ImageData | undefined;
       if (frozen.motifChk && frozen.visualCopy && frozen.visualCopy.w >= .02 && frozen.visualCopy.h >= .02) {
-        const mc = document.createElement('canvas');
-        const mctx = mc.getContext('2d', { willReadFrequently: true });
-        const ic = document.createElement('canvas');
-        ic.width = conv.width; ic.height = conv.height;
-        const ictx = ic.getContext('2d');
-        if (mctx && ictx) {
-          ictx.putImageData(conv, 0, 0);
-          drawGeometry(mctx, ic, frozen.geomCopy);
-          const mx = Math.max(0, Math.floor(frozen.visualCopy.x * mc.width));
-          const my = Math.max(0, Math.floor(frozen.visualCopy.y * mc.height));
-          const mw = Math.max(1, Math.min(mc.width - mx, Math.floor(frozen.visualCopy.w * mc.width)));
-          const mh = Math.max(1, Math.min(mc.height - my, Math.floor(frozen.visualCopy.h * mc.height)));
-          fullMotif = mctx.getImageData(mx, my, mw, mh);
-        }
-        releaseCanvas(mc); releaseCanvas(ic);
+        fullMotif = exportSurface.sampleRoi(conv, frozen.geomCopy, frozen.visualCopy);
       }
       const usedBal = (isBw || isSlide || (linearRes !== null && (frozen.convMode === 'profile' || frozen.convMode === 'physics' || (frozen.rollChk && frozen.colorModeVal === 'rawlinear')))) ? 0 : frozen.balStr / 100;
       const fullEdgeMargin = safeAutoBalanceMargin(frozen.exclTop ? 0.12 : 0.03, frozen.geomCopy.straighten);
@@ -5027,21 +5130,10 @@ negativeViewButton.addEventListener('click', () => {
       const tuned = frozen.colorModeVal === 'density' ? tuneDensityColor(toned, frozen.densCol / 100) : toned;
       let fullRollIn = tuned;
       if (frozen.rollChk && frozen.colorModeVal === 'rawlinear' && linearRes && frozen.visualCopy && frozen.visualCopy.w >= .02 && frozen.visualCopy.h >= .02) {
-        const rs = document.createElement('canvas');
-        rs.width = tuned.width; rs.height = tuned.height;
-        const rg = document.createElement('canvas');
-        const rsCtx = rs.getContext('2d');
-        const rgCtx = rg.getContext('2d', { willReadFrequently: true });
-        if (rsCtx && rgCtx) {
-          rsCtx.putImageData(tuned, 0, 0);
-          drawGeometry(rgCtx, rs, frozen.geomCopy);
-          const rx = Math.max(0, Math.floor(frozen.visualCopy.x * rg.width));
-          const ry = Math.max(0, Math.floor(frozen.visualCopy.y * rg.height));
-          const rw = Math.max(1, Math.min(rg.width - rx, Math.floor(frozen.visualCopy.w * rg.width)));
-          const rh = Math.max(1, Math.min(rg.height - ry, Math.floor(frozen.visualCopy.h * rg.height)));
-          fullRollIn = applyRollProfile(tuned, rgCtx.getImageData(rx, ry, rw, rh)).image;
+        const rollRoi = exportSurface.sampleRoi(tuned, frozen.geomCopy, frozen.visualCopy);
+        if (rollRoi) {
+          fullRollIn = applyRollProfile(tuned, rollRoi).image;
         }
-        releaseCanvas(rs); releaseCanvas(rg);
       }
       const bal = isBw ? fullRollIn : adjustRgbMidtones(fullRollIn, frozen.rgbCopy);
       const healed = frozen.spotsCopy.length > 0 ? applyHealSpots(bal, frozen.spotsCopy) : bal;
@@ -5056,6 +5148,8 @@ negativeViewButton.addEventListener('click', () => {
       const posBlob = await (await fetch(fallbackSnap)).blob();
       const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
       return { blob: posBlob, negativeBlob, width: fallbackW, height: fallbackH, fullRes: false };
+    } finally {
+      exportSurface.release();
     }
   };
 
@@ -5187,8 +5281,7 @@ saveCopy.addEventListener('click', () => {
     dialog.removeEventListener('change', onRangeSettleEvent);
     window.removeEventListener('pointerup', onWindowPointerEnd);
     window.removeEventListener('pointercancel', onWindowPointerEnd);
-    releaseCanvas(scratch);
-    releaseCanvas(fastGeoCanvas);
+    renderWorkSurface.release();
     fastSource = null;
     fastRawLinear = null;
     document.body.classList.remove('kr-negative-mode');
