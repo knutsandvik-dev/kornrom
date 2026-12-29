@@ -85,7 +85,7 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   }
   bar.append(top,strip);
   dialog.append(bar);
-  // Match Negativlab preview size (2400) so the Rust cache key hits and LibRaw uses half-size decoding on 16+ MP RAWs.
+  // Match Editor/Negativlab shared preview size (2048) so the Rust PreviewLoader cache key hits across modes.
   // Cancel any earlier roll prefetch when switching images quickly so LibRaw does not decode skipped frames.
   window.clearTimeout(prefetchTimer);
   const myGen = ++prefetchGeneration;
@@ -93,7 +93,7 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   prefetchTimer = window.setTimeout(async () => {
     for (const fileId of neighbours) {
       if (!dialog.open || myGen !== prefetchGeneration) return;
-      try { await invoke('prefetch_preview', { fileId, maxSize: 2400 }); } catch { /* best effort */ }
+      try { await invoke('prefetch_preview', { fileId, maxSize: 2048 }); } catch { /* best effort */ }
     }
   }, 800);
 }
