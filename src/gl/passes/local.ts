@@ -67,6 +67,68 @@ function brushState(gl: WebGL2RenderingContext, w: number, h: number): BrushStat
   return state;
 }
 
+const LUMA709: readonly [number, number, number] = [0.2126, 0.7152, 0.0722];
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function rgbHue(r: number, g: number, b: number): number {
+  const cMax = Math.max(r, g, b);
+  const cMin = Math.min(r, g, b);
+  const d = cMax - cMin;
+  if (d < 1e-4) return 0;
+  let h: number;
+  if (cMax === r) h = (((g - b) / d) % 6 + 6) % 6;
+  else if (cMax === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return h / 6;
+}
+
+/** Pure TS mirror of luminance range mask perceptual tone-mapping & weight (type 3). */
+export function localLuminanceMaskWeight(
+  linC: readonly [number, number, number],
+  from: number,
+  to: number,
+  featherNorm: number,
+): { l: number; w: number } {
+  const pos = [Math.max(linC[0], 0), Math.max(linC[1], 0), Math.max(linC[2], 0)] as const;
+  const s = pos.map((v) => (v > 0 ? Math.pow(v / (1 + v), 1 / 2.2) : 0));
+  const l = s[0]! * LUMA709[0] + s[1]! * LUMA709[1] + s[2]! * LUMA709[2];
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  const f = Math.max(0.015, Math.min(1, Math.max(0, featherNorm)) * 0.35);
+  const wLo = smoothstep(lo - f, lo + f * 0.25, l);
+  const wHi = 1 - smoothstep(hi - f * 0.25, hi + f, l);
+  return { l, w: wLo * wHi };
+}
+
+/** Pure TS mirror of color range mask perceptual tone-mapping & weight (type 4). */
+export function localColorMaskWeight(
+  linC: readonly [number, number, number],
+  targetHue: number,
+  width: number,
+  minSat: number,
+  featherNorm: number,
+): { hue: number; sat: number; w: number } {
+  const pos = [Math.max(linC[0], 0), Math.max(linC[1], 0), Math.max(linC[2], 0)] as const;
+  const cMaxLin = Math.max(pos[0], pos[1], pos[2]);
+  const denom = 1 + cMaxLin;
+  const s = pos.map((v) => (v > 0 ? Math.pow(v / denom, 1 / 2.2) : 0));
+  const cMax = Math.max(s[0]!, s[1]!, s[2]!);
+  const cMin = Math.min(s[0]!, s[1]!, s[2]!);
+  const sat = cMax > 1e-4 ? (cMax - cMin) / cMax : 0;
+  const hue = rgbHue(s[0]!, s[1]!, s[2]!);
+  let dh = Math.abs(hue - targetHue);
+  dh = Math.min(dh, 1 - dh);
+  const hw = Math.max(0.02, width);
+  const f = Math.max(0.01, Math.min(1, Math.max(0, featherNorm)) * hw);
+  const wH = 1 - smoothstep(Math.max(0, hw - f), hw + f * 0.5, dh);
+  const wS = smoothstep(minSat - 0.08, minSat + 0.1, sat);
+  return { hue, sat, w: wH * wS };
+}
+
 export const localLinearPass: PixelPass = {
   id: "local_linear",
   glsl: /* glsl */ `
@@ -112,8 +174,10 @@ float kr_localWeight(int i, vec3 linC) {
   } else if (uLocType[i] == 2) {
     w = texture(uLocBrush, vec3(gSrcPx / uTexSize, g.x)).r;
   } else if (uLocType[i] == 3) {
-    // Lysstyrkemaske: g.x = fra, g.y = til i perseptuell sRGB-luminans.
-    vec3 s = pow(clamp(linC, 0.0, 1.0), vec3(1.0 / 2.2));
+    // Lysstyrkemaske: g.x = fra, g.y = til i mykt tonemappet perseptuell luminans (bevarer HDR > 1.0).
+    vec3 pos = max(linC, 0.0);
+    vec3 mapped = pos / (1.0 + pos);
+    vec3 s = mix(vec3(0.0), pow(max(mapped, vec3(1.0e-7)), vec3(1.0 / 2.2)), vec3(greaterThan(pos, vec3(0.0))));
     float l = dot(s, LUMA709);
     float lo = min(g.x, g.y);
     float hi = max(g.x, g.y);
@@ -122,8 +186,11 @@ float kr_localWeight(int i, vec3 linC) {
     float wHi = 1.0 - smoothstep(hi - f * 0.25, hi + f, l);
     w = wLo * wHi;
   } else {
-    // Fargemaske: g.x = hue (0–1), g.y = bredde, g.z = min. metning.
-    vec3 s = pow(clamp(linC, 0.0, 1.0), vec3(1.0 / 2.2));
+    // Fargemaske: g.x = hue (0–1), g.y = bredde, g.z = min. metning (skala-invariant over 1.0).
+    vec3 pos = max(linC, 0.0);
+    float cMaxLin = max(pos.r, max(pos.g, pos.b));
+    vec3 mapped = pos / (1.0 + cMaxLin);
+    vec3 s = mix(vec3(0.0), pow(max(mapped, vec3(1.0e-7)), vec3(1.0 / 2.2)), vec3(greaterThan(pos, vec3(0.0))));
     float cMax = max(s.r, max(s.g, s.b));
     float cMin = min(s.r, min(s.g, s.b));
     float sat = cMax > 1e-4 ? (cMax - cMin) / cMax : 0.0;

@@ -8,6 +8,40 @@ const hue = new Float32Array(8);
 const sat = new Float32Array(8);
 const lum = new Float32Array(8);
 
+const HSL_CENTERS = [...HSL_COLORS.map((c) => c.hue), 360] as const;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Pure TS mirror of the HSL band lookup (wrapping h=360.0 -> 0.0). */
+export function evalHslBandDeltas(
+  hsvX: number,
+  hueArr: readonly number[],
+  satArr: readonly number[],
+  lumArr: readonly number[],
+): { dh: number; ds: number; dl: number } {
+  const raw = hsvX * 360;
+  let h = ((raw % 360) + 360) % 360;
+  if (h >= 360) h = 0;
+  let dh = 0;
+  let ds = 0;
+  let dl = 0;
+  for (let i = 0; i < 8; i++) {
+    const a = HSL_CENTERS[i]!;
+    const b = HSL_CENTERS[i + 1]!;
+    if (h >= a && h < b) {
+      const t = smoothstep(0, 1, (h - a) / (b - a));
+      const j = (i + 1) % 8;
+      dh = hueArr[i]! + (hueArr[j]! - hueArr[i]!) * t;
+      ds = satArr[i]! + (satArr[j]! - satArr[i]!) * t;
+      dl = lumArr[i]! + (lumArr[j]! - lumArr[i]!) * t;
+    }
+  }
+  return { dh, ds, dl };
+}
+
 export const hslPass: PixelPass = {
   id: "hsl",
   glsl: /* glsl */ `
@@ -15,7 +49,7 @@ uniform float uHslOn;
 uniform float uHslHue[8];
 uniform float uHslSat[8];
 uniform float uHslLum[8];
-const float HSL_C[9] = float[9](${[...HSL_COLORS.map((c) => c.hue), 360].map((h) => h.toFixed(1)).join(", ")});
+const float HSL_C[9] = float[9](${HSL_CENTERS.map((h) => h.toFixed(1)).join(", ")});
 
 vec3 kr_rgb2hsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -36,7 +70,8 @@ vec3 pass_hsl(vec3 c) {
   vec3 hsv = kr_rgb2hsv(clamp(c, 0.0, 1.0));
   float s0 = hsv.y;
   if (s0 < 1.0e-4) return c;
-  float h = hsv.x * 360.0;
+  float h = mod(hsv.x * 360.0, 360.0);
+  if (h >= 360.0) h = 0.0;
   float dh = 0.0;
   float ds = 0.0;
   float dl = 0.0;

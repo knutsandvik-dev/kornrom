@@ -6,6 +6,83 @@ import type { PixelPass } from "../pass";
 const MAX_EV = 1.5;
 const MAX_WHITES_EV = 1.2;
 const MAX_BLACKS_EV = 1.5;
+const LUMA709: readonly [number, number, number] = [0.2126, 0.7152, 0.0722];
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Pure TS mirror of GLSL `kr_highlight_recover` for testing and validation. */
+export function highlightRecover(
+  c: readonly [number, number, number],
+  pullAmount: number,
+): [number, number, number] {
+  const cMax = Math.max(c[0], c[1], c[2]);
+  if (cMax <= 0.9 || pullAmount <= 0) return [c[0], c[1], c[2]];
+  const clipThresh = 0.9;
+  const rEx = Math.max(c[0] - clipThresh, 0);
+  const gEx = Math.max(c[1] - clipThresh, 0);
+  const bEx = Math.max(c[2] - clipThresh, 0);
+  const k = pullAmount * 1.6;
+  const outR = c[0] - rEx + rEx / (1 + k * rEx);
+  const outG = c[1] - gEx + gEx / (1 + k * gEx);
+  const outB = c[2] - bEx + bEx / (1 + k * bEx);
+  const clipMask = smoothstep(0.95, 1.5, cMax);
+  const outL = outR * LUMA709[0] + outG * LUMA709[1] + outB * LUMA709[2];
+  const desat = clipMask * pullAmount * 0.22;
+  return [
+    outR + (outL - outR) * desat,
+    outG + (outL - outG) * desat,
+    outB + (outL - outB) * desat,
+  ];
+}
+
+/** Pure TS mirror of GLSL `pass_highlights_shadows` for testing and validation. */
+export function evalHighlightsShadows(
+  c: readonly [number, number, number],
+  opts: { highlights?: number; shadows?: number; whites?: number; blacks?: number },
+): [number, number, number] {
+  let r = Math.max(c[0], 0);
+  let g = Math.max(c[1], 0);
+  let b = Math.max(c[2], 0);
+  const uHighlightsEv = ((opts.highlights ?? 0) / 100) * MAX_EV;
+  const uShadowsEv = ((opts.shadows ?? 0) / 100) * MAX_EV;
+  const uWhitesEv = ((opts.whites ?? 0) / 100) * MAX_WHITES_EV;
+  const uBlacksEv = ((opts.blacks ?? 0) / 100) * MAX_BLACKS_EV;
+
+  const l = Math.max(r * LUMA709[0] + g * LUMA709[1] + b * LUMA709[2], 1e-6);
+  const ev = Math.log2(l / 0.18);
+  const shadowMask = 1 - smoothstep(-4.2, 0.1, ev);
+  const highlightMask = smoothstep(-0.6, 2.0, ev);
+  const whiteMask = smoothstep(0.45, 2.4, ev);
+  const blackMask = 1 - smoothstep(-5.5, -2.5, ev);
+
+  const pull = Math.min(1, Math.max(0, -uHighlightsEv / 1.5));
+  if (pull > 0) {
+    [r, g, b] = highlightRecover([r, g, b], pull);
+  }
+
+  const gainEv =
+    uShadowsEv * shadowMask +
+    uHighlightsEv * highlightMask +
+    uBlacksEv * blackMask +
+    uWhitesEv * whiteMask;
+  const gain = Math.pow(2, gainEv);
+  let outR = r * gain;
+  let outG = g * gain;
+  let outB = b * gain;
+
+  if (uShadowsEv > 0) {
+    const lift = Math.min(1, Math.max(0, uShadowsEv / 1.5)) * shadowMask;
+    const outL = outR * LUMA709[0] + outG * LUMA709[1] + outB * LUMA709[2];
+    const sat = 1 + lift * 0.1;
+    outR = Math.max(outL + (outR - outL) * sat, 0);
+    outG = Math.max(outL + (outG - outL) * sat, 0);
+    outB = Math.max(outL + (outB - outL) * sat, 0);
+  }
+  return [outR, outG, outB];
+}
 
 export const highlightsShadowsPass: PixelPass = {
   id: "highlights_shadows",
@@ -17,29 +94,18 @@ uniform float uBlacksEv;
 
 vec3 kr_highlight_recover(vec3 c, float pullAmount) {
   float cMax = max(c.r, max(c.g, c.b));
-  float cMin = min(c.r, min(c.g, c.b));
-  if (cMax <= 0.80 || pullAmount <= 0.0) return c;
+  if (cMax <= 0.90 || pullAmount <= 0.0) return c;
 
-  // Kanaler nær klipping (>0.82) får dypere ratio-bevarende rekonstruksjon fra uklippede nabokanaler.
-  float clipMask = smoothstep(0.80, 1.02, cMax);
-  float asymMask = smoothstep(0.03, 0.25, cMax - cMin);
-  float l = max(dot(c, LUMA709), 1e-6);
-  float cMid = c.r + c.g + c.b - cMax - cMin;
+  // Komprimer kun overskytende klippede verdier over terskelen så uklippede kanaler (<= 0.90)
+  // og mettede farger ikke mørknes aggressivt.
+  const float clipThresh = 0.90;
+  vec3 excess = max(c - clipThresh, 0.0);
+  vec3 outC = c - excess + excess / (1.0 + pullAmount * 1.6 * excess);
 
-  // Demper fargestikk (f.eks. magenta/cyan) og bevarer tekstur i delvis klippede sky-/hudtoner.
-  float neighborRef = mix(cMin, cMid, 0.65);
-  vec3 reconstructed = c * (neighborRef / max(cMax, 1e-4));
-  vec3 neutral = vec3(mix(l, (cMin + cMid) * 0.5, 0.35));
-  vec3 declip = mix(c, mix(neutral, reconstructed, asymMask * 0.55), clipMask * pullAmount * 0.66);
-
-  // Myk filmisk høylysskulder over 0.72 slik at trukket himmel/hud beholder tekstur i stedet for flatt grått.
-  float knee = smoothstep(0.70, 1.65, cMax);
-  float shoulder = 1.0 / (1.0 + knee * pullAmount * 0.42);
-  vec3 outC = declip * shoulder;
-
-  // Lett naturlig avmetning i de aller lyseste høylysene ved kraftig gjenvinning.
+  // Myk avmetning kun på kraftig klippede høylys (> 0.95) for å dempe magenta-/cyan-fargestikk.
+  float clipMask = smoothstep(0.95, 1.50, cMax);
   float outL = dot(outC, LUMA709);
-  return mix(outC, vec3(outL), clipMask * pullAmount * 0.18);
+  return mix(outC, vec3(outL), clipMask * pullAmount * 0.22);
 }
 
 vec3 pass_highlights_shadows(vec3 c) {
