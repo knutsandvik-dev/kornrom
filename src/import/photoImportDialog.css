@@ -126,9 +126,11 @@
 }
 .kr22-card:hover { border-color: var(--border-strong, #555); }
 .kr22-card.is-selected {
-  border-color: var(--accent-ring, rgba(201, 162, 107, 0.55));
-  background: rgba(201, 162, 107, 0.08);
+  border-color: var(--accent, #c9a26b);
+  box-shadow: 0 0 0 1px var(--accent-ring, rgba(201, 162, 107, 0.45));
+  background: rgba(201, 162, 107, 0.1);
 }
+.kr22-card:not(.is-selected) .kr22-thumb img { opacity: 0.58; }
 .kr22-card.is-duplicate { opacity: 0.72; }
 .kr22-card.is-duplicate-diff { border-color: rgba(217, 119, 87, 0.55); }
 .kr22-thumb {
@@ -154,14 +156,48 @@
   padding: 4px;
 }
 .kr22-check {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
   position: absolute;
   top: 6px;
   left: 6px;
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   margin: 0;
-  accent-color: var(--accent);
+  border-radius: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  background: rgba(12, 12, 14, 0.72);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
   cursor: pointer;
+  z-index: 2;
+  transition: background-color 0.12s, border-color 0.12s, transform 0.1s;
+}
+.kr22-check:hover {
+  transform: scale(1.06);
+  border-color: #fff;
+  background: rgba(12, 12, 14, 0.88);
+}
+.kr22-check:checked {
+  background: var(--accent, #c9a26b);
+  border-color: var(--accent, #c9a26b);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+.kr22-check:checked::after {
+  content: "";
+  box-sizing: border-box;
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  width: 6px;
+  height: 11px;
+  border: solid var(--on-accent, #161616);
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg);
+}
+.kr22-check:focus-visible {
+  outline: 2px solid var(--accent, #c9a26b);
+  outline-offset: 2px;
 }
 .kr22-dup-badge {
   position: absolute;
