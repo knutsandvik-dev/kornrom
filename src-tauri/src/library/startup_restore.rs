@@ -16,6 +16,7 @@ pub const ACTIVE_FILE: &str = "katalog.sqlite";
 /// Safety copy of the active catalog, made during preparation.
 pub const ORIGINAL_FILE: &str = "katalog-restore-original.sqlite";
 pub const PREPARED_FILE: &str = "katalog-restore-prepared.sqlite";
+pub const MOVED_FILE: &str = "katalog-restore-moved.sqlite";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StartupDecision {
@@ -150,8 +151,12 @@ pub fn prepare_queued(paths: &RestorePaths, backup: &Path) -> Result<(), String>
 /// Execute a verified Prepared restore before SQLite opens the active catalog.
 /// Always writes an independent safety copy into `backup_dir` first, validates
 /// the swapped catalog, and rolls back automatically on rename failure.
-pub(crate) fn execute_prepared_on_startup(data_dir: &Path, backup_dir: &Path) -> Result<bool, String> {
-    if !super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED {
+pub(crate) fn execute_prepared_on_startup_with_gate(
+    data_dir: &Path,
+    backup_dir: &Path,
+    enabled: bool,
+) -> Result<bool, String> {
+    if !enabled {
         return Ok(false);
     }
     let paths = RestorePaths::in_dir(data_dir);
@@ -172,7 +177,7 @@ pub(crate) fn execute_prepared_on_startup(data_dir: &Path, backup_dir: &Path) ->
         .as_micros();
     let safety = backup_dir.join(format!("katalog-foer-gjenoppretting-{micros}.sqlite"));
     super::manual_backup::create_snapshot(&paths.active, &safety)?;
-    let moved = paths.active.with_file_name("katalog-restore-moved.sqlite");
+    let moved = paths.active.with_file_name(MOVED_FILE);
     super::restore_engine::staged_swap(
         &paths.state,
         &paths.active,
@@ -193,9 +198,43 @@ pub(crate) fn execute_prepared_on_startup(data_dir: &Path, backup_dir: &Path) ->
     Ok(true)
 }
 
-/// Called first in setup(), before the catalog is opened.
-/// When `backup_dir` is provided, queued restore requests must resolve inside it.
-pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision {
+#[allow(dead_code)]
+pub(crate) fn execute_prepared_on_startup(data_dir: &Path, backup_dir: &Path) -> Result<bool, String> {
+    execute_prepared_on_startup_with_gate(
+        data_dir,
+        backup_dir,
+        super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED,
+    )
+}
+
+/// Recover a missing active `katalog.sqlite` when startup detects `ManualReview` after an
+/// interrupted swap moved the active catalog to `katalog-restore-moved.sqlite`.
+/// Restores `active` as an independent verified SQLite snapshot while retaining `moved`
+/// untouched on disk as forensic evidence. Never overwrites an existing `active` file.
+pub fn recover_missing_active_on_manual_review(data_dir: &Path) -> Result<bool, String> {
+    let paths = RestorePaths::in_dir(data_dir);
+    let moved = paths.active.with_file_name(MOVED_FILE);
+    if paths.active.exists() || !moved.exists() {
+        return Ok(false);
+    }
+    check_restore_sidecars(&paths.active)?;
+    check_restore_sidecars(&moved)?;
+    validate_backup(&moved)?;
+    super::manual_backup::create_snapshot(&moved, &paths.active)?;
+    validate_backup(&paths.active)?;
+    if paths.state.exists() && read_restore_phase(&paths.state) == Ok(RestorePhase::Replacing) {
+        let _ = super::backup_restore::update_restore_phase(&paths.state, RestorePhase::Failed);
+        let _ = super::backup_restore::sync_parent_dir(&paths.state);
+    }
+    super::backup_restore::sync_parent_dir(&paths.active)?;
+    Ok(true)
+}
+
+pub(crate) fn run_on_startup_in_with_gate(
+    data_dir: &Path,
+    backup_dir: &Path,
+    enabled: bool,
+) -> StartupDecision {
     let decision = inspect_on_startup(data_dir);
     if let StartupDecision::Queued(backup) = &decision {
         let allowed_dir = match backup_dir.canonicalize() {
@@ -224,10 +263,17 @@ pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision 
                 return StartupDecision::ManualReview(msg);
             }
         };
+        if !enabled {
+            eprintln!(
+                "[kornrom] production restore disabled; leaving queued restore unstaged: {}",
+                verified.display()
+            );
+            return StartupDecision::Queued(verified);
+        }
         match prepare_queued(&RestorePaths::in_dir(data_dir), &verified) {
             Ok(()) => {
                 eprintln!("[kornrom] restore prepared from {}", verified.display());
-                match execute_prepared_on_startup(data_dir, &allowed_dir) {
+                match execute_prepared_on_startup_with_gate(data_dir, &allowed_dir, enabled) {
                     Ok(true) => {
                         eprintln!("[kornrom] restore completed from {}", verified.display());
                         return StartupDecision::NoPending;
@@ -244,7 +290,24 @@ pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision 
         return StartupDecision::Queued(verified);
     }
     if decision == StartupDecision::InspectPrepared {
-        match execute_prepared_on_startup(data_dir, backup_dir) {
+        if !enabled {
+            eprintln!("[kornrom] production restore disabled; prepared restore left untouched");
+            return decision;
+        }
+        if let Err(e) = std::fs::create_dir_all(backup_dir) {
+            let msg = format!("backup directory unavailable: {e}");
+            eprintln!("[kornrom] prepared restore swap failed: {msg}");
+            return StartupDecision::ManualReview(msg);
+        }
+        let allowed_dir = match backup_dir.canonicalize() {
+            Ok(d) => d,
+            Err(e) => {
+                let msg = format!("backup directory unavailable: {e}");
+                eprintln!("[kornrom] prepared restore swap failed: {msg}");
+                return StartupDecision::ManualReview(msg);
+            }
+        };
+        match execute_prepared_on_startup_with_gate(data_dir, &allowed_dir, enabled) {
             Ok(true) => {
                 eprintln!("[kornrom] prepared restore completed on startup");
                 return StartupDecision::NoPending;
@@ -257,6 +320,16 @@ pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision 
         }
     }
     decision
+}
+
+/// Called first in setup(), before the catalog is opened.
+/// When `backup_dir` is provided, queued restore requests must resolve inside it.
+pub fn run_on_startup_in(data_dir: &Path, backup_dir: &Path) -> StartupDecision {
+    run_on_startup_in_with_gate(
+        data_dir,
+        backup_dir,
+        super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED,
+    )
 }
 
 /// Called first in setup() / tests, before the catalog is opened.
@@ -451,14 +524,14 @@ mod tests {
         make_db(&backup, 42);
         write_request(&paths, &backup);
 
-        let decision = run_on_startup_in(&data_dir, &backup_dir);
+        let decision = run_on_startup_in_with_gate(&data_dir, &backup_dir, true);
         assert_eq!(decision, StartupDecision::NoPending);
         assert_eq!(read_id(&paths.active), 42);
         assert!(!paths.request.exists());
         assert!(!paths.state.exists());
         assert!(!paths.original.exists());
         assert!(!paths.prepared.exists());
-        assert!(!data_dir.join("katalog-restore-moved.sqlite").exists());
+        assert!(!data_dir.join(MOVED_FILE).exists());
 
         // Permanent pre-restore safety backup must exist in backup_dir and contain 99.
         let safety_files: Vec<_> = std::fs::read_dir(&backup_dir)
@@ -473,6 +546,82 @@ mod tests {
             .collect();
         assert_eq!(safety_files.len(), 1);
         assert_eq!(read_id(&safety_files[0]), 99);
+    }
+
+    #[test]
+    fn disabled_production_gate_blocks_queued_staging_and_prepared_swap() {
+        assert!(!super::super::restore_workflow_command::PRODUCTION_RESTORE_ENABLED);
+        let f = Fixture::new();
+        let backup_dir = f.dir.join("backups");
+        let data_dir = f.dir.join("data");
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let paths = RestorePaths::in_dir(&data_dir);
+        let backup = backup_dir.join("katalog-manuell-123456.sqlite");
+        make_db(&paths.active, 99);
+        make_db(&backup, 42);
+        let canonical_backup = backup.canonicalize().unwrap();
+        write_request(&paths, &canonical_backup);
+
+        // Production entry point must NOT stage prepare_queued when disabled.
+        let decision = run_on_startup_in(&data_dir, &backup_dir);
+        assert_eq!(decision, StartupDecision::Queued(canonical_backup.clone()));
+        assert!(paths.request.exists());
+        assert!(!paths.state.exists());
+        assert!(!paths.original.exists());
+        assert!(!paths.prepared.exists());
+        assert_eq!(read_id(&paths.active), 99);
+
+        // Even if Prepared state already exists on disk, disabled gate must not swap.
+        prepare_queued(&paths, &canonical_backup).unwrap();
+        assert_eq!(run_on_startup_in(&data_dir, &backup_dir), StartupDecision::InspectPrepared);
+        assert_eq!(read_id(&paths.active), 99);
+
+        // Enabling gate on InspectPrepared canonicalizes relative/non-canonical backup_dir and completes swap.
+        let non_canonical_backup_dir = data_dir.join("..").join("backups");
+        assert_eq!(
+            run_on_startup_in_with_gate(&data_dir, &non_canonical_backup_dir, true),
+            StartupDecision::NoPending
+        );
+        assert_eq!(read_id(&paths.active), 42);
+    }
+
+    #[test]
+    fn manual_review_recovers_missing_active_from_valid_moved_and_retains_forensic_copy() {
+        let f = Fixture::new();
+        let paths = RestorePaths::in_dir(&f.dir);
+        let moved = f.dir.join(MOVED_FILE);
+        make_db(&moved, 99);
+        make_db(&paths.original, 99);
+        make_db(&paths.prepared, 42);
+        write_restore_phase(&paths.state, RestorePhase::Replacing).unwrap();
+
+        assert!(matches!(startup_decision(&paths), StartupDecision::ManualReview(_)));
+        assert!(!paths.active.exists());
+
+        let recovered = recover_missing_active_on_manual_review(&f.dir).unwrap();
+        assert!(recovered);
+        assert_eq!(read_id(&paths.active), 99);
+        // Forensic moved copy is retained untouched.
+        assert_eq!(read_id(&moved), 99);
+        assert_eq!(read_restore_phase(&paths.state).unwrap(), RestorePhase::Failed);
+
+        // Calling again when active already exists is a no-op and never overwrites active.
+        Connection::open(&moved).unwrap().execute("UPDATE photos SET id = 77", []).unwrap();
+        assert!(!recover_missing_active_on_manual_review(&f.dir).unwrap());
+        assert_eq!(read_id(&paths.active), 99);
+    }
+
+    #[test]
+    fn manual_review_refuses_corrupt_moved_when_active_is_missing() {
+        let f = Fixture::new();
+        let paths = RestorePaths::in_dir(&f.dir);
+        let moved = f.dir.join(MOVED_FILE);
+        std::fs::write(&moved, b"corrupt database bytes").unwrap();
+        write_restore_phase(&paths.state, RestorePhase::Replacing).unwrap();
+
+        assert!(recover_missing_active_on_manual_review(&f.dir).is_err());
+        assert!(!paths.active.exists());
     }
 }
 #[cfg(test)]

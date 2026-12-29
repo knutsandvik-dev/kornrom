@@ -5,7 +5,7 @@ use tauri::State;
 use image::{ImageBuffer, Rgb, imageops};
 use rayon::prelude::*;
 use crate::library::{db, LibraryState};
-use crate::raw::{self, DecodeOptions};
+use crate::raw::{self, DecodeOptions, WhiteBalanceMode};
 use super::{negative_engine, negative_tiff16};
 
 #[derive(Debug, Deserialize)]
@@ -155,12 +155,20 @@ fn rotate_rgb16_bilinear(
     imageops::crop_imm(&dst, x, y, crop_w, crop_h).to_image()
 }
 
+fn decode_options_for_item(s: &NegativeBatchItem) -> Result<DecodeOptions, String> {
+    let white_balance = match s.decode_space.as_deref() {
+        None | Some("srgb-cam") => WhiteBalanceMode::Camera,
+        Some("raw-neutral") => WhiteBalanceMode::Neutral,
+        Some(ds) => return Err(format!("Ugyldig decodeSpace: {ds}")),
+    };
+    Ok(DecodeOptions {
+        white_balance,
+        ..DecodeOptions::default()
+    })
+}
+
 fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(u32,u32,Vec<u16>),String> {
-    if let Some(ref ds) = s.decode_space {
-        if !matches!(ds.as_str(), "srgb-cam" | "raw-neutral") {
-            return Err(format!("Ugyldig decodeSpace: {ds}"));
-        }
-    }
+    let _ = decode_options_for_item(s)?;
     let _engine_version = s.engine_version;
     let expected = (w as usize).checked_mul(h as usize).and_then(|v| v.checked_mul(3)).ok_or("Image size overflow")?;
     if input.len() != expected { return Err("Invalid RGB buffer".into()); }
@@ -339,8 +347,9 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     let first=dir.join(format!("{stem}-positiv.tiff"));
     if existing=="skip" && first.exists(){return Ok((first.to_string_lossy().into_owned(),true,None,None));}
     // KR_PROFILE_V47C4: wall-clock timings and estimated live buffer sizes.
+    let decode_opts = decode_options_for_item(item)?;
     let profile_start = std::time::Instant::now();
-    let img=raw::decode_file(path,&DecodeOptions::default()).map_err(|e|e.to_string())?;
+    let img=raw::decode_file(path,&decode_opts).map_err(|e|e.to_string())?;
     check_cancelled()?;
     let decode_ms = profile_start.elapsed().as_millis();
     let raw_mib = (img.data.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
@@ -538,6 +547,23 @@ mod tests {
         // Midtone pixel should reflect non-zero red/blue shift relative to neutral green.
         let mid = ((h / 2) * w + (w / 2)) as usize * 3;
         assert!(out[mid] > out[mid + 2], "expected red > blue after midtone shift: {:?}", &out[mid..mid + 3]);
+    }
+
+    #[test]
+    fn decode_space_maps_raw_neutral_to_neutral_white_balance() {
+        let mut item = v47b3_item();
+        assert_eq!(decode_options_for_item(&item).unwrap().white_balance, WhiteBalanceMode::Camera);
+
+        item.decode_space = Some("srgb-cam".into());
+        assert_eq!(decode_options_for_item(&item).unwrap().white_balance, WhiteBalanceMode::Camera);
+
+        item.decode_space = Some("raw-neutral".into());
+        let opts = decode_options_for_item(&item).unwrap();
+        assert_eq!(opts.white_balance, WhiteBalanceMode::Neutral);
+        assert!(!opts.half_size);
+
+        item.decode_space = Some("unknown-space".into());
+        assert!(decode_options_for_item(&item).is_err());
     }
 }
 

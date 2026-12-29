@@ -95,23 +95,6 @@ pub fn find_onnx_model(models_dir: &Path) -> Option<PathBuf> {
     if preferred.is_file() {
         return Some(preferred);
     }
-    let entries = fs::read_dir(models_dir).ok()?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let is_sface = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case(SFACE_MODEL_FILE) || n.to_ascii_lowercase().contains("sface"));
-        if is_sface {
-            continue;
-        }
-        if p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("onnx"))
-        {
-            return Some(p);
-        }
-    }
     None
 }
 
@@ -199,9 +182,10 @@ pub fn download_sface_model(models_dir: &Path) -> Result<PathBuf, String> {
 impl SFaceEmbedder {
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese SFace-fil: {e}"))?;
-        if meta.len() > MAX_SFACE_BYTES {
-            return Err("SFace-filen er større enn maksgrensen (50 MB).".into());
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_SFACE_BYTES {
+            return Err("SFace-filen har ugyldig størrelse (maks 50 MB).".into());
         }
+        verify_file_sha256(path, SFACE_SHA256)?;
         let mut model = tract_onnx::onnx()
             .model_for_path(path)
             .map_err(|e| format!("SFace ONNX-parse feilet: {e}"))?;
@@ -455,9 +439,10 @@ pub fn sharpness_laplacian(gray: &image::GrayImage) -> f32 {
 impl YuNetDetector {
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese ONNX-fil: {e}"))?;
-        if meta.len() > MAX_ONNX_BYTES {
-            return Err("ONNX-filen er større enn maksgrensen (10 MB).".into());
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ONNX_BYTES {
+            return Err("ONNX-filen har ugyldig størrelse (maks 10 MB).".into());
         }
+        verify_file_sha256(path, YUNET_SHA256)?;
         let mut model = tract_onnx::onnx()
             .model_for_path(path)
             .map_err(|e| format!("ONNX-parse feilet: {e}"))?;
@@ -766,14 +751,32 @@ mod tests {
     }
 
     #[test]
-    fn find_onnx_model_ignores_sface() {
-        let dir = std::env::temp_dir().join(format!("skimre-onnx-test-{}", std::process::id()));
+    fn find_onnx_model_ignores_sface_u2netp_and_arbitrary_onnx() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("skimre-onnx-test-{}-{stamp}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let sface = dir.join(SFACE_MODEL_FILE);
-        fs::write(&sface, b"dummy").unwrap();
+        for other in [SFACE_MODEL_FILE, "u2netp.onnx", "silueta.onnx", "custom.onnx"] {
+            fs::write(dir.join(other), b"dummy").unwrap();
+        }
         assert!(find_sface_model(&dir).is_some());
         assert!(find_onnx_model(&dir).is_none());
+
+        let yunet = dir.join(YUNET_MODEL_FILE);
+        fs::write(&yunet, b"tampered-yunet-bytes").unwrap();
+        assert_eq!(find_onnx_model(&dir), Some(yunet.clone()));
+
+        // Loading a file whose SHA-256 does not match YUNET_SHA256 / SFACE_SHA256 must fail immediately.
+        let err = YuNetDetector::load_from_path(&yunet).err().expect("tampered yunet must be rejected");
+        assert!(err.contains("SHA-256"), "unexpected error: {err}");
+        let sface_err = SFaceEmbedder::load_from_path(&dir.join(SFACE_MODEL_FILE))
+            .err()
+            .expect("tampered sface must be rejected");
+        assert!(sface_err.contains("SHA-256"), "unexpected error: {sface_err}");
+
         let _ = fs::remove_dir_all(&dir);
     }
 

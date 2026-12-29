@@ -79,6 +79,7 @@ jobs:
           fi
           gh release create "$TAG" \
             --repo "${{ github.repository }}" \
+            --draft \
             --title "Skimre $TAG" \
             --notes "Installasjonsfiler for Skimre $TAG.
 
@@ -180,7 +181,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Skimre v__VERSION__"
-          releaseDraft: false
+          releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
 
@@ -245,18 +246,24 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Skimre v__VERSION__"
-          releaseDraft: false
+          releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: "--target aarch64-apple-darwin"
 
   checksums:
     name: SHA-256 sjekksummer
     needs: [build, build-macos-arm64]
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build-macos-arm64.result == 'success')
+    if: always()
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - name: Verifiser at alle byggejobber lyktes
+        if: needs.build.result != 'success' || needs.build-macos-arm64.result != 'success'
+        run: |
+          echo "FEIL: Byggejobb feilet (build=${{ needs.build.result }}, build-macos-arm64=${{ needs.build-macos-arm64.result }})." >&2
+          exit 1
+
       - name: Generer og last opp SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -267,15 +274,13 @@ jobs:
             exit 0
           fi
           mkdir -p dist-assets
-          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist-assets --skip-existing || exit 0
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist-assets --skip-existing
           cd dist-assets
           rm -f SHA256SUMS.txt
-          ls -A > /dev/null
-          FILES=$(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt | sort)
-          if [ -z "$FILES" ]; then
-            echo "Ingen release-filer å sjekksumme."
-            exit 0
+          if [ -z "$(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print -quit)" ]; then
+            echo "FEIL: Ingen release-filer å sjekksumme." >&2
+            exit 1
           fi
-          sha256sum $FILES > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
           gh release upload "$TAG" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber

@@ -12,6 +12,7 @@ use image::GrayImage;
 pub const HAAR_MODEL_FILE: &str = "haarcascade_frontalface_default.xml";
 pub const HAAR_MODEL_URL: &str =
     "https://raw.githubusercontent.com/opencv/opencv/4.10.0/data/haarcascades/haarcascade_frontalface_default.xml";
+const MIN_MODEL_BYTES: usize = 128;
 const MAX_MODEL_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_DETECT_DIM: u32 = 900;
 
@@ -73,6 +74,30 @@ fn validate_model_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_haar_xml(xml: &str) -> Result<(), String> {
+    let trimmed = xml.trim();
+    if trimmed.len() < MIN_MODEL_BYTES || xml.len() as u64 > MAX_MODEL_BYTES {
+        return Err("Ugyldig størrelse på OpenCV Haar-kaskade XML.".into());
+    }
+    let Some(open_idx) = trimmed.find("<opencv_storage") else {
+        return Err("Nedlastet fil mangler <opencv_storage>-rot.".into());
+    };
+    let after_open = open_idx + "<opencv_storage".len();
+    if !matches!(
+        trimmed.as_bytes().get(after_open).copied(),
+        Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')
+    ) {
+        return Err("Ugyldig <opencv_storage>-tagg i Haar-kaskade.".into());
+    }
+    let Some(close_idx) = trimmed.rfind("</opencv_storage>") else {
+        return Err(" trunkert OpenCV Haar-kaskade (mangler </opencv_storage>).".trim().into());
+    };
+    if open_idx >= close_idx || !trimmed.contains("BOOST") {
+        return Err("Nedlastet fil er ikke en gyldig OpenCV Haar-kaskade.".into());
+    }
+    Ok(())
+}
+
 pub fn haar_model_path(models_dir: &Path) -> PathBuf {
     models_dir.join(HAAR_MODEL_FILE)
 }
@@ -89,13 +114,11 @@ pub fn download_haar_model(models_dir: &Path) -> Result<PathBuf, String> {
         MAX_MODEL_BYTES,
     )
     .map_err(|e| format!("Nedlasting av lokal ansiktsmodell feilet: {e}"))?;
-    if downloaded.is_empty() || downloaded.len() as u64 > MAX_MODEL_BYTES {
-        return Err("Modellfilen er større enn tillatt grense (2 MB).".into());
+    if downloaded.len() < MIN_MODEL_BYTES || downloaded.len() as u64 > MAX_MODEL_BYTES {
+        return Err("Modellfilen har ugyldig størrelse (må være mellom 128 B og 2 MB).".into());
     }
     let text = String::from_utf8(downloaded).map_err(|e| format!("Ugyldig UTF-8 i modellfil: {e}"))?;
-    if !text.contains("<opencv_storage>") || !text.contains("BOOST") {
-        return Err("Nedlastet fil er ikke en gyldig OpenCV Haar-kaskade.".into());
-    }
+    validate_haar_xml(&text)?;
     // Verifiser at parseren forstår modellen før den lagres.
     let _ = HaarCascade::parse_xml(&text)?;
 
@@ -162,14 +185,15 @@ fn collect_underscore_blocks(xml: &str) -> Vec<&str> {
 impl HaarCascade {
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let meta = fs::metadata(path).map_err(|e| format!("Kunne ikke lese modellfil: {e}"))?;
-        if meta.len() > MAX_MODEL_BYTES {
-            return Err("Modellfilen er for stor.".into());
+        if (meta.len() as usize) < MIN_MODEL_BYTES || meta.len() > MAX_MODEL_BYTES {
+            return Err("Modellfilen har ugyldig størrelse.".into());
         }
         let xml = fs::read_to_string(path).map_err(|e| format!("Kunne ikke lese modellfil: {e}"))?;
         Self::parse_xml(&xml)
     }
 
     pub fn parse_xml(xml: &str) -> Result<Self, String> {
+        validate_haar_xml(xml)?;
         let width: i32 = tag_value(xml, "width")
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| "Mangler <width> i Haar-kaskade.".to_string())?;
@@ -646,5 +670,26 @@ mod tests {
     fn validates_haar_download_url_allowlist() {
         assert!(validate_model_url(HAAR_MODEL_URL).is_ok());
         assert!(validate_model_url("https://evil.example/model.xml").is_err());
+    }
+
+    #[test]
+    fn rejects_empty_truncated_oversized_or_non_opencv_haar_xml() {
+        assert!(validate_haar_xml("").is_err());
+        assert!(validate_haar_xml("<opencv_storage>BOOST</opencv_storage>").is_err()); // below MIN_MODEL_BYTES
+        let truncated = format!(
+            "<opencv_storage><cascade><stageType>BOOST</stageType>{}",
+            " ".repeat(200)
+        );
+        assert!(validate_haar_xml(&truncated).is_err());
+        let wrong_root = format!(
+            "<lensdatabase version=\"2\">BOOST{}</lensdatabase>",
+            " ".repeat(200)
+        );
+        assert!(validate_haar_xml(&wrong_root).is_err());
+        let oversized = format!(
+            "<opencv_storage>BOOST{}</opencv_storage>",
+            "a".repeat(MAX_MODEL_BYTES as usize)
+        );
+        assert!(validate_haar_xml(&oversized).is_err());
     }
 }

@@ -321,14 +321,28 @@ pub fn insert_exif(jpeg: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Standard CRC-32 (IEEE 802.3) for PNG-chunks.
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+};
+
+/// Standard CRC-32 (IEEE 802.3) for PNG-chunks via 256-entry lookup table.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
-        }
+        let idx = ((crc ^ u32::from(b)) & 0xFF) as usize;
+        crc = (crc >> 8) ^ CRC32_TABLE[idx];
     }
     !crc
 }
@@ -658,8 +672,8 @@ pub fn insert_exif_avif(avif: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
 
 // ---------- Koding og skriving ----------
 
-pub(crate) fn srgb_icc_profile() -> Vec<u8> {
-    // Minimal, spec-compliant sRGB IEC61966-2.1 ICC v2.1 profile (D50 PCS, Bradford-adapted primaries).
+fn build_srgb_icc_profile() -> Vec<u8> {
+    // Minimal, spec-compliant sRGB IEC61966-2.1 ICC v2.1 profile (D50 PCS & wtpt, Bradford-adapted primaries, 1024-pt TRC).
     let s15f16 = |v: f64| -> [u8; 4] { ((v * 65536.0).round() as i32).to_be_bytes() };
     let xyz_tag = |x: f64, y: f64, z: f64| -> Vec<u8> {
         let mut b = Vec::with_capacity(20);
@@ -694,7 +708,7 @@ pub(crate) fn srgb_icc_profile() -> Vec<u8> {
         b
     };
     let srgb_trc_tag = || -> Vec<u8> {
-        let n = 256u32;
+        let n = 1024u32;
         let mut b = Vec::with_capacity(12 + n as usize * 2);
         b.extend_from_slice(b"curv");
         b.extend_from_slice(&[0, 0, 0, 0]);
@@ -712,7 +726,7 @@ pub(crate) fn srgb_icc_profile() -> Vec<u8> {
     let tags: Vec<(&[u8; 4], Vec<u8>)> = vec![
         (b"desc", desc_tag("sRGB IEC61966-2.1")),
         (b"cprt", text_tag("Public Domain")),
-        (b"wtpt", xyz_tag(0.95047, 1.0, 1.08883)),
+        (b"wtpt", xyz_tag(0.9642, 1.0, 0.8249)),
         (b"rXYZ", xyz_tag(0.43607, 0.22250, 0.01393)),
         (b"gXYZ", xyz_tag(0.38506, 0.71688, 0.09710)),
         (b"bXYZ", xyz_tag(0.14308, 0.06062, 0.71417)),
@@ -750,6 +764,11 @@ pub(crate) fn srgb_icc_profile() -> Vec<u8> {
     hdr.extend_from_slice(&table);
     hdr.extend_from_slice(&body);
     hdr
+}
+
+pub(crate) fn srgb_icc_profile() -> &'static Vec<u8> {
+    static SRGB_ICC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    SRGB_ICC.get_or_init(build_srgb_icc_profile)
 }
 
 fn insert_icc_jpeg(jpeg: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
@@ -813,7 +832,7 @@ fn encode_jpeg(meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) -> Result<(V
         None => (out, false),
     };
     let icc = srgb_icc_profile();
-    if let Some(with_icc) = insert_icc_jpeg(&bytes, &icc) {
+    if let Some(with_icc) = insert_icc_jpeg(&bytes, icc) {
         bytes = with_icc;
     }
     Ok((bytes, has_exif))
@@ -1233,5 +1252,66 @@ mod tests {
         assert_eq!(image::load_from_memory(&tif).expect("gyldig tiff").width(), 4);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crc32_lookup_table_matches_ieee_802_3_vector() {
+        assert_eq!(crc32(b""), 0x0000_0000);
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn srgb_icc_profile_uses_d50_wtpt_1024_monotonic_trc_and_oncelock_cache() {
+        let icc_a = srgb_icc_profile();
+        let icc_b = srgb_icc_profile();
+        assert!(std::ptr::eq(icc_a.as_ptr(), icc_b.as_ptr()), "srgb_icc_profile must be cached in OnceLock");
+        assert_eq!(u32::from_be_bytes(icc_a[0..4].try_into().unwrap()) as usize, icc_a.len());
+        assert_eq!(&icc_a[36..40], b"acsp");
+
+        // Header PCS illuminant (68..80) must be D50 (0.9642, 1.0, 0.8249) in s15Fixed16Number.
+        let s15f16 = |v: f64| -> i32 { (v * 65536.0).round() as i32 };
+        let pcs_x = i32::from_be_bytes(icc_a[68..72].try_into().unwrap());
+        let pcs_y = i32::from_be_bytes(icc_a[72..76].try_into().unwrap());
+        let pcs_z = i32::from_be_bytes(icc_a[76..80].try_into().unwrap());
+        assert_eq!((pcs_x, pcs_y, pcs_z), (s15f16(0.9642), s15f16(1.0), s15f16(0.8249)));
+
+        let tag_count = u32::from_be_bytes(icc_a[128..132].try_into().unwrap()) as usize;
+        let find_tag = |sig: &[u8; 4]| -> &[u8] {
+            for i in 0..tag_count {
+                let base = 132 + i * 12;
+                if &icc_a[base..base + 4] == sig {
+                    let off = u32::from_be_bytes(icc_a[base + 4..base + 8].try_into().unwrap()) as usize;
+                    let len = u32::from_be_bytes(icc_a[base + 8..base + 12].try_into().unwrap()) as usize;
+                    return &icc_a[off..off + len];
+                }
+            }
+            panic!("missing ICC tag {:?}", std::str::from_utf8(sig));
+        };
+
+        // wtpt must match PCS D50 (0.9642, 1.0, 0.8249), not D65.
+        let wtpt = find_tag(b"wtpt");
+        assert_eq!(&wtpt[0..4], b"XYZ ");
+        let wx = i32::from_be_bytes(wtpt[8..12].try_into().unwrap());
+        let wy = i32::from_be_bytes(wtpt[12..16].try_into().unwrap());
+        let wz = i32::from_be_bytes(wtpt[16..20].try_into().unwrap());
+        assert_eq!((wx, wy, wz), (pcs_x, pcs_y, pcs_z));
+
+        // rTRC / gTRC / bTRC must have 1024 strictly monotonically increasing 16-bit entries [0..=65535].
+        for sig in [b"rTRC", b"gTRC", b"bTRC"] {
+            let trc = find_tag(sig);
+            assert_eq!(&trc[0..4], b"curv");
+            let count = u32::from_be_bytes(trc[8..12].try_into().unwrap()) as usize;
+            assert_eq!(count, 1024);
+            assert_eq!(trc.len(), 12 + 1024 * 2);
+            let entries: Vec<u16> = trc[12..]
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            assert_eq!(entries[0], 0);
+            assert_eq!(*entries.last().unwrap(), 65535);
+            for pair in entries.windows(2) {
+                assert!(pair[0] < pair[1], "TRC curve not strictly monotonic: {} >= {}", pair[0], pair[1]);
+            }
+        }
     }
 }

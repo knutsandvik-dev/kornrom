@@ -2,7 +2,7 @@
 //! No active database is modified by this module yet.
 
 use std::path::Path;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 /// Flush parent directory metadata so renames/creations are crash-durable on POSIX.
 pub(crate) fn sync_parent_dir(path: &Path) -> Result<(), String> {
@@ -54,11 +54,10 @@ pub fn validate_backup(path: &Path) -> Result<(), String> {
 
     check_sqlite_integrity(&db)?;
 
-    let fk_err: Option<String> = db.query_row(
-        "PRAGMA foreign_key_check",
-        [],
-        |row| row.get::<_, String>(0),
-    ).ok();
+    let fk_err: Option<String> = db
+        .query_row("PRAGMA foreign_key_check", [], |row| row.get::<_, String>(0))
+        .optional()
+        .map_err(|e| format!("SQLite foreign_key_check feilet: {e}"))?;
     if let Some(table) = fk_err {
         return Err(format!("SQLite foreign_key_check feilet i tabell: {table}"));
     }
@@ -115,6 +114,42 @@ mod tests {
         let path = test_path();
 
         assert!(validate_backup(&path).is_err());
+    }
+
+    #[test]
+    fn rejects_foreign_key_violations_and_propagates_fk_sql_errors() {
+        // 1. Orphan foreign key row -> returns table violation error.
+        let orphan_path = test_path();
+        let db = Connection::open(&orphan_path).unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE roots(id INTEGER PRIMARY KEY);
+             CREATE TABLE files(id INTEGER PRIMARY KEY, root_id INTEGER NOT NULL REFERENCES roots(id));
+             INSERT INTO files VALUES (1, 999);",
+        )
+        .unwrap();
+        drop(db);
+        let err = validate_backup(&orphan_path).unwrap_err();
+        assert!(err.contains("files"), "expected FK table name in error, got: {err}");
+        std::fs::remove_file(&orphan_path).unwrap();
+
+        // 2. Dangling parent table in FK schema -> PRAGMA integrity_check returns 'ok',
+        //    but PRAGMA foreign_key_check raises an SQL error ('no such table') which must propagate!
+        let broken_fk_path = test_path();
+        let db = Connection::open(&broken_fk_path).unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES nonexistent_parent(id));
+             INSERT INTO child VALUES (1, 42);",
+        )
+        .unwrap();
+        drop(db);
+        let err = validate_backup(&broken_fk_path).unwrap_err();
+        assert!(
+            err.contains("foreign_key_check"),
+            "expected foreign_key_check SQL error propagation, got: {err}"
+        );
+        std::fs::remove_file(&broken_fk_path).unwrap();
     }
 }
 

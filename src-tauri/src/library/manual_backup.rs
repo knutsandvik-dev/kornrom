@@ -136,8 +136,13 @@ fn create_manual_in_dir(source: &Path, backup_dir: &Path) -> Result<BackupInfo, 
     describe_backup(&target)
 }
 
-fn queue_restore_checked(backup_dir: &Path, data_dir: &Path, name: &str) -> Result<(), String> {
-    if !PRODUCTION_RESTORE_ENABLED {
+fn queue_restore_checked_with_gate(
+    backup_dir: &Path,
+    data_dir: &Path,
+    name: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    if !enabled {
         return Err("Gjenoppretting er deaktivert i denne bygningen".into());
     }
     let paths = RestorePaths::in_dir(data_dir);
@@ -153,6 +158,10 @@ fn queue_restore_checked(backup_dir: &Path, data_dir: &Path, name: &str) -> Resu
     queue_restore(backup_dir, data_dir, name)?;
     sync_parent_dir(&paths.request)?;
     Ok(())
+}
+
+fn queue_restore_checked(backup_dir: &Path, data_dir: &Path, name: &str) -> Result<(), String> {
+    queue_restore_checked_with_gate(backup_dir, data_dir, name, PRODUCTION_RESTORE_ENABLED)
 }
 
 #[tauri::command]
@@ -300,10 +309,15 @@ mod tests {
         drop(db);
 
         let info = create_manual_in_dir(&active, &backup_dir).unwrap();
-        queue_restore_checked(&backup_dir, &data_dir, &info.name).unwrap();
+        // Production release gate blocks queueing when PRODUCTION_RESTORE_ENABLED is false.
+        assert!(!PRODUCTION_RESTORE_ENABLED);
+        assert!(queue_restore_checked(&backup_dir, &data_dir, &info.name).is_err());
+        assert!(!data_dir.join("pending-catalog-restore.txt").exists());
+
+        queue_restore_checked_with_gate(&backup_dir, &data_dir, &info.name, true).unwrap();
         assert!(data_dir.join("pending-catalog-restore.txt").is_file());
         // Cannot queue a second one while one is pending.
-        assert!(queue_restore_checked(&backup_dir, &data_dir, &info.name).is_err());
+        assert!(queue_restore_checked_with_gate(&backup_dir, &data_dir, &info.name, true).is_err());
 
         // Active catalog untouched until clean startup.
         let check = Connection::open(&active).unwrap();
@@ -333,7 +347,7 @@ mod tests {
         assert!(auto_path.exists());
 
         let manual = create_manual_in_dir(&active, &backup_dir).unwrap();
-        queue_restore_checked(&backup_dir, &data_dir, &manual.name).unwrap();
+        queue_restore_checked_with_gate(&backup_dir, &data_dir, &manual.name, true).unwrap();
         assert!(delete_manual_in_dir(&backup_dir, &data_dir, &manual.name).is_err());
         assert!(backup_dir.join(&manual.name).exists());
 

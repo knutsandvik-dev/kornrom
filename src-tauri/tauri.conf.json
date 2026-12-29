@@ -41,7 +41,8 @@
     "copyright": "© 2026 Knut Sandvik",
     "longDescription": "Skimre er en lokal, ikke-destruktiv fotoplattform for RAW-redigering, bildekatalog, analog negativkonvertering og trykkeklar layout — uten abonnement.",
     "resources": [
-      "THIRD_PARTY_NOTICES.md"
+      "THIRD_PARTY_NOTICES.md",
+      "licenses/*"
     ],
     "macOS": {
       "signingIdentity": "-",

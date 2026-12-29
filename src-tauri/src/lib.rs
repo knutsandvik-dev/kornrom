@@ -200,6 +200,12 @@ fn read_external_negative_file(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+fn checkpoint_wal_truncate(conn: &rusqlite::Connection) -> rusqlite::Result<(i64, i64, i64)> {
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })
+}
+
 #[cfg(test)]
 mod launch_tests {
     use super::*;
@@ -219,6 +225,26 @@ mod launch_tests {
             None
         );
     }
+
+    #[test]
+    fn wal_checkpoint_truncate_reports_busy_log_and_checkpointed() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("skimre-wal-ckpt-{}-{stamp}.sqlite", std::process::id()));
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+        conn.execute_batch("CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (1);").unwrap();
+        let (busy, log, checkpointed) = checkpoint_wal_truncate(&conn).unwrap();
+        assert_eq!(busy, 0);
+        assert!(log >= 0);
+        assert_eq!(checkpointed, log);
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -237,7 +263,29 @@ pub fn run() {
             let default_doc_dir = app.path().document_dir()?;
             let backups = app_config::resolve_backup_dir_from(&restore_data_dir, &default_doc_dir);
             let backup_keep = app_config::load_from_dir(&restore_data_dir).auto_backup_keep;
-            let _restore_decision = library::startup_restore::run_on_startup_in(&restore_data_dir, &backups);
+            let restore_decision = library::startup_restore::run_on_startup_in(&restore_data_dir, &backups);
+            if let library::startup_restore::StartupDecision::ManualReview(ref reason) = restore_decision {
+                eprintln!(
+                    "[kornrom] ADVARSEL: gjenoppretting krever manuell kontroll ved oppstart: {reason}"
+                );
+                match library::startup_restore::recover_missing_active_on_manual_review(&restore_data_dir) {
+                    Ok(true) => {
+                        eprintln!(
+                            "[kornrom] Gjenopprettet manglende katalog.sqlite fra katalog-restore-moved.sqlite (forensisk kopi beholdt)"
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        eprintln!(
+                            "[kornrom] KRITISK: kunne ikke gjenopprette manglende katalog.sqlite etter avbrutt bytte: {err}"
+                        );
+                        return Err(std::io::Error::other(format!(
+                            "Avbrutt katalogbytte krever manuell kontroll og kunne ikke gjenopprettes automatisk: {err}"
+                        ))
+                        .into());
+                    }
+                }
+            }
             eprintln!("[kornrom] E7 P2 restore diagnostic: {}", library::startup_restore::diagnose_after_startup(&restore_data_dir));
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
@@ -486,8 +534,26 @@ pub fn run() {
                         match result {
                             Ok(()) => {
                                 // Flush committed WAL frames so next-startup restore sees a clean catalog.
-                                if let Ok(conn) = library.db.try_lock() {
-                                    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
+                                {
+                                    let conn = library.lock_db();
+                                    match checkpoint_wal_truncate(&conn) {
+                                        Ok((busy, log, checkpointed)) => {
+                                            e7_shutdown_diagnostic(&format!(
+                                                "wal_checkpoint(TRUNCATE) busy={busy} log={log} checkpointed={checkpointed}"
+                                            ));
+                                            if busy != 0 || log < 0 || checkpointed < log {
+                                                eprintln!(
+                                                    "[kornrom] ADVARSEL: PRAGMA wal_checkpoint(TRUNCATE) ufullstendig ved avslutning (busy={busy}, log={log}, checkpointed={checkpointed})"
+                                                );
+                                            }
+                                        }
+                                        Err(e) => {
+                                            e7_shutdown_diagnostic(&format!("wal_checkpoint(TRUNCATE) failed: {e}"));
+                                            eprintln!(
+                                                "[kornrom] ADVARSEL: PRAGMA wal_checkpoint(TRUNCATE) feilet ved avslutning: {e}"
+                                            );
+                                        }
+                                    }
                                 }
                                 e7_shutdown_diagnostic("background workers confirmed; requesting exit");
                                 completed_worker.store(true, std::sync::atomic::Ordering::SeqCst);

@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::Manager;
 use super::startup_restore::{startup_decision, RestorePaths, StartupDecision};
 
-pub const PRODUCTION_RESTORE_ENABLED: bool = true;
+pub const PRODUCTION_RESTORE_ENABLED: bool = false;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,8 +16,9 @@ pub struct RestoreWorkflow {
     pub safeguards: Vec<String>,
 }
 
-fn describe(paths: &RestorePaths) -> RestoreWorkflow {
-    let (phase, next_step) = match startup_decision(paths) {
+fn describe_with_gate(paths: &RestorePaths, enabled: bool) -> RestoreWorkflow {
+    let decision = startup_decision(paths);
+    let (phase, next_step) = match &decision {
         StartupDecision::NoPending => ("idle", "Velg en backup for å kontrollere eller gjenopprette"),
         StartupDecision::Queued(_) => ("queued", "Start LUMORA på nytt for å fullføre gjenopprettingen"),
         StartupDecision::InspectPrepared => ("prepared", "Klargjort – byttes ut ved neste rene oppstart"),
@@ -25,8 +26,8 @@ fn describe(paths: &RestorePaths) -> RestoreWorkflow {
     };
     RestoreWorkflow {
         phase: phase.into(),
-        can_queue: PRODUCTION_RESTORE_ENABLED && matches!(startup_decision(paths), StartupDecision::NoPending),
-        can_replace: PRODUCTION_RESTORE_ENABLED,
+        can_queue: enabled && matches!(decision, StartupDecision::NoPending),
+        can_replace: enabled,
         next_step: next_step.into(),
         safeguards: vec![
             "Tar alltid en verifisert sikkerhetskopi av nåværende katalog før bytte".into(),
@@ -34,6 +35,10 @@ fn describe(paths: &RestorePaths) -> RestoreWorkflow {
             "Ruller automatisk tilbake ved feil og sletter aldri originale kopier".into(),
         ],
     }
+}
+
+fn describe(paths: &RestorePaths) -> RestoreWorkflow {
+    describe_with_gate(paths, PRODUCTION_RESTORE_ENABLED)
 }
 
 #[tauri::command]
@@ -48,23 +53,36 @@ pub async fn get_restore_workflow(app: tauri::AppHandle) -> Result<RestoreWorkfl
 mod tests {
     use super::*;
     #[test]
+    fn production_restore_release_gate_is_disabled() {
+        assert!(!PRODUCTION_RESTORE_ENABLED);
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-release-gate-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let workflow = describe(&RestorePaths::in_dir(&base));
+        assert!(!workflow.can_queue);
+        assert!(!workflow.can_replace);
+        let _ = std::fs::remove_dir_all(base);
+    }
+    #[test]
     fn workflow_blocks_queueing_when_pending_request_exists() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let base = std::env::temp_dir().join(format!("kornrom-phase7-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(base.join("pending-catalog-restore.txt"), b"missing.sqlite").unwrap();
-        let workflow = describe(&RestorePaths::in_dir(&base));
+        let workflow = describe_with_gate(&RestorePaths::in_dir(&base), true);
         assert!(!workflow.can_queue);
-        assert_eq!(workflow.can_replace, PRODUCTION_RESTORE_ENABLED);
+        assert!(workflow.can_replace);
+        let prod_workflow = describe(&RestorePaths::in_dir(&base));
+        assert!(!prod_workflow.can_queue);
+        assert_eq!(prod_workflow.can_replace, PRODUCTION_RESTORE_ENABLED);
         let _ = std::fs::remove_dir_all(base);
     }
     #[test]
     fn workflow_enables_queueing_when_idle() {
-        assert!(PRODUCTION_RESTORE_ENABLED);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let base = std::env::temp_dir().join(format!("kornrom-workflow-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
-        let workflow = describe(&RestorePaths::in_dir(&base));
+        let workflow = describe_with_gate(&RestorePaths::in_dir(&base), true);
         assert!(workflow.can_queue);
         assert!(workflow.can_replace);
         let _ = std::fs::remove_dir_all(base);

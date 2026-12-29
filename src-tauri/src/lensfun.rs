@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const LENSFUN_RAW_BASE: &str =
-    "https://raw.githubusercontent.com/lensfun/lensfun/master/data/db/";
+    "https://raw.githubusercontent.com/lensfun/lensfun/v0.3.4/data/db/";
+const MIN_LENSFUN_XML_BYTES: usize = 64;
+const MAX_LENSFUN_XML_BYTES: usize = 2_097_152;
 
 /// Allowlist av offisielle Lensfun XML-filer som kan lastes ned.
 const LENSFUN_DB_FILES: &[&str] = &[
@@ -807,6 +809,34 @@ pub fn match_lens_profile(
     })
 }
 
+pub fn validate_lensfun_xml(xml: &str) -> Result<Vec<LensProfile>, String> {
+    let trimmed = xml.trim();
+    if trimmed.len() < MIN_LENSFUN_XML_BYTES || xml.len() > MAX_LENSFUN_XML_BYTES {
+        return Err("Ugyldig størrelse på Lensfun XML-fil.".into());
+    }
+    let Some(open_idx) = trimmed.find("<lensdatabase") else {
+        return Err("Lensfun XML mangler <lensdatabase>-rot.".into());
+    };
+    let after_open = open_idx + "<lensdatabase".len();
+    if !matches!(
+        trimmed.as_bytes().get(after_open).copied(),
+        Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')
+    ) {
+        return Err("Ugyldig <lensdatabase>-tagg i Lensfun XML.".into());
+    }
+    let Some(close_idx) = trimmed.rfind("</lensdatabase>") else {
+        return Err("Trunkert Lensfun XML (mangler </lensdatabase>).".into());
+    };
+    if open_idx >= close_idx {
+        return Err("Ugyldig struktur i Lensfun XML.".into());
+    }
+    let parsed = parse_lensfun_xml(xml);
+    if parsed.is_empty() {
+        return Err("Lensfun XML inneholder ingen gyldige objektivprofiler.".into());
+    }
+    Ok(parsed)
+}
+
 fn load_profiles_from_dir(dir: &Path) -> (Vec<LensProfile>, usize) {
     let mut all = parse_lensfun_xml(BUILTIN_LENSFUN_XML);
     let mut seen: HashMap<String, usize> = all
@@ -824,9 +854,17 @@ fn load_profiles_from_dir(dir: &Path) -> (Vec<LensProfile>, usize) {
             .collect();
         paths.sort();
         for path in paths {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file()
+                || (meta.len() as usize) < MIN_LENSFUN_XML_BYTES
+                || (meta.len() as usize) > MAX_LENSFUN_XML_BYTES
+            {
+                continue;
+            }
             if let Ok(xml) = fs::read_to_string(&path) {
-                let parsed = parse_lensfun_xml(&xml);
-                if !parsed.is_empty() {
+                if let Ok(parsed) = validate_lensfun_xml(&xml) {
                     downloaded_files += 1;
                     for p in parsed {
                         if let Some(&idx) = seen.get(&p.norm_name) {
@@ -859,13 +897,16 @@ fn get_or_load(app: &tauri::AppHandle, force_reload: bool) -> Result<(PathBuf, V
 }
 
 fn fetch_db_file(file_name: &str) -> Result<String, String> {
+    if !LENSFUN_DB_FILES.contains(&file_name) {
+        return Err(format!("Ukjent Lensfun-fil avvist: {file_name}"));
+    }
     let url = format!("{LENSFUN_RAW_BASE}{file_name}");
     crate::net::https_get_text(
         &url,
         &[("User-Agent", "Skimre")],
         Duration::from_secs(15),
         3,
-        2_097_152,
+        MAX_LENSFUN_XML_BYTES as u64,
     )
     .map_err(|e| format!("Nedlasting feilet for {file_name}: {e}"))
 }
@@ -890,12 +931,20 @@ pub async fn lensfun_update_db(app: tauri::AppHandle) -> Result<LensfunStatus, S
         let mut ok_count = 0usize;
         for file_name in LENSFUN_DB_FILES {
             if let Ok(xml) = fetch_db_file(file_name) {
-                if xml.contains("<lensdatabase") {
+                if validate_lensfun_xml(&xml).is_ok() {
                     let target = dir_clone.join(file_name);
                     let tmp = dir_clone.join(format!("{file_name}.tmp"));
-                    if fs::write(&tmp, xml.as_bytes()).is_ok() {
-                        let _ = fs::rename(&tmp, &target);
+                    let write_ok = std::fs::File::create(&tmp)
+                        .and_then(|mut f| {
+                            use std::io::Write;
+                            f.write_all(xml.as_bytes())?;
+                            f.sync_all()
+                        })
+                        .and_then(|()| fs::rename(&tmp, &target));
+                    if write_ok.is_ok() {
                         ok_count += 1;
+                    } else {
+                        let _ = fs::remove_file(&tmp);
                     }
                 }
             }
@@ -1008,5 +1057,45 @@ mod tests {
         assert!((mid.a - 0.01).abs() < 1e-6);
         assert!((mid.b - -0.02).abs() < 1e-6);
         assert!((mid.c - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pins_stable_lensfun_ref_and_validates_xml_bounds_and_tags() {
+        assert!(LENSFUN_RAW_BASE.starts_with("https://raw.githubusercontent.com/lensfun/lensfun/v"));
+        assert!(!LENSFUN_RAW_BASE.contains("/master/"));
+        assert!(validate_lensfun_xml(BUILTIN_LENSFUN_XML).is_ok());
+
+        // Empty / below minimum size
+        assert!(validate_lensfun_xml("").is_err());
+        assert!(validate_lensfun_xml("<lensdatabase></lensdatabase>").is_err());
+
+        // Truncated (missing closing </lensdatabase>)
+        let truncated = r#"
+        <lensdatabase version="2">
+          <lens>
+            <maker>Sony</maker>
+            <model>FE 50mm f/1.8</model>
+            <calibration>
+              <distortion model="ptlens" focal="50" a="0.003" b="-0.014" c="0.004"/>
+            </calibration>
+          </lens>
+        "#;
+        assert!(validate_lensfun_xml(truncated).is_err());
+
+        // Wrong root tag
+        let wrong_root = format!("<opencv_storage>{}</opencv_storage>", " ".repeat(120));
+        assert!(validate_lensfun_xml(&wrong_root).is_err());
+
+        // Valid wrapper tags but zero valid <lens> calibrations
+        let empty_db = format!("<lensdatabase version=\"2\">{}</lensdatabase>", " ".repeat(120));
+        assert!(validate_lensfun_xml(&empty_db).is_err());
+
+        // Oversized (> 2 MiB)
+        let oversized = format!(
+            "<lensdatabase version=\"2\">{}<!-- {} --></lensdatabase>",
+            BUILTIN_LENSFUN_XML,
+            "x".repeat(MAX_LENSFUN_XML_BYTES)
+        );
+        assert!(validate_lensfun_xml(&oversized).is_err());
     }
 }
