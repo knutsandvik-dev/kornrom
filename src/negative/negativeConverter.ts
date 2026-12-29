@@ -1,9 +1,10 @@
 import { getNegativeRoll, getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
 import { enqueueNegativeSave, type SaveProgressFn } from './negativeSaveQueue';
 import { applyLookToRollSidecars } from './negativeSidecarBatch';
-import { getAppConfig } from '../api';
+import { getAppConfig, thumbUrlById } from '../api';
 import { openNegativeBatchExport } from './negativeBatchExport';
-import { t } from '../i18n';
+import { getLocale, t } from '../i18n';
+import { RAW_EXTENSIONS } from '../library/query';
 import { applyHealSpots } from './negativeHeal';
 import { createHealPanel } from './negativeHealUi';
 import { renderNegativeHistoryList } from './negativeHistoryUi';
@@ -175,19 +176,464 @@ export interface NegativeOpenOptions {
   initialBlob?: { blob: Blob; fileName: string };
 }
 
+const RAW_FILE_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
+export function isRawNegativeFileName(fileName: string): boolean {
+  return RAW_FILE_RE.test(fileName);
+}
+export const FAST_PREVIEW_MAX_SIDE = 960;
+export const FAST_SETTLE_MS = 140;
+
+const FAST_SRGB_LUT_N = 4096;
+const FAST_SRGB_LUT = (() => {
+  const lut = new Uint8Array(FAST_SRGB_LUT_N);
+  for (let k = 0; k < FAST_SRGB_LUT_N; k++) {
+    const linear = k / (FAST_SRGB_LUT_N - 1);
+    const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
+    lut[k] = Math.round(srgb * 255);
+  }
+  return lut;
+})();
+
+function makeImageDataCompat(data: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): ImageData {
+  if (typeof ImageData !== 'undefined') return new ImageData(data, width, height);
+  return { data, width, height, colorSpace: 'srgb' } as unknown as ImageData;
+}
+
+/**
+ * Downsamples loaded full preview buffers (~2400px) once per image into a ~960px max-side
+ * linear + sRGB cache used during continuous slider drag (`PERF-14`).
+ * Returns `null` when the image already fits within `maxSide`.
+ */
+export function buildDownsampledPreviewBuffers(
+  src: { width: number; height: number; data: Uint8ClampedArray },
+  lin: LinearRgb | null,
+  maxSide = FAST_PREVIEW_MAX_SIDE,
+): { source: ImageData; rawLinear: LinearRgb | null } | null {
+  const sw = src.width, sh = src.height;
+  if (sw < 1 || sh < 1 || maxSide < 1 || Math.max(sw, sh) <= maxSide) return null;
+  const scale = maxSide / Math.max(sw, sh);
+  const fw = Math.max(1, Math.round(sw * scale));
+  const fh = Math.max(1, Math.round(sh * scale));
+  if (fw >= sw && fh >= sh) return null;
+  const sx = sw / fw;
+  const sy = sh / fh;
+  const fastBytes = new Uint8ClampedArray(fw * fh * 4);
+  if (lin && lin.width === sw && lin.height === sh) {
+    const fastLin = new Float32Array(fw * fh * 3);
+    const ldata = lin.data;
+    for (let oy = 0; oy < fh; oy++) {
+      const y0 = Math.min(sh - 1, Math.floor(oy * sy));
+      const y1 = Math.max(y0 + 1, Math.min(sh, Math.floor((oy + 1) * sy)));
+      for (let ox = 0; ox < fw; ox++) {
+        const x0 = Math.min(sw - 1, Math.floor(ox * sx));
+        const x1 = Math.max(x0 + 1, Math.min(sw, Math.floor((ox + 1) * sx)));
+        let r = 0, g = 0, b = 0;
+        for (let y = y0; y < y1; y++) {
+          let idx = (y * sw + x0) * 3;
+          for (let x = x0; x < x1; x++, idx += 3) {
+            r += ldata[idx]!;
+            g += ldata[idx + 1]!;
+            b += ldata[idx + 2]!;
+          }
+        }
+        const invN = 1 / ((y1 - y0) * (x1 - x0));
+        const lr = r * invN, lg = g * invN, lb = b * invN;
+        const oi = oy * fw + ox;
+        const li = oi * 3, bi = oi * 4;
+        fastLin[li] = lr;
+        fastLin[li + 1] = lg;
+        fastLin[li + 2] = lb;
+        fastBytes[bi] = lr <= 0 ? 0 : FAST_SRGB_LUT[lr >= 1 ? FAST_SRGB_LUT_N - 1 : (lr * (FAST_SRGB_LUT_N - 1) + 0.5) | 0]!;
+        fastBytes[bi + 1] = lg <= 0 ? 0 : FAST_SRGB_LUT[lg >= 1 ? FAST_SRGB_LUT_N - 1 : (lg * (FAST_SRGB_LUT_N - 1) + 0.5) | 0]!;
+        fastBytes[bi + 2] = lb <= 0 ? 0 : FAST_SRGB_LUT[lb >= 1 ? FAST_SRGB_LUT_N - 1 : (lb * (FAST_SRGB_LUT_N - 1) + 0.5) | 0]!;
+        fastBytes[bi + 3] = 255;
+      }
+    }
+    return {
+      source: makeImageDataCompat(fastBytes, fw, fh),
+      rawLinear: { width: fw, height: fh, data: fastLin },
+    };
+  }
+  const sdata = src.data;
+  for (let oy = 0; oy < fh; oy++) {
+    const y0 = Math.min(sh - 1, Math.floor(oy * sy));
+    const y1 = Math.max(y0 + 1, Math.min(sh, Math.floor((oy + 1) * sy)));
+    for (let ox = 0; ox < fw; ox++) {
+      const x0 = Math.min(sw - 1, Math.floor(ox * sx));
+      const x1 = Math.max(x0 + 1, Math.min(sw, Math.floor((ox + 1) * sx)));
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let y = y0; y < y1; y++) {
+        let idx = (y * sw + x0) * 4;
+        for (let x = x0; x < x1; x++, idx += 4) {
+          r += sdata[idx]!;
+          g += sdata[idx + 1]!;
+          b += sdata[idx + 2]!;
+          a += sdata[idx + 3]!;
+        }
+      }
+      const invN = 1 / ((y1 - y0) * (x1 - x0));
+      const bi = (oy * fw + ox) * 4;
+      fastBytes[bi] = Math.round(r * invN);
+      fastBytes[bi + 1] = Math.round(g * invN);
+      fastBytes[bi + 2] = Math.round(b * invN);
+      fastBytes[bi + 3] = Math.round(a * invN);
+    }
+  }
+  return { source: makeImageDataCompat(fastBytes, fw, fh), rawLinear: null };
+}
+
+/**
+ * Exact output canvas dimensions and 2D affine matrix (`drawGeometry` equivalent)
+ * for full-resolution `(srcW, srcH)` so overlays and pipettes remain 100% invariant
+ * while fast preview renders from `~960px` buffers.
+ */
+export function computeFullGeometryTransform(
+  srcW: number,
+  srcH: number,
+  g: Geometry,
+): { w: number; h: number; a: number; b: number; c: number; d: number; e: number; f: number } {
+  const turns = ((g.quarterTurns % 4) + 4) % 4;
+  const rotated = turns % 2 !== 0;
+  const rw = rotated ? srcH : srcW;
+  const rh = rotated ? srcW : srcH;
+  const angle = (g.straighten * Math.PI) / 180;
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  const w = Math.ceil(Math.abs(rw * ca) + Math.abs(rh * sa));
+  const h = Math.ceil(Math.abs(rw * sa) + Math.abs(rh * ca));
+  const sx = g.mirrorX ? -1 : 1;
+  const sy = g.mirrorY ? -1 : 1;
+  const ct = [1, 0, -1, 0][turns]!;
+  const st = [0, 1, 0, -1][turns]!;
+  const m00 = sx * ct;
+  const m10 = sy * st;
+  const m01 = -sx * st;
+  const m11 = sy * ct;
+  return {
+    w,
+    h,
+    a: ca * m00 - sa * m10,
+    b: sa * m00 + ca * m10,
+    c: ca * m01 - sa * m11,
+    d: sa * m01 + ca * m11,
+    e: w / 2,
+    f: h / 2,
+  };
+}
+
+export interface FastSettleScheduler {
+  schedule: (fast?: boolean) => void;
+  settleNow: () => boolean;
+  cancel: () => void;
+  isFastPending: () => boolean;
+}
+
+export function createFastSettleScheduler(opts: {
+  onRender: (fast: boolean) => void;
+  normalDebounceMs?: number;
+  fastThrottleMs?: number;
+  settleMs?: number;
+  setTimer?: (fn: () => void, ms: number) => number;
+  clearTimer?: (id: number) => void;
+}): FastSettleScheduler {
+  const normalMs = opts.normalDebounceMs ?? 35;
+  const fastMs = opts.fastThrottleMs ?? 25;
+  const settleMs = opts.settleMs ?? FAST_SETTLE_MS;
+  const setTimer = opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms) as unknown as number);
+  const clearTimer = opts.clearTimer ?? ((id) => { globalThis.clearTimeout(id); });
+  let jobId = 0;
+  let settleId = 0;
+  let interacting = false;
+  let lastFast = false;
+
+  return {
+    schedule(fast = false): void {
+      if (!fast) {
+        if (settleId) { clearTimer(settleId); settleId = 0; }
+        if (jobId) { clearTimer(jobId); jobId = 0; }
+        interacting = false;
+        jobId = setTimer(() => {
+          jobId = 0;
+          lastFast = false;
+          opts.onRender(false);
+        }, normalMs);
+        return;
+      }
+      interacting = true;
+      if (settleId) clearTimer(settleId);
+      settleId = setTimer(() => {
+        settleId = 0;
+        if (jobId) { clearTimer(jobId); jobId = 0; }
+        interacting = false;
+        lastFast = false;
+        opts.onRender(false);
+      }, settleMs);
+      if (!jobId) {
+        jobId = setTimer(() => {
+          jobId = 0;
+          if (!interacting) return;
+          lastFast = true;
+          opts.onRender(true);
+        }, fastMs);
+      }
+    },
+    settleNow(): boolean {
+      if (!interacting && !settleId && !lastFast) return false;
+      if (settleId) { clearTimer(settleId); settleId = 0; }
+      if (jobId) { clearTimer(jobId); jobId = 0; }
+      interacting = false;
+      lastFast = false;
+      opts.onRender(false);
+      return true;
+    },
+    cancel(): void {
+      if (settleId) { clearTimer(settleId); settleId = 0; }
+      if (jobId) { clearTimer(jobId); jobId = 0; }
+      interacting = false;
+      lastFast = false;
+    },
+    isFastPending(): boolean {
+      return interacting || settleId !== 0 || lastFast;
+    },
+  };
+}
+
+export interface NegativeSaveGuard {
+  writeSidecar: () => Promise<void>;
+  flushActive: () => Promise<void>;
+  flushBeforeNavigate: (forceWriteForRoll?: boolean) => Promise<boolean>;
+  markEdited: () => void;
+  markSavedOrExported: () => void;
+  resetClean: () => void;
+  dispose: () => void;
+  isNonRawDirty: () => boolean;
+  isSidecarDirty: () => boolean;
+}
+
+export function createNegativeSaveGuard(opts: {
+  getRaw: () => { fileId: number; fileName: string } | undefined;
+  hasSource: () => boolean;
+  isDialogOpen: () => boolean;
+  isApplyingStored: () => boolean;
+  isSidecarEnabled: () => boolean;
+  getSidecarLoadError: () => unknown;
+  serializePayload: () => string;
+  saveSidecarIpc: (fileId: number, json: string) => Promise<void>;
+  onSidecarStatus: (state: 'pending' | 'saving' | 'saved' | 'cantSave' | 'error', err?: unknown) => void;
+  confirmSidecarFailure: (err: unknown) => Promise<boolean>;
+  confirmNonRawDiscard: () => Promise<boolean>;
+  debounceMs?: number;
+  setTimer?: (fn: () => void, ms: number) => number;
+  clearTimer?: (id: number) => void;
+}): NegativeSaveGuard {
+  const debounceMs = opts.debounceMs ?? 900;
+  const setTimer = opts.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms) as unknown as number);
+  const clearTimer = opts.clearTimer ?? ((id) => { globalThis.clearTimeout(id); });
+  let sidecarTimer = 0;
+  let sidecarQueue: Promise<void> = Promise.resolve();
+  let sidecarInFlight = 0;
+  let sidecarError: unknown = null;
+  let sidecarDirty = false;
+  let sidecarGen = 0;
+  let nonRawDirty = false;
+
+  const writeSidecar = (): Promise<void> => {
+    const raw = opts.getRaw();
+    if (!raw || !opts.hasSource() || !opts.isSidecarEnabled() || opts.isApplyingStored()) {
+      return Promise.resolve();
+    }
+    const fileId = raw.fileId;
+    const gen = sidecarGen;
+    const json = opts.serializePayload();
+    opts.onSidecarStatus('saving');
+    const performSave = async (): Promise<void> => {
+      await opts.saveSidecarIpc(fileId, json);
+      sidecarError = null;
+      if (gen === sidecarGen) sidecarDirty = false;
+      opts.onSidecarStatus('saved');
+    };
+    const onSaveError = (err: unknown): never => {
+      sidecarError = err;
+      opts.onSidecarStatus('error', err);
+      throw err;
+    };
+    sidecarInFlight++;
+    // Dispatch IPC synchronously when no earlier write is in flight (critical for pagehide/beforeunload).
+    const job = (sidecarInFlight === 1
+      ? performSave().catch(onSaveError)
+      : sidecarQueue.catch(() => {}).then(performSave).catch(onSaveError)
+    ).finally(() => {
+      sidecarInFlight--;
+    });
+    sidecarQueue = job;
+    return job;
+  };
+
+  return {
+    writeSidecar,
+    flushActive(): Promise<void> {
+      if (!opts.isDialogOpen() || !opts.getRaw()) return Promise.resolve();
+      if (sidecarTimer) {
+        clearTimer(sidecarTimer);
+        sidecarTimer = 0;
+        return writeSidecar().catch(() => {});
+      }
+      if (sidecarDirty || sidecarError !== null) {
+        return writeSidecar().catch(() => {});
+      }
+      return sidecarQueue.catch(() => {});
+    },
+    async flushBeforeNavigate(forceWriteForRoll = false): Promise<boolean> {
+      if (sidecarTimer) {
+        clearTimer(sidecarTimer);
+        sidecarTimer = 0;
+      }
+      if (!opts.hasSource()) return true;
+      const raw = opts.getRaw();
+      if (!raw) {
+        if (!nonRawDirty) return true;
+        const discard = await opts.confirmNonRawDiscard();
+        if (discard) nonRawDirty = false;
+        return discard;
+      }
+      if (opts.isApplyingStored()) return true;
+      if (!opts.isSidecarEnabled()) {
+        opts.onSidecarStatus('cantSave');
+        if (!sidecarDirty) return true;
+        const discard = await opts.confirmSidecarFailure(opts.getSidecarLoadError());
+        if (discard) sidecarDirty = false;
+        return discard;
+      }
+      const needsWrite = forceWriteForRoll || sidecarDirty || sidecarError !== null;
+      if (!needsWrite && sidecarInFlight === 0) return true;
+      try {
+        if (needsWrite) await writeSidecar();
+        else await sidecarQueue;
+        if (sidecarError === null) return true;
+      } catch (err) {
+        sidecarError = err;
+      }
+      return opts.confirmSidecarFailure(sidecarError);
+    },
+    markEdited(): void {
+      if (!opts.hasSource() || opts.isApplyingStored()) return;
+      if (!opts.getRaw()) {
+        nonRawDirty = true;
+        return;
+      }
+      sidecarGen++;
+      sidecarDirty = true;
+      if (opts.isSidecarEnabled()) {
+        if (sidecarTimer) clearTimer(sidecarTimer);
+        opts.onSidecarStatus('pending');
+        sidecarTimer = setTimer(() => {
+          sidecarTimer = 0;
+          void writeSidecar().catch(() => {});
+        }, debounceMs);
+      }
+    },
+    markSavedOrExported(): void {
+      nonRawDirty = false;
+    },
+    resetClean(): void {
+      if (sidecarTimer) {
+        clearTimer(sidecarTimer);
+        sidecarTimer = 0;
+      }
+      sidecarDirty = false;
+      nonRawDirty = false;
+      sidecarError = null;
+    },
+    dispose(): void {
+      if (sidecarTimer) {
+        clearTimer(sidecarTimer);
+        sidecarTimer = 0;
+      }
+    },
+    isNonRawDirty: () => nonRawDirty,
+    isSidecarDirty: () => sidecarDirty,
+  };
+}
+
+let activeOpenSidecarFlusher: (() => Promise<void>) | null = null;
+
+/**
+ * Best-effort flush of any active Negative Lab `sidecarTimer` via `writeSidecar()`
+ * when `#kr-negative-dialog[open]` is open and a library item (`raw`) is active (`REL-04`).
+ */
+export function flushOpenNegativeSidecar(): Promise<void> {
+  if (typeof document === 'undefined' || !activeOpenSidecarFlusher) return Promise.resolve();
+  const existing = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
+  if (!existing?.open) return Promise.resolve();
+  return activeOpenSidecarFlusher();
+}
+
+function confirmSidecarWriteFailure(err: unknown): Promise<boolean> {
+  const loc = getLocale();
+  const detail = err ? `\n\n(${String(err)})` : '';
+  if (loc === 'en') {
+    return darkConfirm(
+      'Could not save settings',
+      `Negative settings could not be saved to the sidecar file.${detail}\n\nDiscard unsaved changes anyway?`,
+      { danger: true, confirmLabel: 'Discard changes', cancelLabel: t('action.cancel') },
+    );
+  }
+  if (loc === 'se') {
+    return darkConfirm(
+      'Ii sáhttán vurket heivehusaid',
+      `Negatiivaheivehusaid ii sáhttán vurket sidecar-fiilii.${detail}\n\nHáliidatgo hilgut vurkakeahtes rievdadusaid liikká?`,
+      { danger: true, confirmLabel: 'Hilggo rievdadusaid', cancelLabel: t('action.cancel') },
+    );
+  }
+  return darkConfirm(
+    'Kunne ikke lagre innstillinger',
+    `Negativinnstillingene kunne ikke lagres til sidecar-filen.${detail}\n\nVil du forkaste ulagrede endringer og lukke likevel?`,
+    { danger: true, confirmLabel: 'Forkast endringer', cancelLabel: t('action.cancel') },
+  );
+}
+
+function confirmUnsavedNonRawDiscard(): Promise<boolean> {
+  const loc = getLocale();
+  if (loc === 'en') {
+    return darkConfirm(
+      'Unsaved changes',
+      'This image has no sidecar file. Your adjustments will be lost unless you use "Export PNG" or "Save copy in library". Discard unsaved work?',
+      { danger: true, confirmLabel: 'Discard changes', cancelLabel: t('action.cancel') },
+    );
+  }
+  if (loc === 'se') {
+    return darkConfirm(
+      'Vurkakeahtes rievdadusat',
+      'Dán govas ii leat sidecar-fiila. Rievdadusat jávket jos it geavat «Eksporter PNG» dahje «Vurke kopiija bibliotehkii». Hilgut vurkakeahtes barggu?',
+      { danger: true, confirmLabel: 'Hilggo rievdadusaid', cancelLabel: t('action.cancel') },
+    );
+  }
+  return darkConfirm(
+    'Ulagrede endringer',
+    'Dette bildet har ingen sidecar-fil. Endringene går tapt hvis du lukker uten å bruke «Eksporter PNG» eller «Lagre kopi i bibliotek». Forkaste ulagret arbeid?',
+    { danger: true, confirmLabel: 'Forkast endringer', cancelLabel: t('action.cancel') },
+  );
+}
+
 export function openNegativeConverterFromArw(fileId: number, fileName: string, opts?: NegativeOpenOptions): void {
   openNegativeConverter({ fileId, fileName }, opts);
 }
 
 export function closeNegativeConverter(): void {
   const existing = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
-  if (existing?.open) existing.close();
+  if (existing?.open) {
+    void flushOpenNegativeSidecar();
+    existing.close();
+  }
 }
 
 export function openNegativeConverter(raw?: { fileId: number; fileName: string }, opts?: NegativeOpenOptions): void {
   const old = document.getElementById('kr-negative-dialog') as HTMLDialogElement | null;
   if (old) {
-    if (old.open) old.close();
+    if (old.open) {
+      void flushOpenNegativeSidecar();
+      old.close();
+    }
     old.remove();
   }
   const dialog = document.createElement('dialog');
@@ -293,8 +739,13 @@ balanceDiagnostic.textContent = t('neg.diagWait');
     const label = document.createElement('label'); label.textContent = name;
     const range = document.createElement('input'); range.type = 'range'; range.min = min; range.max = max; range.step = step; range.value = value;
     const out = document.createElement('output'); out.textContent = value;
-    range.addEventListener('input', () => { out.textContent = range.value; schedule(); });
-    const resetVal = () => { range.value = value; out.textContent = value; range.dispatchEvent(new Event('input', { bubbles: true })); };
+    range.addEventListener('input', () => { out.textContent = range.value; schedule(true); });
+    const resetVal = () => {
+      range.value = value;
+      out.textContent = value;
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+      range.dispatchEvent(new Event('change', { bubbles: true }));
+    };
     range.addEventListener('dblclick', resetVal);
     label.addEventListener('dblclick', (ev) => { if (ev.target === label) resetVal(); });
     label.append(range, out); controls.append(label); return range;
@@ -523,7 +974,7 @@ updateDensityControls();
     const output = document.createElement('output'); output.textContent = '0';
     input.addEventListener('input', () => {
       rgbShifts[i] = Number(input.value) / 100;
-      output.textContent = input.value; schedule();
+      output.textContent = input.value; schedule(true);
     });
     label.append(input, output); rgbGroup.append(label);
   });
@@ -663,7 +1114,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   straightenLabel.append(straighten, straightenOut); geomControls.append(straightenLabel);
   straighten.addEventListener('input', () => {
     geometry.straighten = Number(straighten.value);
-    straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`; schedule();
+    straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`; schedule(true);
   });
   const auto = geoButton(t('neg.autoStraighten'), () => {
     if (!source) return;
@@ -830,7 +1281,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   inset.addEventListener('input', () => {
     cropMode = 'manual';
     insetText.textContent = t('neg.insetPct', { pct: inset.value });
-    schedule();
+    schedule(true);
   });
   cropBar.append(inset, insetText, cropInfo);
   // Interactive crop is drawn over the FULL image. Export only changes on confirmation.
@@ -1033,7 +1484,7 @@ dialog.addEventListener('keydown', ev => {
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !document.querySelector('dialog:modal')) {
       ev.preventDefault();
-      dialog.close();
+      void requestCloseDialog();
       return;
     }
   }
@@ -1096,13 +1547,29 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   openDemoButton.textContent = t('welcome.demoBtn');
   openDemoButton.dataset.negSlot = 'more';
   openDemoButton.dataset.negAction = 'openDemo';
-  openDemoButton.addEventListener('click', () => {
+  openDemoButton.addEventListener('click', async () => {
+    if (!(await flushNegativeSidecarBeforeNavigate(false))) return;
     void invoke<ArrayBuffer>('load_demo_negative').then((buf) => {
       const blob = new Blob([buf], { type: 'image/jpeg' });
       openNegativeConverter(undefined, { initialBlob: { blob, fileName: 'akerselva-35mm-demo.jpg' } });
     }).catch((err) => { status.textContent = t('welcome.demoErr', { err: String(err) }); });
   });
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.dataset.negSlot = 'right'; close.dataset.negAction = 'close'; close.addEventListener('click', () => dialog.close());
+  let closingDialog = false;
+  const requestCloseDialog = async (): Promise<void> => {
+    if (closingDialog || !dialog.open) return;
+    closingDialog = true;
+    try {
+      const ok = await flushNegativeSidecarBeforeNavigate(false);
+      if (ok && dialog.open) dialog.close();
+    } finally {
+      closingDialog = false;
+    }
+  };
+  dialog.addEventListener('cancel', (ev) => {
+    ev.preventDefault();
+    void requestCloseDialog();
+  });
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.dataset.negSlot = 'right'; close.dataset.negAction = 'close'; close.addEventListener('click', () => { void requestCloseDialog(); });
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = t('neg.saveCopy');
   saveCopy.dataset.negSlot = 'right';
@@ -1115,9 +1582,9 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   openInEditorBtn.dataset.negSlot = 'right';
   openInEditorBtn.dataset.negAction = 'openInEditor';
   openInEditorBtn.disabled = true;
-  let sidecarTimer = 0;
   let applyingStored = false;
   let sidecarEnabled = false;
+  let sidecarLoadError: unknown = null;
   const sidecarStatus = document.createElement('output');
   sidecarStatus.setAttribute('aria-live', 'polite');
   sidecarStatus.textContent = t('neg.sidecarNone');
@@ -1446,7 +1913,7 @@ cropMode = 'auto';
   physSogVal.textContent = '0 %';
   physSogSlider.addEventListener('input', () => {
     physSogVal.textContent = `${physSogSlider.value} %`;
-    schedule();
+    schedule(true);
   });
   physSogRow.append(physSogLbl, physSogSlider, physSogVal);
 
@@ -1479,7 +1946,7 @@ cropMode = 'auto';
   });
   physZoneSlider.addEventListener('input', () => {
     physZoneVal.textContent = `${physZoneSlider.value} %`;
-    schedule();
+    schedule(true);
   });
   physZoneBtn.addEventListener('click', (ev) => {
     ev.preventDefault();
@@ -1681,13 +2148,13 @@ cropMode = 'auto';
 
   // Felles ROI-hjelper slik at BÅDE konvertering og referanselæring bruker nøyaktig samme filmrute
   // (uten sorte/oransje filmkanter utenfor utsnittet).
-  const buildLinearRegion = (): LinearAnalysisRegion | undefined => {
-    if (!rawLinear || !rawRoiCheck.checked || !visualRect || visualRect.w <= 0.02 || visualRect.h <= 0.02) {
+  const buildLinearRegion = (lin: LinearRgb | null = rawLinear): LinearAnalysisRegion | undefined => {
+    if (!lin || !rawRoiCheck.checked || !visualRect || visualRect.w <= 0.02 || visualRect.h <= 0.02) {
       return undefined;
     }
     const scratchRoi = document.createElement('canvas');
-    scratchRoi.width = rawLinear.width;
-    scratchRoi.height = rawLinear.height;
+    scratchRoi.width = lin.width;
+    scratchRoi.height = lin.height;
     const transformed = document.createElement('canvas');
     const roiCtx = transformed.getContext('2d');
     if (!roiCtx) {
@@ -1717,7 +2184,9 @@ cropMode = 'auto';
     if (showOriginalNegative) {
       showOriginalNegative = false;
       negativeViewButton.textContent = t('neg.viewOrig');
-      render();
+      render(false);
+    } else if (renderScheduler.isFastPending()) {
+      renderScheduler.settleNow();
     }
     const img = cctx.getImageData(0, 0, canvas.width, canvas.height);
     const name = raw?.fileName ?? t('neg.refDefaultName');
@@ -2318,7 +2787,7 @@ cropMode = 'auto';
     }
     saveRollCopiesBtn.disabled = true;
     try {
-      await flushNegativeSidecarBeforeNavigate();
+      if (!(await flushNegativeSidecarBeforeNavigate(true))) return;
       openNegativeBatchExport(targets, targets, async (savedCount) => {
         if (savedCount < 1) return;
         const roots = await api.libraryOverview().catch(() => []);
@@ -2531,7 +3000,7 @@ cropMode = 'auto';
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
   document.body.append(dialog);
-  installNegativeRoll(dialog, raw?.fileId, flushNegativeSidecarBeforeNavigate);
+  installNegativeRoll(dialog, raw?.fileId, () => flushNegativeSidecarBeforeNavigate(true));
   // KR-NEG-VIEW-AVG-V1: View state is not stored in sidecars.
   // KR-ALL-NEGATIVE-VIEW-V1: Persistent default viewing mode across all negatives.
 // Does not delete or rewrite any existing sidecars or image adjustments.
@@ -2540,6 +3009,18 @@ let showOriginalNegative = localStorage.getItem(defaultNegativeKey) === '1';
 negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('neg.viewOrig');
   let source: ImageData | null = null;
   let rawLinear: LinearRgb | null = null; // NEGATIVLAB7B-LINEAR: uklippet lineær RAW-kopi
+  let fastSource: ImageData | null = null;
+  let fastRawLinear: LinearRgb | null = null;
+  const rebuildFastPreviewBuffers = (): void => {
+    if (!source) {
+      fastSource = null;
+      fastRawLinear = null;
+      return;
+    }
+    const built = buildDownsampledPreviewBuffers(source, rawLinear, FAST_PREVIEW_MAX_SIDE);
+    fastSource = built?.source ?? null;
+    fastRawLinear = built?.rawLinear ?? null;
+  };
   let linearInfo = '';
   let base: RGB = [255, 255, 255];
   // SMARTANALYSE-TEST-1: Explicit, non-destructive geometry suggestion.
@@ -2830,8 +3311,24 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     cropMode = visualRect ? 'visual' : 'none';
     schedule();
   };
-  let job = 0;
   let applyingHistory = false;
+  const renderScheduler = createFastSettleScheduler({
+    onRender: (fast) => render(fast),
+    normalDebounceMs: 35,
+    fastThrottleMs: 25,
+    settleMs: FAST_SETTLE_MS,
+  });
+  const onRangeSettleEvent = (ev: Event): void => {
+    if (ev.target instanceof HTMLInputElement && ev.target.type === 'range') {
+      renderScheduler.settleNow();
+    }
+  };
+  const onWindowPointerEnd = (): void => {
+    if (renderScheduler.isFastPending()) renderScheduler.settleNow();
+  };
+  dialog.addEventListener('change', onRangeSettleEvent);
+  window.addEventListener('pointerup', onWindowPointerEnd);
+  window.addEventListener('pointercancel', onWindowPointerEnd);
   const negHistory = new EditHistory<NegativeSettings>(
     () => snapshot(),
     (s) => sanitizeNegativeSettings(JSON.parse(JSON.stringify(s))),
@@ -2854,7 +3351,8 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   let activeCrop: CropRect | null = null;
   updateReadiness();
   const scratch = document.createElement('canvas');
-  const render = () => {
+  const fastGeoCanvas = document.createElement('canvas');
+  const render = (fast = false) => {
     updateCursorForPick();
     if (showOriginalNegative && source) {
       // KR-NEG-GEOMETRY-FIX-1: Apply the same geometry and crop in negative view.
@@ -2922,6 +3420,9 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     if (!source) return;
     const ctx = canvas.getContext('2d'); if (!ctx) return;
     try {
+      const useFastPreview = fast && fastSource !== null && cropMode !== 'auto';
+      const workSource = useFastPreview ? fastSource! : source;
+      const workLinear = useFastPreview ? fastRawLinear : rawLinear;
       // NEGATIVLAB6C-CONTROLS: blend two conversions before existing color balance.
 // NEGATIVLAB7B-LINEAR
 let linearResult: { image: ImageData; info: string } | null = null;
@@ -2931,8 +3432,8 @@ if (colorMode.value === 'rawlinear') {
   const activeProf = (activeConversionMode === 'profile' || activeConversionMode === 'physics') && activeFilmProfileId
     ? getFilmProfileById(activeFilmProfileId)
     : null;
-  if (activeConversionMode === 'physics' && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
-    const physOut = convertNegativePhysics(rawLinear, {
+  if (activeConversionMode === 'physics' && workLinear && workLinear.width === workSource.width && workLinear.height === workSource.height) {
+    const physOut = convertNegativePhysics(workLinear, {
       filmBaseSrgb: base,
       filmBaseLinear: activeFilmBaseLinear ?? undefined,
       baseSource: activeBaseSource,
@@ -2948,7 +3449,7 @@ if (colorMode.value === 'rawlinear') {
       zoneGrid: zoneGridMode,
       computeZones: showZoneOverlay,
       colorCheckerMatrix: activeColorChecker,
-      region: buildLinearRegion(),
+      region: buildLinearRegion(workLinear),
     });
     lastComputedAnchors = physOut.anchors;
     lastZoneAnalysis = physOut.zoneAnalysis;
@@ -2964,14 +3465,14 @@ if (colorMode.value === 'rawlinear') {
       physZoneSummary.hidden = true;
     }
     linearResult = physOut;
-  } else if (activeProf && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
+  } else if (activeProf && workLinear && workLinear.width === workSource.width && workLinear.height === workSource.height) {
     const insetFrac = cropMode === 'manual' ? Math.max(0, Math.min(0.25, Number(inset.value) / 100)) : 0;
     const roi = useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
       ? profileRoiFromGeometry(visualRect, geometry)
       : insetFrac > 0
         ? { x: insetFrac, y: insetFrac, w: Math.max(0.1, 1 - insetFrac * 2), h: Math.max(0.1, 1 - insetFrac * 2) }
         : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
-    const profImg = convertWithFilmProfile(rawLinear, base, activeProf, {
+    const profImg = convertWithFilmProfile(workLinear, base, activeProf, {
       exposure: Number(exposure.value),
       gamma: Number(gamma.value),
       channelBalance: readProfileChannelBalance(rawChannelBalance.value),
@@ -2982,23 +3483,23 @@ if (colorMode.value === 'rawlinear') {
       info: ` · D-logE ${activeProf.brand} ${activeProf.name} (${activeProf.license})`,
     };
   } else {
-    linearResult = rawLinear && rawLinear.width === source.width && rawLinear.height === source.height
-      ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, rawLinear, base, Number(exposure.value), Number(gamma.value),
-          buildLinearRegion())
+    linearResult = workLinear && workLinear.width === workSource.width && workLinear.height === workSource.height
+      ? convertLinearNegativeToneBalanced(Number(rawChannelBalance.value) / 100, rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0, workLinear, base, Number(exposure.value), Number(gamma.value),
+          buildLinearRegion(workLinear))
       : null;
   }
   linearInfo = linearResult ? linearResult.info : t('neg.rawLinearFallback');
 } else linearInfo = isBwMode ? t('neg.linearInfoBw') : isSlideMode ? t('neg.linearInfoSlide') : '';
 const classicConverted = isBwMode
-  ? convertBwNegative(source, rawLinear, Number(exposure.value), Number(gamma.value))
+  ? convertBwNegative(workSource, workLinear, Number(exposure.value), Number(gamma.value))
   : isSlideMode
-    ? convertSlidePositive(source, rawLinear, Number(exposure.value), Number(gamma.value))
+    ? convertSlidePositive(workSource, workLinear, Number(exposure.value), Number(gamma.value))
     : linearResult
       ? linearResult.image
-      : convertNegative(source, base, Number(exposure.value), Number(gamma.value));
+      : convertNegative(workSource, base, Number(exposure.value), Number(gamma.value));
 let converted = classicConverted;
 if (colorMode.value === 'density') {
-  const densityConverted = convertDensityNegative(source, base, Number(exposure.value), Number(gamma.value), Number(densityHighlights.value) / 100);
+  const densityConverted = convertDensityNegative(workSource, base, Number(exposure.value), Number(gamma.value), Number(densityHighlights.value) / 100);
   const mix = Number(densityStrength.value) / 100;
   if (mix >= 1) converted = densityConverted;
   else if (mix > 0) {
@@ -3006,7 +3507,7 @@ if (colorMode.value === 'density') {
     for (let i = 0; i < pixels.length; i += 4) {
       for (let c = 0; c < 3; c++) pixels[i + c] = Math.round(classicConverted.data[i + c] * (1 - mix) + densityConverted.data[i + c] * mix);
     }
-    converted = new ImageData(pixels, source.width, source.height);
+    converted = new ImageData(pixels, workSource.width, workSource.height);
   }
 }
       // NEGATIVLAB5B-ROI: sample the *rotated* motif, then apply its RGB balance to all pixels.
@@ -3075,12 +3576,49 @@ const roiState = useMotifBox.checked
   ? (motifSample ? t('neg.diag.roiActive') : `ikke aktiv (cropMode=${cropMode}, markering=${visualRect ? 'ja' : 'nei'})`)
   : 'av';
 const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), analysis: motifSample ? 'ROI' : excludeTopBox.checked ? '-top12%' : 'full', roi: roiState, sh: bounds.shadows.join('/'), hi: bounds.highlights.join('/'), ch: changedChannels, max: maxDelta });
-      scratch.width = source.width; scratch.height = source.height;
+      scratch.width = workSource.width; scratch.height = workSource.height;
       const scratchCtx = scratch.getContext('2d');
       if (!scratchCtx) throw new Error(t('neg.err.noCanvas'));
       const spots = healPanel.getSpots();
       const healed = spots.length > 0 ? applyHealSpots(balanced, spots) : balanced;
       scratchCtx.putImageData(healed, 0, 0);
+      if (useFastPreview) {
+        const fastGeoCtx = fastGeoCanvas.getContext('2d');
+        if (!fastGeoCtx) throw new Error(t('neg.err.noCanvas'));
+        drawGeometry(fastGeoCtx, scratch, geometry);
+        const fullGeom = computeFullGeometryTransform(source.width, source.height, geometry);
+        const fullW = fullGeom.w, fullH = fullGeom.h;
+        imageTransform = new DOMMatrix([fullGeom.a, fullGeom.b, fullGeom.c, fullGeom.d, fullGeom.e, fullGeom.f]);
+        activeCrop = null;
+        if (cropMode === 'manual') activeCrop = insetRect(fullW, fullH, Number(inset.value) / 100);
+        else if (cropMode === 'visual' && visualRect) {
+          const x = Math.floor(visualRect.x * fullW), y = Math.floor(visualRect.y * fullH);
+          activeCrop = {
+            x,
+            y,
+            w: Math.max(1, Math.min(fullW - x, Math.round(visualRect.w * fullW))),
+            h: Math.max(1, Math.min(fullH - y, Math.round(visualRect.h * fullH))),
+          };
+        }
+        if (activeCrop) {
+          const outW = activeCrop.w, outH = activeCrop.h;
+          if (canvas.width !== outW) canvas.width = outW;
+          if (canvas.height !== outH) canvas.height = outH;
+          ctx.clearRect(0, 0, outW, outH);
+          const sx = (activeCrop.x / fullW) * fastGeoCanvas.width;
+          const sy = (activeCrop.y / fullH) * fastGeoCanvas.height;
+          const sw = Math.max(1, (activeCrop.w / fullW) * fastGeoCanvas.width);
+          const sh = Math.max(1, (activeCrop.h / fullH) * fastGeoCanvas.height);
+          ctx.drawImage(fastGeoCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+          cropInfo.textContent = t('neg.cropSize', { w: outW, h: outH });
+        } else {
+          if (canvas.width !== fullW) canvas.width = fullW;
+          if (canvas.height !== fullH) canvas.height = fullH;
+          ctx.clearRect(0, 0, fullW, fullH);
+          ctx.drawImage(fastGeoCanvas, 0, 0, fullW, fullH);
+          if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
+        }
+      } else {
       imageTransform = drawGeometry(ctx, scratch, geometry);
       // Keep original geometry transform for film-base sampling, and track crop offset.
       // Only duplicate the rendered canvas when a crop actually needs to cut from it.
@@ -3146,6 +3684,7 @@ if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
         ctx.drawImage(cropped, 0, 0);
         cropInfo.textContent = t('neg.cropSize', { w: canvas.width, h: canvas.height });
       } else if (cropMode === 'none') cropInfo.textContent = t('neg.cropOff');
+      }
       showSelection();
       status.textContent = t('neg.converted', { w: source.width, h: source.height });
 balanceDiagnostic.textContent = diagnosticText + linearInfo;
@@ -3181,88 +3720,99 @@ renderHealOverlay();
     } catch (err) { status.textContent = t('neg.status.convertErr', { err: String(err) }); }
   };
   // Serialize writes so an older autosave cannot overwrite a newer snapshot.
-  let sidecarQueue: Promise<void> = Promise.resolve();
-  let sidecarError: unknown = null;
-  function writeSidecar(): Promise<void> {
-    if (!raw || !source || !sidecarEnabled || applyingStored) return Promise.resolve();
-    const fileId = raw.fileId;
-    const json = JSON.stringify({ version: 2, settings: snapshot() });
-    sidecarStatus.textContent = t('neg.sidecarSaving');
-    const job = sidecarQueue.catch(() => {}).then(async () => {
-      await invoke<void>('save_negative_sidecar', { fileId, json });
-      sidecarError = null;
-      sidecarStatus.textContent = t('neg.sidecarSaved');
-    }).catch((err: unknown) => {
-      sidecarError = err;
-      sidecarStatus.textContent = t('neg.sidecar.saveErr', { err: String(err) });
-      throw err;
-    });
-    sidecarQueue = job;
-    return job;
-  }
-  async function flushNegativeSidecarBeforeNavigate(): Promise<boolean> {
-    window.clearTimeout(sidecarTimer);
-    if (!raw || !source || !sidecarEnabled || applyingStored) {
-      sidecarStatus.textContent = t('neg.sidecar.cantSaveStop');
-      return false;
-    }
-    try {
-      // Snapshot taken now; queued behind any earlier write.
-      await writeSidecar();
-      return sidecarError === null;
-    } catch { return false; }
-  }
-  function schedule() {
-    window.clearTimeout(job); job = window.setTimeout(render, 35);
+  const saveGuard = createNegativeSaveGuard({
+    getRaw: () => raw,
+    hasSource: () => Boolean(source),
+    isDialogOpen: () => dialog.open,
+    isApplyingStored: () => applyingStored,
+    isSidecarEnabled: () => sidecarEnabled,
+    getSidecarLoadError: () => sidecarLoadError,
+    serializePayload: () => JSON.stringify({ version: 2, settings: snapshot() }),
+    saveSidecarIpc: (fileId, json) => invoke<void>('save_negative_sidecar', { fileId, json }),
+    onSidecarStatus: (st, err) => {
+      if (st === 'pending') sidecarStatus.textContent = t('neg.sidecarPending');
+      else if (st === 'saving') sidecarStatus.textContent = t('neg.sidecarSaving');
+      else if (st === 'saved') sidecarStatus.textContent = t('neg.sidecarSaved');
+      else if (st === 'cantSave') sidecarStatus.textContent = t('neg.sidecar.cantSaveStop');
+      else sidecarStatus.textContent = t('neg.sidecar.saveErr', { err: String(err) });
+    },
+    confirmSidecarFailure: (err) => confirmSidecarWriteFailure(err),
+    confirmNonRawDiscard: () => confirmUnsavedNonRawDiscard(),
+  });
+  const writeSidecar = (): Promise<void> => saveGuard.writeSidecar();
+  const flushThisDialogSidecar = (): Promise<void> => saveGuard.flushActive();
+  activeOpenSidecarFlusher = flushThisDialogSidecar;
+  const flushNegativeSidecarBeforeNavigate = (forceWriteForRoll = false): Promise<boolean> =>
+    saveGuard.flushBeforeNavigate(forceWriteForRoll);
+
+  function schedule(fast = false) {
+    renderScheduler.schedule(fast);
     if (source && !applyingStored && !applyingHistory) {
       negHistory.touched();
     }
-    if (raw && sidecarEnabled && !applyingStored) {
-      window.clearTimeout(sidecarTimer);
-      sidecarStatus.textContent = t('neg.sidecarPending');
-      sidecarTimer = window.setTimeout(() => { void writeSidecar().catch(() => {}); }, 900);
-    }
+    saveGuard.markEdited();
   }
-  // RAW uses LUMORA's LibRaw decoder; show embedded camera JPEG immediately while decoding full linear RAW.
+  // Catalog library item (RAW or raster TIFF/JPEG/PNG/WebP): show quick placeholder while decoding 2400px linear KRP1 preview.
   if (raw) {
+    const isRawFile = isRawNegativeFileName(raw.fileName);
     input.hidden = true;
     status.textContent = t('neg.openingRaw', { name: raw.fileName });
     let quickDone = false;
     const t0 = performance.now();
-    api.loadQuickPreview(raw.fileId)
-      .then(async (buf) => {
-        if (!dialog.open || source) return;
-        const quick = parseQuick(buf);
-        if (!quick) return;
-        const bmp = await createImageBitmap(quick.blob);
-        try {
+    if (isRawFile) {
+      api.loadQuickPreview(raw.fileId)
+        .then(async (buf) => {
           if (!dialog.open || source) return;
-          const qCtx = canvas.getContext('2d');
-          if (!qCtx) return;
-          const rotated = quick.flip === 5 || quick.flip === 6;
-          canvas.width = rotated ? bmp.height : bmp.width;
-          canvas.height = rotated ? bmp.width : bmp.height;
-          qCtx.save();
-          if (quick.flip === 3) {
-            qCtx.translate(canvas.width, canvas.height);
-            qCtx.rotate(Math.PI);
-          } else if (quick.flip === 5) {
-            qCtx.translate(0, canvas.height);
-            qCtx.rotate(-Math.PI / 2);
-          } else if (quick.flip === 6) {
-            qCtx.translate(canvas.width, 0);
-            qCtx.rotate(Math.PI / 2);
+          const quick = parseQuick(buf);
+          if (!quick) return;
+          const bmp = await createImageBitmap(quick.blob);
+          try {
+            if (!dialog.open || source) return;
+            const qCtx = canvas.getContext('2d');
+            if (!qCtx) return;
+            const rotated = quick.flip === 5 || quick.flip === 6;
+            canvas.width = rotated ? bmp.height : bmp.width;
+            canvas.height = rotated ? bmp.width : bmp.height;
+            qCtx.save();
+            if (quick.flip === 3) {
+              qCtx.translate(canvas.width, canvas.height);
+              qCtx.rotate(Math.PI);
+            } else if (quick.flip === 5) {
+              qCtx.translate(0, canvas.height);
+              qCtx.rotate(-Math.PI / 2);
+            } else if (quick.flip === 6) {
+              qCtx.translate(canvas.width, 0);
+              qCtx.rotate(Math.PI / 2);
+            }
+            qCtx.drawImage(bmp, 0, 0);
+            qCtx.restore();
+            quickDone = true;
+            const quickMs = Math.round(performance.now() - t0);
+            status.textContent = t('neg.status.showingCam', { ms: quickMs, name: raw.fileName });
+          } finally {
+            bmp.close();
           }
-          qCtx.drawImage(bmp, 0, 0);
-          qCtx.restore();
-          quickDone = true;
-          const quickMs = Math.round(performance.now() - t0);
-          status.textContent = t('neg.status.showingCam', { ms: quickMs, name: raw.fileName });
-        } finally {
-          bmp.close();
-        }
-      })
-      .catch(() => { /* bare plassholder – full RAW kommer uansett */ });
+        })
+        .catch(() => { /* bare plassholder – full RAW kommer uansett */ });
+    } else if (typeof fetch === 'function' && typeof createImageBitmap === 'function') {
+      fetch(thumbUrlById(raw.fileId))
+        .then(async (res) => {
+          if (!res.ok || !dialog.open || source) return;
+          const bmp = await createImageBitmap(await res.blob());
+          try {
+            if (!dialog.open || source) return;
+            const qCtx = canvas.getContext('2d');
+            if (!qCtx) return;
+            canvas.width = bmp.width;
+            canvas.height = bmp.height;
+            qCtx.drawImage(bmp, 0, 0);
+            quickDone = true;
+          } finally {
+            bmp.close();
+          }
+        })
+        .catch(() => { /* valgfri miniatyr-plassholder mens 2400px raster dekodes */ });
+    }
 
     void (async () => {
       try {
@@ -3300,6 +3850,7 @@ renderHealOverlay();
         rawLinear = { width, height, data: lin };
         canvas.width = width; canvas.height = height;
         source = new ImageData(bytes, width, height);
+        rebuildFastPreviewBuffers();
         base = [255, 255, 255];
         baseText.textContent = t('neg.baseNeutralBorder');
         exportButton.disabled = false; exportPairButton.disabled = false; saveCopy.disabled = false; openInEditorBtn.disabled = false;
@@ -3413,8 +3964,10 @@ renderHealOverlay();
               }
             }
             sidecarStatus.textContent = sidecar ? t('neg.sidecarLoaded') : t('neg.sidecarReady');
+            sidecarLoadError = null;
             sidecarEnabled = true;
           } catch (err) {
+            sidecarLoadError = err;
             sidecarStatus.textContent = t('neg.sidecarReadErr', { err: String(err) });
             const local = getNegativeSettings(raw.fileId);
             if (local) applySettings(local);
@@ -3425,16 +3978,51 @@ renderHealOverlay();
           if (colorMode.value !== 'bw' && colorMode.value !== 'slide' && isUnmeasuredFilmBase(base)) {
             baseText.textContent = `${baseText.textContent}${t('neg.warnUnmeasuredBase')}`;
           }
+          saveGuard.resetClean();
+          renderScheduler.cancel();
           negHistory.reset(snapshot());
-          render();
+          render(false);
           if (quickDone) {
             const totalMs = Math.round(performance.now() - t0);
             status.textContent = `${status.textContent} (${totalMs} ms)`;
           }
-      } catch (err) { status.textContent = t('neg.status.rawDecodeErr', { err: String(err) }); }
+      } catch (err) {
+        if (!isRawFile && typeof fetch === 'function') {
+          try {
+            const thumbRes = await fetch(thumbUrlById(raw.fileId));
+            if (thumbRes.ok) {
+              await loadBlobSource(await thumbRes.blob(), raw.fileName);
+              saveCopy.disabled = false;
+              openInEditorBtn.disabled = false;
+              applyingStored = true;
+              try {
+                const sidecar = await invoke<string | null>('load_negative_sidecar', { fileId: raw.fileId });
+                const stored = sidecar
+                  ? sanitizeNegativeSettings((JSON.parse(sidecar) as { settings: unknown }).settings)
+                  : getNegativeSettings(raw.fileId);
+                if (stored) applySettings(stored);
+                sidecarStatus.textContent = sidecar ? t('neg.sidecarLoaded') : t('neg.sidecarReady');
+                sidecarLoadError = null;
+                sidecarEnabled = true;
+              } catch (scErr) {
+                sidecarLoadError = scErr;
+                sidecarEnabled = false;
+              } finally {
+                applyingStored = false;
+              }
+              saveGuard.resetClean();
+              renderScheduler.cancel();
+              negHistory.reset(snapshot());
+              render(false);
+              return;
+            }
+          } catch { /* fall through to error status */ }
+        }
+        status.textContent = t(isRawFile ? 'neg.status.rawDecodeErr' : 'neg.status.readImgErr', { err: String(err) });
+      }
     })();
   }
-  const srgbBytesToLinearRgb = (img: ImageData): LinearRgb => {
+  function srgbBytesToLinearRgb(img: ImageData): LinearRgb {
     const lut = new Float32Array(256);
     for (let i = 0; i < 256; i++) {
       const c = i / 255;
@@ -3449,8 +4037,8 @@ renderHealOverlay();
       out[o + 2] = lut[src[i + 2]!]!;
     }
     return { width: img.width, height: img.height, data: out };
-  };
-  const loadBlobSource = async (file: Blob, fileName: string, preferPhysics = false): Promise<void> => {
+  }
+  async function loadBlobSource(file: Blob, fileName: string, preferPhysics = false): Promise<void> {
     const bitmap = await createImageBitmap(file);
     const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
     canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
@@ -3460,22 +4048,30 @@ renderHealOverlay();
     source = ctx.getImageData(0, 0, canvas.width, canvas.height);
     // Build true linear RGB from sRGB JPEG/PNG/WebP so Fysikk v2 & Filmprofil work without RAW files.
     rawLinear = srgbBytesToLinearRgb(source);
-    if (preferPhysics) {
-      colorMode.value = 'rawlinear';
-      rollCheck.checked = false;
-      activeConversionMode = 'physics';
-      if (Number(rawChannelBalance.value) <= 5) rawChannelBalance.value = '75';
-      syncConvModeUi();
+    rebuildFastPreviewBuffers();
+    applyingStored = true;
+    try {
+      if (preferPhysics) {
+        colorMode.value = 'rawlinear';
+        rollCheck.checked = false;
+        activeConversionMode = 'physics';
+        if (Number(rawChannelBalance.value) <= 5) rawChannelBalance.value = '75';
+        syncConvModeUi();
+      }
+      updateDropHint();
+      base = [255, 255, 255];
+      activeFilmBaseLinear = null;
+      activeBaseSource = 'none';
+      activeBaseClass = 'unknown';
+      baseText.textContent = t('neg.baseNeutralClick');
+      updatePositiveBanner(fileName);
+    } finally {
+      applyingStored = false;
     }
-    updateDropHint();
-    base = [255, 255, 255];
-    activeFilmBaseLinear = null;
-    activeBaseSource = 'none';
-    activeBaseClass = 'unknown';
-    baseText.textContent = t('neg.baseNeutralClick');
-    updatePositiveBanner(fileName);
-    exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render();
-  };
+    saveGuard.resetClean();
+    renderScheduler.cancel();
+    exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render(false);
+  }
   if (!raw && opts?.initialBlob) {
     void loadBlobSource(opts.initialBlob.blob, opts.initialBlob.fileName, true).catch((err) => {
       status.textContent = t('neg.status.readImgErr', { err: String(err) });
@@ -3496,7 +4092,7 @@ renderHealOverlay();
   dropHint.setAttribute('aria-label', t('neg.fileAria'));
   dropHint.addEventListener('click', () => input.click());
   cropWrap.prepend(dropHint);
-  const updateDropHint = () => { dropHint.hidden = Boolean(source) || Boolean(raw); };
+  function updateDropHint(): void { dropHint.hidden = Boolean(source) || Boolean(raw); }
   updateDropHint();
   cropWrap.addEventListener('dragover', (event) => {
     if (raw || !event.dataTransfer?.types.includes('Files')) return;
@@ -3676,6 +4272,7 @@ canvas.addEventListener('click', ev => {
       res = preFinish ? solveColorCheckerMatrix(sampleColorCheckerPatchesLinear(preFinish, srcCorners)) : null;
     } else {
       const cctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (renderScheduler.isFastPending()) renderScheduler.settleNow();
       const img = cctx ? cctx.getImageData(0, 0, canvas.width, canvas.height) : null;
       res = img ? solveColorCheckerMatrix(sampleColorCheckerPatches(img, pickedCorners)) : null;
     }
@@ -4054,8 +4651,8 @@ negativeViewButton.addEventListener('click', () => {
     showOriginalNegative = true;
     negativeViewButton.textContent = t('neg.viewPos');
     baseText.textContent = t('neg.baseNeutralOnly');
-    window.clearTimeout(job);
-    render();
+    renderScheduler.cancel();
+    render(false);
   });
   averageButton.addEventListener('click', async () => {
     if (!source) return;
@@ -4127,8 +4724,11 @@ negativeViewButton.addEventListener('click', () => {
     if (showOriginalNegative && source) {
       showOriginalNegative = false;
       negativeViewButton.textContent = t('neg.viewOrig');
-      render();
+      renderScheduler.cancel();
+      render(false);
       status.textContent = t('neg.warnOrigOnSave');
+    } else if (renderScheduler.isFastPending() && source) {
+      renderScheduler.settleNow();
     }
   };
   const renderGeometryAndCropToPng = async (imgData: ImageData): Promise<{ blob: Blob; width: number; height: number }> => {
@@ -4467,6 +5067,7 @@ exportButton.addEventListener('click', async () => {
     const { blob, width, height, fullRes } = await renderFullResPngBlob();
     const stem = (raw?.fileName ?? input.files?.[0]?.name ?? 'negativ').replace(/\.[^.]+$/, '');
     triggerPngDownload(blob, `${stem}-positiv.png`);
+    saveGuard.markSavedOrExported();
     status.textContent = `PNG (${width} × ${height}${fullRes ? ', full' : ''})`;
     exportButton.textContent = t('neg.downloadStarted');
   } catch (err) {
@@ -4495,6 +5096,7 @@ exportPairButton.addEventListener('click', async () => {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
     }
     triggerPngDownload(blob, `${stem}-positiv.png`);
+    saveGuard.markSavedOrExported();
     status.textContent = `${stem}-negativ.png + -positiv.png (${width} × ${height}${fullRes ? ', full' : ''})`;
     exportPairButton.textContent = t('neg.downloadStarted');
   } catch (err) {
@@ -4518,6 +5120,7 @@ saveCopy.addEventListener('click', () => {
     const savedSnap = snapshot();
     copyNegativeSettings(savedSnap);
     quickPasteBtn.disabled = false;
+    saveGuard.markSavedOrExported();
     status.textContent = t('neg.saveQ.queued');
     enqueueNegativeSave(jobName, async (onProgress) => {
       const { blob, width, height } = await renderFullResPngBlob(false, onProgress);
@@ -4553,6 +5156,10 @@ saveCopy.addEventListener('click', () => {
         headers: { 'x-file-id': String(raw.fileId) },
       });
       const entry = await invoke<Record<string, unknown>>('register_negative_copy', { path });
+      saveGuard.markSavedOrExported();
+      if (raw) {
+        await flushThisDialogSidecar();
+      }
       dialog.close();
       window.dispatchEvent(new CustomEvent('kornrom:open-in-editor', { detail: { file: entry } }));
     } catch (err) {
@@ -4562,13 +5169,17 @@ saveCopy.addEventListener('click', () => {
     }
   });
   dialog.addEventListener('close', () => {
-    if (sidecarTimer) {
-      window.clearTimeout(sidecarTimer);
-      sidecarTimer = 0;
-      void writeSidecar().catch(() => {});
-    }
+    saveGuard.dispose();
+    if (activeOpenSidecarFlusher === flushThisDialogSidecar) activeOpenSidecarFlusher = null;
     if (loupeRaf) { window.cancelAnimationFrame(loupeRaf); loupeRaf = 0; }
-    window.clearTimeout(job);
+    renderScheduler.cancel();
+    dialog.removeEventListener('change', onRangeSettleEvent);
+    window.removeEventListener('pointerup', onWindowPointerEnd);
+    window.removeEventListener('pointercancel', onWindowPointerEnd);
+    releaseCanvas(scratch);
+    releaseCanvas(fastGeoCanvas);
+    fastSource = null;
+    fastRawLinear = null;
     document.body.classList.remove('kr-negative-mode');
     window.dispatchEvent(new CustomEvent('kornrom:negative-closed'));
     dialog.remove();

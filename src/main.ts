@@ -16,9 +16,8 @@ import "./ui/backupPanel.css";
 import { getMissingSummary, moveFolder, relinkRootFolder, relinkSubfolder, thumbUrl } from './api';
 import { setNegativeRoll } from './negative/negativeRoll';
 import { isNegativeCandidate, negativeStatus } from "./ui/negativeStatus";
-import { openNegativeConverterFromArw } from './negative/negativeConverter';
 import { openNegativeBatchExport } from './negative/negativeBatchExport';
-import { closeNegativeConverter, openNegativeConverter } from "./negative/negativeConverter";
+import { closeNegativeConverter, flushOpenNegativeSidecar, openNegativeConverter } from "./negative/negativeConverter";
 import { getRollFilmBase, pasteRollFilmBase } from './negative/negativeRollFilmBase';
 import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
 import { SeriesPicker } from "./library/seriesPicker";
@@ -2022,7 +2021,7 @@ void syncCatalogSettings();
     if (document.body.classList.contains("kr-negative-mode")) return;
     setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
     const file = selectedFiles()[0] ?? state.selectedFile;
-    if (file && RAW_NAME_RE.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
+    if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
     else openNegativeConverter();
   });
 
@@ -2079,14 +2078,18 @@ void syncCatalogSettings();
   });
 
   // Lagre ventende redigeringer hvis vinduet skjules/lukkes.
+  const flushPendingSaves = (): void => {
+    void editor.flushSave();
+    void flushOpenNegativeSidecar();
+  };
 
   document.addEventListener("visibilitychange", () => {
-
-    if (document.visibilityState === "hidden") void editor.flushSave();
-
+    if (document.visibilityState === "hidden") flushPendingSaves();
   });
 
-  window.addEventListener("blur", () => void editor.flushSave());
+  window.addEventListener("blur", flushPendingSaves);
+  window.addEventListener("pagehide", flushPendingSaves);
+  window.addEventListener("beforeunload", flushPendingSaves);
 
   document.addEventListener("keydown", (ev) => marking.handleKey(ev));
 
@@ -2507,7 +2510,7 @@ negativeButton.textContent = t('main.negative');
 negativeButton.title = t('main.negativeTip');
 negativeButton.addEventListener('click', () => {
   const file = selectedFiles()[0] ?? state.selectedFile;
-  if (file && RAW_NAME_RE.test(file.fileName)) openNegativeConverterFromArw(file.id, file.fileName);
+  if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
   else openNegativeConverter();
 });
 el('library-view').querySelector('.toolbar')?.append(negativeButton);
