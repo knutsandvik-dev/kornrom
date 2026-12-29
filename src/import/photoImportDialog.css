@@ -316,6 +316,10 @@
   box-shadow: 0 0 0 1px var(--accent-ring, rgba(201, 162, 107, 0.45));
   background: rgba(201, 162, 107, 0.1);
 }
+.kr22-card.is-focused {
+  outline: 2px solid var(--accent, #c9a26b);
+  outline-offset: 1px;
+}
 .kr22-card:not(.is-selected) .kr22-thumb img { opacity: 0.56; }
 .kr22-card.is-duplicate { opacity: 0.78; }
 .kr22-card.is-duplicate-diff { border-color: rgba(217, 119, 87, 0.6); }

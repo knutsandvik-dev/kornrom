@@ -638,11 +638,26 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     update();
   };
 
+  const setFocusedCard = (rel: string | null, scroll = false): void => {
+    if (focusedRel) {
+      cardRefs.get(focusedRel)?.card.classList.remove("is-focused");
+    }
+    focusedRel = rel;
+    if (!rel) return;
+    const ref = cardRefs.get(rel);
+    if (!ref) return;
+    ref.card.classList.add("is-focused");
+    if (scroll) {
+      ref.card.scrollIntoView({ block: "nearest", inline: "nearest" });
+      ref.check.focus({ preventScroll: true });
+    }
+  };
+
   const openLightbox = (idx: number): void => {
     if (idx < 0 || idx >= visibleFiles.length) return;
     lbIndex = idx;
     const f = visibleFiles[idx];
-    focusedRel = f.relativePath;
+    setFocusedCard(f.relativePath, false);
     lightbox.hidden = false;
     lbTitle.textContent = `${fileNameOnly(f.relativePath)} · ${formatBytes(f.size)} (${idx + 1}/${visibleFiles.length})`;
     lbIncludeCheck.checked = selected.has(f.relativePath);
@@ -679,9 +694,11 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   };
 
   const closeLightbox = (): void => {
+    const lastRel = focusedRel;
     lbEpoch++;
     lightbox.hidden = true;
     lbIndex = -1;
+    if (lastRel && dialog.open) setFocusedCard(lastRel, true);
   };
 
   lbClose.addEventListener("click", closeLightbox);
@@ -790,7 +807,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       let shiftPending = false;
       card.addEventListener("pointerdown", (ev) => {
         shiftPending = ev.shiftKey;
-        focusedRel = f.relativePath;
+        setFocusedCard(f.relativePath, false);
       });
       card.addEventListener("dblclick", (ev) => {
         if (ev.target === check) return;
@@ -822,7 +839,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
         }
         shiftPending = false;
         lastAnchorIndex = idx;
-        focusedRel = f.relativePath;
+        setFocusedCard(f.relativePath, false);
         statusNotice = null;
         recomputeSelectedBytes();
         update();
@@ -856,6 +873,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       meta.append(name, sizeEl);
 
       card.append(media, meta);
+      if (f.relativePath === focusedRel) card.classList.add("is-focused");
       cardRefs.set(f.relativePath, { card, media, check, file: f, img, placeholder });
       frag.append(card);
     }
@@ -1181,10 +1199,13 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     }
   });
 
-  // Tastatursnarveier i dialogen: Escape lukker lightbox først, Space åpner lightbox, Ctrl+A velger synlige.
+  // Tastatursnarveier i dialogen: piltaster navigerer i både rutenett og lightbox,
+  // Escape lukker lightbox først, Space åpner lightbox (fra kort), Enter åpner lightbox, Ctrl+A velger synlige.
   dialog.addEventListener("keydown", (ev) => {
-    const tag = (ev.target as HTMLElement | null)?.tagName;
-    const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    const targetEl = ev.target as HTMLElement | null;
+    const tag = targetEl?.tagName;
+    const isCheckbox = tag === "INPUT" && (targetEl as HTMLInputElement).type === "checkbox";
+    const inTextOrSelect = tag === "TEXTAREA" || tag === "SELECT" || (tag === "INPUT" && !isCheckbox);
     if (!lightbox.hidden) {
       if (ev.key === "Escape" || ev.key === " ") {
         ev.preventDefault();
@@ -1199,13 +1220,33 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       }
       return;
     }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a" && !inInput) {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a" && !inTextOrSelect) {
       ev.preventDefault();
       ev.stopPropagation();
       visibleFiles.forEach((f) => selected.add(f.relativePath));
       statusNotice = null;
       patchDuplicatesInPlace();
-    } else if (ev.key === " " && !inInput && tag !== "BUTTON" && visibleFiles.length > 0) {
+      return;
+    }
+    if (!inTextOrSelect && visibleFiles.length > 0 && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const cur = focusedRel ? visibleFiles.findIndex((f) => f.relativePath === focusedRel) : -1;
+      const next = cur < 0
+        ? (ev.key === "ArrowRight" ? 0 : visibleFiles.length - 1)
+        : Math.max(0, Math.min(visibleFiles.length - 1, cur + (ev.key === "ArrowRight" ? 1 : -1)));
+      setFocusedCard(visibleFiles[next].relativePath, true);
+      return;
+    }
+    if (ev.key === "Enter" && !inTextOrSelect && tag !== "BUTTON" && visibleFiles.length > 0 && focusedRel) {
+      const idx = visibleFiles.findIndex((f) => f.relativePath === focusedRel);
+      if (idx >= 0) {
+        ev.preventDefault();
+        openLightbox(idx);
+      }
+      return;
+    }
+    if (ev.key === " " && !inTextOrSelect && !isCheckbox && tag !== "BUTTON" && visibleFiles.length > 0) {
       const idx = focusedRel ? visibleFiles.findIndex((f) => f.relativePath === focusedRel) : 0;
       if (idx >= 0) {
         ev.preventDefault();
