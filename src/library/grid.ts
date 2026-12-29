@@ -98,7 +98,6 @@ export class VirtualGrid {
       const file = index === null ? undefined : this.files[index];
       if (file) this.cb.onOpen(file);
     });
-    viewport.addEventListener("keydown", (ev) => this.handleKey(ev));
   }
 
   /** Bytter innhold. `resetScroll` = gå til toppen (ny mappe/sortering). Valg som finnes, beholdes. */
@@ -478,8 +477,8 @@ export class VirtualGrid {
     else if (y + this.cellH > vp.scrollTop + vp.clientHeight) vp.scrollTop = y + this.cellH - vp.clientHeight;
   }
 
-  private handleKey(ev: KeyboardEvent): void {
-    if (this.files.length === 0) return;
+  handleKey(ev: KeyboardEvent): void {
+    if (this.files.length === 0 || ev.altKey) return;
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
       ev.preventDefault();
       this.selectAll();

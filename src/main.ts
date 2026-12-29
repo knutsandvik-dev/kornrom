@@ -725,7 +725,7 @@ function navigate(direction: 1 | -1): void {
 
   if (!current) return;
 
-  const index = state.files.findIndex((f) => f.id === current.id);
+  const index = state.files.findIndex((f) => f.id === current.id && f.virtualCopyId === current.virtualCopyId);
 
   const next = index < 0 ? undefined : state.files[index + direction];
 
@@ -1389,7 +1389,7 @@ window.addEventListener("kornrom:open-in-editor", (ev: Event) => {
 });
 
 const isModalOpen = (): boolean =>
-  Boolean(document.querySelector("dialog[open], .backup-overlay:not([hidden])"));
+  Boolean(document.querySelector("dialog[open]"));
 
 document.addEventListener("keydown", (ev) => {
 
@@ -2050,8 +2050,31 @@ void syncCatalogSettings();
 
     }
 
-    if (document.body.classList.contains("kr-negative-mode")) return;
+    if (ev.defaultPrevented) return;
+    if (document.body.classList.contains("kr-negative-mode") || document.body.classList.contains("kr-layout-mode")) return;
     if (state.mode === "develop") editor.handleKey(ev);
+    else if (state.mode === "library" && !compareView.isOpen && !reviewMode.active && !slideshow.active) {
+      const target = ev.target instanceof HTMLElement ? ev.target : null;
+      const inGrid = Boolean(target?.closest("#grid"));
+      if (!inGrid) {
+        if (target?.closest('input, textarea, select, [contenteditable="true"], [role="slider"], [role="separator"], [role="tablist"], [role="tree"], [role="listbox"]')) return;
+        if (ev.key === "Enter" && target?.closest("button, a, summary")) return;
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") return;
+        if (ev.key === "Escape") return;
+        if (
+          ev.key !== "ArrowLeft" &&
+          ev.key !== "ArrowRight" &&
+          ev.key !== "ArrowUp" &&
+          ev.key !== "ArrowDown" &&
+          ev.key !== "Home" &&
+          ev.key !== "End" &&
+          ev.key !== "PageUp" &&
+          ev.key !== "PageDown" &&
+          ev.key !== "Enter"
+        ) return;
+      }
+      grid.handleKey(ev);
+    }
 
   });
 

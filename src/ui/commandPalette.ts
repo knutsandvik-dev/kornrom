@@ -125,7 +125,7 @@ export function initCommandPalette(getItems: () => CommandItem[]): { open: () =>
         dialog.close();
         return;
       }
-      if (document.querySelector("dialog[open], .backup-overlay:not([hidden])")) return;
+      if (document.querySelector("dialog[open]")) return;
       ev.preventDefault();
       open();
     }
