@@ -55,6 +55,23 @@ export function installNegativeRoll(dialog: HTMLDialogElement, activeId?: number
   };
   prev.addEventListener('click', () => choose(index - 1));
   next.addEventListener('click', () => choose(index + 1));
+  const onRollKey = (ev: KeyboardEvent): void => {
+    if (!dialog.open || !dialog.isConnected) return;
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    const target = ev.target;
+    if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (dialog.dataset.cropEditing === '1') return;
+    if (document.querySelector('dialog:modal')) return;
+    const delta = ev.key === 'ArrowRight' ? 1 : -1;
+    const dest = index + delta;
+    if (dest < 0 || dest >= roll.length) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    void choose(dest);
+  };
+  window.addEventListener('keydown', onRollKey);
+  dialog.addEventListener('close', () => window.removeEventListener('keydown', onRollKey), { once: true });
   for (let i = Math.max(0,index - 20); i < Math.min(roll.length,index + 21); i++) {
     const f = roll[i];
     const b = document.createElement('button'); b.type = 'button';

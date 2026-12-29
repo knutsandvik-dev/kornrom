@@ -1298,7 +1298,9 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     } else {
       update();
     }
+    dialog.tabIndex = -1;
     dialog.showModal();
+    dialog.focus({ preventScroll: true });
   });
 
   updateSubfolderHint();

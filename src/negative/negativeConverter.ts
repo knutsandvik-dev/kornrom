@@ -1,4 +1,5 @@
 import { getNegativeRoll, getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
+import { enqueueNegativeSave, type SaveProgressFn } from './negativeSaveQueue';
 import { applyLookToRollSidecars } from './negativeSidecarBatch';
 import { getAppConfig } from '../api';
 import { openNegativeBatchExport } from './negativeBatchExport';
@@ -903,7 +904,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     selection.style.height = `${visualRect.h * 100}%`;
   };
   const startVisual = () => {
-    cropEditing = true; cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
+    cropEditing = true; dialog.dataset.cropEditing = '1'; cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
     visualRect = visualRect ?? { x: .08, y: .08, w: .84, h: .84 };
     schedule(); showSelection();
     cropInfo.textContent = t('neg.drawHint');
@@ -911,7 +912,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropButton(t('neg.cropDraw'), startVisual);
   const confirmVisual = () => {
     if (!cropEditing || !visualRect || visualRect.w < .02 || visualRect.h < .02) return;
-    cropEditing = false; cropMode = 'visual'; overlay.hidden = true; schedule();
+    cropEditing = false; dialog.dataset.cropEditing = '0'; cropMode = 'visual'; overlay.hidden = true; schedule();
   };
   cropButton(t('neg.cropApply'), confirmVisual);
     // NEGATIVLAB8H-BASE: show the whole negative while measuring the film base, then restore the crop.
@@ -952,7 +953,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     });
   const cancelVisual = () => {
     if (!cropEditing) return;
-    cropEditing = false; overlay.hidden = true; visualRect = null;
+    cropEditing = false; dialog.dataset.cropEditing = '0'; overlay.hidden = true; visualRect = null;
     cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
     cropMode = 'none'; schedule();
   };
@@ -4168,25 +4169,102 @@ negativeViewButton.addEventListener('click', () => {
     return { blob, width: outW, height: outH };
   };
 
-  const renderFullResPngBlob = async (includeNegative = false): Promise<{ blob: Blob; negativeBlob?: Blob; width: number; height: number; fullRes: boolean }> => {
+  const renderFullResPngBlob = async (includeNegative = false, onProgress?: SaveProgressFn): Promise<{ blob: Blob; negativeBlob?: Blob; width: number; height: number; fullRes: boolean }> => {
     ensurePositiveRenderedForSave();
-    if (!source || raw?.fileId == null) {
+    const frozen = {
+      fileId: raw?.fileId ?? null,
+      srcW: source?.width ?? 0,
+      srcH: source?.height ?? 0,
+      baseCopy: [base[0], base[1], base[2]] as [number, number, number],
+      baseLinCopy: activeFilmBaseLinear ? ([activeFilmBaseLinear[0], activeFilmBaseLinear[1], activeFilmBaseLinear[2]] as [number, number, number]) : undefined,
+      baseSourceCopy: activeBaseSource,
+      colorModeVal: colorMode.value,
+      convMode: activeConversionMode,
+      profileId: activeFilmProfileId,
+      ev: Number(exposure.value),
+      gam: Number(gamma.value),
+      balStr: Number(balanceStrength.value),
+      chanBalRaw: rawChannelBalance.value,
+      toneChk: rawToneCheck.checked,
+      toneStr: Number(rawToneStrength.value),
+      roiChk: rawRoiCheck.checked,
+      motifChk: useMotifBox.checked,
+      exclTop: excludeTopBox.checked,
+      rollChk: rollCheck.checked,
+      densStr: Number(densityStrength.value),
+      densHi: Number(densityHighlights.value),
+      densCol: Number(densityColor.value),
+      rgbCopy: [rgbShifts[0], rgbShifts[1], rgbShifts[2]] as RGBShift,
+      geomCopy: { ...geometry },
+      cropModeCopy: cropMode,
+      visualCopy: visualRect ? { ...visualRect } : null,
+      insetPct: Number(inset.value),
+      spotsCopy: healPanel.getSpots().map((s) => ({ ...s })),
+      flatFieldCopy: activeFlatField,
+      neutralPairCopy: activeNeutralPair(),
+      lockedAnchorsCopy: lockedAnchors ? { ...lockedAnchors } : null,
+      sogStr: Number(physSogSlider.value) / 100,
+      zoneStr: Number(physZoneSlider.value) / 100,
+      zoneGridCopy: zoneGridMode,
+      ccCopy: activeColorChecker,
+    };
+    const renderGeoCropFromFrozen = async (imgData: ImageData): Promise<{ blob: Blob; width: number; height: number }> => {
+      const srcC = document.createElement('canvas');
+      srcC.width = imgData.width; srcC.height = imgData.height;
+      const srcCtx = srcC.getContext('2d');
+      if (!srcCtx) throw new Error(t('neg.err.noCanvas'));
+      srcCtx.putImageData(imgData, 0, 0);
+      const geoC = document.createElement('canvas');
+      const geoCtx = geoC.getContext('2d');
+      if (!geoCtx) {
+        releaseCanvas(srcC);
+        throw new Error(t('neg.err.noCanvas'));
+      }
+      drawGeometry(geoCtx, srcC, frozen.geomCopy);
+      let outC = geoC;
+      const fW = geoC.width, fH = geoC.height;
+      let cropRect: CropRect | null = null;
+      if (frozen.cropModeCopy === 'manual') cropRect = insetRect(fW, fH, frozen.insetPct / 100);
+      else if (frozen.cropModeCopy === 'visual' && frozen.visualCopy) {
+        const x = Math.floor(frozen.visualCopy.x * fW), y = Math.floor(frozen.visualCopy.y * fH);
+        cropRect = {
+          x,
+          y,
+          w: Math.max(1, Math.min(fW - x, Math.round(frozen.visualCopy.w * fW))),
+          h: Math.max(1, Math.min(fH - y, Math.round(frozen.visualCopy.h * fH))),
+        };
+      }
+      if (cropRect) outC = cropCanvas(geoC, cropRect);
+      await yieldFrame();
+      const blob = await canvasToPngBlob(outC);
+      const outW = outC.width, outH = outC.height;
+      releaseCanvas(srcC); releaseCanvas(geoC);
+      if (outC !== geoC) releaseCanvas(outC);
+      return { blob, width: outW, height: outH };
+    };
+    if (!source || frozen.fileId == null) {
+      onProgress?.(70, t('neg.saveQ.encoding'));
       const posBlob = await canvasToPngBlob(canvas);
       const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
       return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: false };
     }
+    const fallbackW = canvas.width, fallbackH = canvas.height;
+    const fallbackSnap = canvas.toDataURL('image/png');
     try {
+      onProgress?.(10, t('neg.saveQ.loading'));
       await yieldFrame();
-      const decoded = parsePreview(await api.loadExportSource(raw.fileId, MAX_COPY_LONG_EDGE));
+      const decoded = parsePreview(await api.loadExportSource(frozen.fileId, MAX_COPY_LONG_EDGE));
       const width = decoded.width, height = decoded.height;
       if (width < 1 || height < 1 || width * height > MAX_COPY_PIXELS) {
         throw new Error(t('neg.badExportSize'));
       }
-      if (width <= source.width && height <= source.height) {
-        const posBlob = await canvasToPngBlob(canvas);
-        const negativeBlob = includeNegative ? (await renderGeometryAndCropToPng(source)).blob : undefined;
-        return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: true };
+      if (width <= frozen.srcW && height <= frozen.srcH) {
+        onProgress?.(75, t('neg.saveQ.encoding'));
+        const posBlob = await (await fetch(fallbackSnap)).blob();
+        const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
+        return { blob: posBlob, negativeBlob, width: fallbackW, height: fallbackH, fullRes: true };
       }
+      onProgress?.(28, t('neg.saveQ.converting'));
       await yieldFrame();
       const n = width * height;
       const pixels = decoded.data;
@@ -4212,39 +4290,39 @@ negativeViewButton.addEventListener('click', () => {
       }
       const fullSrc = new ImageData(fullBytes, width, height);
       const fullLin: LinearRgb = { width, height, data: fullLinData };
-      const isBw = colorMode.value === 'bw';
-      const isSlide = colorMode.value === 'slide';
-      const ev = Number(exposure.value);
-      const gam = Number(gamma.value);
-      const activeProfFull = (activeConversionMode === 'profile' || activeConversionMode === 'physics') && activeFilmProfileId
-        ? getFilmProfileById(activeFilmProfileId)
+      const isBw = frozen.colorModeVal === 'bw';
+      const isSlide = frozen.colorModeVal === 'slide';
+      const ev = frozen.ev;
+      const gam = frozen.gam;
+      const activeProfFull = (frozen.convMode === 'profile' || frozen.convMode === 'physics') && frozen.profileId
+        ? getFilmProfileById(frozen.profileId)
         : null;
-      const linearRes = (!isBw && !isSlide && colorMode.value === 'rawlinear')
-        ? activeConversionMode === 'physics'
+      const linearRes = (!isBw && !isSlide && frozen.colorModeVal === 'rawlinear')
+        ? frozen.convMode === 'physics'
           ? convertNegativePhysics(fullLin, {
-              filmBaseSrgb: base,
-              filmBaseLinear: activeFilmBaseLinear ?? undefined,
-              baseSource: activeBaseSource,
+              filmBaseSrgb: frozen.baseCopy,
+              filmBaseLinear: frozen.baseLinCopy,
+              baseSource: frozen.baseSourceCopy,
               exposure: ev,
               gamma: gam,
-              channelBalance: readProfileChannelBalance(rawChannelBalance.value),
+              channelBalance: readProfileChannelBalance(frozen.chanBalRaw),
               profile: activeProfFull,
-              flatField: activeFlatField,
-              neutralPair: activeNeutralPair(),
-              lockedAnchors,
-              shadesOfGrayStrength: Number(physSogSlider.value) / 100,
-              zoneStrength: Number(physZoneSlider.value) / 100,
-              zoneGrid: zoneGridMode,
-              colorCheckerMatrix: activeColorChecker,
-              region: rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+              flatField: frozen.flatFieldCopy,
+              neutralPair: frozen.neutralPairCopy,
+              lockedAnchors: frozen.lockedAnchorsCopy,
+              shadesOfGrayStrength: frozen.sogStr,
+              zoneStrength: frozen.zoneStr,
+              zoneGrid: frozen.zoneGridCopy,
+              colorCheckerMatrix: frozen.ccCopy,
+              region: frozen.roiChk && frozen.visualCopy && frozen.visualCopy.w > .02 && frozen.visualCopy.h > .02
                 ? (() => {
                     const sr = document.createElement('canvas');
                     sr.width = fullLin.width; sr.height = fullLin.height;
                     const tr = document.createElement('canvas');
                     const rctx = tr.getContext('2d');
                     if (!rctx) return undefined;
-                    const matrix = drawGeometry(rctx, sr, geometry);
-                    const out = { rect: { ...visualRect }, matrix, outputWidth: tr.width, outputHeight: tr.height };
+                    const matrix = drawGeometry(rctx, sr, frozen.geomCopy);
+                    const out = { rect: { ...frozen.visualCopy }, matrix, outputWidth: tr.width, outputHeight: tr.height };
                     releaseCanvas(sr); releaseCanvas(tr);
                     return out;
                   })()
@@ -4252,39 +4330,39 @@ negativeViewButton.addEventListener('click', () => {
             })
           : activeProfFull
             ? {
-                image: convertWithFilmProfile(fullLin, base, activeProfFull, {
+                image: convertWithFilmProfile(fullLin, frozen.baseCopy, activeProfFull, {
                   exposure: ev,
                   gamma: gam,
-                  channelBalance: readProfileChannelBalance(rawChannelBalance.value),
-                  roi: useMotifBox.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
-                    ? profileRoiFromGeometry(visualRect, geometry)
-                    : cropMode === 'manual'
+                  channelBalance: readProfileChannelBalance(frozen.chanBalRaw),
+                  roi: frozen.motifChk && frozen.visualCopy && frozen.visualCopy.w > .02 && frozen.visualCopy.h > .02
+                    ? profileRoiFromGeometry(frozen.visualCopy, frozen.geomCopy)
+                    : frozen.cropModeCopy === 'manual'
                       ? {
-                          x: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
-                          y: Math.max(0, Math.min(0.25, Number(inset.value) / 100)),
-                          w: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
-                          h: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, Number(inset.value) / 100)) * 2),
+                          x: Math.max(0, Math.min(0.25, frozen.insetPct / 100)),
+                          y: Math.max(0, Math.min(0.25, frozen.insetPct / 100)),
+                          w: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, frozen.insetPct / 100)) * 2),
+                          h: Math.max(0.1, 1 - Math.max(0, Math.min(0.25, frozen.insetPct / 100)) * 2),
                         }
                       : { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
                 }),
                 info: '',
               }
           : convertLinearNegativeToneBalanced(
-              Number(rawChannelBalance.value) / 100,
-              rawToneCheck.checked ? Number(rawToneStrength.value) / 100 : 0,
+              Number(frozen.chanBalRaw) / 100,
+              frozen.toneChk ? frozen.toneStr / 100 : 0,
               fullLin,
-              base,
+              frozen.baseCopy,
               ev,
               gam,
-              rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
+              frozen.roiChk && frozen.visualCopy && frozen.visualCopy.w > .02 && frozen.visualCopy.h > .02
                 ? (() => {
                     const sr = document.createElement('canvas');
                     sr.width = fullLin.width; sr.height = fullLin.height;
                     const tr = document.createElement('canvas');
                     const rctx = tr.getContext('2d');
                     if (!rctx) return undefined;
-                    const matrix = drawGeometry(rctx, sr, geometry);
-                    const out = { rect: { ...visualRect }, matrix, outputWidth: tr.width, outputHeight: tr.height };
+                    const matrix = drawGeometry(rctx, sr, frozen.geomCopy);
+                    const out = { rect: { ...frozen.visualCopy }, matrix, outputWidth: tr.width, outputHeight: tr.height };
                     releaseCanvas(sr); releaseCanvas(tr);
                     return out;
                   })()
@@ -4297,12 +4375,13 @@ negativeViewButton.addEventListener('click', () => {
           ? convertSlidePositive(fullSrc, fullLin, ev, gam)
           : linearRes
             ? linearRes.image
-            : convertNegative(fullSrc, base, ev, gam);
+            : convertNegative(fullSrc, frozen.baseCopy, ev, gam);
+      onProgress?.(55, t('neg.saveQ.converting'));
       await yieldFrame();
       let conv = basePos;
-      if (colorMode.value === 'density') {
-        const dens = convertDensityNegative(fullSrc, base, ev, gam, Number(densityHighlights.value) / 100);
-        const mix = Number(densityStrength.value) / 100;
+      if (frozen.colorModeVal === 'density') {
+        const dens = convertDensityNegative(fullSrc, frozen.baseCopy, ev, gam, frozen.densHi / 100);
+        const mix = frozen.densStr / 100;
         if (mix >= 1) conv = dens;
         else if (mix > 0) {
           const px = new Uint8ClampedArray(basePos.data);
@@ -4313,7 +4392,7 @@ negativeViewButton.addEventListener('click', () => {
         }
       }
       let fullMotif: ImageData | undefined;
-      if (useMotifBox.checked && visualRect && visualRect.w >= .02 && visualRect.h >= .02) {
+      if (frozen.motifChk && frozen.visualCopy && frozen.visualCopy.w >= .02 && frozen.visualCopy.h >= .02) {
         const mc = document.createElement('canvas');
         const mctx = mc.getContext('2d', { willReadFrequently: true });
         const ic = document.createElement('canvas');
@@ -4321,22 +4400,22 @@ negativeViewButton.addEventListener('click', () => {
         const ictx = ic.getContext('2d');
         if (mctx && ictx) {
           ictx.putImageData(conv, 0, 0);
-          drawGeometry(mctx, ic, geometry);
-          const mx = Math.max(0, Math.floor(visualRect.x * mc.width));
-          const my = Math.max(0, Math.floor(visualRect.y * mc.height));
-          const mw = Math.max(1, Math.min(mc.width - mx, Math.floor(visualRect.w * mc.width)));
-          const mh = Math.max(1, Math.min(mc.height - my, Math.floor(visualRect.h * mc.height)));
+          drawGeometry(mctx, ic, frozen.geomCopy);
+          const mx = Math.max(0, Math.floor(frozen.visualCopy.x * mc.width));
+          const my = Math.max(0, Math.floor(frozen.visualCopy.y * mc.height));
+          const mw = Math.max(1, Math.min(mc.width - mx, Math.floor(frozen.visualCopy.w * mc.width)));
+          const mh = Math.max(1, Math.min(mc.height - my, Math.floor(frozen.visualCopy.h * mc.height)));
           fullMotif = mctx.getImageData(mx, my, mw, mh);
         }
         releaseCanvas(mc); releaseCanvas(ic);
       }
-      const usedBal = (isBw || isSlide || (linearRes !== null && (activeConversionMode === 'profile' || activeConversionMode === 'physics' || (rollCheck.checked && colorMode.value === 'rawlinear')))) ? 0 : Number(balanceStrength.value) / 100;
-      const fullEdgeMargin = safeAutoBalanceMargin(excludeTopBox.checked ? 0.12 : 0.03, geometry.straighten);
+      const usedBal = (isBw || isSlide || (linearRes !== null && (frozen.convMode === 'profile' || frozen.convMode === 'physics' || (frozen.rollChk && frozen.colorModeVal === 'rawlinear')))) ? 0 : frozen.balStr / 100;
+      const fullEdgeMargin = safeAutoBalanceMargin(frozen.exclTop ? 0.12 : 0.03, frozen.geomCopy.straighten);
       const autoBal = isBw ? conv : balancePositive(conv, usedBal, fullEdgeMargin, fullMotif);
-      const toned = colorMode.value === 'natural' ? naturalPositive(autoBal) : autoBal;
-      const tuned = colorMode.value === 'density' ? tuneDensityColor(toned, Number(densityColor.value) / 100) : toned;
+      const toned = frozen.colorModeVal === 'natural' ? naturalPositive(autoBal) : autoBal;
+      const tuned = frozen.colorModeVal === 'density' ? tuneDensityColor(toned, frozen.densCol / 100) : toned;
       let fullRollIn = tuned;
-      if (rollCheck.checked && colorMode.value === 'rawlinear' && linearRes && visualRect && visualRect.w >= .02 && visualRect.h >= .02) {
+      if (frozen.rollChk && frozen.colorModeVal === 'rawlinear' && linearRes && frozen.visualCopy && frozen.visualCopy.w >= .02 && frozen.visualCopy.h >= .02) {
         const rs = document.createElement('canvas');
         rs.width = tuned.width; rs.height = tuned.height;
         const rg = document.createElement('canvas');
@@ -4344,27 +4423,28 @@ negativeViewButton.addEventListener('click', () => {
         const rgCtx = rg.getContext('2d', { willReadFrequently: true });
         if (rsCtx && rgCtx) {
           rsCtx.putImageData(tuned, 0, 0);
-          drawGeometry(rgCtx, rs, geometry);
-          const rx = Math.max(0, Math.floor(visualRect.x * rg.width));
-          const ry = Math.max(0, Math.floor(visualRect.y * rg.height));
-          const rw = Math.max(1, Math.min(rg.width - rx, Math.floor(visualRect.w * rg.width)));
-          const rh = Math.max(1, Math.min(rg.height - ry, Math.floor(visualRect.h * rg.height)));
+          drawGeometry(rgCtx, rs, frozen.geomCopy);
+          const rx = Math.max(0, Math.floor(frozen.visualCopy.x * rg.width));
+          const ry = Math.max(0, Math.floor(frozen.visualCopy.y * rg.height));
+          const rw = Math.max(1, Math.min(rg.width - rx, Math.floor(frozen.visualCopy.w * rg.width)));
+          const rh = Math.max(1, Math.min(rg.height - ry, Math.floor(frozen.visualCopy.h * rg.height)));
           fullRollIn = applyRollProfile(tuned, rgCtx.getImageData(rx, ry, rw, rh)).image;
         }
         releaseCanvas(rs); releaseCanvas(rg);
       }
-      const bal = isBw ? fullRollIn : adjustRgbMidtones(fullRollIn, rgbShifts);
-      const spots = healPanel.getSpots();
-      const healed = spots.length > 0 ? applyHealSpots(bal, spots) : bal;
+      const bal = isBw ? fullRollIn : adjustRgbMidtones(fullRollIn, frozen.rgbCopy);
+      const healed = frozen.spotsCopy.length > 0 ? applyHealSpots(bal, frozen.spotsCopy) : bal;
 
-      const posOut = await renderGeometryAndCropToPng(healed);
-      const negativeBlob = includeNegative ? (await renderGeometryAndCropToPng(fullSrc)).blob : undefined;
+      onProgress?.(72, t('neg.saveQ.encoding'));
+      const posOut = await renderGeoCropFromFrozen(healed);
+      const negativeBlob = includeNegative ? (await renderGeoCropFromFrozen(fullSrc)).blob : undefined;
       return { blob: posOut.blob, negativeBlob, width: posOut.width, height: posOut.height, fullRes: true };
     } catch (err) {
-      status.textContent = t('neg.err.fullResFallback', { err: String(err) });
-      const posBlob = await canvasToPngBlob(canvas);
+      if (dialog.isConnected) status.textContent = t('neg.err.fullResFallback', { err: String(err) });
+      onProgress?.(72, t('neg.saveQ.encoding'));
+      const posBlob = await (await fetch(fallbackSnap)).blob();
       const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
-      return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: false };
+      return { blob: posBlob, negativeBlob, width: fallbackW, height: fallbackH, fullRes: false };
     }
   };
 
@@ -4428,21 +4508,24 @@ exportPairButton.addEventListener('click', async () => {
     }, 1500);
   }
 });
-saveCopy.addEventListener('click', async () => {
+saveCopy.addEventListener('click', () => {
     if (!source || raw?.fileId == null) {
       status.textContent = t('neg.selectLibFirst');
       return;
     }
-    saveCopy.disabled = true;
-    status.textContent = t('neg.savingFullRes');
-    try {
-      const { blob, width, height } = await renderFullResPngBlob();
+    const jobFileId = raw.fileId;
+    const jobName = raw.fileName;
+    const savedSnap = snapshot();
+    copyNegativeSettings(savedSnap);
+    quickPasteBtn.disabled = false;
+    status.textContent = t('neg.saveQ.queued');
+    enqueueNegativeSave(jobName, async (onProgress) => {
+      const { blob, width, height } = await renderFullResPngBlob(false, onProgress);
+      onProgress(88, t('neg.saveQ.writing'));
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const path = await invoke<string>('save_negative_copy', bytes, {
-        headers: { 'x-file-id': String(raw.fileId) },
+        headers: { 'x-file-id': String(jobFileId) },
       });
-      copyNegativeSettings(snapshot());
-      quickPasteBtn.disabled = false;
       let registered = false;
       try {
         await invoke<Record<string, unknown>>('register_negative_copy', { path });
@@ -4451,9 +4534,10 @@ saveCopy.addEventListener('click', async () => {
         // Fallback: main.ts skanner rotmappen dersom enkeltregistrering ikke lyktes.
       }
       window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path, registered } }));
-      status.textContent = t('neg.status.copySaved', { w: width, h: height, path });
-    } catch (err) { status.textContent = t('neg.status.copySaveErr', { err: String(err) }); }
-    finally { saveCopy.disabled = false; }
+      if (dialog.isConnected) {
+        status.textContent = t('neg.status.copySaved', { w: width, h: height, path });
+      }
+    });
   });
   openInEditorBtn.addEventListener('click', async () => {
     if (!source || raw?.fileId == null) {
