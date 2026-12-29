@@ -170,6 +170,105 @@ describe('[SYNTHETIC] baseClassifier (non-orange-assuming film-base model)', () 
     expect(res.reasons).toContain('BASE_CLASS_CONFLICT');
     expect(res.needsManualReview).toBe(true);
   });
+
+  it('skips pitch-black 35mm carrier bars to sample narrow orange rebate windows with sprocket holes', () => {
+    // Models Knut's 35mm carrier geometry at 640x427:
+    // exposed frame ~[150..550, 75..345], pitch-black plastic bars (~30px),
+    // narrow orange rebate windows at y=[14..38] and y=[388..412] with white sprocket holes along outer edge,
+    // and adjacent exposed frames left/right.
+    const w = 640;
+    const h = 427;
+    const orangeBase: [number, number, number] = [0.77, 0.20, 0.13]; // ~sRGB [227, 125, 102]
+    const carrier: [number, number, number] = [0.0004, 0.0004, 0.0004];
+    const frame = { x: 150, y: 65, w: 400, h: 295 }; // sits slightly onto black bar
+
+    const scan = makeSyntheticScan(w, h, (x, y) => {
+      const inTopWin = x >= 180 && x <= 520 && y >= 14 && y <= 38;
+      const inBotWin = x >= 180 && x <= 520 && y >= 388 && y <= 412;
+      if (inTopWin || inBotWin) {
+        const isSprocket = ((y >= 28 && y <= 38) || (y >= 388 && y <= 398)) && x % 44 >= 4 && x % 44 <= 30;
+        return isSprocket ? [0.98, 0.98, 0.98] : orangeBase;
+      }
+      if (x >= 165 && x <= 535 && y >= 85 && y <= 335) {
+        return [0.22 + (x % 30) * 0.005, 0.09, 0.07]; // exposed negative content
+      }
+      // Adjacent exposed frames on left/right
+      if ((x >= 30 && x <= 110 && y >= 85 && y <= 335) || (x >= 570 && x <= 630 && y >= 85 && y <= 335)) {
+        return [0.40, 0.14, 0.11];
+      }
+      return carrier;
+    });
+
+    const res = estimateFilmBaseFromRebate(scan, frame);
+    expect(res.measurable).toBe(true);
+    expect(res.baseClass).toBe('orange-mask');
+    expect(res.borderPresence).toBe('2-side');
+    expect(res.sprocketRejected).toBeGreaterThan(0);
+    expect(res.needsManualReview).toBe(false);
+    expect(res.sampleSrgb![0]).toBeGreaterThanOrEqual(220);
+    expect(res.sampleSrgb![1]).toBeGreaterThanOrEqual(118);
+    expect(res.sampleSrgb![1]).toBeLessThanOrEqual(132);
+    expect(res.sampleSrgb![2]).toBeGreaterThanOrEqual(95);
+    expect(res.sampleSrgb![2]).toBeLessThanOrEqual(110);
+  });
+
+  it('finds tilted orange rebate windows using both FrameResult.angle (= -obb.angleDeg) AABB and explicit obb', () => {
+    const w = 640;
+    const h = 427;
+    const orangeBase: [number, number, number] = [0.77, 0.20, 0.13];
+    const carrier: [number, number, number] = [0.0004, 0.0004, 0.0004];
+    const cx = 320;
+    const cy = 213;
+    const obbW = 390;
+    const obbH = 240;
+    const imgAngleDeg = -26.9; // tilted CCW in image coords
+    const corrAngle = +26.9; // FrameResult.angle = -obb.angleDeg
+    const rad = (imgAngleDeg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+
+    const scan = makeSyntheticScan(w, h, (x, y) => {
+      const dx = x - cx;
+      const dy = y - cy;
+      const lx = dx * c + dy * s;
+      const ly = -dx * s + dy * c;
+      if (Math.abs(lx) <= obbW * 0.48 && Math.abs(ly) <= obbH * 0.46) {
+        return [0.25, 0.10, 0.08]; // inner exposed frame
+      }
+      // Rebate windows past 24px black carrier bar on top & bottom
+      if (Math.abs(lx) <= obbW * 0.40 && Math.abs(ly) >= obbH * 0.5 + 24 && Math.abs(ly) <= obbH * 0.5 + 48) {
+        return orangeBase;
+      }
+      return carrier;
+    });
+
+    // Compute AABB matching FrameResult.x/y/w/h
+    const aabbW = obbW * Math.abs(c) + obbH * Math.abs(s);
+    const aabbH = obbW * Math.abs(s) + obbH * Math.abs(c);
+    const resAabb = estimateFilmBaseFromRebate(scan, {
+      x: Math.round(cx - aabbW * 0.5),
+      y: Math.round(cy - aabbH * 0.5),
+      w: Math.round(aabbW),
+      h: Math.round(aabbH),
+      angle: corrAngle,
+    });
+    expect(resAabb.measurable).toBe(true);
+    expect(resAabb.baseClass).toBe('orange-mask');
+    expect(resAabb.borderPresence).toBe('2-side');
+    expect(resAabb.sampleSrgb![0]).toBeGreaterThanOrEqual(220);
+
+    const resObb = estimateFilmBaseFromRebate(scan, {
+      x: Math.round(cx - aabbW * 0.5),
+      y: Math.round(cy - aabbH * 0.5),
+      w: Math.round(aabbW),
+      h: Math.round(aabbH),
+      angle: corrAngle,
+      obb: { cx, cy, w: obbW, h: obbH, angleDeg: imgAngleDeg },
+    });
+    expect(resObb.measurable).toBe(true);
+    expect(resObb.baseClass).toBe('orange-mask');
+    expect(resObb.borderPresence).toBe('2-side');
+  });
 });
 
 describe('scoped roll film base compatibility', () => {

@@ -622,6 +622,116 @@ function intersectLines(a: Line2D, b: Line2D): Point2D | null {
   };
 }
 
+/**
+ * Trim uniform dark/bed-colored film-carrier bars inward from each side of a detected quad.
+ * Handles 35mm holders where thick black plastic bars separate the exposed image from bright
+ * sprocket windows (so morphological closing or gradient fitting can sit on the bar or window).
+ * Never alters sides that already rest directly on the exposed frame.
+ */
+function trimDarkCarrierBars(
+  p: Uint8Array,
+  cw: number,
+  ch: number,
+  corners: [Point2D, Point2D, Point2D, Point2D],
+  bedBase: [number, number, number],
+  bedDistThresh: number,
+): [Point2D, Point2D, Point2D, Point2D] {
+  const bedLuma = 0.2126 * bedBase[0] + 0.7152 * bedBase[1] + 0.0722 * bedBase[2];
+  const barDistThresh = Math.max(24, bedDistThresh * 1.15);
+  const isBarPixel = (r: number, g: number, b: number): boolean => {
+    if (Math.hypot(r - bedBase[0], g - bedBase[1], b - bedBase[2]) <= barDistThresh) return true;
+    // Pitch-black plastic carrier bars under backlit film scans often read slightly darker than bed median.
+    if (bedLuma < 35 && Math.max(r, g, b) < 26) return true;
+    return false;
+  };
+
+  // Edge order: 0=top (TL->TR), 1=right (TR->BR), 2=bottom (BR->BL), 3=left (BL->TL)
+  const edgeW = (Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y) +
+    Math.hypot(corners[2].x - corners[3].x, corners[2].y - corners[3].y)) * 0.5;
+  const edgeH = (Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y) +
+    Math.hypot(corners[2].x - corners[1].x, corners[2].y - corners[1].y)) * 0.5;
+
+  const lines: Line2D[] = [];
+  const spans = [edgeH, edgeW, edgeH, edgeW];
+
+  for (let side = 0; side < 4; side++) {
+    const a = corners[side];
+    const b = corners[(side + 1) % 4];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 20) return corners;
+    const tx = dx / len, ty = dy / len;
+    // Inward unit normal for CW quad in screen coordinates (+x right, +y down).
+    const ix = -ty, iy = tx;
+    const maxTrim = Math.max(4, Math.min(Math.round(spans[side] * 0.25), 64));
+    const stations = 36;
+    const bedFrac = new Float32Array(maxTrim + 1);
+
+    for (let s = 0; s <= maxTrim; s++) {
+      let barCount = 0;
+      let validCount = 0;
+      for (let k = 0; k < stations; k++) {
+        const f = 0.16 + (0.68 * k) / (stations - 1);
+        const sx = a.x + dx * f + ix * s;
+        const sy = a.y + dy * f + iy * s;
+        if (sx < 1 || sy < 1 || sx >= cw - 1 || sy >= ch - 1) continue;
+        const [r, g, bVal] = sampleRgbBilinear(p, cw, ch, sx, sy);
+        if (isBarPixel(r, g, bVal)) barCount++;
+        validCount++;
+      }
+      bedFrac[s] = validCount >= 8 ? barCount / validCount : 0;
+    }
+
+    // Find a genuine carrier bar (either starting at s=0 or separated by a brief sprocket-window lip <= 8 px)
+    // followed by a sustained exposed-frame interior (>= 6 consecutive non-bar rows).
+    let barRun = 0;
+    let lastBar = -1;
+    let trim = 0;
+    for (let s = 0; s <= maxTrim; s++) {
+      if (bedFrac[s] >= 0.70) {
+        barRun++;
+        lastBar = s;
+      } else if (lastBar >= 0 && (barRun >= 2 || lastBar <= 1)) {
+        // Check that at least 6 consecutive pixels inward are genuinely exposed frame (non-bar).
+        let interiorOk = 0;
+        const checkEnd = Math.min(maxTrim, s + 6);
+        for (let t = s; t <= checkEnd; t++) {
+          if (bedFrac[t] <= 0.45) interiorOk++;
+        }
+        if (interiorOk >= Math.min(5, checkEnd - s + 1)) {
+          // Only accept a bar that started near the edge (<= 10 px lip if jumped over sprocket window).
+          const barStart = lastBar - barRun + 1;
+          if (barStart <= 10) {
+            trim = s;
+            break;
+          }
+        }
+        barRun = 0;
+      } else {
+        barRun = 0;
+      }
+    }
+
+    // Also handle edge resting directly on a bar extending to near `lastBar` if loop exited via upper bound.
+    // Re-express shifted line: nx*x + ny*y = d where (nx, ny) = (ix, iy).
+    const px = a.x + ix * trim;
+    const py = a.y + iy * trim;
+    lines.push({ nx: ix, ny: iy, d: ix * px + iy * py, inlierFrac: 1, contrast: 0 });
+  }
+
+  const tl = intersectLines(lines[3], lines[0]);
+  const tr = intersectLines(lines[0], lines[1]);
+  const br = intersectLines(lines[1], lines[2]);
+  const bl = intersectLines(lines[2], lines[3]);
+  if (!tl || !tr || !br || !bl) return corners;
+  const trimmed: [Point2D, Point2D, Point2D, Point2D] = [tl, tr, br, bl];
+  const newW = (Math.hypot(tr.x - tl.x, tr.y - tl.y) + Math.hypot(br.x - bl.x, br.y - bl.y)) * 0.5;
+  const newH = (Math.hypot(bl.x - tl.x, bl.y - tl.y) + Math.hypot(br.x - tr.x, br.y - tr.y)) * 0.5;
+  if (newW < edgeW * 0.5 || newH < edgeH * 0.5) return corners;
+  return trimmed;
+}
+
 /** Measure sub-pixel edge peaks along each of the 4 sides of an oriented box in source-downsampled space. */
 function refineQuadEdges(
   p: Uint8Array,
@@ -961,10 +1071,19 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     };
   }
 
+  // Trim any pitch-black film-carrier bars BEFORE edge refinement so gradient snapping cannot jump
+  // outward across a dark bar onto brighter sprocket windows.
+  const trimmedTargetCorners = trimDarkCarrierBars(p, cw, ch, targetCorners, base, distThresh);
+  const trimShifted = trimmedTargetCorners.some((pt, i) => Math.hypot(pt.x - targetCorners[i].x, pt.y - targetCorners[i].y) > 1.5);
+
   // Stage C: Deterministic 4-edge RANSAC line fit for sub-pixel quad + perspective skew measurement.
-  const searchBand = Math.max(8, Math.round(Math.min(targetObb.w, targetObb.h) * 0.12));
-  const quad = refineQuadEdges(p, cw, ch, targetCorners, searchBand);
-  const finalCornersSmall = quad.refined;
+  // Use a tighter band after carrier-bar trim so strong sprocket edges outside the bar never steal the fit.
+  const searchBand = trimShifted
+    ? Math.max(4, Math.min(8, Math.round(Math.min(targetObb.w, targetObb.h) * 0.03)))
+    : Math.max(8, Math.round(Math.min(targetObb.w, targetObb.h) * 0.12));
+  const quad = refineQuadEdges(p, cw, ch, trimmedTargetCorners, searchBand);
+  // Final safety trim removes any residual dark carrier bar introduced by edge refinement.
+  const finalCornersSmall = trimDarkCarrierBars(p, cw, ch, quad.refined, base, distThresh);
 
   // Compute refined angle unwrapped around targetObb.angleDeg so ±45° edges never cancel out in median!
   const unwrap = (deg: number, ref: number): number => ref + foldAngle45(deg - ref);

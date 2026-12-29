@@ -176,6 +176,50 @@ describe('negativeFrame & negativeV2 full-angle CV [SYNTHETIC]', () => {
     expect(ksRes!.reasons).toContain('PERSPECTIVE_SKEW');
   });
 
+  it('trims pitch-black film-carrier bars separating frame from bright sprocket windows', () => {
+    const W = 480;
+    const H = 360;
+    const data = new Uint8ClampedArray(W * H * 4);
+    // Pitch-black plastic carrier across whole canvas
+    for (let i = 0; i < W * H * 4; i += 4) {
+      data[i] = 4; data[i + 1] = 4; data[i + 2] = 4; data[i + 3] = 255;
+    }
+    // Bright orange sprocket windows separated by 24 px black bars from exposed frame
+    for (let y = 14; y < 38; y++) {
+      for (let x = 110; x < 370; x++) {
+        const i = (y * W + x) * 4;
+        data[i] = 235; data[i + 1] = 132; data[i + 2] = 104; data[i + 3] = 255;
+      }
+    }
+    for (let y = 322; y < 346; y++) {
+      for (let x = 110; x < 370; x++) {
+        const i = (y * W + x) * 4;
+        data[i] = 235; data[i + 1] = 132; data[i + 2] = 104; data[i + 3] = 255;
+      }
+    }
+    // Exposed inner frame [80..400, 62..298] (320×236) with dark top sky (tests dark-sky preservation!)
+    for (let y = 62; y < 298; y++) {
+      for (let x = 80; x < 400; x++) {
+        const i = (y * W + x) * 4;
+        const isDarkSky = y < 140;
+        const wave = Math.round(Math.sin(x * 0.15) * 8);
+        data[i] = isDarkSky ? 92 + wave : 185 + wave;
+        data[i + 1] = isDarkSky ? 34 + Math.round(wave * 0.4) : 108 + wave;
+        data[i + 2] = isDarkSky ? 22 + Math.round(wave * 0.3) : 95 + wave;
+        data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    // Must hug inner exposed frame (62..298 => h=236), NOT jump onto sprocket windows (h=332)!
+    expect(res!.h).toBeGreaterThan(224);
+    expect(res!.h).toBeLessThan(248);
+    expect(res!.w).toBeGreaterThan(308);
+    expect(res!.w).toBeLessThan(332);
+    expect(res!.y).toBeGreaterThan(54);
+    expect(res!.y).toBeLessThan(70);
+  });
+
   it('memoizes analyzeFilmFrame per source buffer', () => {
     const img = makeRotatedFrame(360, 360, 200, 133, 0, { withRebate: false, contentBase: [140, 100, 75] });
     const a = analyzeFilmFrame(img);

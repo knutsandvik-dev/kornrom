@@ -68,8 +68,10 @@ export interface RebateFrameRect {
   y: number;
   w: number;
   h: number;
-  /** Optional clockwise rotation of the frame in degrees (supports oriented 0–360° scans). */
+  /** Straighten correction angle in degrees matching FrameResult.angle (= -obb.angleDeg). */
   angle?: number;
+  /** Preferred exact oriented bounding box in image coordinates (from FrameResult.obb). */
+  obb?: { cx: number; cy: number; w: number; h: number; angleDeg: number };
 }
 
 export interface FilmBaseClassifyOptions {
@@ -317,8 +319,13 @@ function hasExpectedClassConflict(
 
 /**
  * Estimates the unexposed film base from the 4 rebate sides strictly OUTSIDE `frame`.
- * Never rejects non-orange/clear/B&W rebates, explicitly excludes sprocket-hole backlight
- * spikes, and refuses to sample borderless images (`frame == null` or no exterior rebate).
+ *
+ * Handles real 35mm/120 film carriers with pitch-black plastic bars separating the exposed
+ * frame from narrow translucent rebate windows (scanning densely outward across dark bars
+ * and rejecting bright bare-backlight sprocket holes).
+ *
+ * Never rejects non-orange/clear/B&W rebates, and refuses to sample borderless images
+ * (`frame == null` or no exterior space — never treats dark scene foliage as film base).
  */
 export function estimateFilmBaseFromRebate(
   lin: LinearRgb,
@@ -329,84 +336,160 @@ export function estimateFilmBaseFromRebate(
     return emptyEvidence(['BORDERLESS_FRAME', 'NO_BASE'], opts);
   }
   const { width, height } = lin;
-  const radius = opts.patchRadius ?? 4;
+  const minDim = Math.min(width, height);
+  // Adaptive patch radius keeps 7x7 inside narrow ~18-25 px 35mm rebate windows at ~640 px preview
+  // and 9x9 on full-size scans without grazing plastic carrier bevels or sprocket edges.
+  const radius = opts.patchRadius ?? Math.max(2, Math.min(4, Math.round(minDim / 150)));
   const pad = radius + 1;
-  const maxPatchSpreadD = opts.maxPatchSpreadD ?? 0.06;
-  const maxClusterDeltaD = opts.maxClusterDeltaD ?? 0.06;
+  const maxPatchSpreadD = opts.maxPatchSpreadD ?? 0.075;
+  const maxClusterDeltaD = opts.maxClusterDeltaD ?? 0.07;
   const maxSideAgreementD = opts.maxSideAgreementD ?? 0.08;
   const minValidLuma = opts.minValidLuma ?? 0.004;
   const illRef = isValidPositiveRgb(opts.illuminantRef) ? opts.illuminantRef : null;
   const illLuma = illRef ? luma709(illRef[0], illRef[1], illRef[2]) : null;
 
-  // Quick borderless check: if the frame fills almost the entire image on all 4 sides,
-  // there is no rebate to sample — never fall back to scene pixels!
-  const hasTop = frame.y >= pad * 2 + 2;
-  const hasBot = height - (frame.y + frame.h) >= pad * 2 + 2;
-  const hasLeft = frame.x >= pad * 2 + 2;
-  const hasRight = width - (frame.x + frame.w) >= pad * 2 + 2;
-  if (!hasTop && !hasBot && !hasLeft && !hasRight) {
-    return emptyEvidence(['BORDERLESS_FRAME', 'NO_BASE'], opts);
+  // Resolve oriented frame geometry in image coordinates.
+  // FrameResult.angle is the CW straighten correction (= -obb.angleDeg in screen coords).
+  let cx = frame.x + frame.w * 0.5;
+  let cy = frame.y + frame.h * 0.5;
+  let boxW = frame.w;
+  let boxH = frame.h;
+  let imgAngleDeg = -(frame.angle ?? 0);
+
+  if (frame.obb && frame.obb.w > 0 && frame.obb.h > 0 && Number.isFinite(frame.obb.angleDeg)) {
+    cx = frame.obb.cx;
+    cy = frame.obb.cy;
+    boxW = frame.obb.w;
+    boxH = frame.obb.h;
+    imgAngleDeg = frame.obb.angleDeg;
+  } else if (Math.abs(imgAngleDeg) > 2) {
+    // Callers often pass { x, y, w, h, angle } where (w, h) is the AABB of a rotated box.
+    // Invert W_aabb = w_o |cos θ| + h_o |sin θ|, H_aabb = w_o |sin θ| + h_o |cos θ|.
+    const tRad = (Math.abs(imgAngleDeg) * Math.PI) / 180;
+    const c = Math.abs(Math.cos(tRad));
+    const s = Math.abs(Math.sin(tRad));
+    const det = c * c - s * s; // cos(2θ)
+    if (Math.abs(det) > 0.25) {
+      const wo = (frame.w * c - frame.h * s) / det;
+      const ho = (frame.h * c - frame.w * s) / det;
+      const minSide = Math.min(frame.w, frame.h) * 0.2;
+      if (wo >= minSide && ho >= minSide && wo <= frame.w * 1.05 && ho <= frame.h * 1.05) {
+        boxW = wo;
+        boxH = ho;
+      }
+    }
   }
 
-  const rad = ((frame.angle ?? 0) * Math.PI) / 180;
+  const rad = (imgAngleDeg * Math.PI) / 180;
   const cosA = Math.cos(rad);
   const sinA = Math.sin(rad);
-  const cx = frame.x + frame.w * 0.5;
-  const cy = frame.y + frame.h * 0.5;
+  const hw = boxW * 0.5;
+  const hh = boxH * 0.5;
 
   const toWorld = (lx: number, ly: number): [number, number] => [
     Math.round(cx + lx * cosA - ly * sinA),
     Math.round(cy + lx * sinA + ly * cosA),
   ];
 
+  // Borderless guard: check actual oriented clearance (so a steeply tilted AABB reaching image
+  // edges isn't falsely rejected as borderless).
+  const isUpright = Math.abs(imgAngleDeg) <= 2 && !frame.obb;
+  if (isUpright) {
+    const hasTop = frame.y >= pad * 2 + 2;
+    const hasBot = height - (frame.y + frame.h) >= pad * 2 + 2;
+    const hasLeft = frame.x >= pad * 2 + 2;
+    const hasRight = width - (frame.x + frame.w) >= pad * 2 + 2;
+    if (!hasTop && !hasBot && !hasLeft && !hasRight) {
+      return emptyEvidence(['BORDERLESS_FRAME', 'NO_BASE'], opts);
+    }
+  } else {
+    const testOff = pad * 2;
+    const clearAny = [
+      toWorld(0, -(hh + testOff)),
+      toWorld(0, hh + testOff),
+      toWorld(-(hw + testOff), 0),
+      toWorld(hw + testOff, 0),
+    ].some(([px, py]) => px >= pad && py >= pad && px < width - pad && py < height - pad);
+    if (!clearAny) {
+      return emptyEvidence(['BORDERLESS_FRAME', 'NO_BASE'], opts);
+    }
+  }
+
   const sides: PatchSample[][] = [[], [], [], []]; // top, bottom, left, right
   let sprocketRejected = 0;
 
-  const probe = (px: number, py: number, sideIdx: number): void => {
-    if (px < pad || py < pad || px >= width - pad || py >= height - pad) return;
-    const p = sampleLinearPatch(lin, px, py, radius);
-    if (!p) return;
-    const lum = luma709(p.rgb[0], p.rgb[1], p.rgb[2]);
-    // Exclude black scanner bed / film holder.
-    if (lum < minValidLuma) return;
-    // Exclude pure backlight sprocket holes when empty-light reference luminance is known
-    // (real film base always has D_min > 0, so transmitted light is strictly below backlight).
-    if (illLuma !== null && lum > illLuma * 0.92) {
-      sprocketRejected++;
-      return;
+  const step = Math.max(3, Math.round(minDim * 0.012));
+  const maxReachTB = Math.max(pad * 2, Math.min(height * 0.44, boxH * 0.48 + height * 0.14));
+  const maxReachLR = Math.max(pad * 2, Math.min(width * 0.34, boxW * 0.34));
+  const fracs = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80];
+
+  const marchRay = (sideIdx: number, frac: number): void => {
+    const along = (frac - 0.5) * (sideIdx < 2 ? boxW : boxH);
+    const maxReach = sideIdx < 2 ? maxReachTB : maxReachLR;
+    const baseOffset = sideIdx < 2 ? hh : hw;
+    let foundBright = false;
+    let darkAfterBright = 0;
+    let sideSamples = 0;
+
+    for (let dist = pad; dist <= maxReach; dist += step) {
+      const d = baseOffset + dist;
+      const [px, py] =
+        sideIdx === 0
+          ? toWorld(along, -d)
+          : sideIdx === 1
+            ? toWorld(along, d)
+            : sideIdx === 2
+              ? toWorld(-d, along)
+              : toWorld(d, along);
+      if (px < pad || py < pad || px >= width - pad || py >= height - pad) break;
+
+      const p = sampleLinearPatch(lin, px, py, radius);
+      if (!p) continue;
+      const lum = luma709(p.rgb[0], p.rgb[1], p.rgb[2]);
+
+      // Skip pitch-black plastic carrier bars / scanner bed.
+      if (lum < minValidLuma) {
+        if (foundBright) {
+          darkAfterBright++;
+          // Stop after crossing the outer dark edge past the first rebate window
+          // so we don't jump across another divider into unrelated areas.
+          if (darkAfterBright >= 2 && sideSamples >= 1) break;
+        }
+        continue;
+      }
+
+      darkAfterBright = 0;
+      foundBright = true;
+
+      // Reject pure bare-backlight sprocket holes when empty-light reference is known.
+      if (illLuma !== null && lum > illLuma * 0.92) {
+        sprocketRejected++;
+        continue;
+      }
+
+      // Reject textured edges (plastic bevels, emulsion text, frame borders, scene detail).
+      if (p.spreadD > maxPatchSpreadD) continue;
+
+      sides[sideIdx]!.push({ rgb: p.rgb, luma: lum, spreadD: p.spreadD });
+      sideSamples++;
     }
-    // Exclude textured/mixed edges (e.g. emulsion text, frame boundary, dust).
-    if (p.spreadD > maxPatchSpreadD) return;
-    sides[sideIdx]!.push({ rgb: p.rgb, luma: lum, spreadD: p.spreadD });
   };
 
-  const fracs = [0.22, 0.36, 0.5, 0.64, 0.78];
-  const dists = [0.05, 0.08, 0.11, 0.145, 0.18];
-  const hw = frame.w * 0.5;
-  const hh = frame.h * 0.5;
-
   for (const f of fracs) {
-    const lx = (f - 0.5) * frame.w;
-    const ly = (f - 0.5) * frame.h;
-    for (const d of dists) {
-      const [tx, ty] = toWorld(lx, -(hh + height * d));
-      probe(tx, ty, 0);
-      const [bx, by] = toWorld(lx, hh + height * d);
-      probe(bx, by, 1);
-      const [lex, ley] = toWorld(-(hw + width * d), ly);
-      probe(lex, ley, 2);
-      const [rix, riy] = toWorld(hw + width * d, ly);
-      probe(rix, riy, 3);
+    for (let sideIdx = 0; sideIdx < 4; sideIdx++) {
+      marchRay(sideIdx, f);
     }
   }
 
   // Filter out bright bare-backlight sprocket-hole outliers per side (even without flat-field).
-  // Use the lower-median luminance cluster as the film-base anchor because sprocket holes are
+  // Use the lower-third luminance cluster as the film-base anchor because sprocket holes are
   // always brighter than the translucent film base.
-  const summarizeSide = (raw: PatchSample[]): { rgb: [number, number, number]; spreadD: number; count: number } | null => {
+  const summarizeSide = (
+    raw: PatchSample[],
+  ): { rgb: [number, number, number]; spreadD: number; luma: number; count: number } | null => {
     if (raw.length < 3) return null;
     const sortedL = raw.map((p) => p.luma).sort((a, b) => a - b);
-    const anchorLum = percentile(sortedL, 0.45);
+    const anchorLum = percentile(sortedL, 0.35);
     const filtered: PatchSample[] = [];
     for (const p of raw) {
       if (p.luma > anchorLum * 1.38) {
@@ -422,32 +505,54 @@ export function estimateFilmBaseFromRebate(
       median(filtered.map((p) => p.rgb[2])),
     ];
     const inliers = filtered.filter((p) => maxChannelDeltaD(p.rgb, center) <= maxClusterDeltaD);
-    if (inliers.length < 3 || inliers.length < Math.ceil(filtered.length * 0.55)) return null;
+    if (inliers.length < 3 || inliers.length < Math.ceil(filtered.length * 0.50)) return null;
     const rgb: [number, number, number] = [
       median(inliers.map((p) => p.rgb[0])),
       median(inliers.map((p) => p.rgb[1])),
       median(inliers.map((p) => p.rgb[2])),
     ];
-    const spreadD = Math.max(...inliers.map((p) => p.spreadD));
-    return { rgb, spreadD, count: inliers.length };
+    // Use p75 spread across accepted patches so one dusty/ringed sample doesn't falsely flag the whole frame.
+    const sortedSpread = inliers.map((p) => p.spreadD).sort((a, b) => a - b);
+    const spreadD = percentile(sortedSpread, 0.75);
+    return { rgb, spreadD, luma: luma709(rgb[0], rgb[1], rgb[2]), count: inliers.length };
   };
 
   const summaries = sides.map((arr) => summarizeSide(arr));
   const validSides = summaries
     .map((s, idx) => (s ? { ...s, idx } : null))
-    .filter((s): s is { rgb: [number, number, number]; spreadD: number; count: number; idx: number } => s !== null);
+    .filter(
+      (s): s is { rgb: [number, number, number]; spreadD: number; luma: number; count: number; idx: number } =>
+        s !== null,
+    );
 
   if (validSides.length === 0) {
-    // Check if there were raw patches rejected purely due to high spread/inconsistency.
     const totalRaw = sides.reduce((acc, s) => acc + s.length, 0);
     return emptyEvidence(totalRaw >= 3 ? ['BASE_SPREAD_HIGH', 'NO_BASE'] : ['NO_BASE'], opts, sprocketRejected);
   }
 
-  // Pick the largest mutually agreeing side group in log-density space.
+  // Pick the best mutually agreeing side group in log-density space.
+  // Strongly prefer opposite agreeing pairs (top+bottom or left+right) over adjacent pairs
+  // or single sides, breaking ties by higher median luminance (unexposed D-min is strictly
+  // brighter than exposed adjacent frames) and larger patch count.
+  const hasOppositePair = (grp: typeof validSides): boolean => {
+    const ids = new Set(grp.map((s) => s.idx));
+    return (ids.has(0) && ids.has(1)) || (ids.has(2) && ids.has(3));
+  };
   let bestGroup: typeof validSides = [validSides[0]!];
+  let bestScore = -Infinity;
   for (const seed of validSides) {
     const grp = validSides.filter((s) => maxChannelDeltaD(s.rgb, seed.rgb) <= maxSideAgreementD);
-    if (grp.length > bestGroup.length) bestGroup = grp;
+    const oppBonus = hasOppositePair(grp) ? 1000 : 0;
+    const grpPatches = grp.reduce((sum, s) => sum + s.count, 0);
+    const grpLuma = median(grp.map((s) => s.luma));
+    // Exposure-invariant luminance preference: unexposed film base (D-min) is strictly brighter
+    // than exposed adjacent negative frames (brighter than base = sprocket holes, already rejected).
+    const lumaScore = Math.log(Math.max(EPS, grpLuma)) * INV_LN10 * 120;
+    const score = oppBonus + grp.length * 100 + lumaScore + Math.min(10, grpPatches);
+    if (score > bestScore) {
+      bestScore = score;
+      bestGroup = grp;
+    }
   }
 
   const chosenRgb: [number, number, number] = [
@@ -456,7 +561,7 @@ export function estimateFilmBaseFromRebate(
     median(bestGroup.map((s) => s.rgb[2])),
   ];
   const totalPatches = bestGroup.reduce((sum, s) => sum + s.count, 0);
-  const spreadD = Math.max(...bestGroup.map((s) => s.spreadD));
+  const spreadD = median(bestGroup.map((s) => s.spreadD));
   let sideAgreementD = 0;
   for (let i = 0; i < bestGroup.length; i++) {
     for (let j = i + 1; j < bestGroup.length; j++) {
@@ -476,7 +581,7 @@ export function estimateFilmBaseFromRebate(
 
   const { baseClass, relativeDensity, illuminantSeparated } = classifyFilmBase(chosenRgb, opts);
   const reasons: BaseReviewReason[] = [];
-  if (spreadD > maxPatchSpreadD * 0.85 || sideAgreementD > maxSideAgreementD * 0.9) {
+  if (spreadD > 0.06 || sideAgreementD > maxSideAgreementD * 0.94) {
     reasons.push('BASE_SPREAD_HIGH');
   }
   if (hasExpectedClassConflict(baseClass, opts.expectedDMin)) {
