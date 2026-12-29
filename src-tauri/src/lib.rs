@@ -378,6 +378,8 @@ pub fn run() {
             library::commands::remove_library_root,
             library::commands::set_root_subfolders,
             library::commands::reveal_root,
+            library::commands::reveal_folder,
+            library::commands::reveal_file,
             library::commands::get_ui_state,
             library::commands::set_ui_state,
             edited_thumbs::save_edited_thumb,

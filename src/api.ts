@@ -205,6 +205,8 @@ export const api = {
   setRootSubfolders: (rootId: number, include: boolean) =>
     invoke<void>("set_root_subfolders", { rootId, include }),
   revealRoot: (rootId: number) => invoke<void>("reveal_root", { rootId }),
+  revealFolder: (rootId: number, folder: string) => invoke<void>("reveal_folder", { rootId, folder }),
+  revealFile: (fileId: number) => invoke<void>("reveal_file", { fileId }),
   getUiState: () => invoke<string | null>("get_ui_state"),
   setUiState: (json: string) => invoke<void>("set_ui_state", { json }),
   /** Binær RGBA16F-forhåndsvisning (se develop/previewData.ts). */

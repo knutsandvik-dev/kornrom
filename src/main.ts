@@ -1250,6 +1250,12 @@ el("grid").addEventListener("contextmenu", (ev) => {
         openNegativeConverter({ fileId: target.id, fileName: target.fileName });
       },
     });
+    items.push({
+      label: t("main.root.reveal"),
+      action: () => {
+        api.revealFile(target.id).catch((err) => setStatus(errorText(err), true));
+      },
+    });
   }
   if (items.length > 0) showContextMenu(ev.clientX, ev.clientY, items);
 });
@@ -1529,6 +1535,13 @@ function openRootMenu(root: RootInfo, x: number, y: number): void {
 function openFolderMenu(root: RootInfo, folder: string, x: number, y: number): void {
   const folderName = folder.split("/").pop() || folder;
   showContextMenu(x, y, [
+    {
+      label: t("main.root.reveal"),
+      disabled: !root.online,
+      action: () => {
+        api.revealFolder(root.id, folder).catch((err) => setStatus(errorText(err), true));
+      },
+    },
     {
       label: t("main.folder.move", { name: folderName }),
       disabled: !root.online,

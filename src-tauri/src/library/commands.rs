@@ -175,6 +175,42 @@ pub async fn reveal_root(state: State<'_, LibraryState>, root_id: i64) -> CmdRes
     open_in_file_manager(&root.path).map_err(|e| format!("Kunne ikke åpne filbehandler: {e}"))
 }
 
+/// Åpner en undermappe (katalog) i systemets filbehandler.
+#[tauri::command]
+pub async fn reveal_folder(state: State<'_, LibraryState>, root_id: i64, folder: String) -> CmdResult<()> {
+    let root = load_root(&state, root_id)?;
+    if !root.path.is_dir() {
+        return Err(format!("«{}» er frakoblet", db::root_name(&root.path)));
+    }
+    let root_canon = simplify(std::fs::canonicalize(&root.path).map_err(|e| format!("Kunne ikke åpne filbehandler: {e}"))?);
+    let clean = folder.trim().replace('\\', "/");
+    let target = if clean.is_empty() {
+        root_canon.clone()
+    } else {
+        let rel = Path::new(&clean);
+        if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return Err("Ugyldig mappesti".into());
+        }
+        simplify(std::fs::canonicalize(root_canon.join(rel)).map_err(|e| format!("Mappen finnes ikke: {e}"))?)
+    };
+    if !target.starts_with(&root_canon) || !target.is_dir() {
+        return Err("Ugyldig mappesti".into());
+    }
+    open_in_file_manager(&target).map_err(|e| format!("Kunne ikke åpne filbehandler: {e}"))
+}
+
+/// Åpner og (der OS støtter det) markerer et bilde i systemets filbehandler.
+#[tauri::command]
+pub async fn reveal_file(state: State<'_, LibraryState>, file_id: i64) -> CmdResult<()> {
+    let loc = {
+        let conn = state.lock_db();
+        db::file_location(&conn, file_id)
+            .map_err(db_err)?
+            .ok_or_else(|| "Bildet finnes ikke i biblioteket".to_string())?
+    };
+    reveal_file_in_manager(&loc.abs_path).map_err(|e| format!("Kunne ikke åpne filbehandler: {e}"))
+}
+
 #[tauri::command]
 pub async fn get_ui_state(state: State<'_, LibraryState>) -> CmdResult<Option<String>> {
     let conn = state.lock_db();
@@ -244,6 +280,44 @@ pub(crate) fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
         };
         let mut child = std::process::Command::new(program).arg(&canonical).spawn()?;
         // Unngå «zombie»-prosesser: vent på at hjelpeprogrammet avslutter, i bakgrunnen.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+}
+
+pub(crate) fn reveal_file_in_manager(path: &Path) -> std::io::Result<()> {
+    let canonical = simplify(std::fs::canonicalize(path)?);
+    if canonical.is_dir() {
+        return open_in_file_manager(&canonical);
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = canonical;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Filbehandler støttes bare på datamaskin.",
+        ));
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        #[cfg(target_os = "windows")]
+        let mut child = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", canonical.display()))
+            .spawn()?;
+        #[cfg(target_os = "macos")]
+        let mut child = std::process::Command::new("open")
+            .arg("-R")
+            .arg(&canonical)
+            .spawn()?;
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let mut child = {
+            let parent = canonical.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "Mangler foreldremappe")
+            })?;
+            std::process::Command::new("xdg-open").arg(parent).spawn()?
+        };
         std::thread::spawn(move || {
             let _ = child.wait();
         });

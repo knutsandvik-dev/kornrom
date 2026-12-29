@@ -210,7 +210,30 @@ export class DevelopPanel {
     for (const group of SLIDER_GROUPS) {
       const s = section(group.title);
       if (group.title === t("dev.group.wb")) {
-        s.append(this.wbPickButton);
+        const wbChips = document.createElement("div");
+        wbChips.className = "kr-quick-chips";
+        const presets: Array<[string, number, number]> = [
+          [t("panel.wb.asShot"), 0, 0],
+          [t("panel.wb.daylight"), 6, 0],
+          [t("panel.wb.cloudy"), 18, 2],
+          [t("panel.wb.shade"), 32, 4],
+          [t("panel.wb.tungsten"), -38, 2],
+          [t("panel.wb.fluorescent"), -12, 22],
+        ];
+        for (const [label, temp, tint] of presets) {
+          const b = button(label, "kr-quick-chip");
+          b.addEventListener("click", () => {
+            this.h.onChange("temperature", temp);
+            this.h.onChange("tint", tint);
+            const tParts = this.sliders.get("temperature");
+            if (tParts) this.show(tParts, temp);
+            const tiParts = this.sliders.get("tint");
+            if (tiParts) this.show(tiParts, tint);
+          });
+          wbChips.append(b);
+          this.controls.push(b);
+        }
+        s.append(this.wbPickButton, wbChips);
       } else if (group.title === t("dev.group.tone")) {
         s.append(this.autoToneButton);
       } else if (group.title === t("dev.group.lens")) {

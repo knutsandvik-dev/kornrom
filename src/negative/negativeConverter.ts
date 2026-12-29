@@ -607,7 +607,7 @@ updateDensityControls();
   grayPickBtn.addEventListener('click', () => setGrayPicking(!grayPicking));
   colorPickBtn.addEventListener('click', () => setColorPicking(!colorPicking));
   dropperRow.append(grayPickBtn, pickSwatch);
-  controls.append(dropperRow);
+  negTypeBar.insertAdjacentElement('afterend', dropperRow);
   const moreColorDetails = document.createElement('details');
   moreColorDetails.className = 'kr-neg-adv-sub';
   const moreColorSum = document.createElement('summary');
@@ -3763,7 +3763,7 @@ canvas.addEventListener('click', ev => {
       status.textContent = t('neg.grayPickDone', { hex: sample.hex, r: sample.r, g: sample.g, b: sample.b });
     }
     setGrayPicking(false);
-    render();
+    schedule();
     return;
   }
   if (showOriginalNegative && source && measuringBase) {
