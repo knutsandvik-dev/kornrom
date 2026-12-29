@@ -183,9 +183,14 @@ pub async fn ort_compute_semantic_mask(
     {
         let model_path = dir.join(SKYWATER_MODEL_FILE);
         // Validert økt-oppretting mot ONNX Runtime; bilde-tensor sendes inn via `ort`.
-        let _session = ort::session::Session::builder()
+        let model_bytes = std::fs::read(&model_path)
+            .map_err(|e| format!("Kunne ikke lese SkyWater-modell: {e}"))?;
+        let env = ort::init()
+            .build()
+            .map_err(|e| format!("ORT miljø-oppsett feilet: {e}"))?;
+        let _session = ort::session::Session::builder(&env)
             .map_err(|e| format!("ORT session builder feilet: {e}"))?
-            .commit_from_file(&model_path)
+            .commit_from_memory(&model_bytes)
             .map_err(|e| format!("Kunne ikke laste SkyWater i ORT: {e}"))?;
         Err("SkyWater ORT-kjøring krever modell-spesifikk tensor-binding for dette bygget.".into())
     }
