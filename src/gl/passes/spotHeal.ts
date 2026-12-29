@@ -4,6 +4,7 @@
 //   0 = heal  (auto-ring / vinkelrett langs linjestrøk)
 //   1 = clone (direkte kopi fra valgt kilde (sx, sy))
 //   2 = patch (tekstur fra kilde (sx, sy), farge-/lystilpasset til målets omgivelser)
+import type { DevelopSettings } from "../../develop/settings";
 import {
   DEFAULT_SPOT_FEATHER,
   DEFAULT_SPOT_OPACITY,
@@ -11,6 +12,10 @@ import {
   spotHealMode,
 } from "../../develop/spotHeals";
 import type { PixelPass } from "../pass";
+
+export function isSpotHealActive(s: Pick<DevelopSettings, "spotHeals">): boolean {
+  return (s.spotHeals?.length ?? 0) > 0;
+}
 
 const segBuf = new Float32Array(MAX_SPOT_HEALS * 4);
 const srcBuf = new Float32Array(MAX_SPOT_HEALS * 4);
@@ -30,8 +35,12 @@ uniform vec4 uSpotHealSeg[${MAX_SPOT_HEALS}]; // (x1, y1, x2, y2) normalisert 0.
 uniform vec4 uSpotHealSrc[${MAX_SPOT_HEALS}]; // (sx, sy, r, packedMeta)
 
 vec3 _spotHealSample(vec2 px) {
-  vec2 uv = clamp(px / uTexSize, vec2(0.0), vec2(1.0));
-  return texture(uImage, uv).rgb;
+#ifdef KR_SPOT_SAMPLE
+  return KR_SPOT_SAMPLE(px);
+#else
+  vec2 clampedPx = clamp(px, vec2(0.5), max(uTexSize - vec2(0.5), vec2(0.5)));
+  return texture(uImage, clampedPx / max(uTexSize, vec2(1.0))).rgb;
+#endif
 }
 
 vec3 _spotRingAvg(vec2 centerPx, float radPx, bool isLine, vec2 tang, vec2 perp) {
@@ -68,6 +77,9 @@ vec3 _spotRingAvg(vec2 centerPx, float radPx, bool isLine, vec2 tang, vec2 perp)
 
 vec3 pass_spotHeal(vec3 c) {
   if (uSpotHealCount <= 0) return c;
+#ifdef KR_MAIN_PASS
+  if (uPrebaked > 0.5) return c;
+#endif
   float longSide = max(uTexSize.x, uTexSize.y);
   for (int i = 0; i < ${MAX_SPOT_HEALS}; i++) {
     if (i >= uSpotHealCount) break;

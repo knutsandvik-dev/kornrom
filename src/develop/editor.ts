@@ -71,7 +71,7 @@ const PREVIEW_SIZE = 2048;
  * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
  */
 export const STAGES: PassStages = {
-  linear: [spotHealPass, detailPass, lensCorrectionPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
+  linear: [lensCorrectionPass, spotHealPass, detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
   tone: toneCurvePass,
   display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
 };

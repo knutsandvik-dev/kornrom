@@ -1,7 +1,19 @@
 // Trinn 29+: objektivkorrigering med ekte Lensfun-matematikk (ptlens / poly3 / pa)
 // kombinert med manuelle finjusteringer (auto-skalering mot svarte hjørner, lilla/grønn defringe).
 // Kjører i lineær fase så korrigeringen følger utsnitt og eksport.
+import type { DevelopSettings } from '../../develop/settings';
 import type { PixelPass } from '../pass';
+
+export function isLensCorrectionActive(
+  s: Pick<DevelopSettings, 'lensDistortion' | 'lensVignette' | 'lensCA' | 'lensDefringe' | 'lensProfile'>,
+): boolean {
+  const d = Math.max(-100, Math.min(100, s.lensDistortion ?? 0));
+  const v = Math.max(0, Math.min(100, s.lensVignette ?? 0));
+  const ca = Math.max(-100, Math.min(100, s.lensCA ?? 0));
+  const df = Math.max(0, Math.min(100, s.lensDefringe ?? 0));
+  const lfActive = s.lensProfile ? 1 : 0;
+  return Boolean(d || v || ca || df || lfActive);
+}
 
 export const lensCorrectionPass: PixelPass = {
   id: 'lens_correction',
@@ -44,15 +56,14 @@ vec3 kr_lens_defringe(vec3 c, vec2 uv) {
   return c;
 }
 
-vec3 pass_lens_correction(vec3 c) {
-  if (uLensEnabled < 0.5) return c;
+vec3 kr_lens_at(vec2 srcPx) {
   vec2 center = uTexSize * 0.5;
   float minDim = max(min(uTexSize.x, uTexSize.y), 1.0);
   float halfMin = minDim * 0.5;
   vec2 halfNorm = center / minDim;
   float rMax2 = dot(halfNorm, halfNorm);
 
-  vec2 dPx = gSrcPx - center;
+  vec2 dPx = srcPx - center;
   float edgeScale = 1.0;
   if (uLensAutoCrop > 0.5) {
     // Estimate max radial pull from manual distortion + Lensfun ptlens so corners stay filled.
@@ -134,6 +145,22 @@ vec3 pass_lens_correction(vec3 c) {
   float manGain = min(2.5, 1.0 + uLensVignette * vigMask * vigMask * 1.15);
 
   return max(corrected * (lfVigGain * manGain), 0.0);
+}
+
+vec3 kr_lens_sample(vec2 srcPx) {
+  vec2 clampedPx = clamp(srcPx, vec2(0.5), max(uTexSize - vec2(0.5), vec2(0.5)));
+  if (uLensEnabled < 0.5) {
+    return texture(uImage, clampedPx / max(uTexSize, vec2(1.0))).rgb;
+  }
+  return kr_lens_at(clampedPx);
+}
+
+vec3 pass_lens_correction(vec3 c) {
+  if (uLensEnabled < 0.5) return c;
+#ifdef KR_MAIN_PASS
+  if (uPrebaked > 0.5) return c;
+#endif
+  return kr_lens_at(gSrcPx);
 }`,
   setUniforms(gl, loc, { settings: s }) {
     const d = Math.max(-100, Math.min(100, s.lensDistortion ?? 0));
@@ -154,6 +181,6 @@ vec3 pass_lens_correction(vec3 c) {
     gl.uniform3f(loc('uLfDist'), lf?.a ?? 0, lf?.b ?? 0, lf?.c ?? 0);
     gl.uniform4f(loc('uLfTca'), lf?.tcaVr ?? 1, lf?.tcaBr ?? 0, lf?.tcaVb ?? 1, lf?.tcaBb ?? 0);
     gl.uniform3f(loc('uLfVig'), lf?.vigK1 ?? 0, lf?.vigK2 ?? 0, lf?.vigK3 ?? 0);
-    gl.uniform1f(loc('uLensEnabled'), d || v || ca || df || lfActive ? 1 : 0);
+    gl.uniform1f(loc('uLensEnabled'), isLensCorrectionActive(s) ? 1 : 0);
   },
 };

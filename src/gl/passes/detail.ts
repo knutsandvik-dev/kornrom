@@ -5,7 +5,26 @@
 //   farge:     kantbevarende bilateral chroma-midling (unngår fargeblødning over skarpe kanter)
 // Skarphet (uskarp maske på luminans, i stopp)
 //   detalj = log2(L) − snitt(log2(L nabo)) → forsterkes; «Maske» demper flate områder (himmel, hud)
+import type { DevelopSettings } from "../../develop/settings";
 import type { PixelPass } from "../pass";
+
+export function isDetailActive(
+  s: Pick<DevelopSettings, "sharpAmount" | "noiseLuma" | "noiseColor">,
+): boolean {
+  return s.sharpAmount > 0 || s.noiseLuma > 0 || s.noiseColor > 0;
+}
+
+/** Maximum sampling radius in source pixels (`gSrcPx`) needed by `detailPass` (`2 * uNrR` vs `uSharpR`). */
+export function computeDetailHaloRadius(
+  s: Pick<DevelopSettings, "sharpAmount" | "sharpRadius" | "noiseLuma" | "noiseColor">,
+  pixelScale = 1,
+): number {
+  const scale = Math.max(0.25, pixelScale || 1);
+  const sharpR = s.sharpAmount > 0 ? Math.max(0.5, s.sharpRadius * scale) : 0;
+  const nrOn = s.noiseLuma > 0 || s.noiseColor > 0;
+  const nrR = nrOn ? Math.max(0.75, (1 + Math.max(s.noiseLuma, s.noiseColor) / 50) * scale) : 0;
+  return Math.max(2 * nrR, sharpR);
+}
 
 export const detailPass: PixelPass = {
   id: "detail",
@@ -24,7 +43,11 @@ const vec2 KR_DIRS[8] = vec2[8](
   vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071));
 
 vec3 kr_det_src(vec2 p) {
+#ifdef KR_WORK_SAMPLE
+  return max(KR_WORK_SAMPLE(p), 0.0);
+#else
   return max(texture(uImage, clamp(p / uTexSize, 0.0, 1.0)).rgb, 0.0);
+#endif
 }
 
 float kr_det_l(vec3 c) {
@@ -91,7 +114,7 @@ vec3 pass_detail(vec3 c) {
   setUniforms(gl, loc, ctx) {
     const s = ctx.settings;
     const scale = Math.max(0.25, ctx.pixelScale || 1);
-    const on = s.sharpAmount > 0 || s.noiseLuma > 0 || s.noiseColor > 0;
+    const on = isDetailActive(s);
     gl.uniform1f(loc("uDetOn"), on ? 1 : 0);
     gl.uniform1f(loc("uSharpAmt"), s.sharpAmount / 100);
     gl.uniform1f(loc("uSharpR"), Math.max(0.5, s.sharpRadius * scale));

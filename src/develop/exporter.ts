@@ -5,15 +5,42 @@
 //
 // Piksler: rad for rad ovenfra, RGB interleaved, 8 bit (u8) eller 16 bit (u16 little-endian).
 import type { PassStages, RenderInput } from "../gl/pass";
+import { isLensCorrectionActive } from "../gl/passes/lensCorrection";
+import { isSpotHealActive } from "../gl/passes/spotHeal";
+import { Pipeline, computePrepassPad } from "../gl/pipeline";
 import { t } from "../i18n";
-import { Pipeline } from "../gl/pipeline";
 import type { LutData } from "./lut";
 import { loadFilmTable } from "../filmsim/filmTable";
 import type { PreviewImage } from "./previewData";
 
 /** Største lengste side vi ber backend om (begrenses i tillegg av GPU-ens teksturgrense). */
 export const MAX_EXPORT_SIZE = 16384;
-const TILE = 2048;
+export const EXPORT_TILE = 2048;
+const TILE = EXPORT_TILE;
+
+/**
+ * Velger flisstørrelse (standard 2048) slik at et halo-utvidet pre-pass-underrektangel
+ * (inkludert eventuell rotasjon i `geometry`) aldri overskrider GPU-ens maks viewport-/teksturstørrelse.
+ */
+export function computeExportTileSize(
+  desiredTile: number,
+  maxGpuDim: number,
+  input: Pick<RenderInput, "settings" | "pixelScale" | "geometry">,
+): number {
+  const prepassNeeded = isLensCorrectionActive(input.settings) || isSpotHealActive(input.settings);
+  if (!prepassNeeded) {
+    return Math.max(128, Math.min(desiredTile, maxGpuDim));
+  }
+  const pad = computePrepassPad(input.settings, input.pixelScale, 1);
+  const gm: readonly number[] = input.geometry ? input.geometry.m : [1, 0, 0, 0, 1, 0];
+  const rotExpand = Math.max(
+    1,
+    Math.abs(gm[0] ?? 1) + Math.abs(gm[1] ?? 0),
+    Math.abs(gm[3] ?? 0) + Math.abs(gm[4] ?? 1),
+  );
+  const maxSafeTile = Math.floor((maxGpuDim - 2 * pad - 4) / rotExpand);
+  return Math.max(128, Math.min(desiredTile, maxGpuDim, maxSafeTile));
+}
 
 export type ExportFormat = "jpeg" | "tiff" | "png" | "webp" | "avif";
 
@@ -121,7 +148,8 @@ export async function renderToBody(
     if (opts.lut) pipeline.setLut(opts.lut.id, opts.lut.data);
 
     const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
-    const tile = Math.max(256, Math.min(TILE, dims[0] ?? TILE, dims[1] ?? TILE, pipeline.maxTextureSize));
+    const maxGpuDim = Math.min(dims[0] ?? TILE, dims[1] ?? TILE, pipeline.maxTextureSize);
+    const tile = computeExportTileSize(TILE, maxGpuDim, input);
     const target = createTarget(gl, tile, opts.wantBits === 16);
     const bits: 8 | 16 = target.float ? opts.wantBits : 8;
 
