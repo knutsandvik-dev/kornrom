@@ -325,20 +325,74 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     Ok((width,height,img.into_raw()))
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
+static BATCH_RUNNING: AtomicBool = AtomicBool::new(false);
 static BATCH_CANCEL: AtomicBool = AtomicBool::new(false);
+static BATCH_JOB_GEN: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_JOB_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
-fn check_cancelled() -> Result<(), String> {
-    if BATCH_CANCEL.load(Ordering::Relaxed) {
+struct BatchRunGuard {
+    cancel_flag: Arc<AtomicBool>,
+    gen: u64,
+}
+
+impl BatchRunGuard {
+    fn acquire() -> Result<Self, String> {
+        if BATCH_RUNNING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("En annen batch-eksport kjører allerede".into());
+        }
+        let gen = BATCH_JOB_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        BATCH_CANCEL.store(false, Ordering::SeqCst);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut slot) = ACTIVE_JOB_CANCEL.lock() {
+            *slot = Some(Arc::clone(&cancel_flag));
+        }
+        Ok(Self { cancel_flag, gen })
+    }
+
+    fn cancel_token(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel_flag)
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::SeqCst)
+            || BATCH_CANCEL.load(Ordering::SeqCst)
+            || BATCH_JOB_GEN.load(Ordering::SeqCst) != self.gen
+    }
+}
+
+impl Drop for BatchRunGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = ACTIVE_JOB_CANCEL.lock() {
+            *slot = None;
+        }
+        BATCH_CANCEL.store(false, Ordering::SeqCst);
+        BATCH_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn check_cancelled(cancel: &AtomicBool, job_gen: Option<u64>) -> Result<(), String> {
+    let gen_mismatch = job_gen.is_some_and(|g| BATCH_JOB_GEN.load(Ordering::SeqCst) != g);
+    if cancel.load(Ordering::SeqCst) || BATCH_CANCEL.load(Ordering::SeqCst) || gen_mismatch {
         Err("Avbrutt av bruker".into())
     } else {
         Ok(())
     }
 }
 
-fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->Result<(String,bool,Option<u32>,Option<u32>),String>{
-    check_cancelled()?;
+fn convert_one(
+    path: &std::path::Path,
+    item: &NegativeBatchItem,
+    existing: &str,
+    cancel: &AtomicBool,
+    job_gen: Option<u64>,
+) -> Result<(String, bool, Option<u32>, Option<u32>), String> {
+    check_cancelled(cancel, job_gen)?;
     let ext=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !crate::formats::RAW_EXTENSIONS.contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
     if !path.is_file(){return Err("Originalen er ikke tilgjengelig".into());}
@@ -350,12 +404,12 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     let decode_opts = decode_options_for_item(item)?;
     let profile_start = std::time::Instant::now();
     let img=raw::decode_file(path,&decode_opts).map_err(|e|e.to_string())?;
-    check_cancelled()?;
+    check_cancelled(cancel, job_gen)?;
     let decode_ms = profile_start.elapsed().as_millis();
     let raw_mib = (img.data.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
     let process_start = std::time::Instant::now();
     let (w,h,rgb)=process_rgb(&img.data,img.width,img.height,item)?;
-    check_cancelled()?;
+    check_cancelled(cancel, job_gen)?;
     let process_ms = process_start.elapsed().as_millis();
     let output_mib = (rgb.len() * std::mem::size_of::<u16>()) as f64 / 1_048_576.0;
     if std::env::var_os("KORNROM_PROFILE_TIFF").is_some() {
@@ -364,7 +418,7 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     // v47c3: release decoded RAW buffer before TIFF encoder duplicates/output allocations.
     drop(img);
     for n in 0..1000 {
-        check_cancelled()?;
+        check_cancelled(cancel, job_gen)?;
         let suffix=if n==0 {String::new()}else{format!("-{n}")};
         let out=dir.join(format!("{stem}-positiv{suffix}.tiff"));
         if out.exists(){continue;}
@@ -383,9 +437,76 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     Err("For mange kopier".into())
 }
 
+fn cancelled_result(file_id: i64) -> NegativeBatchResult {
+    NegativeBatchResult {
+        file_id,
+        path: None,
+        error: Some("Avbrutt av bruker".into()),
+        skipped: true,
+        width: None,
+        height: None,
+    }
+}
+
+fn run_negative_batch_with<F>(
+    resolved: Vec<(NegativeBatchItem, std::path::PathBuf)>,
+    mode: &str,
+    guard: &BatchRunGuard,
+    mut convert_fn: F,
+) -> Vec<NegativeBatchResult>
+where
+    F: FnMut(&std::path::Path, &NegativeBatchItem, &str, &AtomicBool, Option<u64>) -> Result<(String, bool, Option<u32>, Option<u32>), String>,
+{
+    let cancel_token = guard.cancel_token();
+    let mut results = Vec::with_capacity(resolved.len());
+    let mut iter = resolved.into_iter();
+    while let Some((item, path)) = iter.next() {
+        if guard.is_cancelled() {
+            results.push(cancelled_result(item.file_id));
+            for (rem, _) in iter {
+                results.push(cancelled_result(rem.file_id));
+            }
+            break;
+        }
+        match convert_fn(&path, &item, mode, &cancel_token, Some(guard.gen)) {
+            Ok((path, skipped, width, height)) => results.push(NegativeBatchResult {
+                file_id: item.file_id,
+                path: Some(path),
+                error: None,
+                skipped,
+                width,
+                height,
+            }),
+            Err(error) => {
+                let is_cancel = error == "Avbrutt av bruker" || guard.is_cancelled();
+                results.push(NegativeBatchResult {
+                    file_id: item.file_id,
+                    path: None,
+                    error: Some(error),
+                    skipped: is_cancel,
+                    width: None,
+                    height: None,
+                });
+                if is_cancel {
+                    for (rem, _) in iter {
+                        results.push(cancelled_result(rem.file_id));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    results
+}
+
 #[tauri::command]
 pub fn cancel_negative_batch_tiff() {
     BATCH_CANCEL.store(true, Ordering::SeqCst);
+    if let Ok(slot) = ACTIVE_JOB_CANCEL.lock() {
+        if let Some(flag) = slot.as_ref() {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 #[tauri::command]
@@ -393,7 +514,7 @@ pub async fn export_negative_batch_tiff(library:State<'_,LibraryState>,items:Vec
     if items.is_empty()||items.len()>100 {return Err("Velg 1–100 bilder".into());}
     let mode=existing.unwrap_or_else(||"copy".into());
     if mode!="skip"&&mode!="copy" {return Err("Ugyldig filvalg".into());}
-    BATCH_CANCEL.store(false, Ordering::SeqCst);
+    let guard = BatchRunGuard::acquire()?;
     let resolved={
         let conn=library.lock_db();
         items.into_iter().map(|item| {
@@ -403,12 +524,7 @@ pub async fn export_negative_batch_tiff(library:State<'_,LibraryState>,items:Vec
         }).collect::<Result<Vec<_>,_>>()?
     };
     tauri::async_runtime::spawn_blocking(move||{
-        resolved.into_iter().map(|(item,path)|{
-            match convert_one(&path,&item,&mode){
-                Ok((path,skipped,width,height))=>NegativeBatchResult{file_id:item.file_id,path:Some(path),error:None,skipped,width,height},
-                Err(error)=>NegativeBatchResult{file_id:item.file_id,path:None,error:Some(error),skipped:false,width:None,height:None},
-            }
-        }).collect()
+        run_negative_batch_with(resolved, &mode, &guard, convert_one)
     }).await.map_err(|e|e.to_string())
 }
 
@@ -505,10 +621,71 @@ mod tests {
 
     #[test]
     fn batch_cancel_stops_before_processing() {
-        BATCH_CANCEL.store(true, Ordering::SeqCst);
-        let res = convert_one(std::path::Path::new("missing.ARW"), &v47b3_item(), "copy");
-        BATCH_CANCEL.store(false, Ordering::SeqCst);
+        let cancel = AtomicBool::new(true);
+        let res = convert_one(std::path::Path::new("missing.ARW"), &v47b3_item(), "copy", &cancel, None);
         assert_eq!(res.unwrap_err(), "Avbrutt av bruker");
+    }
+
+    #[test]
+    fn single_flight_guard_and_mid_batch_cancel_stop() {
+        static TEST_GLOBAL_LOCK: Mutex<()> = Mutex::new(());
+        let _lock = TEST_GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        // 1. Single-flight guard rejects concurrent acquisition without clearing cancel flag.
+        let guard = BatchRunGuard::acquire().expect("first guard acquires");
+        assert!(BATCH_RUNNING.load(Ordering::SeqCst));
+        cancel_negative_batch_tiff();
+        assert!(guard.is_cancelled());
+
+        let second = BatchRunGuard::acquire();
+        match second {
+            Ok(_) => panic!("second concurrent batch must be rejected"),
+            Err(err) => assert_eq!(err, "En annen batch-eksport kjører allerede"),
+        }
+        assert!(guard.is_cancelled(), "rejected second call must not reset cancel flag");
+
+        drop(guard);
+        assert!(!BATCH_RUNNING.load(Ordering::SeqCst));
+        assert!(!BATCH_CANCEL.load(Ordering::SeqCst));
+
+        // 2. Mid-batch cancel stops further items immediately and returns clean cancel status.
+        let guard2 = BatchRunGuard::acquire().expect("guard re-acquires after drop");
+        assert!(!guard2.is_cancelled());
+
+        let items: Vec<(NegativeBatchItem, std::path::PathBuf)> = (1..=4)
+            .map(|id| {
+                let mut it = v47b3_item();
+                it.file_id = id;
+                (it, std::path::PathBuf::from(format!("file_{id}.ARW")))
+            })
+            .collect();
+
+        let mut invoked_ids = Vec::new();
+        let results = run_negative_batch_with(items, "copy", &guard2, |_path, item, _mode, cancel, job_gen| {
+            invoked_ids.push(item.file_id);
+            check_cancelled(cancel, job_gen)?;
+            if item.file_id == 1 {
+                // Simulate cancel arriving after item 1 completes.
+                cancel_negative_batch_tiff();
+                return Ok((format!("out_{}.tiff", item.file_id), false, Some(10), Some(10)));
+            }
+            Ok((format!("out_{}.tiff", item.file_id), false, Some(10), Some(10)))
+        });
+
+        assert_eq!(invoked_ids, vec![1], "items 2..=4 must not be processed once cancelled");
+        assert_eq!(results.len(), 4);
+        assert_eq!(results[0].file_id, 1);
+        assert!(results[0].path.is_some());
+        assert!(results[0].error.is_none());
+        assert!(!results[0].skipped);
+
+        for (idx, r) in results[1..].iter().enumerate() {
+            assert_eq!(r.file_id, (idx + 2) as i64);
+            assert!(r.path.is_none());
+            assert_eq!(r.error.as_deref(), Some("Avbrutt av bruker"));
+            assert!(r.skipped);
+        }
+        drop(guard2);
     }
 
     #[test]

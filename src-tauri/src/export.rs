@@ -381,6 +381,59 @@ pub fn insert_exif_png(png: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+pub fn insert_icc_webp(webp: &[u8], icc: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    if webp.len() < 20 || &webp[0..4] != b"RIFF" || &webp[8..12] != b"WEBP" || icc.is_empty() {
+        return None;
+    }
+    if width == 0 || height == 0 || width > (1 << 24) || height > (1 << 24) {
+        return None;
+    }
+    let icc_len = u32::try_from(icc.len()).ok()?;
+    let chunks = &webp[12..];
+    let has_vp8x = chunks.len() >= 18
+        && &chunks[0..4] == b"VP8X"
+        && u32::from_le_bytes([chunks[4], chunks[5], chunks[6], chunks[7]]) == 10;
+
+    if has_vp8x && (chunks[8] & 0x20) != 0 {
+        return None;
+    }
+
+    let pad = icc.len() % 2;
+    let mut out = Vec::with_capacity(12 + chunks.len() + 18 + 8 + icc.len() + pad);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&0u32.to_le_bytes()); // fylles inn nedenfor
+    out.extend_from_slice(b"WEBP");
+
+    let rest = if has_vp8x {
+        let mut vp8x = chunks[..18].to_vec();
+        vp8x[8] |= 0x20; // ICCP-flagg (bit 5: R|R|I|L|E|X|A|R)
+        out.extend_from_slice(&vp8x);
+        &chunks[18..]
+    } else {
+        out.extend_from_slice(b"VP8X");
+        out.extend_from_slice(&10u32.to_le_bytes());
+        out.extend_from_slice(&[0x20, 0, 0, 0]);
+        let wm1 = (width - 1).to_le_bytes();
+        let hm1 = (height - 1).to_le_bytes();
+        out.extend_from_slice(&wm1[0..3]);
+        out.extend_from_slice(&hm1[0..3]);
+        chunks
+    };
+
+    // Per WebP RIFF-spesifikasjon må ICCP komme rett etter VP8X (før bildedata).
+    out.extend_from_slice(b"ICCP");
+    out.extend_from_slice(&icc_len.to_le_bytes());
+    out.extend_from_slice(icc);
+    if pad == 1 {
+        out.push(0);
+    }
+    out.extend_from_slice(rest);
+
+    let riff_size = u32::try_from(out.len() - 8).ok()?;
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    Some(out)
+}
+
 /// Setter inn en standard RIFF/VP8X `EXIF`-chunk i en WebP-fil (rå TIFF-struktur).
 pub fn insert_exif_webp(webp: &[u8], tiff: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     if webp.len() < 20 || &webp[0..4] != b"RIFF" || &webp[8..12] != b"WEBP" {
@@ -790,9 +843,9 @@ fn insert_icc_jpeg(jpeg: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn insert_srgb_chunk_png(png: &[u8]) -> Option<Vec<u8>> {
+pub fn insert_srgb_chunk_png(png: &[u8]) -> Option<Vec<u8>> {
     const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
-    if png.len() < SIG.len() + 25 || !png.starts_with(SIG) {
+    if png.len() < SIG.len() + 25 || !png.starts_with(SIG) || &png[12..16] != b"IHDR" {
         return None;
     }
     // Insert right after IHDR (must precede IDAT per PNG spec).
@@ -800,6 +853,19 @@ fn insert_srgb_chunk_png(png: &[u8]) -> Option<Vec<u8>> {
     let insert_at = SIG.len() + 12 + ihdr_len;
     if insert_at > png.len() {
         return None;
+    }
+    // Unngå duplikat sRGB-chunk eller konflikt med eksisterende iCCP-profil.
+    let mut pos = insert_at;
+    while pos + 12 <= png.len() {
+        let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
+        let kind = &png[pos + 4..pos + 8];
+        if kind == b"sRGB" || kind == b"iCCP" {
+            return None;
+        }
+        if kind == b"IDAT" || kind == b"IEND" {
+            break;
+        }
+        pos = pos.checked_add(12)?.checked_add(len)?;
     }
     let mut chunk = Vec::with_capacity(13);
     chunk.extend_from_slice(&1u32.to_be_bytes());
@@ -883,14 +949,15 @@ fn write_webp(path: &Path, meta: &ExportMeta, pixels: &[u8], photo: &PhotoMeta) 
     WebPEncoder::new_lossless(&mut out)
         .write_image(pixels, meta.width, meta.height, ExtendedColorType::Rgb8)
         .map_err(|e| format!("WebP-koding feilet: {e}"))?;
-    let exif = build_exif_opt(photo).and_then(|t| insert_exif_webp(&out, &t, meta.width, meta.height));
+    let with_icc = insert_icc_webp(&out, srgb_icc_profile(), meta.width, meta.height).unwrap_or(out);
+    let exif = build_exif_opt(photo).and_then(|t| insert_exif_webp(&with_icc, &t, meta.width, meta.height));
     match exif {
         Some(with) => {
             write_atomic_bytes(path, &with)?;
             Ok(true)
         }
         None => {
-            write_atomic_bytes(path, &out)?;
+            write_atomic_bytes(path, &with_icc)?;
             Ok(false)
         }
     }
@@ -1245,11 +1312,58 @@ mod tests {
         assert_eq!(image::load_from_memory(&png).expect("gyldig png").width(), 4);
 
         let tif_path = dir.join("out.tif");
-        let tif_meta = ExportMeta { format: ExportFormat::Tiff, ..jpeg_meta };
+        let tif_meta = ExportMeta { format: ExportFormat::Tiff, ..jpeg_meta.clone() };
         write_tiff(&tif_path, &tif_meta, &pixels, &photo).expect("tiff");
         let tif = fs::read(&tif_path).expect("les tiff");
         assert!(tif.windows(4).any(|w| w == b"acsp"), "TIFF skal ha InterColorProfile med acsp");
         assert_eq!(image::load_from_memory(&tif).expect("gyldig tiff").width(), 4);
+
+        let webp_path = dir.join("out.webp");
+        let webp_meta = ExportMeta { format: ExportFormat::Webp, ..jpeg_meta };
+        write_webp(&webp_path, &webp_meta, &pixels, &photo).expect("webp");
+        let webp = fs::read(&webp_path).expect("les webp");
+        assert_eq!(&webp[12..16], b"VP8X");
+        assert_ne!(webp[20] & 0x20, 0, "VP8X ICCP-flagg må være satt");
+        let iccp_pos = webp.windows(4).position(|w| w == b"ICCP").expect("WebP skal ha ICCP-chunk");
+        let vp8l_pos = webp.windows(4).position(|w| w == b"VP8L").expect("WebP skal ha VP8L-chunk");
+        assert!(iccp_pos < vp8l_pos, "ICCP-chunk må komme før bildedata");
+        assert!(webp.windows(4).any(|w| w == b"acsp"), "WebP ICCP skal inneholde acsp-signatur");
+        assert_eq!(image::load_from_memory(&webp).expect("gyldig webp").width(), 4);
+
+        // Sjekk RIFF chunk-kjede + rundtur via WebPDecoder::icc_profile() og oddelengde-padding.
+        use image::ImageDecoder;
+        let mut dec = image::codecs::webp::WebPDecoder::new(Cursor::new(&webp)).expect("WebPDecoder");
+        let parsed_icc = dec.icc_profile().expect("icc_profile ok").expect("WebP skal returnere ICC-profil");
+        assert_eq!(parsed_icc, *srgb_icc_profile());
+
+        // Test odd-length ICC padding + EXIF kombinert i RIFF-beholder.
+        let odd_icc = b"ODD_ICC_DATA_13"; // 15 bytes (odd)
+        let webp_odd = insert_icc_webp(&fs::read(&webp_path).unwrap()[..12], odd_icc, 4, 4);
+        assert!(webp_odd.is_none());
+        let mut raw_webp = Vec::new();
+        WebPEncoder::new_lossless(&mut raw_webp)
+            .write_image(&pixels, 4, 4, ExtendedColorType::Rgb8)
+            .unwrap();
+        let with_odd = insert_icc_webp(&raw_webp, odd_icc, 4, 4).expect("odd icc");
+        let tiff_exif = build_exif(&PhotoMeta { model: Some("TestCam".into()), ..Default::default() }).unwrap();
+        let with_both = insert_exif_webp(&with_odd, &tiff_exif, 4, 4).expect("icc + exif");
+        assert_eq!(with_both[20] & 0x28, 0x28, "både ICCP (0x20) og EXIF (0x08) må være satt");
+        let riff_len = u32::from_le_bytes(with_both[4..8].try_into().unwrap()) as usize;
+        assert_eq!(riff_len + 8, with_both.len());
+        let mut pos = 12usize;
+        let mut found_chunks = Vec::new();
+        while pos + 8 <= with_both.len() {
+            let tag = std::str::from_utf8(&with_both[pos..pos + 4]).unwrap().to_string();
+            let clen = u32::from_le_bytes(with_both[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            let padded = clen + (clen % 2);
+            found_chunks.push(tag);
+            pos += 8 + padded;
+        }
+        assert_eq!(pos, with_both.len(), "RIFF-chunks må være justert til partalls-grenser");
+        assert_eq!(found_chunks, vec!["VP8X", "ICCP", "VP8L", "EXIF"]);
+        assert_eq!(image::load_from_memory(&with_both).expect("gyldig webp med odd icc + exif").width(), 4);
+        let parsed_exif = exif::Reader::new().read_from_container(&mut Cursor::new(&with_both)).expect("exif etter icc");
+        assert!(parsed_exif.get_field(Tag::Model, In::PRIMARY).unwrap().display_value().to_string().contains("TestCam"));
 
         let _ = fs::remove_dir_all(&dir);
     }

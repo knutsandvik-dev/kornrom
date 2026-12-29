@@ -362,6 +362,29 @@ pub async fn scan_import_source(source: String) -> Result<Vec<ImportCandidate>, 
     .map_err(|e| e.to_string())?
 }
 
+fn create_dir_all_and_sync(
+    dest_root: &Path,
+    target_dir: &Path,
+    synced_dirs: &mut HashSet<PathBuf>,
+) -> Result<(), String> {
+    let mut to_create = Vec::new();
+    let mut cur = target_dir.to_path_buf();
+    while cur != dest_root && !cur.exists() {
+        to_create.push(cur.clone());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent.to_path_buf();
+    }
+    fs::create_dir_all(target_dir).map_err(|e| e.to_string())?;
+    for created in to_create.into_iter().rev() {
+        if synced_dirs.insert(created.clone()) {
+            let _ = crate::fs_atomic::sync_parent_dir(&created);
+        }
+    }
+    Ok(())
+}
+
 fn copy_import_files_inner(
     source: &str,
     destination: &str,
@@ -380,13 +403,18 @@ fn copy_import_files_inner(
     if !source_root.is_dir() {
         return Err("Ugyldig kilde".into());
     }
+    let dest_existed = Path::new(destination).exists();
     fs::create_dir_all(destination).map_err(|e| e.to_string())?;
     let dest_root = fs::canonicalize(destination).map_err(|e| e.to_string())?;
+    if !dest_existed {
+        let _ = crate::fs_atomic::sync_parent_dir(&dest_root);
+    }
     if dest_root.starts_with(&source_root) || source_root.starts_with(&dest_root) {
         return Err("Kilde og mål kan ikke være samme eller overlappende mappe".into());
     }
 
     let total = files.len();
+    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
     let mut file_sizes = Vec::with_capacity(total);
     let mut bytes_total = 0u64;
     for item in &files {
@@ -438,7 +466,7 @@ fn copy_import_files_inner(
             let dest_rel_str = dest_rel.to_string_lossy().replace('\\', "/");
             let to = dest_root.join(&dest_rel);
             let parent = to.parent().ok_or("Mangler målmappe")?;
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            create_dir_all_and_sync(&dest_root, parent, &mut synced_dirs)?;
             let parent_real = fs::canonicalize(parent).map_err(|e| e.to_string())?;
             if !parent_real.starts_with(&dest_root) {
                 return Err("Utrygg målmappe".into());
@@ -446,12 +474,26 @@ fn copy_import_files_inner(
             let mut output = match OpenOptions::new().write(true).create_new(true).open(&to) {
                 Ok(f) => f,
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let same_content = match (fs::metadata(&canonical), fs::symlink_metadata(&to)) {
+                        (Ok(src_m), Ok(dst_m)) if dst_m.is_file() && src_m.len() == dst_m.len() => {
+                            match (sha256(&canonical), sha256(&to)) {
+                                (Ok(sh), Ok(dh)) => sh == dh,
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
+                    let message = if same_content {
+                        "Finnes allerede, ikke overskrevet"
+                    } else {
+                        "Filnavn finnes allerede med annet innhold"
+                    };
                     bytes_done += file_size;
                     return Ok(Some(CopyOutcome {
                         relative_path: item.relative_path,
                         dest_relative_path: dest_rel_str,
                         copied: false,
-                        message: "Finnes allerede, ikke overskrevet".into(),
+                        message: message.into(),
                     }));
                 }
                 Err(e) => return Err(e.to_string()),
@@ -472,6 +514,7 @@ fn copy_import_files_inner(
                 if sha256(&to)? != src_hash {
                     return Err("SHA-256 avvik".into());
                 }
+                let _ = crate::fs_atomic::sync_parent_dir(&to);
                 Ok(Some(src_hash))
             })();
             match copy_res {
@@ -805,8 +848,52 @@ mod tests {
         .expect("duplicate import should succeed without writing");
         assert_eq!(second.outcomes.len(), 1);
         assert!(!second.outcomes[0].copied);
+        assert_eq!(second.outcomes[0].message, "Finnes allerede, ikke overskrevet");
         assert_eq!(fs::read(&copy).unwrap(), bytes);
         assert_eq!(fs::read(&original).unwrap(), bytes);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn warns_when_existing_destination_has_different_content() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-rel10-diff-{}-{nonce}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        fs::create_dir_all(src.join("DCIM")).unwrap();
+        fs::create_dir_all(dst.join("DCIM")).unwrap();
+
+        // Same size (6 bytes) but different SHA-256, plus different size.
+        fs::write(src.join("DCIM/SAME_LEN.JPG"), b"AAAAAA").unwrap();
+        fs::write(dst.join("DCIM/SAME_LEN.JPG"), b"BBBBBB").unwrap();
+        fs::write(src.join("DCIM/DIFF_LEN.JPG"), b"12345678").unwrap();
+        fs::write(dst.join("DCIM/DIFF_LEN.JPG"), b"123").unwrap();
+
+        let req = vec![
+            CopyRequest { relative_path: "DCIM/SAME_LEN.JPG".into() },
+            CopyRequest { relative_path: "DCIM/DIFF_LEN.JPG".into() },
+        ];
+        let cancel = AtomicBool::new(false);
+        let res = copy_import_files_inner(
+            &src.to_string_lossy(),
+            &dst.to_string_lossy(),
+            req,
+            None,
+            None,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(res.outcomes.len(), 2);
+        for o in &res.outcomes {
+            assert!(!o.copied);
+            assert_eq!(o.message, "Filnavn finnes allerede med annet innhold");
+        }
+        assert_eq!(fs::read(dst.join("DCIM/SAME_LEN.JPG")).unwrap(), b"BBBBBB");
+        assert_eq!(fs::read(dst.join("DCIM/DIFF_LEN.JPG")).unwrap(), b"123");
+
         fs::remove_dir_all(&base).unwrap();
     }
 

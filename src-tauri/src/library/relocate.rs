@@ -5,12 +5,14 @@
 //! or `files.(root_id, rel_path, folder)` in-place inside a SQLite transaction instead of deleting
 //! and re-inserting rows.
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::State;
 use walkdir::WalkDir;
 
@@ -123,27 +125,110 @@ fn ensure_root_for(conn: &Connection, target: &Path) -> Result<(i64, PathBuf), S
     Ok((conn.last_insert_rowid(), canonical))
 }
 
+fn sha256_file(path: &Path) -> Result<[u8; 32], String> {
+    let mut file = File::open(path).map_err(|e| format!("Kunne ikke åpne {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 128 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("Lesefeil under SHA-256: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().into())
+}
+
+fn cross_device_move(from: &Path, to: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(format!("Målfilen finnes allerede: {}", to.display()));
+    }
+    let parent = match to.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let file_name = to
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| "Målsti mangler filnavn".to_string())?;
+    let prefix = if file_name.starts_with('.') {
+        file_name
+    } else {
+        format!(".{file_name}")
+    };
+    let (mut tmp_file, tmp_path) = crate::fs_atomic::create_unique_temp(parent, &prefix, None)
+        .map_err(|e| format!("Kunne ikke opprette midlertidig fil: {e}"))?;
+
+    let copy_res = (|| -> Result<[u8; 32], String> {
+        let mut src = File::open(from).map_err(|e| format!("Kunne ikke åpne kildefil: {e}"))?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 128 * 1024];
+        loop {
+            let n = src.read(&mut buf).map_err(|e| format!("Lesefeil under kopiering: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            tmp_file.write_all(&buf[..n]).map_err(|e| format!("Kopiering feilet: {e}"))?;
+        }
+        tmp_file.flush().map_err(|e| format!("Kopiering feilet: {e}"))?;
+        tmp_file.sync_all().map_err(|e| format!("Synkronisering feilet: {e}"))?;
+        Ok(hasher.finalize().into())
+    })();
+    drop(tmp_file);
+
+    let src_digest = match copy_res {
+        Ok(digest) => digest,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+    };
+
+    let dst_digest = match sha256_file(&tmp_path) {
+        Ok(digest) => digest,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+    };
+    if dst_digest != src_digest {
+        let _ = fs::remove_file(&tmp_path);
+        return Err("SHA-256-avvik etter kopiering – originalen ble beholdt.".into());
+    }
+
+    if fs::symlink_metadata(to).is_ok() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Målfilen finnes allerede: {}", to.display()));
+    }
+    if let Err(e) = fs::rename(&tmp_path, to) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Kunne ikke flytte midlertidig fil til mål: {e}"));
+    }
+    if let Err(e) = crate::fs_atomic::sync_parent_dir(to) {
+        let _ = fs::remove_file(to);
+        return Err(format!("Kunne ikke synkronisere målmappe: {e}"));
+    }
+    fs::remove_file(from).map_err(|e| format!("Kunne ikke fjerne kildefil etter kopiering: {e}"))?;
+    let _ = crate::fs_atomic::sync_parent_dir(from);
+    Ok(())
+}
+
 fn move_file_safe(from: &Path, to: &Path) -> Result<(), String> {
-    if to.exists() {
+    if fs::symlink_metadata(to).is_ok() {
         return Err(format!("Målfilen finnes allerede: {}", to.display()));
     }
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     match fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Cross-device fallback: copy, verify byte length, then remove source.
-            let src_len = fs::metadata(from).map_err(|e| e.to_string())?.len();
-            fs::copy(from, to).map_err(|e| format!("Kopiering feilet: {e}"))?;
-            let dst_len = fs::metadata(to).map_err(|e| e.to_string())?.len();
-            if src_len != dst_len {
-                let _ = fs::remove_file(to);
-                return Err("Størrelsesavvik etter kopiering – originalen ble beholdt.".into());
-            }
-            fs::remove_file(from).map_err(|e| format!("Kunne ikke fjerne kildefil etter kopiering: {e}"))?;
+        Ok(()) => {
+            let _ = crate::fs_atomic::sync_parent_dir(to);
             Ok(())
         }
+        Err(_) => cross_device_move(from, to),
     }
 }
 
@@ -330,6 +415,7 @@ fn move_folder_inner(
     let new_folder_str = to_slash(new_folder_rel)?;
 
     let mut moved_pairs: Vec<(i64, String)> = Vec::new();
+    let mut moved_disk_paths: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut moved_sidecars = 0usize;
     let mut skipped = Vec::new();
 
@@ -361,14 +447,25 @@ fn move_folder_inner(
             skipped.push(format!("{old_rel}: {err}"));
             continue;
         }
+        moved_disk_paths.push((from_img.clone(), to_img.clone()));
         for (sc_from, tag) in sidecars {
             let sc_to = if tag == "__STEM_XMP__" {
                 to_img.with_extension("xmp")
             } else {
                 PathBuf::from(format!("{}{tag}", to_img.as_os_str().to_string_lossy()))
             };
-            if move_file_safe(&sc_from, &sc_to).is_ok() {
-                moved_sidecars += 1;
+            match move_file_safe(&sc_from, &sc_to) {
+                Ok(()) => {
+                    moved_sidecars += 1;
+                    moved_disk_paths.push((sc_from, sc_to));
+                }
+                Err(err) => {
+                    let sc_name = sc_from
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| sc_from.display().to_string());
+                    skipped.push(format!("sidecar {sc_name}: {err}"));
+                }
             }
         }
         let new_rel = if new_folder_str.is_empty() {
@@ -379,18 +476,46 @@ fn move_folder_inner(
         moved_pairs.push((file_id, new_rel));
     }
 
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-    let mut updated_files = 0usize;
-    for (file_id, new_rel) in moved_pairs {
-        let (folder_part, name_part) = split_rel(&new_rel);
-        tx.execute(
-            "UPDATE files SET root_id = ?1, rel_path = ?2, folder = ?3, file_name = ?4 WHERE id = ?5",
-            params![new_root_id, new_rel, folder_part, name_part, file_id],
-        )
-        .map_err(|e| format!("Databasefeil etter flytting: {e}"))?;
-        updated_files += 1;
-    }
-    tx.commit().map_err(|e| e.to_string())?;
+    let db_res = (|| -> Result<usize, String> {
+        let tx = conn.transaction().map_err(|e| format!("Kunne ikke starte databasetransaksjon: {e}"))?;
+        let mut updated_files = 0usize;
+        for (file_id, new_rel) in &moved_pairs {
+            let (folder_part, name_part) = split_rel(new_rel);
+            tx.execute(
+                "UPDATE files SET root_id = ?1, rel_path = ?2, folder = ?3, file_name = ?4 WHERE id = ?5",
+                params![new_root_id, new_rel, folder_part, name_part, file_id],
+            )
+            .map_err(|e| format!("Databasefeil etter flytting: {e}"))?;
+            updated_files += 1;
+        }
+        tx.commit().map_err(|e| format!("Kunne ikke lagre databaseendringer: {e}"))?;
+        Ok(updated_files)
+    })();
+    let updated_files = match db_res {
+        Ok(n) => n,
+        Err(db_err) => {
+            if moved_disk_paths.is_empty() {
+                return Err(db_err);
+            }
+            let mut rollback_failures = 0usize;
+            for (orig_from, moved_to) in moved_disk_paths.iter().rev() {
+                if move_file_safe(moved_to, orig_from).is_err() {
+                    rollback_failures += 1;
+                }
+            }
+            if rollback_failures == 0 {
+                let _ = fs::remove_dir(&dst_dir);
+                return Err(format!(
+                    "{db_err}. Flyttede filer ({}) ble rullet tilbake på disk.",
+                    moved_disk_paths.len()
+                ));
+            }
+            return Err(format!(
+                "{db_err}. Tilstanden på disk er endret: {} filer ble flyttet og {rollback_failures} kunne ikke rulles tilbake.",
+                moved_disk_paths.len()
+            ));
+        }
+    };
 
     // Clean up empty source directory (harmless if non-empty).
     let _ = fs::remove_dir(&src_dir);
@@ -747,6 +872,130 @@ mod tests {
         assert_eq!(preview.matched_count, 1);
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].0, 20);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sidecar_failure_is_recorded_in_skipped() {
+        let base = temp_dir("sidecar-fail");
+        let root_2024 = base.join("2024");
+        let src_sub = root_2024.join("Tur");
+        let root_2025 = base.join("2025");
+        let dst_sub = root_2025.join("Tur");
+        fs::create_dir_all(&src_sub).unwrap();
+        fs::create_dir_all(&dst_sub).unwrap();
+        let img = src_sub.join("IMG_001.JPG");
+        let sc = src_sub.join("IMG_001.JPG.kornrom.json");
+        fs::write(&img, b"fake-jpeg-bytes").unwrap();
+        fs::write(&sc, br#"{"format":"kornrom-edit","version":1,"settings":{}}"#).unwrap();
+        // Plant an existing conflicting sidecar at destination so sidecar move fails.
+        fs::write(dst_sub.join("IMG_001.JPG.kornrom.json"), b"existing-sidecar").unwrap();
+
+        let mut conn = db::open(&base.join("katalog.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO library_roots (id, path, include_subfolders, added_at) VALUES (1, ?1, 1, 0)",
+            [root_2024.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (id, root_id, rel_path, file_name, folder, ext, size, mtime) VALUES (10, 1, 'Tur/IMG_001.JPG', 'IMG_001.JPG', 'Tur', 'jpg', 15, 0)",
+            [],
+        )
+        .unwrap();
+
+        let res = move_folder_inner(&mut conn, 1, "Tur", &root_2025).unwrap();
+        assert_eq!(res.updated_files, 1);
+        assert_eq!(res.moved_sidecars, 0);
+        assert!(sc.is_file(), "source sidecar must remain on failure");
+        assert!(
+            res.skipped.iter().any(|s| s.contains("IMG_001.JPG.kornrom.json")),
+            "expected sidecar failure in skipped, got {:?}",
+            res.skipped
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_device_move_verifies_sha256_and_cleans_temp() {
+        let base = temp_dir("xdev");
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let payload: Vec<u8> = (0..(300 * 1024)).map(|i| (i % 251) as u8).collect();
+        let src = src_dir.join("RAW_0001.DNG");
+        let dst = dst_dir.join("RAW_0001.DNG");
+        fs::write(&src, &payload).unwrap();
+
+        let expected_hash = sha256_file(&src).unwrap();
+        cross_device_move(&src, &dst).expect("cross_device_move should succeed");
+
+        assert!(!src.exists(), "source must be removed after verified copy");
+        assert_eq!(fs::read(&dst).unwrap(), payload);
+        assert_eq!(sha256_file(&dst).unwrap(), expected_hash);
+        let leftovers = fs::read_dir(&dst_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .count();
+        assert_eq!(leftovers, 0);
+
+        // Must refuse to overwrite existing destination.
+        let src2 = src_dir.join("RAW_0002.DNG");
+        fs::write(&src2, b"different").unwrap();
+        let err = cross_device_move(&src2, &dst).unwrap_err();
+        assert!(err.contains("finnes allerede"));
+        assert!(src2.is_file());
+        assert_eq!(fs::read(&dst).unwrap(), payload);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn db_failure_after_move_rolls_back_disk_files() {
+        let base = temp_dir("rollback");
+        let root_2024 = base.join("2024");
+        let src_sub = root_2024.join("Tur");
+        let root_2025 = base.join("2025");
+        fs::create_dir_all(&src_sub).unwrap();
+        fs::create_dir_all(&root_2025).unwrap();
+        let img = src_sub.join("IMG_001.JPG");
+        let sc = src_sub.join("IMG_001.JPG.xmp");
+        fs::write(&img, b"img-bytes").unwrap();
+        fs::write(&sc, b"<xmp/>").unwrap();
+
+        let mut conn = db::open(&base.join("katalog.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO library_roots (id, path, include_subfolders, added_at) VALUES (1, ?1, 1, 0)",
+            [root_2024.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO library_roots (id, path, include_subfolders, added_at) VALUES (2, ?1, 1, 0)",
+            [root_2025.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (id, root_id, rel_path, file_name, folder, ext, size, mtime) VALUES (10, 1, 'Tur/IMG_001.JPG', 'IMG_001.JPG', 'Tur', 'jpg', 9, 0)",
+            [],
+        )
+        .unwrap();
+        // Conflicting DB row at target (root_id=2, rel_path='Tur/IMG_001.JPG') triggers UNIQUE error after move.
+        conn.execute(
+            "INSERT INTO files (id, root_id, rel_path, file_name, folder, ext, size, mtime) VALUES (11, 2, 'Tur/IMG_001.JPG', 'IMG_001.JPG', 'Tur', 'jpg', 9, 0)",
+            [],
+        )
+        .unwrap();
+
+        let err = move_folder_inner(&mut conn, 1, "Tur", &root_2025).unwrap_err();
+        assert!(err.contains("rullet tilbake"), "unexpected error: {err}");
+        assert!(img.is_file(), "image must be rolled back to source");
+        assert!(sc.is_file(), "sidecar must be rolled back to source");
+        assert!(!root_2025.join("Tur/IMG_001.JPG").exists());
+        assert!(!root_2025.join("Tur/IMG_001.JPG.xmp").exists());
 
         let _ = fs::remove_dir_all(&base);
     }

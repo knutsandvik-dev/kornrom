@@ -164,10 +164,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     )?;
     migrate(&conn)?;
     // Idempotent fast lookup index for large-catalog search and .lrcat matching.
-    let _ = conn.execute_batch(
+    if let Err(e) = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_files_name ON files(file_name COLLATE NOCASE);
          CREATE INDEX IF NOT EXISTS idx_file_keywords_fid ON file_keywords(file_id);",
-    );
+    ) {
+        eprintln!("[db] index warning: {e}");
+    }
     Ok(conn)
 }
 

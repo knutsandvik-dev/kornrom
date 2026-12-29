@@ -1,5 +1,5 @@
 //! GPX-sporimport med tidskorrelasjon og opt-in stedsnavnsøk / revers geokoding (Nominatim + offline fallback).
-//! Bruker ingen nye crates og holder CSP streng ved at eventuelle Nominatim-oppslag skjer i Rust via curl.
+//! Bruker ingen nye crates og holder CSP streng ved at eventuelle Nominatim-oppslag skjer i Rust via ureq/rustls (crate::net).
 
 use std::fs;
 use std::path::Path;
