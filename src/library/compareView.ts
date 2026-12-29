@@ -3,6 +3,12 @@
 import './compareView.css';
 import { api, thumbUrl, type FileEntry } from '../api';
 import { t } from '../i18n';
+import {
+  HighResPreviewCache,
+  applyStatusPill,
+  createStatusPill,
+  type HighResPreview,
+} from './highResPreview';
 
 type MarkPatch = { rating?: number; flag?: number };
 interface Hooks {
@@ -16,11 +22,21 @@ export function compareSelection(files: readonly FileEntry[]): FileEntry[] {
   return files.filter(f => { if (seen.has(f.id)) return false; seen.add(f.id); return true; }).slice(0, MAX_COMPARE);
 }
 
+interface CardSlot {
+  img: HTMLImageElement;
+  canvas: HTMLCanvasElement;
+  pill: HTMLSpanElement;
+}
+
 export class CompareView {
   private readonly dialog = document.createElement('dialog');
   private readonly grid = document.createElement('div');
   private readonly summary = document.createElement('span');
   private readonly zoomText = document.createElement('span');
+  private readonly highRes = new HighResPreviewCache();
+  private readonly slots = new Map<number, CardSlot>();
+  private readonly loadingIds = new Set<number>();
+  private loadAbort: AbortController | null = null;
   private files: FileEntry[] = [];
   private zoom = 1;
   private x = 0;
@@ -35,14 +51,14 @@ export class CompareView {
     const title = document.createElement('strong'); title.textContent = t('cv.title');
     const minus = this.button('−', t('cv.zoomOut'), () => this.setZoom(this.zoom / 1.25));
     const plus = this.button('+', t('cv.zoomIn'), () => this.setZoom(this.zoom * 1.25));
-    const fit = this.button(t('cv.fit'), t('cv.fitTip'), () => { this.zoom = 1; this.x = this.y = 0; this.transform(); });
+    const fit = this.button(t('cv.fit'), t('cv.fitTip'), () => this.setZoom(1));
     const close = this.button(t('cv.close'), t('cv.closeTip'), () => this.close());
     this.zoomText.className = 'compare-zoom';
     header.append(title, this.summary, minus, this.zoomText, plus, fit, close);
     this.grid.className = 'compare-grid';
     this.dialog.append(header, this.grid);
     document.body.append(this.dialog);
-    this.dialog.addEventListener('close', () => { this.dragging = null; this.files = []; });
+    this.dialog.addEventListener('close', () => { this.cleanup(); });
     this.dialog.addEventListener('wheel', ev => {
       if (!this.dialog.open) return;
       ev.preventDefault();
@@ -72,7 +88,7 @@ export class CompareView {
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLSelectElement) return;
       if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); this.setZoom(this.zoom * 1.25); }
       if (ev.key === '-') { ev.preventDefault(); this.setZoom(this.zoom / 1.25); }
-      if (ev.key === '0') { ev.preventDefault(); this.zoom = 1; this.x = this.y = 0; this.transform(); }
+      if (ev.key === '0') { ev.preventDefault(); this.setZoom(1); }
     });
   }
 
@@ -80,35 +96,127 @@ export class CompareView {
   open(selected: readonly FileEntry[]): void {
     const files = compareSelection(selected);
     if (files.length < 2) { this.hooks.status(t('cv.minTwo'), true); return; }
+    this.cancelHighRes();
     this.files = files;
-    this.zoom = 1; this.x = this.y = 0;
+    this.zoom = 1; this.x = 0; this.y = 0;
     this.summary.textContent = t('cv.summary', { n: files.length, more: selected.length > MAX_COMPARE ? t('cv.moreFour') : '' });
     this.render();
     if (!this.dialog.open) this.dialog.showModal();
     this.transform();
   }
-  close(): void { if (this.dialog.open) this.dialog.close(); }
+  close(): void {
+    if (this.dialog.open) this.dialog.close();
+    this.cleanup();
+  }
+
+  private cleanup(): void {
+    this.dragging = null;
+    this.cancelHighRes();
+    this.files = [];
+    for (const slot of this.slots.values()) {
+      slot.canvas.width = 0;
+      slot.canvas.height = 0;
+    }
+    this.slots.clear();
+    this.grid.replaceChildren();
+    this.highRes.dispose();
+  }
+
+  private cancelHighRes(): void {
+    this.loadAbort?.abort();
+    this.loadAbort = null;
+    this.loadingIds.clear();
+    for (const slot of this.slots.values()) {
+      if (slot.canvas.hidden) applyStatusPill(slot.pill, 'thumb');
+    }
+  }
+
+  private ensureHighRes(): void {
+    if (this.zoom <= 1 || !this.files.length) {
+      this.cancelHighRes();
+      return;
+    }
+    if (!this.loadAbort || this.loadAbort.signal.aborted) {
+      this.loadAbort = new AbortController();
+    }
+    const controller = this.loadAbort;
+    const signal = controller.signal;
+    for (const file of this.files) {
+      const slot = this.slots.get(file.id);
+      if (!slot) continue;
+      const cached = this.highRes.getCached(file.id);
+      if (cached) {
+        this.applyBitmap(slot, cached);
+        continue;
+      }
+      if (this.loadingIds.has(file.id)) continue;
+      this.loadingIds.add(file.id);
+      applyStatusPill(slot.pill, 'loading');
+      void this.highRes.load(file, signal).then((entry) => {
+        this.loadingIds.delete(file.id);
+        if (signal.aborted || !this.dialog.open || this.zoom <= 1) return;
+        const currentSlot = this.slots.get(file.id);
+        if (!currentSlot || currentSlot !== slot) return;
+        if (entry) {
+          this.applyBitmap(currentSlot, entry);
+        } else if (currentSlot.canvas.hidden) {
+          applyStatusPill(currentSlot.pill, 'thumb');
+        }
+      });
+    }
+  }
+
+  private applyBitmap(slot: CardSlot, entry: HighResPreview): void {
+    const ctx = slot.canvas.getContext('2d');
+    if (ctx) {
+      slot.canvas.width = entry.width;
+      slot.canvas.height = entry.height;
+      slot.canvas.style.width = 'auto';
+      slot.canvas.style.height = 'auto';
+      slot.canvas.style.aspectRatio = `${entry.width} / ${entry.height}`;
+      ctx.drawImage(entry.bitmap, 0, 0);
+      slot.canvas.hidden = false;
+      slot.img.hidden = true;
+    }
+    applyStatusPill(slot.pill, 'hd', Math.max(entry.width, entry.height));
+  }
 
   private button(text: string, title: string, action: () => void): HTMLButtonElement {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.title = title;
     b.addEventListener('click', action); return b;
   }
-  private setZoom(z: number): void { this.zoom = clamp(z, 1, 8); if (this.zoom === 1) this.x = this.y = 0; this.transform(); }
+  private setZoom(z: number): void {
+    this.zoom = clamp(z, 1, 8);
+    if (this.zoom === 1) {
+      this.x = this.y = 0;
+      this.cancelHighRes();
+    } else {
+      this.ensureHighRes();
+    }
+    this.transform();
+  }
   private transform(): void {
     this.zoomText.textContent = t('cv.zoomText', { pct: Math.round(this.zoom * 100) });
-    for (const img of this.grid.querySelectorAll<HTMLImageElement>('.compare-image')) {
-      img.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.zoom})`;
+    for (const el of this.grid.querySelectorAll<HTMLElement>('.compare-image')) {
+      el.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.zoom})`;
     }
   }
   private render(): void {
     this.grid.replaceChildren();
+    this.slots.clear();
+    this.loadingIds.clear();
     this.grid.style.setProperty('--compare-cols', "2");
     for (const file of this.files) {
       const card = document.createElement('article'); card.className = 'compare-card';
       const stage = document.createElement('div'); stage.className = 'compare-stage';
+      stage.style.position = 'relative';
       const img = document.createElement('img'); img.className = 'compare-image'; img.src = thumbUrl(file);
       img.alt = file.fileName; img.draggable = false;
-      stage.append(img);
+      const canvas = document.createElement('canvas'); canvas.className = 'compare-image'; canvas.hidden = true;
+      canvas.setAttribute('aria-label', file.fileName);
+      const pill = createStatusPill();
+      stage.append(img, canvas, pill);
+      this.slots.set(file.id, { img, canvas, pill });
       const footer = document.createElement('footer');
       const name = document.createElement('span'); name.className = 'compare-name'; name.textContent = file.fileName;
       name.title = file.folder ? `${file.folder}/${file.fileName}` : file.fileName;
@@ -128,6 +236,7 @@ export class CompareView {
       footer.append(name, stars, pick, reject);
       card.append(stage, footer); this.grid.append(card);
     }
+    if (this.zoom > 1) this.ensureHighRes();
     this.transform();
   }
   private async mark(file: FileEntry, patch: MarkPatch): Promise<void> {
