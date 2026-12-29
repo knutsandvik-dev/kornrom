@@ -1,6 +1,7 @@
-/** Negativ v2: robust per-channel color balancing and geometry. */
+/** Negativ v2: robust per-channel color balancing, full-angle straighten, and geometry helpers. */
 export type RGB = [number, number, number];
 export interface Balance { shadows: RGB; highlights: RGB; }
+export interface InscribedRect { x: number; y: number; w: number; h: number; }
 export function clamp01(v: number): number { return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)); }
 
 /** Estimate low/high percentiles separately per RGB channel. Subsample to keep UI responsive. */
@@ -56,43 +57,242 @@ export function balancePositive(image: ImageData, strength: number, topExclude =
   return new ImageData(result, image.width, image.height);
 }
 
-/** Detect dominant straight edge close to horizontal or vertical. Returns conservative degrees. */
-export function estimateStraighten(image: ImageData): { angle: number; confidence: number } {
-  const w = image.width, h = image.height, d = image.data;
-  const stride = Math.max(2, Math.ceil(Math.max(w, h) / 500));
-  const points: { dev: number; weight: number }[] = [];
-  const luminance = (x: number, y: number): number => {
-    const k = (y * w + x) * 4;
-    return 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
-  };
-  for (let y = stride; y < h - stride; y += stride) {
-    for (let x = stride; x < w - stride; x += stride) {
-      // Prefer the film-frame boundary in the outer 30%.
-      if (x > w * .30 && x < w * .70 && y > h * .30 && y < h * .70) continue;
-      const gx = luminance(x + stride, y) - luminance(x - stride, y);
-      const gy = luminance(x, y + stride) - luminance(x, y - stride);
-      const mag = Math.hypot(gx, gy);
-      if (mag < 55) continue;
-      const theta = Math.atan2(gy, gx) * 180 / Math.PI;
-      const dev = ((theta + 45) % 90 + 90) % 90 - 45;
-      if (Math.abs(dev) > 9) continue;
-      points.push({ dev, weight: mag });
+/** Box-filter downsample RGBA image to a grayscale Float32Array luminance buffer. */
+function downsampleLumaBox(image: { width: number; height: number; data: Uint8ClampedArray }, maxDim: number): { luma: Float32Array; w: number; h: number } {
+  const { width: sw, height: sh, data: d } = image;
+  const scale = Math.min(1, maxDim / Math.max(sw, sh));
+  const dw = Math.max(16, Math.round(sw * scale));
+  const dh = Math.max(16, Math.round(sh * scale));
+  const out = new Float32Array(dw * dh);
+  const rx = sw / dw;
+  const ry = sh / dh;
+
+  for (let dy = 0; dy < dh; dy++) {
+    const y0 = Math.floor(dy * ry);
+    const y1 = Math.min(sh, Math.max(y0 + 1, Math.ceil((dy + 1) * ry)));
+    for (let dx = 0; dx < dw; dx++) {
+      const x0 = Math.floor(dx * rx);
+      const x1 = Math.min(sw, Math.max(x0 + 1, Math.ceil((dx + 1) * rx)));
+      let sum = 0;
+      let count = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        let i = (sy * sw + x0) * 4;
+        for (let sx = x0; sx < x1; sx++, i += 4) {
+          if (d[i + 3] < 128) continue;
+          sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+          count++;
+        }
+      }
+      out[dy * dw + dx] = count > 0 ? sum / count : 0;
     }
   }
-  if (points.length < 30) return { angle: 0, confidence: 0 };
-  // Weighted gradient orientation histogram, 0.5 degree bins (reuses precomputed dev).
-  const hist = new Float64Array(37);
-  for (const p of points) {
-    const bin = Math.round((p.dev + 9) * 2);
-    if (bin >= 0 && bin < hist.length) hist[bin] += p.weight;
+  return { luma: out, w: dw, h: dh };
+}
+
+/** Separable 3x3 Gaussian blur ([1, 2, 1] / 4) for isotropic gradient estimation. */
+function blur3x3(src: Float32Array, w: number, h: number): Float32Array {
+  const tmp = new Float32Array(w * h);
+  const dst = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    tmp[row] = src[row];
+    for (let x = 1; x < w - 1; x++) {
+      tmp[row + x] = (src[row + x - 1] + 2 * src[row + x] + src[row + x + 1]) * 0.25;
+    }
+    tmp[row + w - 1] = src[row + w - 1];
   }
-  let best = 0; let total = 0;
-  for (let i = 0; i < hist.length; i++) { total += hist[i]; if (hist[i] > hist[best]) best = i; }
-  const local = hist.slice(Math.max(0, best - 2), Math.min(hist.length, best + 3)).reduce((a, b) => a + b, 0);
-  const confidence = total ? local / total : 0;
-  if (confidence < .24) return { angle: 0, confidence };
-  const angle = -(best / 2 - 9);
-  return { angle: Math.max(-8, Math.min(8, angle)), confidence };
+  for (let x = 0; x < w; x++) {
+    dst[x] = tmp[x];
+    dst[(h - 1) * w + x] = tmp[(h - 1) * w + x];
+  }
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      dst[row + x] = (tmp[row - w + x] + 2 * tmp[row + x] + tmp[row + w + x]) * 0.25;
+    }
+  }
+  return dst;
+}
+
+/** Fold any angle in degrees into (-45, +45]. */
+function foldAngle45(deg: number): number {
+  let a = ((deg % 90) + 90) % 90;
+  if (a > 45) a -= 90;
+  return a === 0 ? 0 : a;
+}
+
+/**
+ * Detect dominant straight-edge orientation across the full 0–360° range (mod 90°).
+ * Uses area downsampling + Gaussian smoothing + rotationally invariant Scharr 3x3 gradients
+ * + 180-bin folded [0°, 90°) orientation histogram with parabolic sub-bin peak refinement.
+ * Returns correction angle in [-45°, +45°] to pass clockwise to drawGeometry().
+ */
+export function estimateStraighten(image: ImageData): { angle: number; confidence: number } {
+  if (image.width < 24 || image.height < 24) return { angle: 0, confidence: 0 };
+  const { luma: rawLuma, w, h } = downsampleLumaBox(image, 480);
+  // Moderate isotropic Gaussian smoothing (sigma ~1.6) suppresses grain and staircase bias on shallow angles.
+  const luma = blur3x3(blur3x3(blur3x3(rawLuma, w, h), w, h), w, h);
+
+  const n = w * h;
+  const gxs = new Float32Array(n);
+  const gys = new Float32Array(n);
+  const mags = new Float32Array(n);
+  let strongCount = 0;
+  const magSamples: number[] = [];
+
+  for (let y = 2; y < h - 2; y++) {
+    const row = y * w;
+    for (let x = 2; x < w - 2; x++) {
+      const i = row + x;
+      // Scharr 3x3 normalized by 32 (optimal angular isotropy).
+      const tl = luma[i - w - 1], tc = luma[i - w], tr = luma[i - w + 1];
+      const ml = luma[i - 1],                      mr = luma[i + 1];
+      const bl = luma[i + w - 1], bc = luma[i + w], br = luma[i + w + 1];
+      const gx = (-3 * tl + 3 * tr - 10 * ml + 10 * mr - 3 * bl + 3 * br) * 0.03125;
+      const gy = (-3 * tl - 10 * tc - 3 * tr + 3 * bl + 10 * bc + 3 * br) * 0.03125;
+      const mag = Math.hypot(gx, gy);
+      if (mag >= 2.5) {
+        gxs[i] = gx;
+        gys[i] = gy;
+        mags[i] = mag;
+        strongCount++;
+        if ((strongCount & 7) === 0) magSamples.push(mag);
+      }
+    }
+  }
+
+  if (strongCount < 40 || magSamples.length < 5) return { angle: 0, confidence: 0 };
+  magSamples.sort((a, b) => a - b);
+  // Keep stronger structural edges (top ~35% of active gradients) to suppress texture/grain noise.
+  const magThresh = Math.max(4, magSamples[Math.floor(magSamples.length * 0.65)] ?? 6);
+
+  // Smooth the vector field locally via structure tensor (radius 3 => 7x7 window) to eliminate
+  // discrete staircase quantization even at shallow angles (2°–8°).
+  const jxx = new Float32Array(n);
+  const jyy = new Float32Array(n);
+  const jxy = new Float32Array(n);
+  for (let y = 2; y < h - 2; y++) {
+    const row = y * w;
+    for (let x = 2; x < w - 2; x++) {
+      const i = row + x;
+      if (mags[i] < magThresh) continue;
+      const gx = gxs[i], gy = gys[i];
+      jxx[i] = gx * gx;
+      jyy[i] = gy * gy;
+      jxy[i] = gx * gy;
+    }
+  }
+  const sjxx = blur3x3(blur3x3(jxx, w, h), w, h);
+  const sjyy = blur3x3(blur3x3(jyy, w, h), w, h);
+  const sjxy = blur3x3(blur3x3(jxy, w, h), w, h);
+
+  const BINS = 180; // 0.5° bins spanning [0°, 90°)
+  const hist = new Float64Array(BINS);
+  let totalWeight = 0;
+  let usedEdges = 0;
+
+  // Prefer edges outside the very center when enough exist, otherwise include the full frame.
+  const innerX0 = w * 0.25, innerX1 = w * 0.75;
+  const innerY0 = h * 0.25, innerY1 = h * 0.75;
+
+  const accumulate = (outerOnly: boolean): void => {
+    hist.fill(0);
+    totalWeight = 0;
+    usedEdges = 0;
+    for (let y = 3; y < h - 3; y++) {
+      const inY = y > innerY0 && y < innerY1;
+      const row = y * w;
+      for (let x = 3; x < w - 3; x++) {
+        if (outerOnly && inY && x > innerX0 && x < innerX1) continue;
+        const i = row + x;
+        const mag = mags[i];
+        if (mag < magThresh) continue;
+        const xx = sjxx[i], yy = sjyy[i], xy = sjxy[i];
+        const tr = xx + yy;
+        if (tr < 1e-4) continue;
+        // Coherence measures how strongly edges in this local patch agree on one direction.
+        const diff = xx - yy;
+        const coh = Math.hypot(diff, 2 * xy) / tr;
+        if (coh < 0.65) continue;
+        const deg = 0.5 * Math.atan2(2 * xy, diff) * (180 / Math.PI);
+        const folded = ((deg % 90) + 90) % 90;
+        const fbin = folded * 2;
+        const b0 = Math.floor(fbin) % BINS;
+        const b1 = (b0 + 1) % BINS;
+        const frac = fbin - Math.floor(fbin);
+        const wt = mag * coh * coh;
+        hist[b0] += wt * (1 - frac);
+        hist[b1] += wt * frac;
+        totalWeight += wt;
+        usedEdges++;
+      }
+    }
+  };
+
+  accumulate(true);
+  if (usedEdges < 40) accumulate(false);
+  if (usedEdges < 30 || totalWeight <= 0) return { angle: 0, confidence: 0 };
+
+  // Circular 3-tap smoothing [1, 2, 1] / 4 preserves sharp peaks at shallow angles.
+  const smooth = new Float64Array(BINS);
+  for (let i = 0; i < BINS; i++) {
+    smooth[i] = (hist[(i - 1 + BINS) % BINS] + 2 * hist[i] + hist[(i + 1) % BINS]) * 0.25;
+  }
+
+  let best = 0;
+  for (let i = 1; i < BINS; i++) {
+    if (smooth[i] > smooth[best]) best = i;
+  }
+
+  // Parabolic sub-bin interpolation around circular peak.
+  const ym = smooth[(best - 1 + BINS) % BINS];
+  const y0 = smooth[best];
+  const yp = smooth[(best + 1) % BINS];
+  const denom = ym - 2 * y0 + yp;
+  const delta = Math.abs(denom) > 1e-12 ? Math.max(-0.5, Math.min(0.5, 0.5 * (ym - yp) / denom)) : 0;
+  const peakDeg = (((best + delta) * 0.5) % 90 + 90) % 90;
+
+  // Confidence combines local peak concentration (±2.5° window) and dominance over off-peak background.
+  let localWeight = 0;
+  let secondPeak = 0;
+  for (let i = 0; i < BINS; i++) {
+    const dist = Math.min(Math.abs(i - best), BINS - Math.abs(i - best));
+    if (dist <= 5) localWeight += hist[i];
+    if (dist >= 16 && smooth[i] > secondPeak) secondPeak = smooth[i];
+  }
+  const concentration = localWeight / totalWeight;
+  const dominance = secondPeak > 0 ? Math.min(1, Math.max(0, (y0 - secondPeak) / y0)) : 1;
+  const confidence = Math.max(0, Math.min(1, concentration * (0.4 + 0.6 * dominance)));
+
+  if (confidence < 0.24) return { angle: 0, confidence };
+  // Rotate clockwise by -skew to align dominant edge family with horizontal/vertical axes.
+  const skew = foldAngle45(peakDeg);
+  const angle = Math.max(-45, Math.min(45, -skew));
+  return { angle: Math.abs(angle) < 0.05 ? 0 : angle, confidence };
+}
+
+/**
+ * Exact largest aspect-preserving axis-aligned rectangle inscribed inside a rotated `w × h` frame,
+ * expressed in the expanded bounding canvas produced by `drawGeometry()`.
+ * Matches Rust `compute_inscribed_rect` so preview and uncropped batch TIFF export agree pixel-for-pixel.
+ */
+export function computeInscribedRect(w: number, h: number, angleDeg: number): InscribedRect {
+  const sw = Math.max(1, Math.floor(w));
+  const sh = Math.max(1, Math.floor(h));
+  if (!Number.isFinite(angleDeg) || Math.abs(angleDeg) <= 1e-6) {
+    return { x: 0, y: 0, w: sw, h: sh };
+  }
+  const theta = (angleDeg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(theta));
+  const s = Math.abs(Math.sin(theta));
+  const ew = Math.ceil(sw * c + sh * s);
+  const eh = Math.ceil(sw * s + sh * c);
+  const k = Math.min(sw / (sw * c + sh * s), sh / (sw * s + sh * c));
+  const iw = Math.max(1, Math.min(ew, Math.floor(sw * k)));
+  const ih = Math.max(1, Math.min(eh, Math.floor(sh * k)));
+  const x = Math.max(0, Math.floor((ew - iw) / 2));
+  const y = Math.max(0, Math.floor((eh - ih) / 2));
+  return { x, y, w: iw, h: ih };
 }
 
 export interface Geometry { quarterTurns: number; mirrorX: boolean; mirrorY: boolean; straighten: number }

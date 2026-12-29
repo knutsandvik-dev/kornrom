@@ -41,6 +41,11 @@ describe('negativeSafety', () => {
       return [v, v, v];
     });
     expect(isLikelyAlreadyPositive('TRIX_01.ARW', bw).likely).toBe(false);
+
+    // Clear-base color negative with inverted sky (dark top, bright bottom) must not false-positive
+    const clearNeg = makeImg(80, 80, (_x, y) => (y < 40 ? [40, 50, 60] : [215, 210, 220]));
+    expect(isLikelyAlreadyPositive('PHOENIX_01.ARW', clearNeg).likely).toBe(false);
+    expect(isLikelyAlreadyPositive('PHOENIX_01.ARW', pos, { baseClass: 'clear' }).likely).toBe(false);
   });
 
   it('unrotates normalized crop rectangles accurately for all quarter turns', () => {

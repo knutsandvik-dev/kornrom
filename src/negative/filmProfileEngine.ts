@@ -106,16 +106,18 @@ export function lookupLogExposure(curve: readonly [number, number][], netDensity
     }
     return last[1];
   }
-  const step = last[0] / (n - 1);
-  if (step > 0) {
-    const idx = Math.min(n - 2, Math.max(0, Math.floor(netDensity / step)));
-    const p0 = curve[idx]!;
-    const p1 = curve[idx + 1]!;
-    const dx = p1[0] - p0[0];
-    const t = dx > 1e-6 ? Math.max(0, Math.min(1, (netDensity - p0[0]) / dx)) : 0;
-    return p0[1] + (p1[1] - p0[1]) * t;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (curve[mid]![0] <= netDensity) lo = mid;
+    else hi = mid;
   }
-  return curve[0]![1];
+  const p0 = curve[lo]!;
+  const p1 = curve[hi]!;
+  const dx = p1[0] - p0[0];
+  const t = dx > 1e-6 ? Math.max(0, Math.min(1, (netDensity - p0[0]) / dx)) : 0;
+  return p0[1] + (p1[1] - p0[1]) * t;
 }
 
 function percentile(sorted: readonly number[], p: number): number {

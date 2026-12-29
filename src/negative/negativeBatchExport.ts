@@ -11,7 +11,7 @@ import { loadSavedFlatField } from './negativePhysicsState';
 import { loadSavedColorCheckerMatrix } from './colorCheckerCalibrate';
 import './negativeBatchExport.css';
 export interface BatchFile { id: number; fileName: string }
-interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean }
+interface Result { fileId: number; path: string | null; error: string | null; skipped: boolean; width?: number | null; height?: number | null }
 const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
 const isRaw = (f: BatchFile): boolean => RAW_RE.test(f.fileName);
 
@@ -58,7 +58,7 @@ export function openNegativeBatchExport(
           const s = sanitizeNegativeSettings((obj as { settings: unknown }).settings);
           const isNonClassic =
             s.colorMode === 'bw' || s.colorMode === 'slide' || s.colorMode === 'density' || s.colorMode === 'natural' ||
-            s.conversionMode === 'profile' || s.conversionMode === 'calibrated' || Boolean(s.rollCheck);
+            s.conversionMode === 'profile' || s.conversionMode === 'calibrated' || s.conversionMode === 'custom' || Boolean(s.rollCheck);
           return isNonClassic ? 'ready-nonclassic' : 'ready';
         } catch {
           return 'invalid';
@@ -87,16 +87,16 @@ export function openNegativeBatchExport(
   let busy = false, stop = false;
   const targets = () => [...new Map((scope.value === 'selected' ? selected : visible)
     .filter(isRaw).map(f => [f.id, f])).values()];
-  async function readSidecar(fileId: number): Promise<NegativeSettings | null> {
+  async function readSidecar(fileId: number): Promise<{ settings: NegativeSettings; rawJson: string } | null> {
     const text = await invoke<string | null>('load_negative_sidecar', { fileId });
     if (text === null) return null;
     const value: unknown = JSON.parse(text);
-    if (!value || typeof value !== 'object') throw new Error('Ugyldig sidecar');
+    if (!value || typeof value !== 'object') throw new Error(t('neg.batch.invalidSidecar'));
     const record = value as Record<string, unknown>;
-    if (record.version !== 1 || !record.settings || typeof record.settings !== 'object') {
-      throw new Error('Ukjent sidecar-format');
+    if ((record.version !== 1 && record.version !== 2) || !record.settings || typeof record.settings !== 'object') {
+      throw new Error(t('neg.batch.unknownSidecar'));
     }
-    return sanitizeNegativeSettings(record.settings);
+    return { settings: sanitizeNegativeSettings(record.settings), rawJson: text };
   }
   const update = () => {
     const n = targets().length;
@@ -125,49 +125,66 @@ export function openNegativeBatchExport(
           startedAt: Math.floor(Date.now()/1000), format: 'tiff16',
           optionsJson: JSON.stringify({ existing: existing.value, scope: scope.value }),
         });
-      } catch (err) { historyWarning = `Historikk kunne ikke startes: ${String(err)}`; }
-      async function historyRecord(f: BatchFile, status: 'saved'|'skipped'|'failed', path: string | null, error: string | null): Promise<void> {
+      } catch (err) { historyWarning = t('neg.batch.historyStartErr', { err: String(err) }); }
+      async function historyRecord(
+        f: BatchFile, status: 'saved'|'skipped'|'failed', path: string | null, error: string | null,
+        dims?: { width?: number | null; height?: number | null }, settingsJson?: string,
+      ): Promise<void> {
         if (historyId === null) return;
         try {
           await invoke<void>('negative_history_record', { runId: historyId, fileId: f.id,
             item: { source_path: f.fileName, output_path: path, status, error,
-              width: null, height: null, bit_depth: status === 'saved' ? 16 : null } });
-        } catch (err) { historyWarning = `Historikkregistrering feilet: ${String(err)}`; }
+              width: dims?.width ?? null, height: dims?.height ?? null, bit_depth: status === 'saved' ? 16 : null },
+            ...(settingsJson ? { settingsJson } : {}) });
+        } catch (err) { historyWarning = t('neg.batch.historyRecordErr', { err: String(err) }); }
       }
 
     for (const f of files) {
       if (stop) break;
-      let s: NegativeSettings | null;
-      try { s = await readSidecar(f.id); }
+      let loaded: { settings: NegativeSettings; rawJson: string } | null;
+      try { loaded = await readSidecar(f.id); }
       catch (err) {
-        const msg = `sidecar kunne ikke leses (${String(err)})`;
+        const msg = `${t('neg.batch.invalidSidecar')} (${String(err)})`;
         failed++; lines.push(`${f.fileName}: ${msg}`);
         await historyRecord(f, 'failed', null, msg);
         progress.value++; continue;
       }
-      if (!s) {
-        skipped++; lines.push(`${f.fileName}: mangler negativ-sidecar`);
-        await historyRecord(f, 'skipped', null, 'mangler negativ-sidecar');
+      if (!loaded) {
+        skipped++; lines.push(`${f.fileName}: ${t('neg.batch.missingSidecar')}`);
+        await historyRecord(f, 'skipped', null, t('neg.batch.missingSidecar'));
         progress.value++; continue;
       }
+      const s = loaded.settings;
       const isPhysics = s.conversionMode === 'physics';
       const physProf = isPhysics && s.filmProfileId ? getFilmProfileById(s.filmProfileId) : null;
       const savedFf = isPhysics ? loadSavedFlatField() : null;
+      const srgbToLin = (v: number): number => {
+        const c = Math.max(0, Math.min(1, v / 255));
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      };
+      const filmBaseLinear = s.filmBaseLinear ?? (s.filmBase.map(srgbToLin) as [number, number, number]);
+      const isIdentityGeo = !s.quarterTurns && !s.mirrorX && !s.mirrorY && Math.abs(s.straighten ?? 0) <= 0.05;
       const item = { fileId:f.id, filmBase:s.filmBase.map(v=>Math.round(v)), rgbMidtones:s.rgbMidtones,
         exposure:s.exposure, gamma:s.gamma, autoBalance:s.autoBalance,
         quarterTurns:s.quarterTurns, mirrorX:s.mirrorX, mirrorY:s.mirrorY,
         straighten:s.straighten, crop:s.crop,
+        ...(s.decodeSpace ? { decodeSpace: s.decodeSpace } : {}),
+        ...(s.engineVersion !== undefined ? { engineVersion: s.engineVersion } : {}),
         ...(isPhysics ? {
           engine: 'physics',
-          unmixStrength: 0.38,
+          filmBaseLinear,
+          unmixStrength: s.unmixStrength ?? 0.38,
           stockUnmixMatrix: physProf?.unmixMatrix ?? null,
           channelBalance: typeof s.rawChannelBalance === 'number' ? Math.max(0, Math.min(1, s.rawChannelBalance / 100)) : 0.55,
           flatField: savedFf,
           neutralPair: s.neutralPair ?? null,
           invDLogE: physProf?.invDLogE ?? null,
-          lockedAnchors: null,
-          shadesOfGrayStrength: 0,
-          zoneStrength: 0,
+          lockedAnchors: s.lockedAnchors ?? null,
+          shadesOfGrayStrength: typeof s.shadesOfGrayStrength === 'number' ? Math.max(0, Math.min(1, s.shadesOfGrayStrength / 100)) : 0,
+          zoneStrength: typeof s.zoneStrength === 'number' ? Math.max(0, Math.min(1, s.zoneStrength / 100)) : 0,
+          zoneGrid: s.zoneGrid ?? '5x4',
+          baseSource: s.baseSource ?? (s.filmBase.every(v => v >= 254) ? 'none' : 'sampled'),
+          region: s.crop && isIdentityGeo ? [s.crop.x, s.crop.y, s.crop.w, s.crop.h] : null,
           colorCheckerMatrix: loadSavedColorCheckerMatrix(),
         } : {}) };
       output.textContent = `${progress.value + 1} / ${files.length}: ${f.fileName}`;
@@ -176,22 +193,29 @@ export function openNegativeBatchExport(
         const r = results[0];
         if (r?.error === 'Avbrutt av bruker' || stop) {
           if (r?.error === 'Avbrutt av bruker') {
-            lines.push(`${f.fileName}: avbrutt`);
-            await historyRecord(f, 'skipped', null, 'avbrutt av bruker');
+            lines.push(`${f.fileName}: ${t('neg.batch.cancelled')}`);
+            await historyRecord(f, 'skipped', null, t('neg.batch.cancelled'), undefined, loaded.rawJson);
             break;
           }
         }
-        if (r?.error || !r?.path) { failed++; lines.push(`${f.fileName}: ${r?.error ?? 'Ukjent feil'}`); }
+        if (r?.error || !r?.path) { failed++; lines.push(`${f.fileName}: ${r?.error ?? t('neg.batch.unknownErr')}`); }
         else if (r.skipped) skipped++;
         else saved++;
-          await historyRecord(f, r?.error || !r?.path ? 'failed' : r.skipped ? 'skipped' : 'saved', r?.path ?? null, r?.error ?? null);
-      } catch (err) { failed++; lines.push(`${f.fileName}: ${String(err)}`); await historyRecord(f,'failed',null,String(err)); }
+          await historyRecord(
+            f,
+            r?.error || !r?.path ? 'failed' : r.skipped ? 'skipped' : 'saved',
+            r?.path ?? null,
+            r?.error ?? null,
+            { width: r?.width ?? null, height: r?.height ?? null },
+            loaded.rawJson,
+          );
+      } catch (err) { failed++; lines.push(`${f.fileName}: ${String(err)}`); await historyRecord(f,'failed',null,String(err), undefined, loaded.rawJson); }
       progress.value++;
     }
       if (historyId !== null) {
         try { await invoke<void>('negative_history_finish', {
           runId: historyId, endedAt: Math.floor(Date.now()/1000), status: stop ? 'cancelled' : (failed > 0 && saved === 0 && skipped === 0) ? 'failed' : 'completed',
-        }); } catch (err) { historyWarning = `Historikkavslutning feilet: ${String(err)}`; }
+        }); } catch (err) { historyWarning = t('neg.batch.historyFinishErr', { err: String(err) }); }
       }
     output.replaceChildren();
     const total = document.createElement('p');
@@ -228,7 +252,13 @@ export function openNegativeBatchExport(
       else ambiguous.push(normalized);
     }
     if (missing.length || ambiguous.length || !matches.length) {
-      void darkAlert('Kan ikke velge feilede negativer', `Kan ikke velge feilede negativer sikkert.\nMangler i gjeldende visning: ${missing.join(', ') || 'ingen'}.\nFlere med samme navn: ${ambiguous.join(', ') || 'ingen'}.\nIngen eksport startet.`);
+      void darkAlert(
+        t('neg.batch.retryUnsafeTitle'),
+        t('neg.batch.retryUnsafeBody', {
+          missing: missing.join(', ') || t('neg.batch.none'),
+          ambiguous: ambiguous.join(', ') || t('neg.batch.none'),
+        }),
+      );
       return false;
     }
     // Close current dialog before opening a fresh batch selection.

@@ -4,7 +4,7 @@
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
 export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom' | 'physics';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
-import type { NeutralPointPair } from './negativePhysics';
+import type { LockedDensityAnchors, NeutralPointPair } from './negativePhysics';
 import { t } from '../i18n';
 
 export interface NegativeSettings {
@@ -32,6 +32,17 @@ export interface NegativeSettings {
   conversionMode?: NegativeConversionMode;
   filmProfileId?: string;
   neutralPair?: NeutralPointPair;
+  baseSource?: 'sampled' | 'auto' | 'none';
+  baseClass?: 'orange-mask' | 'clear' | 'tinted-non-orange' | 'bw-neutral' | 'slide-positive' | 'unknown';
+  lockedAnchors?: LockedDensityAnchors;
+  shadesOfGrayStrength?: number;
+  zoneStrength?: number;
+  zoneGrid?: '5x4' | '8x6';
+  unmixStrength?: number;
+  filmBaseLinear?: [number, number, number];
+  region?: [number, number, number, number];
+  decodeSpace?: 'srgb-cam' | 'raw-neutral';
+  engineVersion?: number;
   healSpots?: HealSpot[];
 }
 const PREFIX = 'kornrom.negative.settings.v1.';
@@ -56,7 +67,7 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
     rgbMidtones: rgb(o.rgbMidtones, 0, -1, 1),
     quarterTurns: Math.round(finite(o.quarterTurns, 0, 0, 3)),
     mirrorX: o.mirrorX === true, mirrorY: o.mirrorY === true,
-    straighten: finite(o.straighten, 0, -8, 8),
+    straighten: finite(o.straighten, 0, -45, 45),
     crop: crop ? {
       x: finite(crop.x, 0, 0, 1), y: finite(crop.y, 0, 0, 1),
       w: finite(crop.w, 1, .02, 1), h: finite(crop.h, 1, .02, 1),
@@ -88,6 +99,41 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
           },
         }
       : {}),
+    ...(o.baseSource === 'sampled' || o.baseSource === 'auto' || o.baseSource === 'none'
+      ? { baseSource: o.baseSource }
+      : {}),
+    ...(o.baseClass === 'orange-mask' || o.baseClass === 'clear' || o.baseClass === 'tinted-non-orange' || o.baseClass === 'bw-neutral' || o.baseClass === 'slide-positive' || o.baseClass === 'unknown'
+      ? { baseClass: o.baseClass }
+      : {}),
+    ...(o.lockedAnchors && typeof o.lockedAnchors === 'object'
+      && Array.isArray((o.lockedAnchors as Record<string, unknown>).loC)
+      && Array.isArray((o.lockedAnchors as Record<string, unknown>).hiC)
+      ? {
+          lockedAnchors: {
+            loC: rgb((o.lockedAnchors as Record<string, unknown>).loC, 0, -1, 6),
+            hiC: rgb((o.lockedAnchors as Record<string, unknown>).hiC, 1, -1, 6),
+          },
+        }
+      : {}),
+    ...(typeof o.shadesOfGrayStrength === 'number' ? { shadesOfGrayStrength: finite(o.shadesOfGrayStrength, 0, 0, 100) } : {}),
+    ...(typeof o.zoneStrength === 'number' ? { zoneStrength: finite(o.zoneStrength, 0, 0, 100) } : {}),
+    ...(o.zoneGrid === '5x4' || o.zoneGrid === '8x6' ? { zoneGrid: o.zoneGrid } : {}),
+    ...(typeof o.unmixStrength === 'number' ? { unmixStrength: finite(o.unmixStrength, 0.38, 0, 1) } : {}),
+    ...(Array.isArray(o.filmBaseLinear) && o.filmBaseLinear.length === 3
+      ? { filmBaseLinear: rgb(o.filmBaseLinear, 1, 0, 100) }
+      : {}),
+    ...(Array.isArray(o.region) && o.region.length === 4
+      ? {
+          region: [
+            finite(o.region[0], 0, 0, 1),
+            finite(o.region[1], 0, 0, 1),
+            finite(o.region[2], 1, 0.02, 1),
+            finite(o.region[3], 1, 0.02, 1),
+          ] as [number, number, number, number],
+        }
+      : {}),
+    ...(o.decodeSpace === 'srgb-cam' || o.decodeSpace === 'raw-neutral' ? { decodeSpace: o.decodeSpace } : {}),
+    ...(typeof o.engineVersion === 'number' && Number.isFinite(o.engineVersion) ? { engineVersion: Math.round(finite(o.engineVersion, 2, 1, 99)) } : {}),
     ...(Array.isArray(o.healSpots) && o.healSpots.length > 0 ? { healSpots: sanitizeHealSpots(o.healSpots) } : {}),
   };
 }

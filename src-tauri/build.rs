@@ -82,6 +82,9 @@ fn build_libraw() {
     } else {
         build.flag_if_supported("-std=c++11").flag_if_supported("-w");
     }
+    if target_os == "windows" {
+        build.define("LIBRAW_WIN32_UNICODEPATHS", None);
+    }
 
     // Trinn 10: flertråding (OpenMP) i LibRaw på Linux (GCC) og Windows (MSVC). Slå av med KORNROM_NO_OPENMP=1.
     println!("cargo:rerun-if-env-changed=KORNROM_NO_OPENMP");

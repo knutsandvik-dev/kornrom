@@ -1,6 +1,7 @@
 // Eksperimentell lokal lesing av produsent/filmtype fra emulsjonstekst på filmkanten (rebate).
-// 100 % lokal: klipper ut 4 ytre kantstriper i nettleseren, inverterer og kontrastforsterker mot målt filmbase,
-// og sender dem til systemets lokale tesseract-binærfil (ingen sky).
+// 100 % lokal: klipper ut 4 ytre kantstriper i nettleseren, kontrastforsterker (valgfritt relativt
+// til målt filmbase for bedre lesbarhet på både oransje og klar base), og sender dem til
+// systemets lokale tesseract-binærfil (ingen sky).
 import { invoke } from '@tauri-apps/api/core';
 import { matchFilmStockFromText, type FilmStockMatch } from './filmStocks';
 
@@ -23,7 +24,7 @@ const stripToPngBytes = (canvas: HTMLCanvasElement): Promise<Uint8Array> =>
     }, 'image/png');
   });
 
-/** Inverterer en smal kantstripe til mørk tekst på lys bakgrunn og strekker kontrasten. */
+/** Strekker kontrasten i en smal kantstripe til skarp gråtone for OCR (valgfritt relativt til målt filmbase). */
 function buildEnhancedStrip(
   src: HTMLCanvasElement,
   sx: number,
@@ -31,6 +32,7 @@ function buildEnhancedStrip(
   sw: number,
   sh: number,
   rotateDeg: 0 | 90 | 180 | 270,
+  filmBase?: readonly [number, number, number] | null,
 ): HTMLCanvasElement {
   const maxLong = 1400;
   const scale = Math.min(2, maxLong / Math.max(sw, sh));
@@ -50,19 +52,30 @@ function buildEnhancedStrip(
 
   const img = ctx.getImageData(0, 0, out.width, out.height);
   const d = img.data;
+  const hasBase = Boolean(
+    filmBase &&
+      filmBase.length === 3 &&
+      filmBase.every((v) => Number.isFinite(v) && v >= 8 && v <= 255),
+  );
+  const bR = hasBase ? filmBase![0] : 255;
+  const bG = hasBase ? filmBase![1] : 255;
+  const bB = hasBase ? filmBase![2] : 255;
+  const pixelScore = (r: number, g: number, b: number): number =>
+    hasBase
+      ? 0.299 * (r / bR) + 0.587 * (g / bG) + 0.114 * (b / bB)
+      : 0.299 * r + 0.587 * g + 0.114 * b;
   const lums: number[] = [];
   const step = Math.max(1, Math.floor((out.width * out.height) / 12000));
   for (let i = 0; i < d.length; i += 4 * step) {
-    lums.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+    lums.push(pixelScore(d[i]!, d[i + 1]!, d[i + 2]!));
   }
   lums.sort((a, b) => a - b);
   const lo = lums[Math.floor(lums.length * 0.05)] ?? 0;
-  const hi = Math.max(lo + 12, lums[Math.floor(lums.length * 0.95)] ?? 255);
+  const hi = Math.max(lo + (hasBase ? 0.05 : 12), lums[Math.floor(lums.length * 0.95)] ?? (hasBase ? 1 : 255));
   const invSpan = 255 / (hi - lo);
-  // På fargenegativer er emulsjonstekst vanligvis lys/gjennomsiktig eller mørk mot oransje base.
-  // Normaliser slik at teksten blir skarp sorthvitt.
+  // På fargenegativer (oransje eller klar base) normaliseres rebaten til skarp gråtone.
   for (let i = 0; i < d.length; i += 4) {
-    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const lum = pixelScore(d[i]!, d[i + 1]!, d[i + 2]!);
     const v = Math.max(0, Math.min(255, Math.round((lum - lo) * invSpan)));
     d[i] = d[i + 1] = d[i + 2] = v;
     d[i + 3] = 255;
@@ -71,7 +84,10 @@ function buildEnhancedStrip(
   return out;
 }
 
-export async function readFilmEdgeFromImage(source: ImageData): Promise<FilmEdgeResult> {
+export async function readFilmEdgeFromImage(
+  source: ImageData,
+  filmBase?: readonly [number, number, number] | null,
+): Promise<FilmEdgeResult> {
   const full = document.createElement('canvas');
   full.width = source.width;
   full.height = source.height;
@@ -84,14 +100,16 @@ export async function readFilmEdgeFromImage(source: ImageData): Promise<FilmEdge
   const hBand = Math.max(24, Math.round(h * 0.11));
   const vBand = Math.max(24, Math.round(w * 0.11));
 
-  // Trekk ut 4 kantstriper (topp/bunn rett + 180°, venstre/høyre rotert til vannrett).
+  // Trekk ut 8 kantstriper (alle 4 sider i begge 180°-retninger — passer eksakt MAX_STRIPS = 8 i Rust).
   const canvases = [
-    buildEnhancedStrip(full, 0, 0, w, hBand, 0),
-    buildEnhancedStrip(full, 0, 0, w, hBand, 180),
-    buildEnhancedStrip(full, 0, h - hBand, w, hBand, 0),
-    buildEnhancedStrip(full, 0, h - hBand, w, hBand, 180),
-    buildEnhancedStrip(full, 0, 0, vBand, h, 90),
-    buildEnhancedStrip(full, w - vBand, 0, vBand, h, 270),
+    buildEnhancedStrip(full, 0, 0, w, hBand, 0, filmBase),
+    buildEnhancedStrip(full, 0, 0, w, hBand, 180, filmBase),
+    buildEnhancedStrip(full, 0, h - hBand, w, hBand, 0, filmBase),
+    buildEnhancedStrip(full, 0, h - hBand, w, hBand, 180, filmBase),
+    buildEnhancedStrip(full, 0, 0, vBand, h, 90, filmBase),
+    buildEnhancedStrip(full, 0, 0, vBand, h, 270, filmBase),
+    buildEnhancedStrip(full, w - vBand, 0, vBand, h, 90, filmBase),
+    buildEnhancedStrip(full, w - vBand, 0, vBand, h, 270, filmBase),
   ];
 
   const strips: number[][] = [];

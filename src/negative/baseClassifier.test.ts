@@ -1,0 +1,209 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import {
+  classifyFilmBase,
+  computeRelativeDensity,
+  estimateFilmBaseFromRebate,
+  sampleManualFilmBaseLinear,
+} from './baseClassifier';
+import {
+  areBaseClassesCompatible,
+  clearScopedRollFilmBase,
+  copyScopedRollFilmBase,
+  getScopedRollFilmBase,
+} from './negativeRollFilmBase';
+import type { LinearRgb } from './negativeLinear';
+
+function makeSyntheticScan(
+  w: number,
+  h: number,
+  fill: (x: number, y: number) => [number, number, number],
+): LinearRgb {
+  const data = new Float32Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b] = fill(x, y);
+      const k = (y * w + x) * 3;
+      data[k] = r;
+      data[k + 1] = g;
+      data[k + 2] = b;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+describe('[SYNTHETIC] baseClassifier (non-orange-assuming film-base model)', () => {
+  it('relative density is strictly invariant to scan exposure shifts (±2 EV)', () => {
+    const base: [number, number, number] = [0.60, 0.24, 0.12];
+    const d0 = computeRelativeDensity(base)!;
+    const dPlus2 = computeRelativeDensity([base[0] * 4, base[1] * 4, base[2] * 4])!;
+    const dMinus2 = computeRelativeDensity([base[0] * 0.25, base[1] * 0.25, base[2] * 0.25])!;
+    for (let c = 0; c < 3; c++) {
+      expect(dPlus2[c]).toBeCloseTo(d0[c]!, 5);
+      expect(dMinus2[c]).toBeCloseTo(d0[c]!, 5);
+    }
+  });
+
+  it('classifies orange-mask, clear-base, tinted-non-orange, B&W, and slide accurately', () => {
+    // Derived from UltraMax 400 datasheet dMin (0.2859, 0.6943, 0.9808) -> T = 10^-dMin
+    const ultraMin: [number, number, number] = [10 ** -0.2859, 10 ** -0.6943, 10 ** -0.9808];
+    expect(classifyFilmBase(ultraMin).baseClass).toBe('orange-mask');
+
+    // Clear-base color negative (e.g. unmasked acetate like Harman Phoenix 200)
+    expect(classifyFilmBase([0.88, 0.86, 0.84]).baseClass).toBe('clear');
+
+    // Non-orange tinted masks (bluish/cyan, greenish, magenta)
+    expect(classifyFilmBase([0.30, 0.55, 0.68]).baseClass).toBe('tinted-non-orange');
+    expect(classifyFilmBase([0.38, 0.62, 0.40]).baseClass).toBe('tinted-non-orange');
+    expect(classifyFilmBase([0.62, 0.32, 0.58]).baseClass).toBe('tinted-non-orange');
+
+    // Explicit overrides
+    expect(classifyFilmBase([0.8, 0.8, 0.8], { forceMode: 'bw' }).baseClass).toBe('bw-neutral');
+    expect(classifyFilmBase([0.8, 0.8, 0.8], { forceMode: 'slide' }).baseClass).toBe('slide-positive');
+  });
+
+  it('separates warm backlight cast from clear film base when illuminantRef is given', () => {
+    // Warm tungsten-ish backlight [0.95, 0.62, 0.38] shining through a clear neutral base (T=0.80)
+    const illRef: [number, number, number] = [0.95, 0.62, 0.38];
+    const throughClear: [number, number, number] = [0.95 * 0.8, 0.62 * 0.8, 0.38 * 0.8];
+    const withoutRef = classifyFilmBase(throughClear);
+    expect(withoutRef.illuminantSeparated).toBe(false);
+    expect(withoutRef.baseClass).toBe('orange-mask'); // ambiguous without backlight ref
+
+    const withRef = classifyFilmBase(throughClear, { illuminantRef: illRef });
+    expect(withRef.illuminantSeparated).toBe(true);
+    expect(withRef.baseClass).toBe('clear');
+  });
+
+  it('measures clear-base and orange-mask rebates equally well across all 4 sides', () => {
+    const w = 200;
+    const h = 160;
+    const frame = { x: 40, y: 36, w: 120, h: 88 };
+
+    // Clear-base color negative scan: bright neutral rebate, darker exposed image center
+    const clearScan = makeSyntheticScan(w, h, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      return inFrame ? [0.18, 0.25, 0.32] : [0.78, 0.77, 0.76];
+    });
+    const clearRes = estimateFilmBaseFromRebate(clearScan, frame);
+    expect(clearRes.measurable).toBe(true);
+    expect(clearRes.baseClass).toBe('clear');
+    expect(clearRes.borderPresence).toBe('4-side');
+    expect(clearRes.needsManualReview).toBe(false);
+    expect(clearRes.sampleLinear![0]).toBeCloseTo(0.78, 2);
+
+    // Orange-mask scan under 2 stops darker exposure (still classifies identically!)
+    const dimOrange = makeSyntheticScan(w, h, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      return inFrame ? [0.05, 0.03, 0.02] : [0.18, 0.08, 0.04];
+    });
+    const orangeRes = estimateFilmBaseFromRebate(dimOrange, frame);
+    expect(orangeRes.measurable).toBe(true);
+    expect(orangeRes.baseClass).toBe('orange-mask');
+    expect(orangeRes.borderPresence).toBe('4-side');
+    expect(orangeRes.needsManualReview).toBe(false);
+  });
+
+  it('rejects bright bare-backlight sprocket holes from rebate base sampling', () => {
+    const w = 200;
+    const h = 180;
+    const frame = { x: 30, y: 42, w: 140, h: 96 };
+    const clearBase: [number, number, number] = [0.60, 0.59, 0.58];
+    const backlight: [number, number, number] = [0.98, 0.98, 0.98];
+
+    const scan = makeSyntheticScan(w, h, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      if (inFrame) return [0.15, 0.12, 0.22];
+      // Simulate periodic sprocket holes along top and bottom rebate near d=0.05..0.11
+      const inSprocketBand = (y >= 12 && y <= 26) || (y >= 154 && y <= 168);
+      if (inSprocketBand && x % 30 >= 8 && x % 30 <= 20) return backlight;
+      return clearBase;
+    });
+
+    const res = estimateFilmBaseFromRebate(scan, frame, { illuminantRef: backlight });
+    expect(res.measurable).toBe(true);
+    expect(res.source).toBe('flatfield+rebate');
+    expect(res.sprocketRejected).toBeGreaterThan(0);
+    expect(res.sampleLinear![0]).toBeCloseTo(clearBase[0], 2);
+  });
+
+  it('measures vertical/120 side-only rebates when top/bottom holder is black', () => {
+    const w = 220;
+    const h = 160;
+    const frame = { x: 50, y: 12, w: 120, h: 136 };
+    const scan = makeSyntheticScan(w, h, (x, y) => {
+      if (x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h) {
+        return [0.12, 0.18, 0.09];
+      }
+      if (y < frame.y || y >= frame.y + frame.h) return [0.0005, 0.0005, 0.0005]; // black holder
+      return [0.55, 0.25, 0.12]; // orange side rebates
+    });
+    const res = estimateFilmBaseFromRebate(scan, frame);
+    expect(res.measurable).toBe(true);
+    expect(res.baseClass).toBe('orange-mask');
+    expect(res.borderPresence).toBe('2-side');
+    expect(res.source).toBe('rebate-multi-side');
+  });
+
+  it('refuses to sample borderless images (never treats dark scene edges as film base)', () => {
+    const w = 160;
+    const h = 106;
+    const borderless = makeSyntheticScan(w, h, (_x, y) => (y < 20 ? [0.08, 0.04, 0.03] : [0.25, 0.14, 0.10]));
+    const noFrame = estimateFilmBaseFromRebate(borderless, null);
+    expect(noFrame.measurable).toBe(false);
+    expect(noFrame.baseClass).toBe('unknown');
+    expect(noFrame.borderPresence).toBe('none');
+    expect(noFrame.reasons).toContain('BORDERLESS_FRAME');
+    expect(noFrame.needsManualReview).toBe(true);
+
+    const tightFrame = estimateFilmBaseFromRebate(borderless, { x: 2, y: 2, w: w - 4, h: h - 4 });
+    expect(tightFrame.measurable).toBe(false);
+    expect(tightFrame.reasons).toContain('BORDERLESS_FRAME');
+  });
+
+  it('flags soft BASE_CLASS_CONFLICT without discarding measured sample', () => {
+    const scan = makeSyntheticScan(64, 64, () => [0.76, 0.75, 0.74]);
+    const res = sampleManualFilmBaseLinear(scan, 32, 32, {
+      expectedDMin: { r: 0.22, g: 0.65, b: 0.87 }, // Portra 400 orange mask
+    });
+    expect(res.measurable).toBe(true);
+    expect(res.baseClass).toBe('clear');
+    expect(res.reasons).toContain('BASE_CLASS_CONFLICT');
+    expect(res.needsManualReview).toBe(true);
+  });
+});
+
+describe('scoped roll film base compatibility', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => { store.clear(); },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() { return store.size; },
+    } as Storage;
+  });
+
+  it('prevents orange C-41 roll base from leaking onto clear/B&W rolls', () => {
+    expect(areBaseClassesCompatible('orange-mask', 'bw-neutral')).toBe(false);
+    expect(areBaseClassesCompatible('orange-mask', 'clear')).toBe(false);
+    expect(areBaseClassesCompatible('clear', 'bw-neutral')).toBe(true);
+    expect(areBaseClassesCompatible('orange-mask', 'orange-mask')).toBe(true);
+
+    copyScopedRollFilmBase({
+      rollKey: 'Roll-2026-01',
+      rgb: [215, 162, 118],
+      linearRgb: [0.68, 0.36, 0.18],
+      baseClass: 'orange-mask',
+    });
+    expect(getScopedRollFilmBase('roll-2026-01', 'orange-mask')?.linearRgb).toEqual([0.68, 0.36, 0.18]);
+    expect(getScopedRollFilmBase('roll-2026-01', 'bw-neutral')).toBeNull();
+    expect(getScopedRollFilmBase('roll-2026-01', 'clear')).toBeNull();
+    expect(getScopedRollFilmBase('other-roll', 'orange-mask')).toBeNull();
+
+    clearScopedRollFilmBase('roll-2026-01');
+    expect(getScopedRollFilmBase('roll-2026-01')).toBeNull();
+  });
+});

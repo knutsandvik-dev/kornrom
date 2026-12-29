@@ -274,7 +274,7 @@ export function sanitizePresetValues(input: Partial<NegativeSettings & FilmPrese
     useMotifBox: input.useMotifBox === true,
     excludeTopBox: input.excludeTopBox === true,
     rollCheck: input.rollCheck === true,
-    ...(input.conversionMode === 'auto' || input.conversionMode === 'profile' || input.conversionMode === 'calibrated' || input.conversionMode === 'custom'
+    ...(input.conversionMode === 'auto' || input.conversionMode === 'profile' || input.conversionMode === 'calibrated' || input.conversionMode === 'custom' || input.conversionMode === 'physics'
       ? { conversionMode: input.conversionMode }
       : {}),
     ...(typeof input.filmProfileId === 'string' && input.filmProfileId.length > 0 && input.filmProfileId.length <= 64

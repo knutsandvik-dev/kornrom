@@ -24,7 +24,7 @@ import { convertDensityNegative } from './negativeDensity'; // NEGATIVLAB6B-DENS
 import { tuneDensityColor } from './negativeColor6D'; // NEGATIVLAB6D-COLOR
 import { applyRollProfile } from './negativeRollProfile'; // NEGATIVLAB8E-ROLL
 import { clearReferenceProfile, convertLinearNegativeToneBalanced, hasReferenceProfile, isReferenceProfileEnabled, learnReferencePairNow, referenceProfileCount, removeReferencePairAt, requestReferenceLearning, setReferenceProfileEnabled, type LinearAnalysisRegion, type LinearRgb } from './negativeLinear'; // NEGATIVLAB7B-LINEAR + 7D
-import { copyRollFilmBase, getRollFilmBase } from './negativeRollFilmBase';
+import { copyRollFilmBase, copyScopedRollFilmBase, getScopedRollFilmBase } from './negativeRollFilmBase';
 import { darkConfirm, darkPrompt } from '../ui/darkDialogs';
 const ask = (message: string, opts?: { title?: string; kind?: string }): Promise<boolean> =>
   darkConfirm(opts?.title ?? t('mode.negative'), message, { danger: opts?.kind === 'warning' });
@@ -42,7 +42,8 @@ import { cropCanvas, detectFrame, insetRect, type CropRect } from './negativeCro
 import { CROP_ASPECTS, fitAspectInRect, populateAspectSelect } from '../develop/cropAspects';
 import { analyzeFilmFrame } from './negativeFrame'; // NEGATIVLAB8L-V4
 import { FILM_STOCK_CATALOG } from './filmStocks';
-import { inferFilmStockFromMeta } from './negativeRollMode';
+import { inferColorModeFromRoll, inferFilmStockFromMeta } from './negativeRollMode';
+import { estimateFilmBaseFromRebate, sampleManualFilmBaseLinear, type FilmBaseClass } from './baseClassifier';
 import { readFilmEdgeFromImage } from './filmEdgeReader';
 import {
   convertWithFilmProfile,
@@ -50,9 +51,9 @@ import {
   getFilmProfileForPreset,
 } from './filmProfileEngine';
 import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, unrotateNormRect } from './negativeSafety';
-import { buildFlatFieldGrid, convertNegativePhysics, type FlatFieldGrid, type LockedDensityAnchors, type Matrix3x3, type NeutralPointPair } from './negativePhysics';
+import { buildFlatFieldGrid, convertNegativePhysics, type FlatFieldGrid, type LockedDensityAnchors, type Matrix3x3, type NeutralPointPair, type PhysicsBaseSource } from './negativePhysics';
 import type { ZoneAnalysisResult } from './negativeZones';
-import { loadSavedColorCheckerMatrix, sampleColorCheckerPatches, saveColorCheckerMatrix, solveColorCheckerMatrix, type Point2D } from './colorCheckerCalibrate';
+import { loadSavedColorCheckerMatrix, sampleColorCheckerPatches, sampleColorCheckerPatchesLinear, saveColorCheckerMatrix, solveColorCheckerMatrix, type Point2D } from './colorCheckerCalibrate';
 import { isValidNeutralPair, loadSavedFlatField, saveFlatField } from './negativePhysicsState';
 import {
   addSelfCalibrationSample,
@@ -112,28 +113,6 @@ function readProfileChannelBalance(rawValue: string): number {
   const n = Number(rawValue);
   if (!Number.isFinite(n)) return 0.92;
   return Math.max(0, Math.min(1, n / 100));
-}
-
-/** Float32 lineær median-sampling av filmbase for RAW-negativer (unngår 8-bit kvantisering). */
-function sampleBaseLinear(lin: LinearRgb, x: number, y: number): RGB {
-  const values: number[][] = [[], [], []];
-  const radius = 4;
-  for (let yy = Math.max(0, y - radius); yy <= Math.min(lin.height - 1, y + radius); yy++) {
-    for (let xx = Math.max(0, x - radius); xx <= Math.min(lin.width - 1, x + radius); xx++) {
-      const k = (yy * lin.width + xx) * 3;
-      for (let c = 0; c < 3; c++) {
-        const v = lin.data[k + c] ?? 0;
-        if (Number.isFinite(v) && v > 0) values[c].push(v);
-      }
-    }
-  }
-  return values.map((arr) => {
-    if (!arr.length) return 255;
-    arr.sort((a, b) => a - b);
-    const med = Math.min(1, Math.max(0, arr[Math.floor(arr.length / 2)]!));
-    const srgb = med <= 0.0031308 ? med * 12.92 : 1.055 * Math.pow(med, 1 / 2.4) - 0.055;
-    return Math.max(8, Math.min(255, Math.round(srgb * 255)));
-  }) as RGB;
 }
 
 export function convertNegative(src: ImageData, base: RGB, exposure = 0, gamma = 1, black = 0.01, white = 0.99): ImageData {
@@ -232,7 +211,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       positiveBanner.hidden = true;
       return;
     }
-    const res = isLikelyAlreadyPositive(name, source);
+    const res = isLikelyAlreadyPositive(name, source, { baseClass: activeBaseClass });
     if (!res.likely) {
       positiveBanner.hidden = true;
       return;
@@ -266,7 +245,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   defaultPosLbl.append(defaultPosCb, document.createTextNode(t('neg.allPosLabel')));
   const updateReadiness = (): void => {
     const hasImg = Boolean(source);
-    const hasBase = colorMode.value === 'bw' || colorMode.value === 'slide' || !(base[0] === 255 && base[1] === 255 && base[2] === 255);
+    const hasBase = colorMode.value === 'bw' || colorMode.value === 'slide' || activeBaseSource === 'sampled' || activeBaseSource === 'auto' || !(base[0] === 255 && base[1] === 255 && base[2] === 255);
     const hasCrop = Boolean(activeCrop || (visualRect && visualRect.w >= 0.02 && visualRect.h >= 0.02));
     const hasTone =
       Math.abs(Number(exposure.value)) > 0.01 ||
@@ -676,7 +655,7 @@ for (const [button, label, aria] of shortcuts) {
   button.setAttribute('aria-keyshortcuts', aria);
 }
 const straighten = document.createElement('input'); straighten.type = 'range';
-  straighten.min = '-8'; straighten.max = '8'; straighten.step = '0.1'; straighten.value = '0';
+  straighten.min = '-45'; straighten.max = '45'; straighten.step = '0.1'; straighten.value = '0';
   straighten.setAttribute('aria-label', t('neg.straightenAria'));
   const straightenOut = document.createElement('output'); straightenOut.textContent = '0°';
   const straightenLabel = document.createElement('label'); straightenLabel.textContent = t('neg.straighten');
@@ -849,7 +828,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   cropBar.append(cropAspectRow, useMotif);
   inset.addEventListener('input', () => {
     cropMode = 'manual';
-    insetText.textContent = `${inset.value} % av hele bildet`;
+    insetText.textContent = t('neg.insetPct', { pct: inset.value });
     schedule();
   });
   cropBar.append(inset, insetText, cropInfo);
@@ -939,6 +918,8 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     let measuringBase = false;
     let modeBeforeMeasure: 'none' | 'auto' | 'manual' | 'visual' = 'none';
     const measureBaseButton = document.createElement('button'); measureBaseButton.type = 'button';
+    measureBaseButton.dataset.negSlot = 'left';
+    measureBaseButton.dataset.negAction = 'measureBase';
     measureBaseButton.textContent = t('neg.measureBase');
     measureBaseButton.title = t('neg.measureTip');
     const endMeasure = (): void => {
@@ -1100,6 +1081,8 @@ dialog.addEventListener('keydown', ev => {
 const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = t('neg.resetBase');
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = t('neg.exportPng'); exportButton.disabled = true;
+  exportButton.dataset.negSlot = 'right';
+  exportButton.dataset.negAction = 'exportPng';
   const exportPairButton = document.createElement('button');
   exportPairButton.type = 'button';
   exportPairButton.textContent = t('neg.exportPair');
@@ -1118,14 +1101,18 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
       openNegativeConverter(undefined, { initialBlob: { blob, fileName: 'akerselva-35mm-demo.jpg' } });
     }).catch((err) => { status.textContent = t('welcome.demoErr', { err: String(err) }); });
   });
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.addEventListener('click', () => dialog.close());
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.dataset.negSlot = 'right'; close.dataset.negAction = 'close'; close.addEventListener('click', () => dialog.close());
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = t('neg.saveCopy');
+  saveCopy.dataset.negSlot = 'right';
+  saveCopy.dataset.negAction = 'saveCopy';
   saveCopy.disabled = true;
   const openInEditorBtn = document.createElement('button');
   openInEditorBtn.type = 'button';
   openInEditorBtn.textContent = t('neg.openInEditor');
   openInEditorBtn.title = t('neg.openInEditorTip');
+  openInEditorBtn.dataset.negSlot = 'right';
+  openInEditorBtn.dataset.negAction = 'openInEditor';
   openInEditorBtn.disabled = true;
   let sidecarTimer = 0;
   let applyingStored = false;
@@ -1137,10 +1124,14 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   copyAll.textContent = t('neg.copyAll');
   const negativeViewButton = document.createElement('button');
   negativeViewButton.type = 'button';
+  negativeViewButton.dataset.negSlot = 'left';
+  negativeViewButton.dataset.negAction = 'toggleView';
   negativeViewButton.textContent = t('neg.viewOrig');
   // KR-CONVERT-POSITIVE-V1: Explicit conversion action; keep existing settings and crop.
   const convertPositiveButton = document.createElement('button');
   convertPositiveButton.type = 'button';
+  convertPositiveButton.dataset.negSlot = 'more';
+  convertPositiveButton.dataset.negAction = 'convertPos';
   convertPositiveButton.textContent = t('neg.convertPos');
   convertPositiveButton.title = t('neg.convertPosTip');
   // KR-SMARTBASE-V4-DIAG: Diagnostic only, never silently changes film base.
@@ -1170,82 +1161,47 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   // KR-SMART-CONVERT-V1: one transaction; V6 + frame geometry + UltraMax.
   const smartConvertButton = document.createElement('button');
   smartConvertButton.type = 'button';
+  smartConvertButton.dataset.negSlot = 'left';
+  smartConvertButton.dataset.negAction = 'smartConvert';
   smartConvertButton.textContent = t('neg.smartConvert');
   smartConvertButton.title = t('neg.smartConvertTip');
-  // KR-V7-CONFIDENCE-FIX: base RGB consistency checks unchanged; low confidence requires review.
+  // KR-V7-CONFIDENCE-FIX: universal non-orange-assuming film base sampling + frame analysis.
 smartConvertButton.addEventListener('click', async () => {
     if (!source) { status.textContent = t('neg.openFirst'); return; }
-    const proposeBase = (): RGB | null => {
-    const img = source!;
-    const frame = analyzeFilmFrame(img);
-    if (!frame || frame.confidence < 0.30) {
-      status.textContent = t('neg.v6Uncertain');
-      return null;
-    }
-    type Patch = { rgb: RGB; spread: number };
-    const upper: Patch[] = [], lower: Patch[] = [], left: Patch[] = [], right: Patch[] = [];
-    const w = img.width, h = img.height;
-    const probeAt = (x: number, y: number, bucket: Patch[]): void => {
-      if (x < 5 || y < 5 || x >= w - 5 || y >= h - 5) return;
-      const values: number[][] = [[], [], []];
-      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-        const i = ((y + dy) * w + x + dx) * 4;
-        if (img.data[i + 3] < 128) continue;
-        for (let c = 0; c < 3; c++) values[c].push(img.data[i + c]);
-      }
-      if (values.some(v => v.length < 60)) return;
-      const spread = Math.max(...values.map(v => {
-        const a = [...v].sort((a, b) => a - b);
-        return a[Math.floor(a.length * 0.9)] - a[Math.floor(a.length * 0.1)];
-      }));
-      if (spread > 9) return;
-      const rgb = rawLinear ? sampleBaseLinear(rawLinear, x, y) : sampleBase(img.data, w, h, x, y);
-      // Exclude black holder, pale reflections and clearly non-orange samples.
-      if (rgb[0] < 55 || rgb[0] > 235 || rgb[1] < 30 || rgb[2] < 20 ||
-          rgb[0] < rgb[1] + 12 || rgb[1] < rgb[2] + 3) return;
-      bucket.push({ rgb, spread });
-    };
-    for (const frac of [0.25, 0.375, 0.5, 0.625, 0.75]) {
-      for (const d of [0.06, 0.09, 0.115, 0.145, 0.175]) {
-        probeAt(Math.round(frame.x + frame.w * frac), Math.round(frame.y - h * d), upper);
-        probeAt(Math.round(frame.x + frame.w * frac), Math.round(frame.y + frame.h + h * d), lower);
-        probeAt(Math.round(frame.x - w * d), Math.round(frame.y + frame.h * frac), left);
-        probeAt(Math.round(frame.x + frame.w + w * d), Math.round(frame.y + frame.h * frac), right);
-      }
-    }
-    const median = (v: number[]): number => {
-      const a = [...v].sort((a, b) => a - b);
-      return a[Math.floor(a.length / 2)];
-    };
-    const summarize = (arr: Patch[], minCount = 4): RGB | null => {
-      if (arr.length < minCount) return null;
-      const center = [0, 1, 2].map(c => median(arr.map(p => p.rgb[c]))) as RGB;
-      const consistent = arr.filter(p => p.rgb.every((v, c) => Math.abs(v - center[c]) <= 9));
-      if (consistent.length < minCount || consistent.length < Math.ceil(arr.length * 0.6)) return null;
-      return [0, 1, 2].map(c => median(consistent.map(p => p.rgb[c]))) as RGB;
-    };
-    const top = summarize(upper), bottom = summarize(lower);
-    const lSide = summarize(left), rSide = summarize(right);
-    if (top && bottom && top.every((v, c) => Math.abs(v - bottom[c]) <= 10)) {
-      return [0, 1, 2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
-    }
-    if (lSide && rSide && lSide.every((v, c) => Math.abs(v - rSide[c]) <= 10)) {
-      return [0, 1, 2].map(c => Math.round((lSide[c] + rSide[c]) / 2)) as RGB;
-    }
-    // Enkelt-kants fallback (f.eks. 120-rull / vertikalt skann / tett beskjært ene siden).
-    const single = summarize([...upper, ...lower, ...left, ...right], 5);
-    if (single) return single;
-    status.textContent = t('neg.v6NoBase', { upper: upper.length + left.length, lower: lower.length + right.length });
-    return null;
-    };
-    const rollBase = getRollFilmBase();
-    const proposedBase = rollBase ?? proposeBase();
-    // KR-GEOMETRY-V2: detect the frame in untouched source pixels, never in rotated canvas.
-    // KR-SMART-AUTOCROP-FIX-V2: Same crop path as the working Auto beskjær button.
     const frame = analyzeFilmFrame(source!);
-    const hasGoodFrame = Boolean(frame && frame.confidence >= 0.30);
+    const hasGoodFrame = Boolean(frame && (frame.quality === 'good' || frame.confidence >= 0.30));
+    const proposeUniversalBase = (): { srgb: RGB; linear: [number, number, number] | null; baseClass: FilmBaseClass } | null => {
+      if (rawLinear && frame && hasGoodFrame) {
+        const ev = estimateFilmBaseFromRebate(
+          rawLinear,
+          { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle },
+          {
+            illuminantRef: activeFlatField?.refRgb ?? null,
+            forceMode: colorMode.value === 'bw' ? 'bw' : colorMode.value === 'slide' ? 'slide' : 'color',
+          },
+        );
+        if (ev.measurable && ev.sampleSrgb && ev.sampleLinear) {
+          return { srgb: ev.sampleSrgb, linear: ev.sampleLinear, baseClass: ev.baseClass };
+        }
+        status.textContent = t('neg.v6NoBase', { upper: ev.patchCount, lower: ev.sprocketRejected });
+        return null;
+      }
+      if (!frame || !hasGoodFrame) {
+        status.textContent = t('neg.v6Uncertain');
+        return null;
+      }
+      const fallback = measureInitialBase(source!);
+      if (fallback) return fallback;
+      status.textContent = t('neg.v6NoBase', { upper: 0, lower: 0 });
+      return null;
+    };
+    const scopedRollBase = getScopedRollFilmBase(rollScopeKey(), activeBaseClass !== 'unknown' ? activeBaseClass : undefined);
+    const measuredProposal = proposeUniversalBase();
+    const proposedBase: RGB | null = measuredProposal?.srgb ?? scopedRollBase?.rgb ?? null;
+    const proposedLinear: [number, number, number] | null = measuredProposal?.linear ?? scopedRollBase?.linearRgb ?? null;
+    const proposedClass: FilmBaseClass = measuredProposal?.baseClass ?? scopedRollBase?.baseClass ?? 'unknown';
     const rawAngle = hasGoodFrame ? Math.round(frame!.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10 : 0;
-    const proposedAngle = Number.isFinite(rawAngle) && Math.abs(rawAngle) <= 8 ? rawAngle : 0;
+    const proposedAngle = Number.isFinite(rawAngle) && Math.abs(rawAngle) <= 45 ? rawAngle : 0;
 
     if (!proposedBase) {
       const goMeasure = await ask(t('neg.smartNoBaseAsk'), { title: t('neg.smartNoBaseTitle'), kind: 'info' });
@@ -1283,6 +1239,9 @@ smartConvertButton.addEventListener('click', async () => {
     if (!(await ask(t('neg.smartConfirm', { base: proposedBase.join(' / '), deg: proposedAngle.toFixed(1) }), { title: t('neg.smartConvert'), kind: 'info' }))) return;
     // Commit only after all independent analyses succeed and user accepts.
     base = proposedBase;
+    activeFilmBaseLinear = proposedLinear;
+    activeBaseClass = proposedClass;
+    activeBaseSource = 'auto';
     baseText.textContent = t('neg.base.smart', { base: base.join(' / ') });
     geometry.straighten = proposedAngle;
 straighten.value = String(geometry.straighten);
@@ -1397,7 +1356,28 @@ cropMode = 'auto';
 
   // Fase 2: kompakte Fysikk v2-verktøy (2-punkts nøytral + flattbilde) — kun synlig i Fysikk v2-fanen.
   let activeFlatField: FlatFieldGrid | null = loadSavedFlatField();
-  let activeColorChecker: Matrix3x3 | null = loadSavedColorCheckerMatrix();
+  let activeDecodeSpace: 'srgb-cam' | 'raw-neutral' = 'srgb-cam';
+  let activeColorChecker: Matrix3x3 | null = null;
+  let lastCcKey = '';
+  const syncColorCheckerForStock = (): void => {
+    const stockKey = activeFilmProfileId ?? '__unknown__';
+    const nextKey = `${activeDecodeSpace}|${stockKey}`;
+    if (nextKey === lastCcKey) return;
+    lastCcKey = nextKey;
+    activeColorChecker = loadSavedColorCheckerMatrix({
+      decodeSpace: activeDecodeSpace,
+      filmStockId: stockKey,
+    });
+  };
+  let activeBaseSource: PhysicsBaseSource = 'none';
+  let activeBaseClass: FilmBaseClass = 'unknown';
+  let activeFilmBaseLinear: [number, number, number] | null = null;
+  const rollScopeKey = (): string => {
+    const meta = getNegativeRollMeta();
+    if (meta && meta.trim().length > 0) return meta.trim();
+    const first = getNegativeRoll()[0]?.fileName ?? raw?.fileName ?? 'single';
+    return `roll:${first}`;
+  };
   let lockedAnchors: LockedDensityAnchors | null = null;
   let lastComputedAnchors: LockedDensityAnchors | null = null;
   let lastZoneAnalysis: ZoneAnalysisResult | null = null;
@@ -1739,7 +1719,7 @@ cropMode = 'auto';
       render();
     }
     const img = cctx.getImageData(0, 0, canvas.width, canvas.height);
-    const name = raw?.fileName ?? 'Referanse';
+    const name = raw?.fileName ?? t('neg.refDefaultName');
     const sample = analyzeReferenceImage(img, name, {
       filmLabel: `${currentFilmLabel()} (${currentModeLabel()})`,
       exposure: Number(exposure.value),
@@ -1867,6 +1847,7 @@ cropMode = 'auto';
     quickRefBar.hidden = activeConversionMode === 'custom';
     selfCalBox.hidden = activeConversionMode !== 'custom';
     physicsBox.hidden = activeConversionMode !== 'physics';
+    syncColorCheckerForStock();
     renderSelfCalUi();
     renderPhysicsUi();
     const prof = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
@@ -2139,11 +2120,29 @@ cropMode = 'auto';
     if (!source) { status.textContent = t('neg.openFirst'); return; }
     const chosen = getAllFilmPresets().find(p => p.id === presetSelect.value);
     if (!chosen) return;
+    const matchedProf = getFilmProfileForPreset(chosen.id);
     if (chosen.id === 'builtin:ultramax-400') {
+      activeConversionMode = 'calibrated';
+      activeFilmProfileId = matchedProf?.id;
       applyUltramaxPreset();
+    } else if (chosen.values.conversionMode) {
+      activeConversionMode = chosen.values.conversionMode;
+      activeFilmProfileId = chosen.values.filmProfileId ?? matchedProf?.id;
+      applyPresetValues(chosen.values);
+    } else if (matchedProf && chosen.values.colorMode === 'rawlinear') {
+      activeConversionMode = 'profile';
+      activeFilmProfileId = matchedProf.id;
+      applyPresetValues(chosen.values);
+      balanceStrength.value = '0';
+      rawRoiCheck.checked = true;
+      useMotifBox.checked = true;
+      rollCheck.checked = false;
     } else {
+      activeConversionMode = 'auto';
+      activeFilmProfileId = undefined;
       applyPresetValues(chosen.values);
     }
+    syncConvModeUi();
     status.textContent = t('neg.status.presetApplied', { name: chosen.name });
   });
 
@@ -2360,9 +2359,26 @@ cropMode = 'auto';
         useBtn.addEventListener('click', () => {
           const preset = BUILTIN_FILM_PRESETS.find((x) => x.id === hit.presetId);
           if (preset) {
+            const matchedProf = getFilmProfileForPreset(preset.id);
             updatePresetUi(preset.id);
-            if (preset.id === 'builtin:ultramax-400') applyUltramaxPreset();
-            else applyPresetValues(preset.values);
+            if (preset.id === 'builtin:ultramax-400') {
+              activeConversionMode = 'calibrated';
+              activeFilmProfileId = matchedProf?.id;
+              applyUltramaxPreset();
+            } else if (matchedProf && preset.values.colorMode === 'rawlinear') {
+              activeConversionMode = 'profile';
+              activeFilmProfileId = matchedProf.id;
+              applyPresetValues(preset.values);
+              balanceStrength.value = '0';
+              rawRoiCheck.checked = true;
+              useMotifBox.checked = true;
+              rollCheck.checked = false;
+            } else {
+              activeConversionMode = 'auto';
+              activeFilmProfileId = undefined;
+              applyPresetValues(preset.values);
+            }
+            syncConvModeUi();
             showOriginalNegative = false;
             negativeViewButton.textContent = t('neg.viewOrig');
             filmRecEl.classList.toggle('is-calibrated', hit.calibrated);
@@ -2535,7 +2551,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
      return;
    }
    const proposedAngle = Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10;
-   if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 8) {
+   if (!Number.isFinite(proposedAngle) || Math.abs(proposedAngle) > 45) {
      status.textContent = t('neg.status.invalidAngle');
      return;
    }
@@ -2630,9 +2646,20 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
  smartAnalyse.title = t('neg.smartAnalyseTip');
   // KORNROM-AUTO-OPEN-V1: Conservative film-base measurement before first positive render.
   // Uses the same 9x9 sampleBase() as manual measurement. No guessing from scene colors.
-  const measureInitialBase = (img: ImageData): RGB | null => {
+  const measureInitialBase = (img: ImageData): { srgb: RGB; linear: [number, number, number] | null; baseClass: FilmBaseClass } | null => {
     const frame = analyzeFilmFrame(img);
-    if (!frame || frame.confidence < 0.65) return null;
+    if (!frame || (frame.quality !== 'good' && frame.confidence < 0.65)) return null;
+    if (rawLinear) {
+      const ev = estimateFilmBaseFromRebate(
+        rawLinear,
+        { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle },
+        { illuminantRef: activeFlatField?.refRgb ?? null },
+      );
+      if (ev.measurable && ev.sampleSrgb && ev.sampleLinear) {
+        return { srgb: ev.sampleSrgb, linear: ev.sampleLinear, baseClass: ev.baseClass };
+      }
+      return null;
+    }
     const candidates: RGB[] = [];
     const radius = 4;
     const w = img.width, h = img.height;
@@ -2670,38 +2697,59 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     const center = [0,1,2].map(c => med(candidates.map(v => v[c]))) as RGB;
     const accepted = candidates.filter(v => Math.max(...v.map((n,c) => Math.abs(n - center[c]))) <= 10);
     if (accepted.length < 5 || accepted.length < Math.ceil(candidates.length * 0.6)) return null;
-    return [0,1,2].map(c => med(accepted.map(v => v[c]))) as RGB;
+    const srgb = [0,1,2].map(c => med(accepted.map(v => v[c]))) as RGB;
+    return { srgb, linear: null, baseClass: 'unknown' };
   };
- const snapshot = (): NegativeSettings => ({
-    filmBase: [...base] as RGB,
-    exposure: Number(exposure.value), gamma: Number(gamma.value),
-    autoBalance: Number(balanceStrength.value),
-    rgbMidtones: [...rgbShifts] as RGBShift,
-    quarterTurns: geometry.quarterTurns, mirrorX: geometry.mirrorX,
-    mirrorY: geometry.mirrorY, straighten: geometry.straighten,
-    crop: (cropMode === 'visual' || (measuringBase && modeBeforeMeasure === 'visual')) && visualRect ? { ...visualRect } : null, // 8H
-    colorMode: (colorMode.value as NegativeSettings['colorMode']) ?? 'classic',
-    densityStrength: Number(densityStrength.value),
-    densityHighlights: Number(densityHighlights.value),
-    densityColor: Number(densityColor.value),
-    rawRoiCheck: rawRoiCheck.checked,
-    rawToneCheck: rawToneCheck.checked,
-    rawToneStrength: Number(rawToneStrength.value),
-    rawChannelBalance: Number(rawChannelBalance.value),
-    useMotifBox: useMotifBox.checked,
-    excludeTopBox: excludeTopBox.checked,
-    rollCheck: rollCheck.checked,
-    conversionMode: activeConversionMode,
-    ...(activeFilmProfileId ? { filmProfileId: activeFilmProfileId } : {}),
-    ...(activeNeutralPair() ? { neutralPair: activeNeutralPair()! } : {}),
-    ...(healPanel.getSpots().length > 0 ? { healSpots: healPanel.getSpots() } : {}),
-  });
-  // KR-ROLL-BASE-V1: Separate from copying all negative settings.
+ const snapshot = (): NegativeSettings => {
+    const activeCropNorm = (cropMode === 'visual' || (measuringBase && modeBeforeMeasure === 'visual')) && visualRect ? { ...visualRect } : null;
+    return {
+      filmBase: [...base] as RGB,
+      ...(activeFilmBaseLinear ? { filmBaseLinear: [...activeFilmBaseLinear] as [number, number, number] } : {}),
+      exposure: Number(exposure.value), gamma: Number(gamma.value),
+      autoBalance: Number(balanceStrength.value),
+      rgbMidtones: [...rgbShifts] as RGBShift,
+      quarterTurns: geometry.quarterTurns, mirrorX: geometry.mirrorX,
+      mirrorY: geometry.mirrorY, straighten: geometry.straighten,
+      crop: activeCropNorm, // 8H
+      colorMode: (colorMode.value as NegativeSettings['colorMode']) ?? 'classic',
+      densityStrength: Number(densityStrength.value),
+      densityHighlights: Number(densityHighlights.value),
+      densityColor: Number(densityColor.value),
+      rawRoiCheck: rawRoiCheck.checked,
+      rawToneCheck: rawToneCheck.checked,
+      rawToneStrength: Number(rawToneStrength.value),
+      rawChannelBalance: Number(rawChannelBalance.value),
+      useMotifBox: useMotifBox.checked,
+      excludeTopBox: excludeTopBox.checked,
+      rollCheck: rollCheck.checked,
+      conversionMode: activeConversionMode,
+      baseSource: activeBaseSource,
+      baseClass: activeBaseClass,
+      ...(lockedAnchors ? { lockedAnchors: { loC: [...lockedAnchors.loC] as [number, number, number], hiC: [...lockedAnchors.hiC] as [number, number, number] } } : {}),
+      shadesOfGrayStrength: Number(physSogSlider.value),
+      zoneStrength: Number(physZoneSlider.value),
+      zoneGrid: zoneGridMode,
+      unmixStrength: 0.38,
+      decodeSpace: activeDecodeSpace,
+      engineVersion: 2,
+      ...(activeCropNorm ? { region: [activeCropNorm.x, activeCropNorm.y, activeCropNorm.w, activeCropNorm.h] as [number, number, number, number] } : {}),
+      ...(activeFilmProfileId ? { filmProfileId: activeFilmProfileId } : {}),
+      ...(activeNeutralPair() ? { neutralPair: activeNeutralPair()! } : {}),
+      ...(healPanel.getSpots().length > 0 ? { healSpots: healPanel.getSpots() } : {}),
+    };
+  };
+  // KR-ROLL-BASE-V2: Scoped by roll + baseClass compatibility (plus legacy mirror).
   const copyBaseOnly = document.createElement('button');
   copyBaseOnly.type = 'button'; copyBaseOnly.textContent = t('neg.copyBaseRoll');
   copyBaseOnly.addEventListener('click', () => {
-    if (!source || base.every(v => v === 255)) { status.textContent = t('neg.measureManualFirst'); return; }
-    copyRollFilmBase([...base] as RGB);
+    if (!source || (activeBaseSource === 'none' && base.every(v => v === 255))) { status.textContent = t('neg.measureManualFirst'); return; }
+    copyScopedRollFilmBase({
+      rgb: [...base] as RGB,
+      linearRgb: activeFilmBaseLinear ? [...activeFilmBaseLinear] as [number, number, number] : undefined,
+      baseClass: activeBaseClass,
+      rollKey: rollScopeKey(),
+    });
+    if (base.every((v) => v >= 8 && v <= 255)) copyRollFilmBase([...base] as RGB);
     status.textContent = t('neg.status.baseCopied', { base: base.join(' / ') });
   });
   actions.append(copyBaseOnly);
@@ -2713,6 +2761,25 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   });
   const applySettings = (v: NegativeSettings): void => {
     base = [...v.filmBase] as RGB;
+    activeFilmBaseLinear = v.filmBaseLinear ? [...v.filmBaseLinear] as [number, number, number] : null;
+    activeBaseSource = v.baseSource ?? (base.every(c => c >= 254) ? 'none' : 'sampled');
+    activeBaseClass = v.baseClass ?? 'unknown';
+    activeDecodeSpace = v.decodeSpace ?? 'srgb-cam';
+    lockedAnchors = v.lockedAnchors
+      ? { loC: [...v.lockedAnchors.loC] as [number, number, number], hiC: [...v.lockedAnchors.hiC] as [number, number, number] }
+      : null;
+    if (typeof v.shadesOfGrayStrength === 'number') {
+      physSogSlider.value = String(Math.round(v.shadesOfGrayStrength));
+      physSogVal.textContent = `${physSogSlider.value} %`;
+    }
+    if (typeof v.zoneStrength === 'number') {
+      physZoneSlider.value = String(Math.round(v.zoneStrength));
+      physZoneVal.textContent = `${physZoneSlider.value} %`;
+    }
+    if (v.zoneGrid === '5x4' || v.zoneGrid === '8x6') {
+      zoneGridMode = v.zoneGrid;
+      physZoneGridBtn.textContent = zoneGridMode === '5x4' ? '5×4' : '8×6';
+    }
     baseText.textContent = t('neg.base.plain', { base: base.join(' / ') });
     exposure.value = String(v.exposure); gamma.value = String(v.gamma);
     balanceStrength.value = String(v.autoBalance);
@@ -2866,6 +2933,8 @@ if (colorMode.value === 'rawlinear') {
   if (activeConversionMode === 'physics' && rawLinear && rawLinear.width === source.width && rawLinear.height === source.height) {
     const physOut = convertNegativePhysics(rawLinear, {
       filmBaseSrgb: base,
+      filmBaseLinear: activeFilmBaseLinear ?? undefined,
+      baseSource: activeBaseSource,
       exposure: Number(exposure.value),
       gamma: Number(gamma.value),
       channelBalance: readProfileChannelBalance(rawChannelBalance.value),
@@ -2918,7 +2987,7 @@ if (colorMode.value === 'rawlinear') {
       : null;
   }
   linearInfo = linearResult ? linearResult.info : t('neg.rawLinearFallback');
-} else linearInfo = isBwMode ? ' · Svart-hvitt luminansmodus (ingen fargestikk)' : isSlideMode ? ' · Dias / Positiv-modus (ingen invertering)' : '';
+} else linearInfo = isBwMode ? t('neg.linearInfoBw') : isSlideMode ? t('neg.linearInfoSlide') : '';
 const classicConverted = isBwMode
   ? convertBwNegative(source, rawLinear, Number(exposure.value), Number(gamma.value))
   : isSlideMode
@@ -3002,7 +3071,7 @@ for (let k = 0; k < converted.data.length; k += stride) {
 const analysisImage = motifSample ?? converted;
 const bounds = estimateBalance(analysisImage.data, analysisImage.width, analysisImage.height, 0.01, 0.99, motifSample ? 0.03 : excludeTopBox.checked ? 0.12 : 0.03);
 const roiState = useMotifBox.checked
-  ? (motifSample ? 'markert filmrute' : `ikke aktiv (cropMode=${cropMode}, markering=${visualRect ? 'ja' : 'nei'})`)
+  ? (motifSample ? t('neg.diag.roiActive') : `ikke aktiv (cropMode=${cropMode}, markering=${visualRect ? 'ja' : 'nei'})`)
   : 'av';
 const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), analysis: motifSample ? 'ROI' : excludeTopBox.checked ? '-top12%' : 'full', roi: roiState, sh: bounds.shadows.join('/'), hi: bounds.highlights.join('/'), ch: changedChannels, max: maxDelta });
       scratch.width = source.width; scratch.height = source.height;
@@ -3116,7 +3185,7 @@ renderHealOverlay();
   function writeSidecar(): Promise<void> {
     if (!raw || !source || !sidecarEnabled || applyingStored) return Promise.resolve();
     const fileId = raw.fileId;
-    const json = JSON.stringify({ version: 1, settings: snapshot() });
+    const json = JSON.stringify({ version: 2, settings: snapshot() });
     sidecarStatus.textContent = t('neg.sidecarSaving');
     const job = sidecarQueue.catch(() => {}).then(async () => {
       await invoke<void>('save_negative_sidecar', { fileId, json });
@@ -3243,8 +3312,14 @@ renderHealOverlay();
             else if (source) {
               let effectiveInitialMode = opts?.initialMode;
               let filmMetaSuggestion: ReturnType<typeof inferFilmStockFromMeta> = null;
+              let fm: {
+                keywords: string[];
+                rollName: string | null;
+                rollStock: string | null;
+                rollDevMethod: string | null;
+              } | null = null;
               try {
-                const fm = await invoke<{
+                fm = await invoke<{
                   keywords: string[];
                   rollName: string | null;
                   rollStock: string | null;
@@ -3252,6 +3327,9 @@ renderHealOverlay();
                 }>('get_file_film_meta', { fileId: raw.fileId });
                 filmMetaSuggestion = inferFilmStockFromMeta(fm);
               } catch { /* metadata er valgfritt */ }
+              if (!effectiveInitialMode && fm) {
+                effectiveInitialMode = inferColorModeFromRoll(fm.rollDevMethod, fm.rollStock) ?? undefined;
+              }
               if (!effectiveInitialMode && filmMetaSuggestion) {
                 effectiveInitialMode = filmMetaSuggestion.match.stock.colorMode;
               }
@@ -3298,38 +3376,38 @@ renderHealOverlay();
               } else if (effectiveInitialMode) {
                 colorMode.value = effectiveInitialMode;
               } else {
-                // Når en filmprofil er kalibrert (f.eks. UltraMax 400), velg den som standard for C-41 RAW-negativer.
-                const calStock = FILM_STOCK_CATALOG.find((s) => s.calibrated && s.colorMode === 'rawlinear');
-                if (calStock) {
-                  const calProf = getFilmProfileForPreset(calStock.presetId);
-                  activeConversionMode = 'calibrated';
-                  activeFilmProfileId = calProf?.id;
-                  updatePresetUi(calStock.presetId);
-                  applyUltramaxPreset();
-                  syncConvModeUi();
-                } else {
-                  colorMode.value = 'rawlinear';
-                  rawRoiCheck.checked = true;
-                  rawToneCheck.checked = true;
-                  rawToneStrength.value = '50';
-                  rawChannelBalance.value = '35';
-                  useMotifBox.checked = true;
-                  balanceStrength.value = '0';
-                  updatePresetUi('builtin:classic');
-                }
+                // Neutral RAW-linear auto start (never silently assume UltraMax 400 for unknown film stocks).
+                activeConversionMode = 'auto';
+                activeFilmProfileId = undefined;
+                colorMode.value = 'rawlinear';
+                rawRoiCheck.checked = true;
+                rawToneCheck.checked = true;
+                rawToneStrength.value = '50';
+                rawChannelBalance.value = '35';
+                useMotifBox.checked = true;
+                balanceStrength.value = '0';
+                updatePresetUi('builtin:classic');
+                syncConvModeUi();
               }
               updateDensityControls();
               const autoBase = measureInitialBase(source);
               if (autoBase && effectiveInitialMode !== 'slide') {
-                base = autoBase;
+                base = autoBase.srgb;
+                activeFilmBaseLinear = autoBase.linear;
+                activeBaseClass = autoBase.baseClass;
+                activeBaseSource = 'auto';
                 baseText.textContent = t('neg.baseAutoOpen', { base: base.join(' / ') });
                 status.textContent = effectiveInitialMode === 'bw'
                   ? t(opts?.initialMode === 'bw' ? 'neg.bwFromRoll' : 'neg.bwFromSettings')
                   : t('neg.baseAutoSuggested');
               } else if (effectiveInitialMode === 'slide') {
+                activeBaseClass = 'slide-positive';
+                activeBaseSource = 'none';
                 baseText.textContent = t('neg.baseUnusedSlide');
                 status.textContent = t(opts?.initialMode === 'slide' ? 'neg.slideFromRoll' : 'neg.slideFromSettings');
               } else {
+                activeBaseSource = 'none';
+                activeBaseClass = 'unknown';
                 baseText.textContent = t('neg.baseNoAuto');
               }
             }
@@ -3389,7 +3467,11 @@ renderHealOverlay();
       syncConvModeUi();
     }
     updateDropHint();
-    base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutralClick');
+    base = [255, 255, 255];
+    activeFilmBaseLinear = null;
+    activeBaseSource = 'none';
+    activeBaseClass = 'unknown';
+    baseText.textContent = t('neg.baseNeutralClick');
     updatePositiveBanner(fileName);
     exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render();
   };
@@ -3556,17 +3638,57 @@ canvas.addEventListener('click', ev => {
       status.textContent = t('neg.phys.ccPickStep', { n: String(ccCorners.length + 1) });
       return;
     }
-    const cctx = canvas.getContext('2d', { willReadFrequently: true });
-    const img = cctx ? cctx.getImageData(0, 0, canvas.width, canvas.height) : null;
-    const res = img
-      ? solveColorCheckerMatrix(sampleColorCheckerPatches(img, ccCorners as [Point2D, Point2D, Point2D, Point2D]))
-      : null;
+    // Bypass any active ColorChecker matrix while picking to avoid double-application.
+    let res: ReturnType<typeof solveColorCheckerMatrix> = null;
+    const pickedCorners = ccCorners as [Point2D, Point2D, Point2D, Point2D];
+    if (activeConversionMode === 'physics' && rawLinear) {
+      const activeProf = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
+      let preFinish: { width: number; height: number; data: Float32Array } | null = null;
+      convertNegativePhysics(rawLinear, {
+        filmBaseSrgb: base,
+        filmBaseLinear: activeFilmBaseLinear ?? undefined,
+        baseSource: activeBaseSource,
+        exposure: Number(exposure.value),
+        gamma: Number(gamma.value),
+        channelBalance: readProfileChannelBalance(rawChannelBalance.value),
+        profile: activeProf,
+        flatField: activeFlatField,
+        neutralPair: activeNeutralPair(),
+        lockedAnchors,
+        shadesOfGrayStrength: Number(physSogSlider.value) / 100,
+        zoneStrength: Number(physZoneSlider.value) / 100,
+        zoneGrid: zoneGridMode,
+        colorCheckerMatrix: null,
+        region: buildLinearRegion(),
+        capturePreFinishLinear: (rgb, w, h) => {
+          preFinish = { width: w, height: h, data: rgb };
+        },
+      });
+      const mapCornerToSrc = (pt: Point2D): Point2D => {
+        const mapped = clientToNegNorm(
+          canvas.getBoundingClientRect().left + pt.x * canvas.getBoundingClientRect().width,
+          canvas.getBoundingClientRect().top + pt.y * canvas.getBoundingClientRect().height,
+        );
+        return mapped ?? pt;
+      };
+      const srcCorners = pickedCorners.map(mapCornerToSrc) as [Point2D, Point2D, Point2D, Point2D];
+      res = preFinish ? solveColorCheckerMatrix(sampleColorCheckerPatchesLinear(preFinish, srcCorners)) : null;
+    } else {
+      const cctx = canvas.getContext('2d', { willReadFrequently: true });
+      const img = cctx ? cctx.getImageData(0, 0, canvas.width, canvas.height) : null;
+      res = img ? solveColorCheckerMatrix(sampleColorCheckerPatches(img, pickedCorners)) : null;
+    }
     ccPicking = false;
     ccCorners = [];
     canvas.style.cursor = '';
     if (res) {
       activeColorChecker = res.matrix;
-      saveColorCheckerMatrix(res.matrix);
+      const stockKey = activeFilmProfileId ?? '__unknown__';
+      lastCcKey = `${activeDecodeSpace}|${stockKey}`;
+      saveColorCheckerMatrix(res.matrix, {
+        filmStockId: stockKey,
+        decodeSpace: activeDecodeSpace,
+      });
       status.textContent = t('neg.phys.ccDone', {
         before: res.meanDeBefore.toFixed(1),
         after: res.meanDeAfter.toFixed(1),
@@ -3647,12 +3769,29 @@ canvas.addEventListener('click', ev => {
   if (showOriginalNegative && source && measuringBase) {
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const x = Math.max(0, Math.min(source.width - 1, Math.floor((ev.clientX - r.left) * source.width / r.width)));
-    const y = Math.max(0, Math.min(source.height - 1, Math.floor((ev.clientY - r.top) * source.height / r.height)));
-    base = sampleBase(source.data, source.width, source.height, x, y);
+    const px = (ev.clientX - r.left) * canvas.width / r.width;
+    const py = (ev.clientY - r.top) * canvas.height / r.height;
+    const original = new DOMPoint(px + (activeCrop?.x ?? 0), py + (activeCrop?.y ?? 0)).matrixTransform(imageTransform.inverse());
+    const x = Math.max(0, Math.min(source.width - 1, Math.floor(original.x + source.width / 2)));
+    const y = Math.max(0, Math.min(source.height - 1, Math.floor(original.y + source.height / 2)));
+    if (rawLinear) {
+      const evBase = sampleManualFilmBaseLinear(rawLinear, x, y, { illuminantRef: activeFlatField?.refRgb ?? null });
+      if (evBase.measurable && evBase.sampleSrgb && evBase.sampleLinear) {
+        base = evBase.sampleSrgb;
+        activeFilmBaseLinear = evBase.sampleLinear;
+        activeBaseClass = evBase.baseClass;
+      } else {
+        base = sampleBase(source.data, source.width, source.height, x, y);
+        activeFilmBaseLinear = null;
+      }
+    } else {
+      base = sampleBase(source.data, source.width, source.height, x, y);
+      activeFilmBaseLinear = null;
+    }
+    activeBaseSource = 'sampled';
     baseText.textContent = t('neg.base.manual', { base: base.join(' / ') });
     endMeasure();
-    render();
+    schedule();
     return;
   }
     if (!source || cropEditing) return;
@@ -3681,11 +3820,25 @@ canvas.addEventListener('click', ev => {
     }
     // Kun mål filmbase når «Mål filmbase» faktisk er aktiv — ikke på vanlige klikk i de andre stegene.
     if (!measuringBase) return;
-    base = sampleBase(source.data, source.width, source.height, x, y);
+    if (rawLinear) {
+      const evBase = sampleManualFilmBaseLinear(rawLinear, x, y, { illuminantRef: activeFlatField?.refRgb ?? null });
+      if (evBase.measurable && evBase.sampleSrgb && evBase.sampleLinear) {
+        base = evBase.sampleSrgb;
+        activeFilmBaseLinear = evBase.sampleLinear;
+        activeBaseClass = evBase.baseClass;
+      } else {
+        base = sampleBase(source.data, source.width, source.height, x, y);
+        activeFilmBaseLinear = null;
+      }
+    } else {
+      base = sampleBase(source.data, source.width, source.height, x, y);
+      activeFilmBaseLinear = null;
+    }
+    activeBaseSource = 'sampled';
     baseText.textContent = t('neg.base.plain', { base: base.join(' / ') });
     endMeasure();
     status.textContent = t('neg.measureDone');
-    render();
+    schedule();
   });
   // NEGATIVLAB5-RESET-BALANCE: reset only in-memory adjustments, never original pixels.
   let beforeReset: NegativeSettings | null = null;
@@ -3732,58 +3885,48 @@ canvas.addEventListener('click', ev => {
     if (!source) { status.textContent = t('neg.openFirst'); return; }
     const img = source;
     const frame = analyzeFilmFrame(img);
-    if (!frame || frame.confidence < 0.6) {
+    if (!frame || (frame.quality !== 'good' && frame.confidence < 0.6)) {
       status.textContent = t('neg.v6Uncertain');
       return;
     }
-    type Patch = { rgb: RGB; spread: number };
-    const upper: Patch[] = [], lower: Patch[] = [];
-    const w = img.width, h = img.height;
-    for (const t of [0.25, 0.375, 0.5, 0.625, 0.75]) {
-      for (const d of [0.115, 0.135, 0.155, 0.175]) {
-        for (const side of [0, 1]) {
-          const x = Math.round(frame.x + frame.w * t);
-          const y = Math.round(side === 0 ? frame.y - h * d : frame.y + frame.h + h * d);
-          if (x < 5 || y < 5 || x >= w - 5 || y >= h - 5) continue;
-          const values: number[][] = [[], [], []];
-          for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-            const i = ((y + dy) * w + x + dx) * 4;
-            if (img.data[i + 3] < 128) continue;
-            for (let c = 0; c < 3; c++) values[c].push(img.data[i + c]);
-          }
-          if (values.some(v => v.length < 60)) continue;
-          const spread = Math.max(...values.map(v => {
-            const a = [...v].sort((a,b) => a-b);
-            return a[Math.floor(a.length * 0.9)] - a[Math.floor(a.length * 0.1)];
-          }));
-          if (spread > 8) continue;
-          const rgb = sampleBase(img.data, w, h, x, y);
-          // Exclude black holder, pale reflections and clearly non-orange samples.
-          if (rgb[0] < 55 || rgb[0] > 235 || rgb[1] < 30 || rgb[2] < 20 ||
-              rgb[0] < rgb[1] + 15 || rgb[1] < rgb[2] + 3) continue;
-          (side === 0 ? upper : lower).push({ rgb, spread });
-        }
+    let proposed: RGB | null = null;
+    let proposedLinear: [number, number, number] | null = null;
+    let proposedClass: FilmBaseClass = 'unknown';
+    let infoTop = '';
+    let infoBot = '';
+    if (rawLinear) {
+      const ev = estimateFilmBaseFromRebate(
+        rawLinear,
+        { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle },
+        {
+          illuminantRef: activeFlatField?.refRgb ?? null,
+          forceMode: colorMode.value === 'bw' ? 'bw' : colorMode.value === 'slide' ? 'slide' : 'color',
+        },
+      );
+      if (!ev.measurable || !ev.sampleSrgb || !ev.sampleLinear) {
+        status.textContent = t('neg.v6NoBase', { upper: ev.patchCount, lower: ev.sprocketRejected });
+        return;
       }
+      proposed = ev.sampleSrgb;
+      proposedLinear = ev.sampleLinear;
+      proposedClass = ev.baseClass;
+      infoTop = `${ev.baseClass} (${ev.patchCount})`;
+      infoBot = ev.borderPresence;
+    } else {
+      const fallback = measureInitialBase(img);
+      if (!fallback) {
+        status.textContent = t('neg.v6NoBase', { upper: 0, lower: 0 });
+        return;
+      }
+      proposed = fallback.srgb;
+      infoTop = proposed.join(' / ');
+      infoBot = proposed.join(' / ');
     }
-    const median = (v: number[]): number => {
-      const a = [...v].sort((a,b) => a-b);
-      return a[Math.floor(a.length / 2)];
-    };
-    const summarize = (arr: Patch[]): RGB | null => {
-      if (arr.length < 4) return null;
-      const center = [0,1,2].map(c => median(arr.map(p => p.rgb[c]))) as RGB;
-      const consistent = arr.filter(p => p.rgb.every((v,c) => Math.abs(v - center[c]) <= 9));
-      if (consistent.length < 4 || consistent.length < Math.ceil(arr.length * 0.6)) return null;
-      return [0,1,2].map(c => median(consistent.map(p => p.rgb[c]))) as RGB;
-    };
-    const top = summarize(upper), bottom = summarize(lower);
-    if (!top || !bottom || top.some((v,c) => Math.abs(v - bottom[c]) > 9)) {
-      status.textContent = t('neg.v6NoBase', { upper: upper.length, lower: lower.length });
-      return;
-    }
-    const proposed = [0,1,2].map(c => Math.round((top[c] + bottom[c]) / 2)) as RGB;
-    if (!(await ask(t('neg.v6Ask', { base: proposed.join(' / '), top: top.join(' / '), bottom: bottom.join(' / ') }), { title: t('neg.v6Title'), kind: 'info' }))) return;
+    if (!(await ask(t('neg.v6Ask', { base: proposed.join(' / '), top: infoTop, bottom: infoBot }), { title: t('neg.v6Title'), kind: 'info' }))) return;
     base = proposed;
+    activeFilmBaseLinear = proposedLinear;
+    activeBaseClass = proposedClass;
+    activeBaseSource = 'auto';
     baseText.textContent = t('neg.base.autoV6', { base: base.join(' / ') });
     showOriginalNegative = false;
     negativeViewButton.textContent = t('neg.viewOrig');
@@ -3845,14 +3988,16 @@ canvas.addEventListener('click', ev => {
       chosen = nearest.rgb;
       info.textContent = t('neg.diag.pointInfo', { x: nearest.x, y: nearest.y, rgb: chosen.join(' / '), spread: nearest.spread });
     });
-    const use = document.createElement('button'); use.type = 'button'; use.textContent = 'Bruk valgt punkt';
+    const use = document.createElement('button'); use.type = 'button'; use.textContent = t('neg.diag.usePoint');
     use.addEventListener('click', () => {
       if (!chosen) { info.textContent = t('neg.diagPickFirst'); return; }
       base = [...chosen] as RGB;
+      activeFilmBaseLinear = null;
+      activeBaseSource = 'sampled';
       baseText.textContent = t('neg.base.v4Point', { base: base.join(' / ') });
       modal.close(); modal.remove(); schedule();
     });
-    const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Lukk uten endring';
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.diag.closeNoChange');
     close.addEventListener('click', () => { modal.close(); modal.remove(); });
     modal.append(title, explanation, preview, info, use, close);
     document.body.append(modal); modal.showModal();
@@ -3959,11 +4104,18 @@ negativeViewButton.addEventListener('click', () => {
     status.textContent = t('neg.resetUndone');
     schedule();
   });
-  reset.addEventListener('click', () => { base = [255, 255, 255]; baseText.textContent = t('neg.baseNeutral'); render(); });
+  reset.addEventListener('click', () => {
+    base = [255, 255, 255];
+    activeFilmBaseLinear = null;
+    activeBaseSource = 'none';
+    activeBaseClass = 'unknown';
+    baseText.textContent = t('neg.baseNeutral');
+    schedule();
+  });
   // UI3B-BUTTON-FEEDBACK: report download initiation, not disk-write confirmation.
   const canvasToPngBlob = (c: HTMLCanvasElement): Promise<Blob> =>
     new Promise<Blob>((resolve, reject) =>
-      c.toBlob(b => b ? resolve(b) : reject(new Error('PNG-koding feilet')), 'image/png'));
+      c.toBlob(b => b ? resolve(b) : reject(new Error(t('neg.err.pngEncode'))), 'image/png'));
 
   // UX-4.6: Høyoppløselig eksport/kopi (maks 4096 px / 24 MP) uten å fryse UI eller sprenge RAM.
   const yieldFrame = (): Promise<void> => new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -4071,6 +4223,8 @@ negativeViewButton.addEventListener('click', () => {
         ? activeConversionMode === 'physics'
           ? convertNegativePhysics(fullLin, {
               filmBaseSrgb: base,
+              filmBaseLinear: activeFilmBaseLinear ?? undefined,
+              baseSource: activeBaseSource,
               exposure: ev,
               gamma: gam,
               channelBalance: readProfileChannelBalance(rawChannelBalance.value),
@@ -4080,6 +4234,7 @@ negativeViewButton.addEventListener('click', () => {
               lockedAnchors,
               shadesOfGrayStrength: Number(physSogSlider.value) / 100,
               zoneStrength: Number(physZoneSlider.value) / 100,
+              zoneGrid: zoneGridMode,
               colorCheckerMatrix: activeColorChecker,
               region: rawRoiCheck.checked && visualRect && visualRect.w > .02 && visualRect.h > .02
                 ? (() => {
@@ -4206,7 +4361,7 @@ negativeViewButton.addEventListener('click', () => {
       const negativeBlob = includeNegative ? (await renderGeometryAndCropToPng(fullSrc)).blob : undefined;
       return { blob: posOut.blob, negativeBlob, width: posOut.width, height: posOut.height, fullRes: true };
     } catch (err) {
-      status.textContent = `Fulloppløsnings-eksport feilet (bruker forhåndsvisning): ${String(err)}`;
+      status.textContent = t('neg.err.fullResFallback', { err: String(err) });
       const posBlob = await canvasToPngBlob(canvas);
       const negativeBlob = includeNegative && source ? (await renderGeometryAndCropToPng(source)).blob : undefined;
       return { blob: posBlob, negativeBlob, width: canvas.width, height: canvas.height, fullRes: false };
@@ -4323,6 +4478,11 @@ saveCopy.addEventListener('click', async () => {
     }
   });
   dialog.addEventListener('close', () => {
+    if (sidecarTimer) {
+      window.clearTimeout(sidecarTimer);
+      sidecarTimer = 0;
+      void writeSidecar().catch(() => {});
+    }
     if (loupeRaf) { window.cancelAnimationFrame(loupeRaf); loupeRaf = 0; }
     window.clearTimeout(job);
     document.body.classList.remove('kr-negative-mode');

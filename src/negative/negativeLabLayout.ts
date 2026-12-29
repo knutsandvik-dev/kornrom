@@ -264,6 +264,10 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     if (statusOut) rightGroup.append(statusOut);
     rightBtns.sort((a, b) => {
       const rank = (btn: HTMLButtonElement) => {
+        const act = btn.dataset.negAction;
+        if (act === 'saveCopy') return 0;
+        if (act === 'exportPng') return 1;
+        if (act === 'close') return 2;
         const txt = (btn.textContent ?? '').toLowerCase();
         if (txt.includes('lagre kopi') || txt.includes('save copy')) return 0;
         if (txt.includes('eksporter png') || txt.includes('export png')) return 1;
@@ -276,8 +280,11 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   };
 
   // Synkroniser inline steg 1-snarveier med de ekte knappene i bunnlinjen.
-  const findActionBtn = (keys: Array<Parameters<typeof t>[0]>, fallbacks: string[]): HTMLButtonElement | null => {
+  const findActionBtn = (actions: string[], keys: Array<Parameters<typeof t>[0]>, fallbacks: string[]): HTMLButtonElement | null => {
     const btns = Array.from(leftGroup.querySelectorAll<HTMLButtonElement>('button'));
+    for (const b of btns) {
+      if (b.dataset.negAction && actions.includes(b.dataset.negAction)) return b;
+    }
     for (const b of btns) {
       const txt = (b.textContent ?? '').trim().toLowerCase();
       if (keys.some((k) => txt.startsWith(t(k).trim().toLowerCase())) || fallbacks.some((f) => txt.startsWith(f))) {
@@ -289,8 +296,8 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   let boundSample: HTMLButtonElement | null = null;
   let boundSmart: HTMLButtonElement | null = null;
   const syncStep1Proxies = (): void => {
-    boundSample = findActionBtn(['neg.measureBase', 'neg.measureCancel'], ['mål filmbase', 'avbryt måling', 'sample film base', 'cancel sampling']);
-    boundSmart = findActionBtn(['neg.smartConvert'], ['smart konvertering', 'smart convert']);
+    boundSample = findActionBtn(['measureBase'], ['neg.measureBase', 'neg.measureCancel'], ['mål filmbase', 'avbryt måling', 'sample film base', 'cancel sampling']);
+    boundSmart = findActionBtn(['smartConvert'], ['neg.smartConvert'], ['smart konvertering', 'smart convert']);
     proxySampleBtn.hidden = !boundSample;
     proxySmartBtn.hidden = !boundSmart;
     if (boundSample) {

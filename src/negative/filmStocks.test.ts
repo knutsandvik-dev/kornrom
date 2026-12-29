@@ -36,4 +36,25 @@ describe('filmStocks & negative roll matching', () => {
     expect(inferred?.source).toBe('roll');
     expect(inferred?.match.stock.presetId).toBe('builtin:ultramax-400');
   });
+
+  it('distinguishes sensitometry vs 5-frame roll fit and includes clear-base Harman Phoenix 200', () => {
+    const phoenix = matchFilmStockFromText('Harman Phoenix 200')?.stock;
+    expect(phoenix?.presetId).toBe('builtin:phoenix-200');
+    expect(phoenix?.baseClass).toBe('clear');
+    expect(phoenix?.process).toBe('C-41-clear');
+    expect(phoenix?.hasSensitometry).toBe(false);
+    expect(phoenix?.hasRollFit).toBe(false);
+
+    const ultramax = FILM_STOCK_CATALOG.find((s) => s.presetId === 'builtin:ultramax-400');
+    expect(ultramax?.hasSensitometry).toBe(true);
+    expect(ultramax?.hasRollFit).toBe(true);
+
+    const portra400 = FILM_STOCK_CATALOG.find((s) => s.presetId === 'builtin:portra-400');
+    expect(portra400?.hasSensitometry).toBe(true);
+    expect(portra400?.hasRollFit).toBe(false);
+
+    const cs400d = FILM_STOCK_CATALOG.find((s) => s.presetId === 'builtin:cinestill-400d');
+    expect(cs400d?.hasSensitometry).toBe(false);
+    expect(cs400d?.provenanceNote).toContain('Vision3 250D');
+  });
 });

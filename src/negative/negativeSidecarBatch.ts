@@ -1,7 +1,7 @@
 /** v4.5A-3: Save copied negative settings to per-image sidecars, one at a time. */
 import { invoke } from '@tauri-apps/api/core';
 import { t } from '../i18n';
-import { getCopiedNegativeSettings, getNegativeSettings, pasteNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import { getCopiedNegativeSettings, getNegativeSettings, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import type { FilmPresetValues } from './negativePresets';
 
 export interface SidecarBatchResult { saved: number; failed: number; errors: string[] }
@@ -70,11 +70,19 @@ export async function applyLookToRollSidecars(
   for (const [index, fileId] of ids.entries()) {
     try {
       const rawSidecar = await invoke<string | null>('load_negative_sidecar', { fileId });
-      const existing = rawSidecar
-        ? sanitizeNegativeSettings((JSON.parse(rawSidecar) as { settings: unknown }).settings)
-        : getNegativeSettings(fileId);
+      let existing = getNegativeSettings(fileId);
+      let version = 1;
+      if (rawSidecar) {
+        const parsed: unknown = JSON.parse(rawSidecar);
+        if (!parsed || typeof parsed !== 'object') throw new Error(t('nbatch.unknownSidecar'));
+        const rec = parsed as Record<string, unknown>;
+        if (rec.version !== 1 && rec.version !== 2) throw new Error(t('nbatch.unknownSidecar'));
+        if (!rec.settings || typeof rec.settings !== 'object') throw new Error(t('nbatch.unknownSidecar'));
+        version = rec.version;
+        existing = sanitizeNegativeSettings(rec.settings);
+      }
       const merged = mergeLookOntoNegative(existing, look, extras);
-      const json = JSON.stringify({ version: 1, settings: merged });
+      const json = JSON.stringify({ version, settings: merged });
       await invoke<void>('save_negative_sidecar', { fileId, json });
       try {
         localStorage.setItem(`kornrom.negative.settings.v1.${fileId}`, JSON.stringify(merged));
@@ -103,8 +111,10 @@ export async function saveCopiedNegativeSidecars(
   for (const [index, fileId] of ids.entries()) {
     try {
       await invoke<void>('save_negative_sidecar', { fileId, json });
-      // Local storage stays in sync only after a successful sidecar write.
-      pasteNegativeSettings([fileId]);
+      // Mirror the exact validated settings object written to disk instead of re-reading localStorage.
+      try {
+        localStorage.setItem(`kornrom.negative.settings.v1.${fileId}`, JSON.stringify(settings));
+      } catch { /* best effort local mirror */ }
       saved++;
     } catch (err) {
       errors.push(t('nbatch.itemErr', { id: fileId, err: String(err) }));

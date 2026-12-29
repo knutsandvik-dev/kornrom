@@ -50,16 +50,17 @@ impl Demosaic {
 }
 
 /// LibRaw highlight modes; old images retain Off by default.
+/// Note: LibRaw uses 0=clip, 1=unclip, 2=blend_highlights(), 3+=recover_highlights().
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HighlightMode { #[default] Off, Blend, Reconstruct }
 impl HighlightMode {
-    fn as_libraw(self) -> i32 { match self { Self::Off => 0, Self::Blend => 1, Self::Reconstruct => 3 } }
+    pub fn as_libraw(self) -> i32 { match self { Self::Off => 0, Self::Blend => 2, Self::Reconstruct => 3 } }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WhiteBalanceMode { #[default] Camera, Auto, Neutral }
 impl WhiteBalanceMode {
-    fn as_libraw(self) -> i32 {
+    pub fn as_libraw(self) -> i32 {
         match self { Self::Camera => 0, Self::Auto => 1, Self::Neutral => 2 }
     }
 }
@@ -107,6 +108,15 @@ pub struct RawMetadata {
     pub camera_wb: [f32; 4],
     /// Fujifilm MakerNote FilmMode (f.eks. «Provia / Standard», «Classic Chrome»), hvis tilgjengelig.
     pub fuji_film_mode: Option<String>,
+    /// LibRaw black level, per-channel offsets, saturation & detected maximum.
+    pub black: u32,
+    pub cblack: [u32; 4],
+    pub maximum: u32,
+    pub data_maximum: u32,
+    /// Number of color planes reported by LibRaw (e.g. 1 monochrome, 3 RGB, 4 CYGM/RGBG).
+    pub colors: i32,
+    /// Row-major 3x4 camera-to-sRGB matrix from LibRaw (`d.color.rgb_cam`).
+    pub rgb_cam: [f32; 12],
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +318,12 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
         flip: m.flip,
         camera_wb: m.cam_mul,
         fuji_film_mode,
+        black: m.black,
+        cblack: m.cblack,
+        maximum: m.maximum,
+        data_maximum: m.data_maximum,
+        colors: m.colors,
+        rgb_cam: m.rgb_cam,
     }
 }
 
@@ -315,6 +331,33 @@ fn convert_meta(m: &ffi::KrMeta) -> RawMetadata {
 /// den fortsatt gir minst `target_long_side` piksler på lengste side.
 /// Decode for preview/export using explicit RAW choices.
 /// The legacy function below keeps the old defaults for existing callers.
+/// Open directly from disk and decode with automatic half-size selection when
+/// half resolution still meets `target_long_side` (avoids duplicating 60–120 MB RAWs in RAM).
+pub fn decode_file_for_target_with_options(
+    path: &Path, target_long_side: Option<u32>, options: DecodeOptions,
+) -> Result<RawImage, RawError> {
+    let mut processor = match ffi::Processor::open_file(path) {
+        Ok(p) => p,
+        Err(RawError::InvalidPath(_)) => {
+            let buf = read_file(path)?;
+            return decode_buffer_for_target_with_options(buf, target_long_side, options);
+        }
+        Err(e) => return Err(e),
+    };
+    let metadata = convert_meta(&processor.metadata()?);
+    let half_size = target_long_side.is_some_and(|target| {
+        let long = metadata.width.max(metadata.height);
+        long > 0 && long / 2 >= target
+    });
+    let info = processor.process_with_raw_options(
+        half_size, options.demosaic.libraw_quality(),
+        options.highlight.as_libraw(), options.white_balance.as_libraw(),
+        options.output_color.as_libraw(),
+    )?;
+    let data = processor.copy_rgb16(&info)?;
+    Ok(RawImage { width: info.width, height: info.height, data, metadata })
+}
+
 pub fn decode_buffer_for_target_with_options(
     buf: Vec<u8>, target_long_side: Option<u32>, options: DecodeOptions,
 ) -> Result<RawImage, RawError> {
@@ -362,6 +405,44 @@ pub fn limit_threads_for_current_thread(n: i32) {
 
 
 // v4.7C-7: manual opt-in benchmark. Production defaults are untouched.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libraw_enum_mappings_match_libraw_contract() {
+        assert_eq!(HighlightMode::Off.as_libraw(), 0);
+        // LibRaw 0.21.4: 2 = blend_highlights(), NOT 1 (unclip).
+        assert_eq!(HighlightMode::Blend.as_libraw(), 2);
+        assert_eq!(HighlightMode::Reconstruct.as_libraw(), 3);
+        assert_eq!(WhiteBalanceMode::Camera.as_libraw(), 0);
+        assert_eq!(WhiteBalanceMode::Auto.as_libraw(), 1);
+        assert_eq!(WhiteBalanceMode::Neutral.as_libraw(), 2);
+        assert_eq!(OutputColor::Raw.as_libraw(), 0);
+        assert_eq!(OutputColor::Srgb.as_libraw(), 1);
+        assert_eq!(OutputColor::ProPhoto.as_libraw(), 4);
+        assert_eq!(OutputColor::Rec2020.as_libraw(), 8);
+    }
+
+    #[test]
+    fn convert_meta_preserves_black_white_colors_and_rgb_cam() {
+        let mut raw: ffi::KrMeta = unsafe { std::mem::zeroed() };
+        raw.black = 512;
+        raw.cblack = [1, 2, 3, 4];
+        raw.maximum = 16383;
+        raw.data_maximum = 15200;
+        raw.colors = 3;
+        raw.rgb_cam = [1.8, -0.7, -0.1, 0.0, -0.2, 1.4, -0.2, 0.0, 0.0, -0.5, 1.5, 0.0];
+        let meta = convert_meta(&raw);
+        assert_eq!(meta.black, 512);
+        assert_eq!(meta.cblack, [1, 2, 3, 4]);
+        assert_eq!(meta.maximum, 16383);
+        assert_eq!(meta.data_maximum, 15200);
+        assert_eq!(meta.colors, 3);
+        assert_eq!(meta.rgb_cam, raw.rgb_cam);
+    }
+}
+
 #[cfg(test)]
 mod v47c7_raw_comparison {
     use super::*;

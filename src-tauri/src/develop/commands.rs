@@ -34,8 +34,9 @@ async fn preview_bytes(
 ) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let max = preview::clamp_size(max_size);
     let location = locate(library, file_id)?;
-    let raw_highlight = if location.kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 => 1, 3 => 3, _ => 0 } } else { 0 };
-    let raw_white_balance = if location.kind == FileKind::Raw && raw_white_balance == Some(1) { 1 } else { 0 };
+    // Map legacy Develop UI value 1 ("Bland") to LibRaw's actual blend mode (2).
+    let raw_highlight = if location.kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 | 2 => 2, 3 => 3, _ => 0 } } else { 0 };
+    let raw_white_balance = if location.kind == FileKind::Raw { match raw_white_balance.unwrap_or(0) { 1 => 1, 2 => 2, _ => 0 } } else { 0 };
     let key = PreviewKey { file_id, size: location.size, mtime: location.mtime, max, raw_highlight, raw_white_balance };
     if let Some(bytes) = loader.cached(&key) {
         return Ok(bytes);
@@ -110,8 +111,9 @@ pub async fn load_export_source(
     }
     let path = location.abs_path.clone();
     let kind = location.kind;
-    let h = if kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 => 1, 3 => 3, _ => 0 } } else { 0 };
-    let wb = if kind == FileKind::Raw && raw_white_balance == Some(1) { 1 } else { 0 };
+    // Map legacy Develop UI value 1 ("Bland") to LibRaw's actual blend mode (2).
+    let h = if kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 | 2 => 2, 3 => 3, _ => 0 } } else { 0 };
+    let wb = if kind == FileKind::Raw { match raw_white_balance.unwrap_or(0) { 1 => 1, 2 => 2, _ => 0 } } else { 0 };
     let bytes = tauri::async_runtime::spawn_blocking(move || preview::build_preview_with_raw(&path, kind, max, h, wb))
         .await
         .map_err(|e| format!("Dekodingen ble avbrutt: {e}"))?

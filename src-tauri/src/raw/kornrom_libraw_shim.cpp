@@ -66,12 +66,18 @@ struct KrMeta {
     char lens[128];
     int32_t local_time[6]; // år, måned (1–12), dag, time, minutt, sekund. år = 0 hvis ukjent.
     int32_t fuji_film_mode; // Fujifilm MakerNote FilmMode (0xFFFF = ikke satt / ikke Fujifilm).
+    uint32_t black;
+    uint32_t cblack[4];
+    uint32_t maximum;
+    uint32_t data_maximum;
+    int32_t colors;
+    float rgb_cam[12]; // row-major 3x4 camera-to-sRGB matrix from LibRaw
 };
 
 struct KrDecodeParams {
     int32_t half_size;
     int32_t demosaic; // LibRaw user_qual: 3 = AHD, 4 = DCB
-    int32_t highlight; // 0 = av, 1 = bland, 3 = rekonstruksjon
+    int32_t highlight; // 0 = av/clip, 2 = bland (blend_highlights), 3 = rekonstruksjon
     int32_t white_balance; // 0 = kamera, 1 = auto, 2 = nøytral (1,1,1,1 — ingen kamera-AWB-drift)
     int32_t output_color; // 0 = raw, 1 = sRGB (standard), 4 = ProPhoto D65, 8 = Rec.2020
 };
@@ -164,6 +170,14 @@ int kr_get_meta(void *p, KrMeta *out) {
         copy_str(out->model, sizeof(out->model), d.idata.model);
         copy_str(out->lens, sizeof(out->lens), d.lens.Lens);
         out->fuji_film_mode = static_cast<int32_t>(d.makernotes.fuji.FilmMode);
+        out->black = static_cast<uint32_t>(d.color.black);
+        for (int i = 0; i < 4; ++i) out->cblack[i] = static_cast<uint32_t>(d.color.cblack[i]);
+        out->maximum = static_cast<uint32_t>(d.color.maximum);
+        out->data_maximum = static_cast<uint32_t>(d.color.data_maximum);
+        out->colors = static_cast<int32_t>(d.idata.colors);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                out->rgb_cam[r * 4 + c] = d.color.rgb_cam[r][c];
 
         std::tm t{};
         if (d.other.timestamp > 0 && to_local_tm(d.other.timestamp, t)) {
@@ -194,6 +208,9 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
             o.user_mul[1] = 1.0f;
             o.user_mul[2] = 1.0f;
             o.user_mul[3] = 1.0f;
+            // Hindre bildespesifikk auto-nedskalering av hvittpunkt på negativer.
+            o.adjust_maximum_thr = 0.0f;
+            ctx->lr.imgdata.rawparams.options &= ~LIBRAW_RAWOPTIONS_CAMERAWB_FALLBACK_TO_DAYLIGHT;
         } else {
             o.use_camera_wb = params->white_balance == 0 ? 1 : 0;
             o.use_auto_wb = params->white_balance == 1 ? 1 : 0;
@@ -201,6 +218,11 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
             o.user_mul[1] = 0.0f;
             o.user_mul[2] = 0.0f;
             o.user_mul[3] = 0.0f;
+            if (o.use_camera_wb == 1) {
+                ctx->lr.imgdata.rawparams.options |= LIBRAW_RAWOPTIONS_CAMERAWB_FALLBACK_TO_DAYLIGHT;
+            } else {
+                ctx->lr.imgdata.rawparams.options &= ~LIBRAW_RAWOPTIONS_CAMERAWB_FALLBACK_TO_DAYLIGHT;
+            }
         }
         o.output_color = (params->output_color == 0 || params->output_color == 4 || params->output_color == 8)
             ? params->output_color
@@ -209,7 +231,8 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
         o.gamm[1] = 1.0;
         o.no_auto_bright = 1;
         o.output_bps = 16;
-        o.highlight = (params->highlight == 1 || params->highlight == 3) ? params->highlight : 0;
+        // LibRaw: 0 = clip, 1 = unclip (no blend), 2 = blend_highlights(), 3+ = recover_highlights().
+        o.highlight = (params->highlight == 2 || params->highlight == 3) ? params->highlight : 0;
         o.user_qual = params->demosaic;
         o.half_size = params->half_size ? 1 : 0;
 

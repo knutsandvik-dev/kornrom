@@ -27,6 +27,12 @@ pub(super) struct KrMeta {
     pub lens: [c_char; 128],
     pub local_time: [i32; 6],
     pub fuji_film_mode: i32,
+    pub black: u32,
+    pub cblack: [u32; 4],
+    pub maximum: u32,
+    pub data_maximum: u32,
+    pub colors: i32,
+    pub rgb_cam: [f32; 12],
 }
 
 #[repr(C)]
@@ -178,7 +184,7 @@ impl Processor {
     ) -> Result<ProcessedInfo, RawError> {
         let params = KrDecodeParams {
             half_size: i32::from(half_size), demosaic,
-            highlight: if highlight == 1 || highlight == 3 { highlight } else { 0 },
+            highlight: if highlight == 2 || highlight == 3 { highlight } else { 0 },
             white_balance: if white_balance == 1 || white_balance == 2 { white_balance } else { 0 },
             output_color: if output_color == 0 || output_color == 4 || output_color == 8 { output_color } else { 1 },
         };

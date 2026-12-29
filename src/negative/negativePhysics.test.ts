@@ -192,4 +192,90 @@ describe('negativePhysics (Fysikk v2 float32 hybrid engine — Fase 2)', () => {
     expect(Math.abs(b - g)).toBeLessThan(35);
     expect(r).toBeGreaterThan(60);
   });
+
+  it('keeps black toe anchored when gamma > 1 and preserves FlatFieldGrid.refRgb', () => {
+    const src = makeRampNegative(32, 4);
+    const base = [0.68, 0.378, 0.199] as const;
+    const g1 = convertNegativePhysics(src, { filmBaseLinear: base, gamma: 1.0, baseSource: 'sampled' }).image;
+    const g2 = convertNegativePhysics(src, { filmBaseLinear: base, gamma: 2.0, baseSource: 'sampled' }).image;
+    const rightIdx = (src.width - 1) * 4;
+    expect(Math.abs(g1.data[rightIdx + 1]! - g2.data[rightIdx + 1]!)).toBeLessThanOrEqual(2);
+    expect(g2.data[rightIdx + 1]!).toBeLessThan(30);
+
+    const ff = buildFlatFieldGrid(src, 8, 6);
+    expect(ff?.refRgb).toBeDefined();
+    expect(ff!.refRgb![0]).toBeGreaterThan(ff!.refRgb![2]);
+  });
+
+  it('supports baseSource=none/sampled without hijacking clear bases, disables SoG when Zones active, and applies regionNorm/rgbMidtones', () => {
+    const src = makeRampNegative(32, 16);
+    const sampled = convertNegativePhysics(src, {
+      filmBaseLinear: [0.92, 0.90, 0.89],
+      baseSource: 'sampled',
+      channelBalance: 0,
+    });
+    expect(sampled.info).not.toContain('auto-filmbase');
+
+    const none = convertNegativePhysics(src, {
+      filmBaseSrgb: [200, 150, 100],
+      baseSource: 'none',
+      channelBalance: 0,
+    });
+    expect(none.info).not.toContain('auto-filmbase');
+
+    const noDouble = convertNegativePhysics(src, {
+      filmBaseLinear: [0.68, 0.378, 0.199],
+      shadesOfGrayStrength: 1.0,
+      zoneStrength: 0.5,
+      zoneGrid: '8x6',
+      regionNorm: [0.1, 0.1, 0.8, 0.8],
+      rgbMidtones: [0, 0, 0],
+    });
+    expect(noDouble.info).not.toContain('SoG');
+    expect(noDouble.info).toContain('soner 50 %');
+    expect(noDouble.zoneAnalysis?.cols).toBe(8);
+    expect(noDouble.zoneAnalysis?.rows).toBe(6);
+  });
+
+  it('handles NaN pixels and NaN flat-field entries without producing black NaN holes', () => {
+    const src = makeRampNegative(16, 4);
+    src.data[0] = Number.NaN;
+    const badFf = { width: 2, height: 2, rgb: [Number.NaN, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] };
+    const { image } = convertNegativePhysics(src, {
+      filmBaseLinear: [0.68, 0.378, 0.199],
+      flatField: badFf,
+      baseSource: 'sampled',
+    });
+    for (let i = 0; i < image.data.length; i++) {
+      expect(Number.isFinite(image.data[i]!)).toBe(true);
+    }
+  });
+
+  it('capturePreFinishLinear emits float32 linear RGB before colorCheckerMatrix, finishLinearRgb, invGamma, and BLACK_TOE', () => {
+    const src = makeRampNegative(16, 4);
+    let captured: Float32Array | null = null;
+    let cw = 0;
+    let ch = 0;
+    convertNegativePhysics(src, {
+      filmBaseLinear: [0.68, 0.378, 0.199],
+      baseSource: 'sampled',
+      gamma: 2.0,
+      colorCheckerMatrix: [2, 0, 0, 0, 0.5, 0, 0, 0, 1],
+      capturePreFinishLinear: (rgb, w, h) => {
+        captured = rgb;
+        cw = w;
+        ch = h;
+      },
+    });
+    expect(captured).not.toBeNull();
+    expect(cw).toBe(16);
+    expect(ch).toBe(4);
+    // Rightmost pixel is pure shadow floor: pre-finish must be ~0 (before BLACK_TOE=0.008).
+    const rightIdx = (src.width - 1) * 3;
+    expect(captured![rightIdx + 1]!).toBeLessThan(0.005);
+    // Leftmost pixel is bright highlight: pre-finish should stay above shoulder / un-gamma-altered and NOT scaled by cc matrix.
+    expect(captured![0]!).toBeGreaterThan(0.8);
+    expect(captured![1]!).toBeGreaterThan(0.8);
+    expect(Math.abs(captured![0]! - captured![1]!)).toBeLessThan(0.35);
+  });
 });

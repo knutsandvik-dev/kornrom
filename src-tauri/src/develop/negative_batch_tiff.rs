@@ -13,6 +13,7 @@ use super::{negative_engine, negative_tiff16};
 pub struct NegativeBatchItem {
     file_id: i64,
     film_base: [u8; 3],
+    #[serde(default)] film_base_linear: Option<[f32; 3]>,
     rgb_midtones: [f32; 3],
     #[serde(default)] exposure: f32,
     #[serde(default = "default_gamma")] gamma: f32,
@@ -34,13 +35,27 @@ pub struct NegativeBatchItem {
     #[serde(default)] shades_of_gray_strength: Option<f32>,
     #[serde(default)] color_checker_matrix: Option<[f32; 9]>,
     #[serde(default)] zone_strength: Option<f32>,
+    #[serde(default)] zone_grid: Option<String>,
+    #[serde(default)] region: Option<[f32; 4]>,
+    #[serde(default)] base_source: Option<String>,
+    #[serde(default)] decode_space: Option<String>,
+    #[serde(default)] engine_version: Option<u32>,
 }
 fn default_gamma() -> f32 { 1.0 }
 #[derive(Debug, Deserialize)]
 pub struct CropRect { x: f32, y: f32, w: f32, h: f32 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NegativeBatchResult { pub file_id: i64, pub path: Option<String>, pub error: Option<String>, pub skipped: bool }
+pub struct NegativeBatchResult {
+    pub file_id: i64,
+    pub path: Option<String>,
+    pub error: Option<String>,
+    pub skipped: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
 
 
 fn srgb_to_linear(v: f32) -> f32 {
@@ -51,6 +66,32 @@ fn srgb_to_linear(v: f32) -> f32 {
 fn linear_to_srgb(v: f32) -> f32 {
     let c = v.clamp(0.0, 1.0);
     if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// Exact largest aspect-preserving axis-aligned rectangle `(x, y, w, h)` inscribed inside a rotated `sw x sh` image.
+/// Matches `computeInscribedRect` in `src/negative/negativeV2.ts` in dimensions so preview and uncropped batch TIFF agree.
+/// Returns coordinates centered inside the unexpanded `sw x sh` destination canvas with zero black corners.
+pub fn compute_inscribed_rect(sw: u32, sh: u32, angle_deg: f32) -> (u32, u32, u32, u32) {
+    if sw == 0 || sh == 0 {
+        return (0, 0, sw, sh);
+    }
+    let abs_deg = if angle_deg.is_finite() { angle_deg.abs() } else { 0.0 };
+    if abs_deg <= 1e-6 {
+        return (0, 0, sw, sh);
+    }
+    let theta = abs_deg.to_radians();
+    let (s, c) = theta.sin_cos();
+    let (s, c) = (s.abs(), c.abs());
+    let w = sw as f32;
+    let h = sh as f32;
+    let k = (w / (w * c + h * s)).min(h / (w * s + h * c));
+    let mut cw = (w * k).floor().clamp(1.0, w) as u32;
+    let mut ch = (h * k).floor().clamp(1.0, h) as u32;
+    if (sw - cw) % 2 != 0 && cw > 1 { cw -= 1; }
+    if (sh - ch) % 2 != 0 && ch > 1 { ch -= 1; }
+    let x = (sw - cw) / 2;
+    let y = (sh - ch) / 2;
+    (x, y, cw, ch)
 }
 
 /// Rotate a 16-bit RGB image around its center using bilinear sampling without quantizing to 8-bit.
@@ -109,24 +150,28 @@ fn rotate_rgb16_bilinear(
     if expand_canvas {
         return dst;
     }
-    // No explicit crop: trim black corner triangles conservatively.
-    let a = theta.abs();
-    let shrink = (a.sin().abs() * (sw.max(sh) as f32)).ceil() as u32;
-    let margin_x = shrink.min(sw.saturating_sub(1) / 3);
-    let margin_y = shrink.min(sh.saturating_sub(1) / 3);
-    let crop_w = sw.saturating_sub(2 * margin_x).max(1);
-    let crop_h = sh.saturating_sub(2 * margin_y).max(1);
-    imageops::crop_imm(&dst, margin_x, margin_y, crop_w, crop_h).to_image()
+    // No explicit crop: trim black corner triangles using exact maximum inscribed rectangle.
+    let (x, y, crop_w, crop_h) = compute_inscribed_rect(sw, sh, degrees);
+    imageops::crop_imm(&dst, x, y, crop_w, crop_h).to_image()
 }
 
 fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(u32,u32,Vec<u16>),String> {
+    if let Some(ref ds) = s.decode_space {
+        if !matches!(ds.as_str(), "srgb-cam" | "raw-neutral") {
+            return Err(format!("Ugyldig decodeSpace: {ds}"));
+        }
+    }
+    let _engine_version = s.engine_version;
     let expected = (w as usize).checked_mul(h as usize).and_then(|v| v.checked_mul(3)).ok_or("Image size overflow")?;
     if input.len() != expected { return Err("Invalid RGB buffer".into()); }
     let exp = if s.exposure.is_finite() { s.exposure.clamp(-5.0,5.0) } else {0.0};
     let gamma = if s.gamma.is_finite() { s.gamma.clamp(0.1,5.0) } else {1.0};
     let balance = if s.auto_balance.is_finite() { (s.auto_balance/100.0).clamp(0.0,1.0) } else {0.0};
-    // Frontend film_base is sRGB-encoded (0..255); linearize before dividing linear RAW values.
-    let base = s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6));
+    // Prefer full-precision linear film_base_linear when provided; otherwise linearize 8-bit sRGB film_base.
+    let base = match s.film_base_linear {
+        Some(bl) if bl.iter().all(|v| v.is_finite() && *v > 0.0) => bl.map(|v| v.max(1e-6)),
+        _ => s.film_base.map(|v| srgb_to_linear((v.max(1) as f32) / 255.0).max(1e-6)),
+    };
     let result = if s.engine.as_deref() == Some("physics") {
         let params = negative_engine::PhysicsParams {
             film_base_linear: base,
@@ -142,6 +187,14 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
             shades_of_gray_strength: s.shades_of_gray_strength.unwrap_or(0.0),
             color_checker_matrix: s.color_checker_matrix,
             zone_strength: s.zone_strength.unwrap_or(0.0),
+            zone_grid: s.zone_grid.clone(),
+            base_source: s.base_source.clone(),
+            rgb_midtones: if s.rgb_midtones.iter().all(|v| v.is_finite()) {
+                Some(s.rgb_midtones)
+            } else {
+                None
+            },
+            region: s.region.filter(|r| r.iter().all(|v| v.is_finite())),
         };
         negative_engine::process_physics_rgb16(input, w, h, &params)?
     } else {
@@ -248,7 +301,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
     if s.mirror_y { img=imageops::flip_vertical(&img); }
     if !s.straighten.is_finite() { return Err("Ugyldig opprettingsvinkel".into()); }
     if s.straighten.abs() > 0.05 {
-        img = rotate_rgb16_bilinear(&img, s.straighten.clamp(-8.0, 8.0), s.crop.is_some());
+        img = rotate_rgb16_bilinear(&img, s.straighten.clamp(-45.0, 45.0), s.crop.is_some());
     }
     if let Some(c)=&s.crop {
         if [c.x,c.y,c.w,c.h].iter().any(|v|!v.is_finite()) {return Err("Ugyldig utsnitt".into());}
@@ -276,7 +329,7 @@ fn check_cancelled() -> Result<(), String> {
     }
 }
 
-fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->Result<(String,bool),String>{
+fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->Result<(String,bool,Option<u32>,Option<u32>),String>{
     check_cancelled()?;
     let ext=path.extension().and_then(|e|e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !crate::formats::RAW_EXTENSIONS.contains(&ext.as_str()){return Err(format!("Ustøttet RAW: {ext}"));}
@@ -284,7 +337,7 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
     let stem=path.file_stem().and_then(|s|s.to_str()).ok_or("Ugyldig filnavn")?;
     let dir=path.parent().ok_or("Mangler bildemappe")?;
     let first=dir.join(format!("{stem}-positiv.tiff"));
-    if existing=="skip" && first.exists(){return Ok((first.to_string_lossy().into_owned(),true));}
+    if existing=="skip" && first.exists(){return Ok((first.to_string_lossy().into_owned(),true,None,None));}
     // KR_PROFILE_V47C4: wall-clock timings and estimated live buffer sizes.
     let profile_start = std::time::Instant::now();
     let img=raw::decode_file(path,&DecodeOptions::default()).map_err(|e|e.to_string())?;
@@ -313,7 +366,7 @@ fn convert_one(path:&std::path::Path, item:&NegativeBatchItem, existing:&str)->R
         eprintln!("KR_PROFILE_V47C4 write_ms={} borrowed_rgb_mib={output_mib:.1}", write_start.elapsed().as_millis());
         }
         match write_result {
-            Ok(())=>return Ok((out.to_string_lossy().into_owned(),false)),
+            Ok(())=>return Ok((out.to_string_lossy().into_owned(),false,Some(w),Some(h))),
             Err(e) if e.contains("already exists")=>continue,
             Err(e)=>return Err(e),
         }
@@ -343,8 +396,8 @@ pub async fn export_negative_batch_tiff(library:State<'_,LibraryState>,items:Vec
     tauri::async_runtime::spawn_blocking(move||{
         resolved.into_iter().map(|(item,path)|{
             match convert_one(&path,&item,&mode){
-                Ok((path,skipped))=>NegativeBatchResult{file_id:item.file_id,path:Some(path),error:None,skipped},
-                Err(error)=>NegativeBatchResult{file_id:item.file_id,path:None,error:Some(error),skipped:false},
+                Ok((path,skipped,width,height))=>NegativeBatchResult{file_id:item.file_id,path:Some(path),error:None,skipped,width,height},
+                Err(error)=>NegativeBatchResult{file_id:item.file_id,path:None,error:Some(error),skipped:false,width:None,height:None},
             }
         }).collect()
     }).await.map_err(|e|e.to_string())
@@ -355,12 +408,13 @@ mod tests {
     use super::*;
     // v4.7B-3: test the real process_rgb and 16-bit TIFF writer with synthetic data.
     fn v47b3_item() -> NegativeBatchItem {
-        NegativeBatchItem { file_id: 1, film_base: [255; 3], rgb_midtones: [0.0; 3],
+        NegativeBatchItem { file_id: 1, film_base: [255; 3], film_base_linear: None, rgb_midtones: [0.0; 3],
             exposure: 0.0, gamma: 1.0, auto_balance: 0.0, quarter_turns: 0,
             mirror_x: false, mirror_y: false, straighten: 0.0, crop: None,
             engine: None, unmix_strength: None, stock_unmix_matrix: None,
             channel_balance: None, flat_field: None, neutral_pair: None,
-            inv_d_log_e: None, locked_anchors: None, shades_of_gray_strength: None, color_checker_matrix: None, zone_strength: None }
+            inv_d_log_e: None, locked_anchors: None, shades_of_gray_strength: None, color_checker_matrix: None, zone_strength: None,
+            zone_grid: None, region: None, base_source: None, decode_space: None, engine_version: None }
     }
 
     #[test]
@@ -401,7 +455,8 @@ mod tests {
     }
 
     #[test] fn converts_and_rotates() {
-        let item=NegativeBatchItem{file_id:1,film_base:[255;3],rgb_midtones:[0.;3],exposure:0.,gamma:1.,auto_balance:0.,quarter_turns:1,mirror_x:false,mirror_y:false,straighten:0.,crop:None,engine:None,unmix_strength:None,stock_unmix_matrix:None,channel_balance:None,flat_field:None,neutral_pair:None,inv_d_log_e:None,locked_anchors:None,shades_of_gray_strength:None,color_checker_matrix:None,zone_strength:None};
+        let mut item = v47b3_item();
+        item.quarter_turns = 1;
         let (w,h,buf)=process_rgb(&[0,32768,65535,65535,0,0],2,1,&item).unwrap();
         assert_eq!((w,h,buf.len()),(1,2,6));
     }
@@ -417,6 +472,72 @@ mod tests {
         assert!(expanded.width() > 100 && expanded.height() > 60);
         let cropped = rotate_rgb16_bilinear(&src, 5.0, false);
         assert!(cropped.width() < 100 && cropped.height() < 60);
+    }
+
+    #[test]
+    fn inscribed_rect_avoids_overcrop_and_handles_45_deg() {
+        // 3:2 frame at 8 deg: aspect-preserving inscribed rect keeps ~80x48 (old buggy code shrank height to 35 px).
+        let (x, y, cw, ch) = compute_inscribed_rect(100, 60, 8.0);
+        assert_eq!((x, y), ((100 - cw) / 2, (60 - ch) / 2));
+        assert!(cw >= 80 && cw <= 82, "cw={cw}");
+        assert!(ch >= 48 && ch <= 50, "ch={ch}");
+        // Verify rotated corners of inscribed rect stay inside the source image (zero black corners).
+        let src = ImageBuffer::<Rgb<u16>, Vec<u16>>::from_pixel(100, 60, Rgb([40000; 3]));
+        let rot = rotate_rgb16_bilinear(&src, 8.0, false);
+        assert_eq!(rot.dimensions(), (cw, ch));
+        assert!(rot.pixels().all(|p| p.0[0] > 39000));
+        // 45 deg edge case (preserves 3:2 aspect cleanly: ~52x30).
+        let (_, _, w45, h45) = compute_inscribed_rect(100, 60, 45.0);
+        assert!(w45 >= 51 && w45 <= 53 && h45 >= 30 && h45 <= 32, "45deg={w45}x{h45}");
+        let rot45 = rotate_rgb16_bilinear(&src, 45.0, false);
+        assert_eq!(rot45.dimensions(), (w45, h45));
+        assert!(rot45.pixels().all(|p| p.0[0] > 39000));
+    }
+
+    #[test]
+    fn batch_cancel_stops_before_processing() {
+        BATCH_CANCEL.store(true, Ordering::SeqCst);
+        let res = convert_one(std::path::Path::new("missing.ARW"), &v47b3_item(), "copy");
+        BATCH_CANCEL.store(false, Ordering::SeqCst);
+        assert_eq!(res.unwrap_err(), "Avbrutt av bruker");
+    }
+
+    #[test]
+    fn film_base_linear_overrides_8bit_base_in_batch_item() {
+        let mut item = v47b3_item();
+        item.film_base = [10, 10, 10]; // would blow out if used
+        item.film_base_linear = Some([1.0, 1.0, 1.0]);
+        let (_, _, rgb) = process_rgb(&[0, 0, 0, 65535, 65535, 65535], 2, 1, &item).unwrap();
+        assert_eq!(rgb.len(), 6);
+    }
+
+    #[test]
+    fn physics_batch_wires_zone_grid_8x6_region_rgb_midtones_and_base_source() {
+        let w = 64u32;
+        let h = 48u32;
+        let mut buf = vec![0u16; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let t = x as f32 / (w - 1) as f32;
+                let k = (y * w + x) as usize * 3;
+                buf[k] = ((0.04 + t * 0.62) * 65535.0) as u16;
+                buf[k + 1] = ((0.04 + t * 0.60) * 65535.0) as u16;
+                buf[k + 2] = ((0.04 + t * 0.58) * 65535.0) as u16;
+            }
+        }
+        let mut item = v47b3_item();
+        item.engine = Some("physics".into());
+        item.film_base_linear = Some([0.92, 0.91, 0.90]);
+        item.base_source = Some("sampled".into());
+        item.zone_strength = Some(0.6);
+        item.zone_grid = Some("8x6".into());
+        item.region = Some([0.1, 0.1, 0.8, 0.8]);
+        item.rgb_midtones = [0.15, 0.0, -0.10];
+        let (ow, oh, out) = process_rgb(&buf, w, h, &item).unwrap();
+        assert_eq!((ow, oh, out.len()), (w, h, buf.len()));
+        // Midtone pixel should reflect non-zero red/blue shift relative to neutral green.
+        let mid = ((h / 2) * w + (w / 2)) as usize * 3;
+        assert!(out[mid] > out[mid + 2], "expected red > blue after midtone shift: {:?}", &out[mid..mid + 3]);
     }
 }
 

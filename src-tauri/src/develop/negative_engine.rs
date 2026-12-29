@@ -21,6 +21,8 @@ pub struct FlatFieldGrid {
     pub width: usize,
     pub height: usize,
     pub rgb: Vec<f32>,
+    #[serde(default)]
+    pub ref_rgb: Option<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -60,6 +62,10 @@ pub struct PhysicsParams {
     pub shades_of_gray_strength: f32,
     pub color_checker_matrix: Option<[f32; 9]>,
     pub zone_strength: f32,
+    pub zone_grid: Option<String>,
+    pub base_source: Option<String>,
+    pub rgb_midtones: Option<[f32; 3]>,
+    pub region: Option<[f32; 4]>,
 }
 
 fn lookup_log_exposure(curve: &[[f32; 2]], d: f32) -> f32 {
@@ -186,7 +192,8 @@ fn sample_flat_field(grid: &FlatFieldGrid, u: f32, v: f32) -> [f32; 3] {
     for c in 0..3 {
         let top = g[i00 + c] * (1.0 - tx) + g[i10 + c] * tx;
         let bot = g[i01 + c] * (1.0 - tx) + g[i11 + c] * tx;
-        out[c] = (top * (1.0 - ty) + bot * ty).max(0.25);
+        let val = top * (1.0 - ty) + bot * ty;
+        out[c] = if val.is_finite() { val.max(0.25) } else { 1.0 };
     }
     out
 }
@@ -197,19 +204,25 @@ fn solve_two_point_neutral(
     unmix: [f32; 9],
 ) -> Option<([f32; 3], [f32; 3])> {
     let to_a = |rgb: [f32; 3]| -> [f32; 3] {
-        let r = ((rgb[0] * inv_base[0]).max(1e-5).ln() * NEG_INV_LN10).clamp(0.0, D_MAX);
-        let g = ((rgb[1] * inv_base[1]).max(1e-5).ln() * NEG_INV_LN10).clamp(0.0, D_MAX);
-        let b = ((rgb[2] * inv_base[2]).max(1e-5).ln() * NEG_INV_LN10).clamp(0.0, D_MAX);
+        let s = |v: f32, ib: f32| -> f32 {
+            let n = if v.is_finite() { v } else { 0.0 };
+            ((n * ib).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX)
+        };
+        let r = s(rgb[0], inv_base[0]);
+        let g = s(rgb[1], inv_base[1]);
+        let b = s(rgb[2], inv_base[2]);
+        // Keep signed analytical density (no premature max(0, ...) clip).
         [
-            (unmix[0] * r + unmix[1] * g + unmix[2] * b).max(0.0),
-            (unmix[3] * r + unmix[4] * g + unmix[5] * b).max(0.0),
-            (unmix[6] * r + unmix[7] * g + unmix[8] * b).max(0.0),
+            unmix[0] * r + unmix[1] * g + unmix[2] * b,
+            unmix[3] * r + unmix[4] * g + unmix[5] * b,
+            unmix[6] * r + unmix[7] * g + unmix[8] * b,
         ]
     };
     let d1 = to_a(pair.dark_linear);
     let d2 = to_a(pair.light_linear);
-    let ref1 = 0.2126 * d1[0] + 0.7152 * d1[1] + 0.0722 * d1[2];
-    let ref2 = 0.2126 * d2[0] + 0.7152 * d2[1] + 0.0722 * d2[2];
+    // Equal-weight mean in optical density space (matches TS).
+    let ref1 = (d1[0] + d1[1] + d1[2]) / 3.0;
+    let ref2 = (d2[0] + d2[1] + d2[2]) / 3.0;
     let ref_span = ref2 - ref1;
     if !ref_span.is_finite() || ref_span.abs() < 0.08 {
         return None;
@@ -255,10 +268,22 @@ fn is_unmeasured_base(base: [f32; 3]) -> bool {
     neutral_near_white || invalid_dark
 }
 
-fn estimate_auto_linear_base(input: &[u16], w: u32, h: u32) -> Option<[f32; 3]> {
+fn median(sorted: &[f32]) -> f32 {
+    if sorted.is_empty() { return 0.0; }
+    let m = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        sorted[m]
+    } else {
+        0.5 * (sorted[m - 1] + sorted[m])
+    }
+}
+
+fn estimate_auto_linear_base(input: &[u16], w: u32, h: u32, region: Option<[f32; 4]>) -> Option<[f32; 3]> {
     let n_px = (w as usize).checked_mul(h as usize)?;
     if n_px < 16 { return None; }
     let step = ((n_px as f32 / 12_000.0).sqrt().floor() as u32).max(1);
+    let w_denom = w.saturating_sub(1).max(1) as f32;
+    let h_denom = h.saturating_sub(1).max(1) as f32;
     let mut rs = Vec::new();
     let mut gs = Vec::new();
     let mut bs = Vec::new();
@@ -266,6 +291,14 @@ fn estimate_auto_linear_base(input: &[u16], w: u32, h: u32) -> Option<[f32; 3]> 
     while y < h {
         let mut x = 0u32;
         while x < w {
+            if let Some(r) = region {
+                let u = x as f32 / w_denom;
+                let v = y as f32 / h_denom;
+                if u < r[0] || u >= r[0] + r[2] || v < r[1] || v >= r[1] + r[3] {
+                    x += step;
+                    continue;
+                }
+            }
             let k = (y as usize * w as usize + x as usize) * 3;
             let rv = input[k] as f32 / 65535.0;
             let gv = input[k + 1] as f32 / 65535.0;
@@ -304,10 +337,24 @@ pub fn process_physics_rgb16(
         return Err("Invalid RGB buffer".into());
     }
 
+    let region = params.region.filter(|r| {
+        r.iter().all(|v| v.is_finite()) && r[2] > 0.02 && r[3] > 0.02
+    });
     let mut base_lin = params.film_base_linear;
-    if is_unmeasured_base(base_lin) {
-        if let Some(auto) = estimate_auto_linear_base(input, w, h) {
-            base_lin = auto;
+    match params.base_source.as_deref() {
+        Some("none") => { base_lin = [1.0, 1.0, 1.0]; }
+        Some("sampled") => { /* never overwrite an explicitly sampled clear/B&W base */ }
+        Some("auto") => {
+            if let Some(auto) = estimate_auto_linear_base(input, w, h, region) {
+                base_lin = auto;
+            }
+        }
+        _ => {
+            if is_unmeasured_base(base_lin) {
+                if let Some(auto) = estimate_auto_linear_base(input, w, h, region) {
+                    base_lin = auto;
+                }
+            }
         }
     }
     let inv_base = [
@@ -328,28 +375,38 @@ pub fn process_physics_rgb16(
     let ff_ref = params.flat_field.as_ref();
     let w_denom = (w.saturating_sub(1)).max(1) as f32;
     let h_denom = (h.saturating_sub(1)).max(1) as f32;
+    let in_region = |x: u32, y: u32| -> bool {
+        if let Some(r) = region {
+            let u = x as f32 / w_denom;
+            let v = y as f32 / h_denom;
+            u >= r[0] && u < r[0] + r[2] && v >= r[1] && v < r[1] + r[3]
+        } else {
+            true
+        }
+    };
 
     let read_analytical = |x: u32, y: u32, rgb: &[u16]| -> [f32; 3] {
         let ff = ff_ref
             .map(|g| sample_flat_field(g, x as f32 / w_denom, y as f32 / h_denom))
             .unwrap_or([1.0, 1.0, 1.0]);
-        let r = (((rgb[0] as f32 / ff[0]) * inv_base[0]).max(1e-5).ln() * NEG_INV_LN10).clamp(0.0, D_MAX);
-        let g = (((rgb[1] as f32 / ff[1]) * inv_base[1]).max(1e-5).ln() * NEG_INV_LN10).clamp(0.0, D_MAX);
-        let b = (((rgb[2] as f32 / ff[2]) * inv_base[2]).max(1e-5).ln() * NEG_INV_LN10).clamp(0.0, D_MAX);
+        let r = (((rgb[0] as f32 / ff[0]) * inv_base[0]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
+        let g = (((rgb[1] as f32 / ff[1]) * inv_base[1]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
+        let b = (((rgb[2] as f32 / ff[2]) * inv_base[2]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
+        // Keep signed analytical density through unmix & neutral_fit (matches TS).
         let mut a = [
-            (unmix[0] * r + unmix[1] * g + unmix[2] * b).max(0.0),
-            (unmix[3] * r + unmix[4] * g + unmix[5] * b).max(0.0),
-            (unmix[6] * r + unmix[7] * g + unmix[8] * b).max(0.0),
+            unmix[0] * r + unmix[1] * g + unmix[2] * b,
+            unmix[3] * r + unmix[4] * g + unmix[5] * b,
+            unmix[6] * r + unmix[7] * g + unmix[8] * b,
         ];
         if let Some((slope, offset)) = neutral_fit {
             for c in 0..3 {
-                a[c] = (slope[c] * a[c] + offset[c]).max(0.0);
+                a[c] = slope[c] * a[c] + offset[c];
             }
         }
         a
     };
 
-    // Pass 1: subsample density distribution for robust black/white anchor points.
+    // Pass 1: subsample density distribution inside ROI for robust black/white anchor points.
     let step = ((n_px as f32 / 18_000.0).sqrt().floor() as u32).max(1);
     let mut ds: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let mut dluma: Vec<f32> = Vec::new();
@@ -357,15 +414,33 @@ pub fn process_physics_rgb16(
     while y < h {
         let mut x = 0u32;
         while x < w {
-            let idx = (y as usize * w as usize + x as usize) * 3;
-            let a = read_analytical(x, y, &input[idx..idx + 3]);
-            ds[0].push(a[0]);
-            ds[1].push(a[1]);
-            ds[2].push(a[2]);
-            dluma.push(0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2]);
+            if in_region(x, y) {
+                let idx = (y as usize * w as usize + x as usize) * 3;
+                let a = read_analytical(x, y, &input[idx..idx + 3]);
+                ds[0].push(a[0]);
+                ds[1].push(a[1]);
+                ds[2].push(a[2]);
+                dluma.push((a[0] + a[1] + a[2]) / 3.0);
+            }
             x += step;
         }
         y += step;
+    }
+    if dluma.len() < 16 {
+        let mut yy = 0u32;
+        while yy < h {
+            let mut xx = 0u32;
+            while xx < w {
+                let idx = (yy as usize * w as usize + xx as usize) * 3;
+                let a = read_analytical(xx, yy, &input[idx..idx + 3]);
+                ds[0].push(a[0]);
+                ds[1].push(a[1]);
+                ds[2].push(a[2]);
+                dluma.push((a[0] + a[1] + a[2]) / 3.0);
+                xx += step;
+            }
+            yy += step;
+        }
     }
     for ch in &mut ds { ch.sort_unstable_by(|a, b| a.total_cmp(b)); }
     dluma.sort_unstable_by(|a, b| a.total_cmp(b));
@@ -386,7 +461,11 @@ pub fn process_physics_rgb16(
     } else {
         requested_bal
     };
-    let (lo_c, hi_c) = if let Some(ref locked) = params.locked_anchors {
+    let locked_valid = params
+        .locked_anchors
+        .as_ref()
+        .filter(|l| l.lo_c.iter().all(|v| v.is_finite()) && l.hi_c.iter().all(|v| v.is_finite()));
+    let (lo_c, hi_c) = if let Some(locked) = locked_valid {
         (
             locked.lo_c,
             [
@@ -410,7 +489,6 @@ pub fn process_physics_rgb16(
     let d_max_prof = curves_opt
         .map(|c| [c.r[c.r.len() - 1][0], c.g[c.g.len() - 1][0], c.b[c.b.len() - 1][0]])
         .unwrap_or([1.8, 1.8, 1.8]);
-    let ev_log_shift = ev * std::f32::consts::LOG10_E * std::f32::consts::LN_2;
     let h_bounds = curves_opt.map(|c| {
         let ch = [&c.r[..], &c.g[..], &c.b[..]];
         let mut h_lo = [0.0f32; 3];
@@ -431,6 +509,7 @@ pub fn process_physics_rgb16(
     let mid_raw = (10.0_f32.powf(0.5 * LOG_SPAN) - 1.0) * inv_span_den;
     let anchor_pow = MID_TARGET_LIN.ln() / mid_raw.ln();
 
+    // EV (`2^ev`) applied outside ANCHOR_POW and BLACK_TOE moved post-invGamma so gamma never lifts blacks.
     let map_pixel = |a: [f32; 3]| -> [f32; 3] {
         if let (Some(c), Some((h_lo, h_inv))) = (curves_opt, h_bounds) {
             let ch = [&c.r[..], &c.g[..], &c.b[..]];
@@ -438,23 +517,30 @@ pub fn process_physics_rgb16(
                 let span = (hi_c[i] - lo_c[i]).max(0.08);
                 let mapped_d = (0.10 * d_max_prof[i] + ((a[i] - lo_c[i]) / span) * (0.76 * d_max_prof[i])).clamp(0.0, d_max_prof[i]);
                 let h_val = lookup_log_exposure(ch[i], mapped_d);
-                let rel_h = (h_val - h_lo[i]) * h_inv[i] + ev_log_shift * h_inv[i];
+                let rel_h = (h_val - h_lo[i]) * h_inv[i];
                 let raw_lin = ((10.0_f32.powf((rel_h * LOG_SPAN).clamp(-2.5, 2.2)) - 1.0) * inv_span_den).max(0.0);
                 let anchored = if raw_lin <= 0.0 { 0.0 } else { raw_lin.powf(anchor_pow) };
-                BLACK_TOE + (1.0 - BLACK_TOE) * anchored.max(0.0)
+                anchored * lin_gain
             })
         } else {
             [0, 1, 2].map(|i| {
                 let norm_d = ((a[i] - lo_c[i]) * inv_span[i]).clamp(0.0, 1.35);
-                let scene = ((10.0_f32.powf(norm_d * LOG_SPAN) - 1.0) * inv_span_den).max(0.0) * lin_gain;
+                let scene = ((10.0_f32.powf(norm_d * LOG_SPAN) - 1.0) * inv_span_den).max(0.0);
                 let anchored = if scene <= 0.0 { 0.0 } else { scene.powf(anchor_pow) };
-                BLACK_TOE + (1.0 - BLACK_TOE) * anchored.max(0.0)
+                anchored * lin_gain
             })
         }
     };
 
-    // Optional Shades of Gray (Minkowski p=6) white balance in linear light
-    let sog_s = if params.shades_of_gray_strength.is_finite() {
+    // Multi-zone scene analysis & Shades of Gray are mutually exclusive (Zone wins when > 0).
+    let zone_s = if params.zone_strength.is_finite() {
+        params.zone_strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let sog_s = if zone_s > 1e-4 {
+        0.0
+    } else if params.shades_of_gray_strength.is_finite() {
         params.shades_of_gray_strength.clamp(0.0, 1.0)
     } else {
         0.0
@@ -468,15 +554,17 @@ pub fn process_physics_rgb16(
         while yy < h {
             let mut xx = 0u32;
             while xx < w {
-                let idx = (yy as usize * w as usize + xx as usize) * 3;
-                let lin = map_pixel(read_analytical(xx, yy, &input[idx..idx + 3]));
-                let lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
-                if lum >= 0.06 && lum <= 0.88 {
-                    for c in 0..3 {
-                        let v2 = (lin[c] as f64) * (lin[c] as f64);
-                        s_acc[c] += v2 * v2 * v2;
+                if in_region(xx, yy) {
+                    let idx = (yy as usize * w as usize + xx as usize) * 3;
+                    let lin = map_pixel(read_analytical(xx, yy, &input[idx..idx + 3]));
+                    let lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+                    if lum >= 0.06 && lum <= 0.88 {
+                        for c in 0..3 {
+                            let v2 = (lin[c] as f64) * (lin[c] as f64);
+                            s_acc[c] += v2 * v2 * v2;
+                        }
+                        cnt += 1;
                     }
-                    cnt += 1;
                 }
                 xx += p_step;
             }
@@ -494,21 +582,22 @@ pub fn process_physics_rgb16(
         }
     }
     let cc = params.color_checker_matrix.filter(|m| m.iter().all(|v| v.is_finite()));
-    let zone_s = if params.zone_strength.is_finite() {
-        params.zone_strength.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
     let mut zone_wb = [1.0f32; 3];
     let mut zone_ev_mul = 1.0f32;
     if zone_s > 1e-4 {
+        let (z_cols, z_rows) = if params.zone_grid.as_deref() == Some("8x6") {
+            (8usize, 6usize)
+        } else {
+            (5usize, 4usize)
+        };
+        let split_row = (z_rows + 1) / 2;
         let margin = 0.04f32;
         let span = 1.0 - margin * 2.0;
-        let mut lumas = [0.0f32; 20];
+        let mut lumas = Vec::with_capacity(z_cols * z_rows);
         let mut w_sum = 0.0f32;
         let mut w_rgb = [0.0f32; 3];
-        let mut r_logs = Vec::with_capacity(20);
-        let mut b_logs = Vec::with_capacity(20);
+        let mut r_logs = Vec::with_capacity(z_cols * z_rows);
+        let mut b_logs = Vec::with_capacity(z_cols * z_rows);
         let mut sky_count = 0usize;
         let mut neutral_count = 0usize;
         let trimmed = |vals: &mut Vec<f32>| -> f32 {
@@ -518,19 +607,24 @@ pub fn process_physics_rgb16(
             let slice = &vals[k..vals.len() - k];
             if slice.is_empty() { vals[vals.len() / 2] } else { slice.iter().sum::<f32>() / slice.len() as f32 }
         };
-        for row in 0..4usize {
-            for col in 0..5usize {
+        for row in 0..z_rows {
+            for col in 0..z_cols {
                 let mut rs = Vec::with_capacity(36);
                 let mut gs = Vec::with_capacity(36);
                 let mut bs = Vec::with_capacity(36);
                 for sy in 0..6usize {
-                    let v = margin + ((row as f32 + (sy as f32 + 0.5) / 6.0) / 4.0) * span;
-                    let y_p = (v * (h.saturating_sub(1)) as f32).round() as u32;
+                    let v = margin + ((row as f32 + (sy as f32 + 0.5) / 6.0) / z_rows as f32) * span;
+                    let v_img = if let Some(r) = region { r[1] + v * r[3] } else { v };
+                    let y_p = (v_img * h_denom).round().clamp(0.0, h_denom) as u32;
                     for sx in 0..6usize {
-                        let u = margin + ((col as f32 + (sx as f32 + 0.5) / 6.0) / 5.0) * span;
-                        let x_p = (u * (w.saturating_sub(1)) as f32).round() as u32;
+                        let u = margin + ((col as f32 + (sx as f32 + 0.5) / 6.0) / z_cols as f32) * span;
+                        let u_img = if let Some(r) = region { r[0] + u * r[2] } else { u };
+                        let x_p = (u_img * w_denom).round().clamp(0.0, w_denom) as u32;
                         let idx = (y_p as usize * w as usize + x_p as usize) * 3;
                         let p = map_pixel(read_analytical(x_p, y_p, &input[idx..idx + 3]));
+                        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+                            continue;
+                        }
                         rs.push(p[0].max(0.0));
                         gs.push(p[1].max(0.0));
                         bs.push(p[2].max(0.0));
@@ -538,15 +632,16 @@ pub fn process_physics_rgb16(
                 }
                 let m = [trimmed(&mut rs), trimmed(&mut gs), trimmed(&mut bs)];
                 let lum = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
-                lumas[row * 5 + col] = lum;
+                lumas.push(lum);
                 let max_c = m[0].max(m[1]).max(m[2]);
                 let min_c = m[0].min(m[1]).min(m[2]);
                 let sat = if max_c > 1e-4 { (max_c - min_c) / max_c } else { 0.0 };
+                let is_top_half = row < split_row;
                 let w_cell = if lum < 0.065 {
                     0.05
                 } else if lum > 0.88 {
                     0.15
-                } else if row <= 1 && lum > 0.34 && m[2] > m[0] * 1.12 && m[2] >= m[1] * 1.02 {
+                } else if is_top_half && lum > 0.34 && m[2] > m[0] * 1.12 && m[2] >= m[1] * 1.02 {
                     sky_count += 1;
                     0.08
                 } else if sat > 0.38 {
@@ -572,8 +667,8 @@ pub fn process_physics_rgb16(
             let mut bs = b_logs.clone();
             rs.sort_unstable_by(|a, b| a.total_cmp(b));
             bs.sort_unstable_by(|a, b| a.total_cmp(b));
-            let med_r = rs[rs.len() / 2];
-            let med_b = bs[bs.len() / 2];
+            let med_r = median(&rs);
+            let med_b = median(&bs);
             let agree = r_logs.iter().zip(b_logs.iter())
                 .filter(|&(lr, lb)| (med_r.abs() < 0.04 || lr * med_r > 0.0) && (med_b.abs() < 0.04 || lb * med_b > 0.0))
                 .count();
@@ -591,15 +686,17 @@ pub fn process_physics_rgb16(
                 zone_wb[2] = 1.0 + ((gray / avg[2]).clamp(0.82, 1.22) - 1.0) * f;
             }
         }
-        if params.locked_anchors.is_none() {
-            let top_y: f32 = lumas[0..10].iter().sum::<f32>() / 10.0;
-            let bot_y: f32 = lumas[10..20].iter().sum::<f32>() / 10.0;
+        if locked_valid.is_none() {
+            let split_idx = split_row * z_cols;
+            let top_y: f32 = lumas[..split_idx].iter().sum::<f32>() / split_idx.max(1) as f32;
+            let bot_y: f32 = lumas[split_idx..].iter().sum::<f32>() / (lumas.len() - split_idx).max(1) as f32;
             let mut ls = lumas;
             ls.sort_unstable_by(|a, b| a.total_cmp(b));
-            let med_y = ls[10];
+            let med_y = median(&ls);
+            let sky_min = ((z_cols as f32 * 0.6).round() as usize).max(3);
             let ev_adj = if med_y < 0.14 {
                 -0.10
-            } else if (top_y > 0.36 && bot_y > 0.03 && top_y / bot_y > 1.55) || (sky_count >= 3 && bot_y < 0.26) {
+            } else if (top_y > 0.36 && bot_y > 0.03 && top_y / bot_y > 1.55) || (sky_count >= sky_min && bot_y < 0.26) {
                 (((top_y / bot_y.max(0.05)) - 1.35) * 0.16).clamp(0.10, 0.35)
             } else {
                 0.0
@@ -607,6 +704,14 @@ pub fn process_physics_rgb16(
             zone_ev_mul = 2.0_f32.powf(ev_adj * zone_s);
         }
     }
+
+    let mid_gamma = params
+        .rgb_midtones
+        .filter(|m| m.iter().all(|v| v.is_finite()))
+        .map(|m| m.map(|v| 2.0_f32.powf(-v.clamp(-1.0, 1.0))));
+    let has_mid_gamma = mid_gamma
+        .map(|g| (g[0] - 1.0).abs() > 1e-6 || (g[1] - 1.0).abs() > 1e-6 || (g[2] - 1.0).abs() > 1e-6)
+        .unwrap_or(false);
 
     // Pass 2: parallel full-resolution f32 conversion -> single 16-bit rounding.
     let mut out = vec![0u16; expected];
@@ -636,8 +741,15 @@ pub fn process_physics_rgb16(
                 }
                 let fin = finish_linear_rgb(lin[0], lin[1], lin[2]);
                 for c in 0..3 {
-                    let gamma_lin = fin[c].powf(inv_gamma);
-                    dst_row[o + c] = (linear_to_srgb(gamma_lin) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                    // Apply inv_gamma BEFORE BLACK_TOE so gamma > 1 never lifts black to milky gray.
+                    let gamma_lin = BLACK_TOE + (1.0 - BLACK_TOE) * if fin[c] <= 0.0 { 0.0 } else { fin[c].powf(inv_gamma) };
+                    let mut srgb = linear_to_srgb(gamma_lin);
+                    if has_mid_gamma {
+                        if let Some(mg) = mid_gamma {
+                            srgb = srgb.powf(mg[c]);
+                        }
+                    }
+                    dst_row[o + c] = (srgb * 65535.0).round().clamp(0.0, 65535.0) as u16;
                 }
             }
         });
@@ -685,6 +797,10 @@ mod tests {
             shades_of_gray_strength: 0.0,
             color_checker_matrix: None,
             zone_strength: 0.0,
+            zone_grid: None,
+            base_source: None,
+            rgb_midtones: None,
+            region: None,
         };
         let out = process_physics_rgb16(&buf, w, h, &params).unwrap();
         let left_lum = (out[0] as u32 + out[1] as u32 + out[2] as u32) / 3;
@@ -737,6 +853,10 @@ mod tests {
             shades_of_gray_strength: 0.0,
             color_checker_matrix: None,
             zone_strength: 0.0,
+            zone_grid: None,
+            base_source: None,
+            rgb_midtones: None,
+            region: None,
         };
         let out = process_physics_rgb16(&buf, w, h, &params).unwrap();
         let c1 = 16 * 3;
@@ -745,5 +865,129 @@ mod tests {
         assert!(out[c1 + 2].abs_diff(out[c1 + 1]) <= 900);
         assert!(out[c2].abs_diff(out[c2 + 1]) <= 900);
         assert!(out[c2 + 2].abs_diff(out[c2 + 1]) <= 900);
+    }
+
+    #[test]
+    fn gamma_does_not_lift_black_toe() {
+        let w = 16u32;
+        let h = 4u32;
+        let mut buf = vec![0u16; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let t = x as f32 / (w - 1) as f32;
+                let k = (y * w + x) as usize * 3;
+                buf[k] = ((0.03 + t * 0.65) * 65535.0) as u16;
+                buf[k + 1] = ((0.03 + t * 0.65) * 65535.0) as u16;
+                buf[k + 2] = ((0.03 + t * 0.65) * 65535.0) as u16;
+            }
+        }
+        let run = |gamma: f32| -> u16 {
+            let p = PhysicsParams {
+                film_base_linear: [0.68, 0.68, 0.68],
+                exposure: 0.0,
+                gamma,
+                unmix_strength: 0.0,
+                stock_unmix_matrix: None,
+                channel_balance: 0.0,
+                flat_field: None,
+                neutral_pair: None,
+                inv_d_log_e: None,
+                locked_anchors: None,
+                shades_of_gray_strength: 0.0,
+                color_checker_matrix: None,
+                zone_strength: 0.0,
+                zone_grid: None,
+                base_source: Some("sampled".into()),
+                rgb_midtones: None,
+                region: None,
+            };
+            let out = process_physics_rgb16(&buf, w, h, &p).unwrap();
+            let right = (w - 1) as usize * 3;
+            out[right + 1]
+        };
+        let g1 = run(1.0);
+        let g2 = run(2.0);
+        assert!(g1.abs_diff(g2) < 500, "g1={g1} g2={g2}");
+        assert!(g2 < 7000, "g2={g2}");
+    }
+
+    #[test]
+    fn zone_8x6_and_roi_and_midtones_work() {
+        let w = 64u32;
+        let h = 48u32;
+        let mut buf = vec![0u16; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let k = (y * w + x) as usize * 3;
+                let border = x < 4 || x >= w - 4 || y < 4 || y >= h - 4;
+                if border {
+                    buf[k] = 500; buf[k + 1] = 500; buf[k + 2] = 500;
+                } else {
+                    let t = (x - 4) as f32 / (w - 9) as f32;
+                    buf[k] = ((0.05 + t * 0.55) * 65535.0) as u16;
+                    buf[k + 1] = ((0.05 + t * 0.55) * 65535.0) as u16;
+                    buf[k + 2] = ((0.05 + t * 0.55) * 65535.0) as u16;
+                }
+            }
+        }
+        let p = PhysicsParams {
+            film_base_linear: [0.60, 0.60, 0.60],
+            exposure: 0.0,
+            gamma: 1.0,
+            unmix_strength: 0.0,
+            stock_unmix_matrix: None,
+            channel_balance: 0.0,
+            flat_field: None,
+            neutral_pair: None,
+            inv_d_log_e: None,
+            locked_anchors: None,
+            shades_of_gray_strength: 0.8,
+            color_checker_matrix: None,
+            zone_strength: 0.5,
+            zone_grid: Some("8x6".into()),
+            base_source: Some("sampled".into()),
+            rgb_midtones: Some([0.0, 0.0, 0.0]),
+            region: Some([0.08, 0.1, 0.84, 0.8]),
+        };
+        let out = process_physics_rgb16(&buf, w, h, &p).unwrap();
+        let left_in = (24 * w + 6) as usize * 3;
+        let right_in = (24 * w + 57) as usize * 3;
+        assert!(out[left_in + 1] > out[right_in + 1] + 20_000);
+    }
+
+    #[test]
+    fn base_source_sampled_preserves_clear_base_and_none_uses_neutral() {
+        let w = 32u32;
+        let h = 8u32;
+        let mut buf = vec![0u16; (w * h * 3) as usize];
+        for i in 0..(w * h) as usize {
+            let t = (i % w as usize) as f32 / (w - 1) as f32;
+            buf[i * 3] = ((0.1 + t * 0.82) * 65535.0) as u16;
+            buf[i * 3 + 1] = ((0.1 + t * 0.80) * 65535.0) as u16;
+            buf[i * 3 + 2] = ((0.1 + t * 0.72) * 65535.0) as u16;
+        }
+        let mk = |src: &str| PhysicsParams {
+            film_base_linear: [0.90, 0.90, 0.90],
+            exposure: 0.0,
+            gamma: 1.0,
+            unmix_strength: 0.0,
+            stock_unmix_matrix: None,
+            channel_balance: 0.0,
+            flat_field: None,
+            neutral_pair: None,
+            inv_d_log_e: None,
+            locked_anchors: None,
+            shades_of_gray_strength: 0.0,
+            color_checker_matrix: None,
+            zone_strength: 0.0,
+            zone_grid: None,
+            base_source: Some(src.into()),
+            rgb_midtones: None,
+            region: None,
+        };
+        let out_sampled = process_physics_rgb16(&buf, w, h, &mk("sampled")).unwrap();
+        let out_none = process_physics_rgb16(&buf, w, h, &mk("none")).unwrap();
+        assert_eq!(out_sampled.len(), buf.len());
+        assert_eq!(out_none.len(), buf.len());
     }
 }

@@ -132,9 +132,18 @@ function pct(sorted: readonly number[], p: number): number {
 export function isLikelyAlreadyPositive(
   fileName: string,
   img?: { width: number; height: number; data: Uint8ClampedArray } | null,
+  opts?: { baseClass?: string },
 ): PositiveCheckResult {
   if (fileName && isPositiveFilename(fileName)) {
     return { likely: true, reason: 'filename' };
+  }
+  if (
+    opts?.baseClass === 'orange-mask' ||
+    opts?.baseClass === 'clear' ||
+    opts?.baseClass === 'tinted-non-orange' ||
+    opts?.baseClass === 'bw-neutral'
+  ) {
+    return { likely: false, reason: null };
   }
   if (!img || img.width < 16 || img.height < 16) {
     return { likely: false, reason: null };
@@ -190,14 +199,18 @@ export function isLikelyAlreadyPositive(
   // Pure monochrome guard: B&W negatives have almost zero chroma.
   if (meanChroma < 12) return { likely: false, reason: null };
 
+  const topMeanLum = topN > 0 ? topLum / topN : 0;
+  const botMeanLum = botN > 0 ? botLum / botN : 0;
   const hasWidePositiveRange = p95 > 200 && p05 < 70 && p95 - p05 > 135;
   const hasBrightCoolSky =
     topN > 10 && botN > 10 &&
     topB / topN > topR / topN + 12 &&
-    topLum / topN > botLum / botN + 15 &&
-    topLum / topN > 110;
+    topMeanLum > botMeanLum + 15 &&
+    topMeanLum > 110;
 
-  if (hasBrightCoolSky || (hasWidePositiveRange && medRB < 10)) {
+  // Guard clear-base negatives where inverted sky makes the top half darker than the bottom half.
+  const topNotDarkerThanBottom = topN <= 10 || botN <= 10 || topMeanLum >= botMeanLum * 1.05;
+  if (hasBrightCoolSky || (hasWidePositiveRange && medRB < 10 && topNotDarkerThanBottom)) {
     return { likely: true, reason: 'pixels' };
   }
   return { likely: false, reason: null };

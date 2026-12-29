@@ -1,5 +1,5 @@
-//! Kornrom negative v4.2, phase 1: reusable full-depth RGB16 negative processing.
-//! This module does NOT connect to the UI yet. Keep the fast 8-bit preview unchanged.
+//! Kornrom negative v4.2: reusable full-depth RGB16 negative processing and TIFF16 writer
+//! (embeds sRGB ICC v2.1 tag 34675 and refuses to overwrite existing files).
 use std::path::Path;
 use tiff::encoder::{colortype, TiffEncoder};
 use tiff::tags::Tag as TiffTag;

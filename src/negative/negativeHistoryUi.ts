@@ -5,13 +5,35 @@ import type { NegativeSettings } from './negativeBatch';
 
 export function describeNegativeHistoryStep(before: NegativeSettings, after: NegativeSettings): string {
   const labels: string[] = [];
-  if (JSON.stringify(before.filmBase) !== JSON.stringify(after.filmBase)) labels.push(t('nhist.base'));
+  if (
+    JSON.stringify(before.filmBase) !== JSON.stringify(after.filmBase) ||
+    before.baseSource !== after.baseSource
+  ) labels.push(t('nhist.base'));
   if (before.exposure !== after.exposure) labels.push(t('nhist.exposure'));
   if (before.gamma !== after.gamma) labels.push(t('nhist.gamma'));
-  if (before.autoBalance !== after.autoBalance) labels.push(t('nhist.balance'));
+  if (
+    before.autoBalance !== after.autoBalance ||
+    before.rawChannelBalance !== after.rawChannelBalance ||
+    before.rawToneStrength !== after.rawToneStrength ||
+    before.rawToneCheck !== after.rawToneCheck ||
+    before.shadesOfGrayStrength !== after.shadesOfGrayStrength ||
+    before.zoneStrength !== after.zoneStrength ||
+    before.zoneGrid !== after.zoneGrid ||
+    JSON.stringify(before.neutralPair ?? null) !== JSON.stringify(after.neutralPair ?? null) ||
+    JSON.stringify(before.lockedAnchors ?? null) !== JSON.stringify(after.lockedAnchors ?? null)
+  ) labels.push(t('nhist.balance'));
   if (JSON.stringify(before.rgbMidtones) !== JSON.stringify(after.rgbMidtones)) labels.push(t('nhist.rgb'));
-  if (before.colorMode !== after.colorMode) labels.push(t('nhist.mode'));
-  if (JSON.stringify(before.crop) !== JSON.stringify(after.crop)) labels.push(t('nhist.crop'));
+  if (
+    before.colorMode !== after.colorMode ||
+    before.conversionMode !== after.conversionMode ||
+    before.filmProfileId !== after.filmProfileId ||
+    before.rollCheck !== after.rollCheck
+  ) labels.push(t('nhist.mode'));
+  if (
+    JSON.stringify(before.crop) !== JSON.stringify(after.crop) ||
+    before.rawRoiCheck !== after.rawRoiCheck ||
+    before.useMotifBox !== after.useMotifBox
+  ) labels.push(t('nhist.crop'));
   if (
     before.quarterTurns !== after.quarterTurns ||
     before.mirrorX !== after.mirrorX ||

@@ -1,6 +1,7 @@
 // Felles katalog for filmprodusenter, filmtyper og emulsjons-/kantkoder.
 // Brukes ved import, i nøkkelordforslag, i filmruller, i Negativmodulen og ved lokal filmkantlesing.
 import type { NegativeColorMode } from './negativeBatch';
+import type { FilmBaseClass } from './baseClassifier';
 
 export interface FilmStockInfo {
   presetId: string;
@@ -12,6 +13,16 @@ export interface FilmStockInfo {
   dotColor: string;
   /** True når profilen har en ekte kalibrert rullkurve (ikke bare tone-/fargeforslag). */
   calibrated: boolean;
+  /** Expected film-base class (soft sanity hint, never a hard rejection gate). */
+  baseClass?: FilmBaseClass;
+  /** Chemical development process. */
+  process?: 'C-41' | 'ECN-2' | 'C-41-clear' | 'B&W' | 'E-6';
+  /** True only when a CC BY 4.0 datasheet D-logE curve JSON is bundled under profiles/. */
+  hasSensitometry?: boolean;
+  /** True only for the 5-frame NLP quadratic roll fit (negativeRollProfile.ts — not lab-calibrated). */
+  hasRollFit?: boolean;
+  /** Honest provenance note distinguishing measured/digitized curves from heuristic presets. */
+  provenanceNote?: string;
   /** Typiske tekster / koder langs filmkanten (rebate) eller i nøkkelord. */
   aliases: readonly string[];
 }
@@ -26,6 +37,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#f09537',
     calibrated: true,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: true,
+    provenanceNote: 'CC BY 4.0 datasheet D-logE vector curve (E-7023) + experimental 5-frame NLP roll fit (not lab-calibrated).',
     aliases: ['ultramax 400', 'ultra max 400', 'ultramax', 'ultra max', 'gc 400', 'gc400', 'kodak gc', 'kodak 400'],
   },
   {
@@ -37,6 +53,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#dfb476',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: false,
+    provenanceNote: 'CC BY 4.0 datasheet D-logE vector curve (E-4050) + spectral-model 3x3 unmix approximation.',
     aliases: ['portra 400', 'portra400', '400nc', '400vc', 'kodak portra 400'],
   },
   {
@@ -48,6 +69,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#e8c99b',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: false,
+    provenanceNote: 'CC BY 4.0 datasheet D-logE vector curve (E-4051). Note: unmixMatrix[6] flagged for upstream dye-curve check.',
     aliases: ['portra 160', 'portra160', '160nc', '160vc'],
   },
   {
@@ -59,6 +85,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#d59f56',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: false,
+    provenanceNote: 'CC BY 4.0 datasheet D-logE vector curve (E-4040) + spectral-model 3x3 unmix approximation.',
     aliases: ['portra 800', 'portra800', '800pr'],
   },
   {
@@ -70,6 +101,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#e6b843',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: false,
+    provenanceNote: 'CC BY 4.0 datasheet D-logE vector curve (E-7022, date unstated) + spectral-model 3x3 unmix approximation.',
     aliases: ['gold 200', 'gold200', 'gb 200', 'gb200', 'kodak gb', 'kodak 200'],
   },
   {
@@ -81,6 +117,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#d94d3a',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: false,
+    provenanceNote: 'CC BY 4.0 datasheet D-logE vector curve (E-4046) + spectral-model 3x3 unmix approximation.',
     aliases: ['ektar 100', 'ektar100', 'ektar', 'ek 100'],
   },
   {
@@ -92,6 +133,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#e87f5a',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'Mapped to Kodak Vision3 250D ECN-2 raster-traced curve (surrogate; CineStill 400D is remjet-free C-41 cross-processed).',
     aliases: ['cinestill 400d', '400d', 'cs 400d', '250d'],
   },
   {
@@ -103,6 +149,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#55a8d4',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'Heuristic starting preset only; no bundled D-logE profile.',
     aliases: ['cinestill 800t', '800t', 'cs 800t', '500t'],
   },
   {
@@ -114,6 +165,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#54b072',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: true,
+    hasRollFit: false,
+    provenanceNote: 'CC BY 4.0 curve from Fujicolor Superia Premium 400 (013AR0324A) — surrogate for X-TRA 400.',
     aliases: ['superia 400', 'superia', 'x-tra 400', 'xtra 400', 'fuji 400', 'fuji superia', 's-400'],
   },
   {
@@ -125,7 +181,28 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'rawlinear',
     dotColor: '#7ac7b4',
     calibrated: false,
+    baseClass: 'orange-mask',
+    process: 'C-41',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'Heuristic starting preset only; no bundled D-logE profile.',
     aliases: ['pro 400h', 'pro400h', '400h', 'nph 400'],
+  },
+  {
+    presetId: 'builtin:phoenix-200',
+    brand: 'Harman',
+    name: 'Phoenix 200',
+    label: 'Harman Phoenix 200',
+    shortLabel: 'Phoenix 200',
+    colorMode: 'rawlinear',
+    dotColor: '#f26a4b',
+    calibrated: false,
+    baseClass: 'clear',
+    process: 'C-41-clear',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'Clear/weakly-tinted non-orange color negative; no bundled D-logE profile (do not apply orange-mask filters).',
+    aliases: ['harman phoenix', 'phoenix 200', 'phoenix200', 'harman 200'],
   },
   {
     presetId: 'builtin:ilford-hp5',
@@ -136,6 +213,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'bw',
     dotColor: '#b5b5b5',
     calibrated: false,
+    baseClass: 'bw-neutral',
+    process: 'B&W',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'B&W luminance inversion preset; no bundled D-logE profile.',
     aliases: ['hp5 plus', 'hp5+', 'hp5', 'ilford hp5', 'fp4', 'ilford fp4', 'delta 400', 'delta 100'],
   },
   {
@@ -147,6 +229,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'bw',
     dotColor: '#7c7c7c',
     calibrated: false,
+    baseClass: 'bw-neutral',
+    process: 'B&W',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'B&W luminance inversion preset; no bundled D-logE profile.',
     aliases: ['tri-x 400', 'tri-x', 'trix 400', 'trix', '400tx', 'tx 400', 't-max', 'tmax'],
   },
   {
@@ -158,6 +245,11 @@ export const FILM_STOCK_CATALOG: readonly FilmStockInfo[] = [
     colorMode: 'slide',
     dotColor: '#9d7be0',
     calibrated: false,
+    baseClass: 'slide-positive',
+    process: 'E-6',
+    hasSensitometry: false,
+    hasRollFit: false,
+    provenanceNote: 'Positive transparency mode (no inversion or mask removal).',
     aliases: ['e-6', 'e6', 'ektachrome', 'velvia', 'provia', 'kodachrome', 'dias', 'slide'],
   },
 ];

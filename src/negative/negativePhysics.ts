@@ -21,14 +21,15 @@ import { analyzeSceneZones, type ZoneAnalysisResult } from './negativeZones';
 
 const D_MAX = 4.0;
 const NEG_INV_LN10 = -Math.LOG10E;
-const LOG10_2 = Math.LOG10E * Math.LN2; // ≈ 0.3010299956639812
 
-/** Normalisert flattbilde-rutenett (f.eks. 16x12) fra et tomt bilde av lyskilden. */
+  /** Normalisert flattbilde-rutenett (f.eks. 16x12) fra et tomt bilde av lyskilden. */
 export interface FlatFieldGrid {
   width: number;
   height: number;
   /** Interleaved RGB normaliseringsfaktorer (center/peak ≈ 1.0, klemmet til [0.25, 2.0]). */
   rgb: readonly number[];
+  /** Absolutt senter-kromatisitet / referanse-RGB fra lyskilden (bevarer fargetemperatur). */
+  refRgb?: readonly [number, number, number];
 }
 
 /** 2-punkts nøytrale referanseprøver målt i rå lineær RGB (fra negativet før invertering). */
@@ -43,11 +44,15 @@ export interface LockedDensityAnchors {
   hiC: readonly [number, number, number];
 }
 
+export type PhysicsBaseSource = 'sampled' | 'auto' | 'none';
+
 export interface PhysicsConversionOptions {
   /** Filmbase i lineær float32 (0..∞). Hvis utelatt brukes sRGB `filmBaseSrgb`. */
   filmBaseLinear?: readonly [number, number, number];
   /** Fallback sRGB 0..255 dersom `filmBaseLinear` ikke finnes. */
   filmBaseSrgb?: readonly [number, number, number];
+  /** Eksplisitt kilde for filmbase så klare/S&H-baser aldri overskrives av auto-p99.5. */
+  baseSource?: PhysicsBaseSource;
   /** Eksponering i ekte log-eksponeringssteg (EV). */
   exposure?: number;
   /** Gamma i lineært lys (1.0 = uendret). */
@@ -64,7 +69,7 @@ export interface PhysicsConversionOptions {
   neutralPair?: NeutralPointPair | null;
   /** Valgfrie låste svart-/hvitpunkter fra en referanserute på rullen. */
   lockedAnchors?: LockedDensityAnchors | null;
-  /** Styrke (0..1) på mild Shades-of-Gray (Minkowski p=6) hvitbalanse i lineært lys. */
+  /** Styrke (0..1) på mild Shades-of-Gray (Minkowski p=6) hvitbalanse i lineært lys (deaktiveres hvis soneanalyse er aktiv). */
   shadesOfGrayStrength?: number;
   /** Valgfri kameraspesifikk 3x3-matrise løst fra 24-felts ColorChecker. */
   colorCheckerMatrix?: Matrix3x3 | null;
@@ -74,8 +79,14 @@ export interface PhysicsConversionOptions {
   zoneGrid?: '5x4' | '8x6';
   /** Beregn soneanalyse-data selv om styrken er 0 (brukes av «Vis soner»-overlegget). */
   computeZones?: boolean;
+  /** Valgfri RGB-mellomtonejustering (-1..1 per kanal), matchende adjustRgbMidtones. */
+  rgbMidtones?: readonly [number, number, number];
   /** Eksakt geometri- og utsnittsregion (sirkler rundt speiling/oppretting). */
   region?: LinearAnalysisRegion;
+  /** Normalisert akserett ROI `[x, y, w, h]` i 0..1 (brukes når `region` ikke er gitt, speiler Rust `region`). */
+  regionNorm?: readonly [number, number, number, number];
+  /** Valgfri callback for å fange lineær float32 RGB før `colorCheckerMatrix`, `finishLinearRgb`, `invGamma`, `BLACK_TOE` og `linearToSrgb`. */
+  capturePreFinishLinear?: (rgb: Float32Array, width: number, height: number) => void;
 }
 
 export type Matrix3x3 = readonly [
@@ -165,11 +176,14 @@ export function buildFlatFieldGrid(src: LinearRgb, gridW = 16, gridH = 12): Flat
     rgb[i * 3 + 1] = Number(clamp(avg[i * 3 + 1]! / refG, 0.3, 2.0).toFixed(4));
     rgb[i * 3 + 2] = Number(clamp(avg[i * 3 + 2]! / refB, 0.3, 2.0).toFixed(4));
   }
-  return { width: gw, height: gh, rgb };
+  return { width: gw, height: gh, rgb, refRgb: [refR, refG, refB] };
 }
 
 /** Bilineær oppslag i flattbilde-rutenettet for normalisert posisjon (u, v) ∈ [0, 1] (celle-sentrert). */
 function sampleFlatField(grid: FlatFieldGrid, u: number, v: number): [number, number, number] {
+  if (grid.width < 2 || grid.height < 2 || grid.rgb.length < grid.width * grid.height * 3) {
+    return [1, 1, 1];
+  }
   const fx = clamp(u * grid.width - 0.5, 0, grid.width - 1);
   const fy = clamp(v * grid.height - 0.5, 0, grid.height - 1);
   const x0 = Math.floor(fx);
@@ -186,7 +200,11 @@ function sampleFlatField(grid: FlatFieldGrid, u: number, v: number): [number, nu
   const r = (g[i00]! * (1 - tx) + g[i10]! * tx) * (1 - ty) + (g[i01]! * (1 - tx) + g[i11]! * tx) * ty;
   const gr = (g[i00 + 1]! * (1 - tx) + g[i10 + 1]! * tx) * (1 - ty) + (g[i01 + 1]! * (1 - tx) + g[i11 + 1]! * tx) * ty;
   const b = (g[i00 + 2]! * (1 - tx) + g[i10 + 2]! * tx) * (1 - ty) + (g[i01 + 2]! * (1 - tx) + g[i11 + 2]! * tx) * ty;
-  return [Math.max(0.25, r), Math.max(0.25, gr), Math.max(0.25, b)];
+  return [
+    Number.isFinite(r) ? Math.max(0.25, r) : 1,
+    Number.isFinite(gr) ? Math.max(0.25, gr) : 1,
+    Number.isFinite(b) ? Math.max(0.25, b) : 1,
+  ];
 }
 
 /**
@@ -244,16 +262,20 @@ function resolveLinearBase(opts: PhysicsConversionOptions): [number, number, num
     ];
   }
   const s = opts.filmBaseSrgb ?? [255, 255, 255];
+  const ch = (v: number): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? clamp(n, 0, 255) : 255;
+  };
   return [
-    Math.max(1e-4, srgbToLinear((Number(s[0]) || 255) / 255)),
-    Math.max(1e-4, srgbToLinear((Number(s[1]) || 255) / 255)),
-    Math.max(1e-4, srgbToLinear((Number(s[2]) || 255) / 255)),
+    Math.max(1e-4, srgbToLinear(ch(s[0]) / 255)),
+    Math.max(1e-4, srgbToLinear(ch(s[1]) / 255)),
+    Math.max(1e-4, srgbToLinear(ch(s[2]) / 255)),
   ];
 }
 
 /**
  * Løser eksakt 2-punkts affin kanalkorreksjon `a' = slope[c] * a + offset[c]`
- * i analytisk CMY-tetthet slik at både mørk og lys nøytralprøve får R = G = B.
+ * i signert analytisk CMY-tetthet slik at både mørk og lys nøytralprøve får R = G = B.
  */
 function solveTwoPointNeutral(
   pair: NeutralPointPair | null | undefined,
@@ -262,20 +284,25 @@ function solveTwoPointNeutral(
 ): { slope: [number, number, number]; offset: [number, number, number] } | null {
   if (!pair) return null;
   const toA = (rgb: readonly [number, number, number]): [number, number, number] => {
-    const r = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, rgb[0] * invBase[0])) * NEG_INV_LN10));
-    const g = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, rgb[1] * invBase[1])) * NEG_INV_LN10));
-    const b = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, rgb[2] * invBase[2])) * NEG_INV_LN10));
+    const s = (v: number, ib: number): number => {
+      const n = Number.isFinite(v) ? v : 0;
+      return clamp(Math.log(Math.max(1e-5, n * ib)) * NEG_INV_LN10, -0.5, D_MAX);
+    };
+    const r = s(rgb[0], invBase[0]);
+    const g = s(rgb[1], invBase[1]);
+    const b = s(rgb[2], invBase[2]);
+    // Keep signed analytical density (no premature max(0, ...) clip).
     return [
-      Math.max(0, unmix[0] * r + unmix[1] * g + unmix[2] * b),
-      Math.max(0, unmix[3] * r + unmix[4] * g + unmix[5] * b),
-      Math.max(0, unmix[6] * r + unmix[7] * g + unmix[8] * b),
+      unmix[0] * r + unmix[1] * g + unmix[2] * b,
+      unmix[3] * r + unmix[4] * g + unmix[5] * b,
+      unmix[6] * r + unmix[7] * g + unmix[8] * b,
     ];
   };
   const d1 = toA(pair.darkLinear);
   const d2 = toA(pair.lightLinear);
-  // I negativet har mørkt motiv LAV tetthet og lyst motiv HØY tetthet.
-  const ref1 = 0.2126 * d1[0] + 0.7152 * d1[1] + 0.0722 * d1[2];
-  const ref2 = 0.2126 * d2[0] + 0.7152 * d2[1] + 0.0722 * d2[2];
+  // Equal-weight mean in optical density space (Rec.709 weights are for linear radiance, not log D).
+  const ref1 = (d1[0] + d1[1] + d1[2]) / 3;
+  const ref2 = (d2[0] + d2[1] + d2[2]) / 3;
   const refSpan = ref2 - ref1;
   if (!Number.isFinite(refSpan) || Math.abs(refSpan) < 0.08) return null;
 
@@ -309,6 +336,7 @@ function isUnmeasuredBase(base: readonly [number, number, number]): boolean {
 function estimateAutoLinearBase(
   src: LinearRgb,
   region?: LinearAnalysisRegion,
+  regionNorm?: readonly [number, number, number, number],
 ): [number, number, number] | null {
   const { width, height, data } = src;
   const nPx = width * height;
@@ -316,6 +344,8 @@ function estimateAutoLinearBase(
   const mat = region?.matrix;
   const hw = width * 0.5;
   const hh = height * 0.5;
+  const wDenom = Math.max(1, width - 1);
+  const hDenom = Math.max(1, height - 1);
   const step = Math.max(1, Math.floor(Math.sqrt(nPx / 12000)));
   const rs: number[] = [];
   const gs: number[] = [];
@@ -329,6 +359,10 @@ function estimateAutoLinearBase(
         const v = (mat.b * dx + mat.d * dy + mat.f) / region.outputHeight;
         const r = region.rect;
         if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
+      } else if (regionNorm) {
+        const u = x / wDenom;
+        const v = y / hDenom;
+        if (u < regionNorm[0] || u >= regionNorm[0] + regionNorm[2] || v < regionNorm[1] || v >= regionNorm[1] + regionNorm[3]) continue;
       }
       const k = (y * width + x) * 3;
       const rv = data[k]!;
@@ -367,8 +401,10 @@ export function convertNegativePhysics(
 
   let baseLin = resolveLinearBase(opts);
   let usedAutoBase = false;
-  if (isUnmeasuredBase(baseLin)) {
-    const auto = estimateAutoLinearBase(src, opts.region);
+  if (opts.baseSource === 'none') {
+    baseLin = [1, 1, 1];
+  } else if (opts.baseSource === 'auto' || (opts.baseSource === undefined && isUnmeasuredBase(baseLin))) {
+    const auto = estimateAutoLinearBase(src, opts.region, opts.regionNorm);
     if (auto) {
       baseLin = auto;
       usedAutoBase = true;
@@ -385,32 +421,55 @@ export function convertNegativePhysics(
   const invGamma = 1 / gamma;
   const flatField = opts.flatField ?? null;
   const region = opts.region;
+  const regionNorm = opts.regionNorm && opts.regionNorm.length === 4 && opts.regionNorm.every((v) => Number.isFinite(v))
+    ? opts.regionNorm
+    : undefined;
   const mat = region?.matrix;
   const hw = width * 0.5;
   const hh = height * 0.5;
+  const wDenom = Math.max(1, width - 1);
+  const hDenom = Math.max(1, height - 1);
+  const inRegion = (x: number, y: number): boolean => {
+    if (region && mat) {
+      const dx = x - hw;
+      const dy = y - hh;
+      const u = (mat.a * dx + mat.c * dy + mat.e) / region.outputWidth;
+      const v = (mat.b * dx + mat.d * dy + mat.f) / region.outputHeight;
+      const r = region.rect;
+      return u >= r.x && u < r.x + r.w && v >= r.y && v < r.y + r.h;
+    }
+    if (regionNorm) {
+      const u = x / wDenom;
+      const v = y / hDenom;
+      return u >= regionNorm[0] && u < regionNorm[0] + regionNorm[2] && v >= regionNorm[1] && v < regionNorm[1] + regionNorm[3];
+    }
+    return true;
+  };
 
   const readAnalytical = (x: number, y: number, idx3: number): [number, number, number] => {
     let fR = 1;
     let fG = 1;
     let fB = 1;
     if (flatField) {
-      const ff = sampleFlatField(flatField, x / Math.max(1, width - 1), y / Math.max(1, height - 1));
+      const ff = sampleFlatField(flatField, x / wDenom, y / hDenom);
       fR = ff[0];
       fG = ff[1];
       fB = ff[2];
     }
-    const rawR = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, (data[idx3]! / fR) * invBase[0])) * NEG_INV_LN10));
-    const rawG = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, (data[idx3 + 1]! / fG) * invBase[1])) * NEG_INV_LN10));
-    const rawB = Math.max(0, Math.min(D_MAX, Math.log(Math.max(1e-5, (data[idx3 + 2]! / fB) * invBase[2])) * NEG_INV_LN10));
+    const safeVal = (v: number): number => (Number.isFinite(v) ? v : 0);
+    const rawR = clamp(Math.log(Math.max(1e-5, (safeVal(data[idx3]!) / fR) * invBase[0])) * NEG_INV_LN10, -0.5, D_MAX);
+    const rawG = clamp(Math.log(Math.max(1e-5, (safeVal(data[idx3 + 1]!) / fG) * invBase[1])) * NEG_INV_LN10, -0.5, D_MAX);
+    const rawB = clamp(Math.log(Math.max(1e-5, (safeVal(data[idx3 + 2]!) / fB) * invBase[2])) * NEG_INV_LN10, -0.5, D_MAX);
 
-    let aR = Math.max(0, unmix[0] * rawR + unmix[1] * rawG + unmix[2] * rawB);
-    let aG = Math.max(0, unmix[3] * rawR + unmix[4] * rawG + unmix[5] * rawB);
-    let aB = Math.max(0, unmix[6] * rawR + unmix[7] * rawG + unmix[8] * rawB);
+    // Keep signed analytical density through unmix & neutralFit to preserve saturated hues near Dmin.
+    let aR = unmix[0] * rawR + unmix[1] * rawG + unmix[2] * rawB;
+    let aG = unmix[3] * rawR + unmix[4] * rawG + unmix[5] * rawB;
+    let aB = unmix[6] * rawR + unmix[7] * rawG + unmix[8] * rawB;
 
     if (neutralFit) {
-      aR = Math.max(0, neutralFit.slope[0] * aR + neutralFit.offset[0]);
-      aG = Math.max(0, neutralFit.slope[1] * aG + neutralFit.offset[1]);
-      aB = Math.max(0, neutralFit.slope[2] * aB + neutralFit.offset[2]);
+      aR = neutralFit.slope[0] * aR + neutralFit.offset[0];
+      aG = neutralFit.slope[1] * aG + neutralFit.offset[1];
+      aB = neutralFit.slope[2] * aB + neutralFit.offset[2];
     }
     return [aR, aG, aB];
   };
@@ -422,19 +481,13 @@ export function convertNegativePhysics(
 
   for (let y = 0; y < height; y += step) {
     for (let x = 0; x < width; x += step) {
-      if (region && mat) {
-        const dx = x - hw;
-        const dy = y - hh;
-        const u = (mat.a * dx + mat.c * dy + mat.e) / region.outputWidth;
-        const v = (mat.b * dx + mat.d * dy + mat.f) / region.outputHeight;
-        const r = region.rect;
-        if (u < r.x || u >= r.x + r.w || v < r.y || v >= r.y + r.h) continue;
-      }
+      if (!inRegion(x, y)) continue;
       const [aR, aG, aB] = readAnalytical(x, y, (y * width + x) * 3);
       dSamples[0].push(aR);
       dSamples[1].push(aG);
       dSamples[2].push(aB);
-      dLuma.push(0.2126 * aR + 0.7152 * aG + 0.0722 * aB);
+      // Equal-weight mean in optical density space (Rec.709 weights are for linear radiance).
+      dLuma.push((aR + aG + aB) / 3);
     }
   }
 
@@ -446,7 +499,7 @@ export function convertNegativePhysics(
         dSamples[0].push(aR);
         dSamples[1].push(aG);
         dSamples[2].push(aB);
-        dLuma.push(0.2126 * aR + 0.7152 * aG + 0.0722 * aB);
+        dLuma.push((aR + aG + aB) / 3);
       }
     }
   }
@@ -479,7 +532,12 @@ export function convertNegativePhysics(
     : floorSpread > 0.25
       ? Math.max(requestedBal, clamp((floorSpread - 0.25) / 0.30, 0, 1) * 0.92)
       : requestedBal;
-  const locked = opts.lockedAnchors ?? null;
+  const lockedValid = opts.lockedAnchors
+    && opts.lockedAnchors.loC.every((v) => Number.isFinite(v))
+    && opts.lockedAnchors.hiC.every((v) => Number.isFinite(v))
+    ? opts.lockedAnchors
+    : null;
+  const locked = lockedValid;
   // Use full per-channel balance on shadow floor (removes orange-mask bias),
   // but half strength on highlights so blue skies don't pull clouds green/yellow.
   const hiBal = safeBal * 0.50;
@@ -494,13 +552,11 @@ export function convertNegativePhysics(
   const curves = prof ? ([prof.invDLogE.r, prof.invDLogE.g, prof.invDLogE.b] as const) : null;
   const dMaxProf: [number, number, number] = curves
     ? [
-        curves[0][curves[0].length - 1]![0],
-        curves[1][curves[1].length - 1]![0],
-        curves[2][curves[2].length - 1]![0],
+        Number.isFinite(prof!.dMax.r) && prof!.dMax.r > 0 ? prof!.dMax.r : curves[0][curves[0].length - 1]![0],
+        Number.isFinite(prof!.dMax.g) && prof!.dMax.g > 0 ? prof!.dMax.g : curves[1][curves[1].length - 1]![0],
+        Number.isFinite(prof!.dMax.b) && prof!.dMax.b > 0 ? prof!.dMax.b : curves[2][curves[2].length - 1]![0],
       ]
     : [1.8, 1.8, 1.8];
-
-  const evLogShift = ev * LOG10_2;
 
   const hBounds: { lo: [number, number, number]; invSpan: [number, number, number] } | null = curves
     ? (() => {
@@ -518,8 +574,9 @@ export function convertNegativePhysics(
       })()
     : null;
 
-  // Steg 3: midttone-ankret kontrastkurve (relH = 0.50 -> ~0.18 lineært / ~120 sRGB)
+  // Steg 3: midttone-ankret kontrastkurve (relH = 0.50 -> 0.215 lineært / ~129 sRGB med BLACK_TOE=0.008)
   // så lavere kontrast ALDRI uønsket lysner bar hud eller gress!
+  // EV (`2^ev`) og `invGamma` påføres UTENFOR ANCHOR_POW og FØR BLACK_TOE så svartpunktet ikke løftes!
   const LOG_SPAN = 0.96;
   const INV_SPAN_DEN = 1 / (Math.pow(10, LOG_SPAN) - 1);
   const MID_TARGET_LIN = 0.215;
@@ -529,16 +586,13 @@ export function convertNegativePhysics(
   const SHOULDER = 0.70;
   const SHOULDER_SPAN = 1 - SHOULDER;
 
-  const applyToneAnchored = (x: number): number => {
-    const anchored = x <= 0 ? 0 : Math.pow(x, ANCHOR_POW);
-    return BLACK_TOE + (1 - BLACK_TOE) * Math.max(0, anchored);
-  };
+  const applyToneAnchored = (x: number): number => (x <= 0 ? 0 : Math.pow(x, ANCHOR_POW));
 
   // Steg 3b: Luminans-bevarende høylysrull + myk desaturering + diskret skygge-krominansdemping.
   const finishLinearRgb = (rIn: number, gIn: number, bIn: number): [number, number, number] => {
-    let r = rIn;
-    let g = gIn;
-    let b = bIn;
+    let r = Number.isFinite(rIn) ? rIn : 0;
+    let g = Number.isFinite(gIn) ? gIn : 0;
+    let b = Number.isFinite(bIn) ? bIn : 0;
     const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if (y > SHOULDER) {
       const rolledY = SHOULDER + SHOULDER_SPAN * (1 - Math.exp(-(y - SHOULDER) / SHOULDER_SPAN));
@@ -553,7 +607,7 @@ export function convertNegativePhysics(
       g = g + (rolledY - g) * desat;
       b = b + (rolledY - b) * desat;
     } else if (y < 0.09) {
-      // Roligere blå/magenta fargestøy i de dypeste C-41-skyggene
+      // Roligere blå/magenta fargestøy i de dypeste skyggene
       const t = clamp(y / 0.09, 0, 1);
       const smooth = t * t * (3 - 2 * t);
       const damp = (1 - smooth) * 0.38;
@@ -564,7 +618,7 @@ export function convertNegativePhysics(
     return [clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)];
   };
 
-  // Steg 4: kjør én sammenhengende float32-pipeline -> valgfri Shades-of-Gray + ColorChecker -> 8-bit Canvas!
+  // Steg 4: kjør én sammenhengende float32-pipeline -> WB (Zone eller SoG) -> ColorChecker -> finish -> gamma -> BLACK_TOE -> sRGB!
   const out = new Uint8ClampedArray(nPx * 4);
   const invSpanLin: [number, number, number] = [
     1 / Math.max(0.08, hiC[0] - loC[0]),
@@ -578,30 +632,36 @@ export function convertNegativePhysics(
         const span = Math.max(0.08, hiC[c]! - loC[c]!);
         const mappedD = clamp(0.10 * dMaxProf[c]! + ((a - loC[c]!) / span) * (0.76 * dMaxProf[c]!), 0, dMaxProf[c]!);
         const h = lookupLogExposure(curves[c]!, mappedD);
-        const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]! + evLogShift * hBounds.invSpan[c]!;
+        const relH = (h - hBounds.lo[c]!) * hBounds.invSpan[c]!;
         const rawLin = Math.max(0, (Math.pow(10, clamp(relH * LOG_SPAN, -2.5, 2.2)) - 1) * INV_SPAN_DEN);
-        return applyToneAnchored(rawLin);
+        return applyToneAnchored(rawLin) * linGain;
       };
       return [mapProf(aR, 0), mapProf(aG, 1), mapProf(aB, 2)];
     }
     const mapLin = (a: number, c: number): number => {
       const normD = clamp((a - loC[c]!) * invSpanLin[c]!, 0, 1.35);
       const scene = Math.max(0, (Math.pow(10, normD * LOG_SPAN) - 1) * INV_SPAN_DEN);
-      return applyToneAnchored(scene * linGain);
+      return applyToneAnchored(scene) * linGain;
     };
     return [mapLin(aR, 0), mapLin(aG, 1), mapLin(aB, 2)];
   };
 
-  // Valgfri Shades of Gray (Minkowski p=6) hvitbalanse-estimering i lineært lys
-  const sogStrength = Number.isFinite(opts.shadesOfGrayStrength)
-    ? clamp(opts.shadesOfGrayStrength!, 0, 1)
+  // Multi-zone scene analysis & Shades of Gray are mutually exclusive (Zone wins when > 0) to prevent double WB!
+  const zoneStrength = Number.isFinite(opts.zoneStrength)
+    ? clamp(opts.zoneStrength!, 0, 1)
     : 0;
+  const sogStrength = zoneStrength > 1e-4
+    ? 0
+    : Number.isFinite(opts.shadesOfGrayStrength)
+      ? clamp(opts.shadesOfGrayStrength!, 0, 1)
+      : 0;
   let wbGain: [number, number, number] = [1, 1, 1];
   if (sogStrength > 1e-4) {
     let sR = 0, sG = 0, sB = 0, cnt = 0;
     const pStep = Math.max(1, Math.floor(Math.sqrt(nPx / 12000)));
     for (let y = 0; y < height; y += pStep) {
       for (let x = 0; x < width; x += pStep) {
+        if (!inRegion(x, y)) continue;
         const [aR, aG, aB] = readAnalytical(x, y, (y * width + x) * 3);
         const [r, g, b] = mapPixel(aR, aG, aB);
         const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -637,18 +697,13 @@ export function convertNegativePhysics(
     ? opts.colorCheckerMatrix
     : null;
 
-  // 5x4 multi-zone scene analysis (runs only when enabled or when overlay is shown)
-  const zoneStrength = Number.isFinite(opts.zoneStrength)
-    ? clamp(opts.zoneStrength!, 0, 1)
-    : 0;
+  // Multi-zone scene analysis (runs only when enabled or when overlay is shown)
   let zoneAnalysis: ZoneAnalysisResult | null = null;
   let zoneWb: [number, number, number] = [1, 1, 1];
   let zoneEvMul = 1;
   if (zoneStrength > 1e-4 || opts.computeZones) {
     const r = opts.region;
     const invMat = r ? r.matrix.inverse() : null;
-    const hw = width * 0.5;
-    const hh = height * 0.5;
     const zCols = opts.zoneGrid === '8x6' ? 8 : 5;
     const zRows = opts.zoneGrid === '8x6' ? 6 : 4;
     zoneAnalysis = analyzeSceneZones((u, v) => {
@@ -659,9 +714,12 @@ export function convertNegativePhysics(
         const ty = (r.rect.y + v * r.rect.h) * r.outputHeight;
         px = Math.round(invMat.a * tx + invMat.c * ty + invMat.e + hw);
         py = Math.round(invMat.b * tx + invMat.d * ty + invMat.f + hh);
+      } else if (regionNorm) {
+        px = Math.round((regionNorm[0] + u * regionNorm[2]) * wDenom);
+        py = Math.round((regionNorm[1] + v * regionNorm[3]) * hDenom);
       } else {
-        px = Math.round(u * (width - 1));
-        py = Math.round(v * (height - 1));
+        px = Math.round(u * wDenom);
+        py = Math.round(v * hDenom);
       }
       const cx = clamp(px, 0, width - 1);
       const cy = clamp(py, 0, height - 1);
@@ -680,6 +738,15 @@ export function convertNegativePhysics(
     }
   }
 
+  const midGamma = opts.rgbMidtones && opts.rgbMidtones.length === 3 && opts.rgbMidtones.every((v) => Number.isFinite(v))
+    ? opts.rgbMidtones.map((v) => Math.pow(2, -clamp(v, -1, 1))) as [number, number, number]
+    : null;
+  const hasMidGamma = midGamma !== null && (Math.abs(midGamma[0] - 1) > 1e-6 || Math.abs(midGamma[1] - 1) > 1e-6 || Math.abs(midGamma[2] - 1) > 1e-6);
+
+  const preFinishBuf = typeof opts.capturePreFinishLinear === 'function'
+    ? new Float32Array(nPx * 3)
+    : null;
+
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
@@ -697,6 +764,12 @@ export function convertNegativePhysics(
         linG *= zoneWb[1] * zoneEvMul;
         linB *= zoneWb[2] * zoneEvMul;
       }
+      if (preFinishBuf) {
+        const p = i * 3;
+        preFinishBuf[p] = linR;
+        preFinishBuf[p + 1] = linG;
+        preFinishBuf[p + 2] = linB;
+      }
       if (cc) {
         const r0 = linR, g0 = linG, b0 = linB;
         linR = Math.max(0, cc[0] * r0 + cc[1] * g0 + cc[2] * b0);
@@ -705,15 +778,28 @@ export function convertNegativePhysics(
       }
 
       const [fR, fG, fB] = finishLinearRgb(linR, linG, linB);
-      const gR = Math.pow(fR, invGamma);
-      const gG = Math.pow(fG, invGamma);
-      const gB = Math.pow(fB, invGamma);
+      // Apply invGamma BEFORE BLACK_TOE so gamma > 1 never lifts black to milky gray.
+      const gR = BLACK_TOE + (1 - BLACK_TOE) * (fR <= 0 ? 0 : Math.pow(fR, invGamma));
+      const gG = BLACK_TOE + (1 - BLACK_TOE) * (fG <= 0 ? 0 : Math.pow(fG, invGamma));
+      const gB = BLACK_TOE + (1 - BLACK_TOE) * (fB <= 0 ? 0 : Math.pow(fB, invGamma));
+      let sR = linearToSrgb(gR);
+      let sG = linearToSrgb(gG);
+      let sB = linearToSrgb(gB);
+      if (hasMidGamma && midGamma) {
+        sR = Math.pow(sR, midGamma[0]);
+        sG = Math.pow(sG, midGamma[1]);
+        sB = Math.pow(sB, midGamma[2]);
+      }
 
-      out[o] = Math.round(255 * linearToSrgb(gR));
-      out[o + 1] = Math.round(255 * linearToSrgb(gG));
-      out[o + 2] = Math.round(255 * linearToSrgb(gB));
+      out[o] = Math.round(255 * sR);
+      out[o + 1] = Math.round(255 * sG);
+      out[o + 2] = Math.round(255 * sB);
       out[o + 3] = 255;
     }
+  }
+
+  if (preFinishBuf && opts.capturePreFinishLinear) {
+    opts.capturePreFinishLinear(preFinishBuf, width, height);
   }
 
   const label = prof ? `Fysikk v2 · ${prof.brand} ${prof.name}` : 'Fysikk v2 · Hybrid tetthet';
