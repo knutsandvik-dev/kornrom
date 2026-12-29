@@ -11,6 +11,7 @@ use tauri::Manager;
 pub const DEFAULT_AUTO_BACKUP_KEEP: usize = 14;
 pub const MIN_AUTO_BACKUP_KEEP: usize = 1;
 pub const MAX_AUTO_BACKUP_KEEP: usize = 200;
+pub const TELEMETRY_TOKEN_MASK: &str = "••••••••";
 const CONFIG_FILE: &str = "config.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +156,19 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
         }
         _ => None,
     };
+    let telemetry_read_token = match cfg.telemetry_read_token {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.chars().any(char::is_control) {
+                return Err("Lesetoken inneholder ugyldige kontrolltegn.".into());
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        None => None,
+    };
     Ok(AppConfig {
         language,
         import_dest_dir: clean_opt_path(cfg.import_dest_dir, "Import-målmappe")?,
@@ -170,10 +184,7 @@ pub fn sanitize(cfg: AppConfig) -> Result<AppConfig, String> {
             .clamp(MIN_AUTO_BACKUP_KEEP, MAX_AUTO_BACKUP_KEEP),
         telemetry_opt_in: cfg.telemetry_opt_in,
         telemetry_endpoint,
-        telemetry_read_token: cfg
-            .telemetry_read_token
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty()),
+        telemetry_read_token,
         telemetry_last_ping_day: cfg
             .telemetry_last_ping_day
             .map(|d| d.trim().to_string())
@@ -193,20 +204,64 @@ pub fn load_from_dir(data_dir: &Path) -> AppConfig {
     let Ok(parsed) = serde_json::from_str::<AppConfig>(&text) else {
         return AppConfig::default();
     };
-    sanitize(parsed).unwrap_or_default()
+    // Tolerate a stored telemetry endpoint/token that a stricter validator now rejects:
+    // drop only the telemetry endpoint + token instead of resetting the whole config.
+    let mut cfg = match sanitize(parsed.clone()) {
+        Ok(clean) => clean,
+        Err(_) => sanitize(AppConfig {
+            telemetry_endpoint: None,
+            telemetry_read_token: None,
+            ..parsed
+        })
+        .unwrap_or_default(),
+    };
+    cfg.telemetry_read_token = cfg
+        .telemetry_read_token
+        .filter(|t| t != TELEMETRY_TOKEN_MASK);
+    cfg
 }
 
 pub fn save_to_dir(data_dir: &Path, input: AppConfig) -> Result<AppConfig, String> {
-    let clean = sanitize(input)?;
+    let raw_token_input = input
+        .telemetry_read_token
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_owned);
+    let mut clean = sanitize(input)?;
+    let existing = load_from_dir(data_dir);
+    let host_changed = crate::telemetry::telemetry_endpoint_authority(
+        existing.telemetry_endpoint.as_deref(),
+    ) != crate::telemetry::telemetry_endpoint_authority(
+        clean.telemetry_endpoint.as_deref(),
+    );
+
+    clean.telemetry_read_token = match raw_token_input.as_deref() {
+        None | Some("") => None,
+        Some(tok) if tok == TELEMETRY_TOKEN_MASK => {
+            if host_changed {
+                None
+            } else {
+                existing.telemetry_read_token
+            }
+        }
+        Some(provided) => {
+            if host_changed && existing.telemetry_read_token.as_deref() == Some(provided) {
+                None
+            } else {
+                Some(provided.to_string())
+            }
+        }
+    };
+
+    if clean.telemetry_last_ping_day.is_none() && !host_changed {
+        clean.telemetry_last_ping_day = existing.telemetry_last_ping_day;
+    }
+
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(&clean).map_err(|e| e.to_string())?;
     let target = data_dir.join(CONFIG_FILE);
-    let tmp = data_dir.join(format!("{CONFIG_FILE}.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
-    if let Err(e) = std::fs::rename(&tmp, &target) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
+    crate::fs_atomic::write_atomic(&target, json.as_bytes(), Some(0o600))
+        .map_err(|e| e.to_string())?;
     Ok(clean)
 }
 
@@ -234,32 +289,44 @@ pub fn resolve_auto_backup_keep(app: &tauri::AppHandle) -> usize {
         .unwrap_or(DEFAULT_AUTO_BACKUP_KEEP)
 }
 
-fn to_view(data_dir: &Path, doc_dir: &Path, cfg: AppConfig) -> AppConfigView {
-    let default_dir = default_backup_dir_from(doc_dir);
-    let effective = cfg
-        .backup_dir
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| default_dir.clone());
-    AppConfigView {
-        language: cfg.language,
-        import_dest_dir: cfg.import_dest_dir,
-        import_subfolder_mode: cfg.import_subfolder_mode,
-        import_subfolder_template: cfg.import_subfolder_template,
-        export_dest_dir: cfg.export_dest_dir,
-        default_export_format: cfg.default_export_format,
-        default_export_quality: cfg.default_export_quality,
-        default_negative_mode: cfg.default_negative_mode,
-        backup_dir: cfg.backup_dir,
-        auto_backup_keep: cfg.auto_backup_keep,
-        telemetry_opt_in: cfg.telemetry_opt_in,
-        telemetry_endpoint: cfg.telemetry_endpoint,
-        telemetry_read_token: cfg.telemetry_read_token,
-        effective_backup_dir: effective.display().to_string(),
-        default_backup_dir: default_dir.display().to_string(),
-        data_dir: data_dir.display().to_string(),
+impl AppConfig {
+    pub fn to_view(&self, data_dir: &Path, doc_dir: &Path) -> AppConfigView {
+        let default_dir = default_backup_dir_from(doc_dir);
+        let effective = self
+            .backup_dir
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| default_dir.clone());
+        let masked_token = self
+            .telemetry_read_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|_| TELEMETRY_TOKEN_MASK.to_string());
+        AppConfigView {
+            language: self.language.clone(),
+            import_dest_dir: self.import_dest_dir.clone(),
+            import_subfolder_mode: self.import_subfolder_mode.clone(),
+            import_subfolder_template: self.import_subfolder_template.clone(),
+            export_dest_dir: self.export_dest_dir.clone(),
+            default_export_format: self.default_export_format.clone(),
+            default_export_quality: self.default_export_quality,
+            default_negative_mode: self.default_negative_mode.clone(),
+            backup_dir: self.backup_dir.clone(),
+            auto_backup_keep: self.auto_backup_keep,
+            telemetry_opt_in: self.telemetry_opt_in,
+            telemetry_endpoint: self.telemetry_endpoint.clone(),
+            telemetry_read_token: masked_token,
+            effective_backup_dir: effective.display().to_string(),
+            default_backup_dir: default_dir.display().to_string(),
+            data_dir: data_dir.display().to_string(),
+        }
     }
+}
+
+pub fn to_view(data_dir: &Path, doc_dir: &Path, cfg: AppConfig) -> AppConfigView {
+    cfg.to_view(data_dir, doc_dir)
 }
 
 #[tauri::command]
@@ -426,5 +493,129 @@ mod tests {
         assert!(sanitize_subfolder_template("/{YYYY}/{MM}").is_err());
         assert!(sanitize_subfolder_template("{YYYY}/{UNKNOWN}").is_err());
         assert!(sanitize_subfolder_template("{YYYY}/a b").is_err());
+    }
+
+    #[test]
+    fn masks_telemetry_token_in_view_preserves_on_sentinel_and_clears_on_host_change() {
+        let data = temp_dir("sec04-data");
+        let docs = temp_dir("sec04-docs");
+
+        // 1. Initial save with secret bearer token for stats-a.example.eu
+        let saved = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_opt_in: true,
+                telemetry_endpoint: Some("https://stats-a.example.eu/ping".into()),
+                telemetry_read_token: Some("super-secret-bearer-1".into()),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.telemetry_read_token.as_deref(), Some("super-secret-bearer-1"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(data.join(CONFIG_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "config.json must be written with mode 0o600");
+        }
+
+        // 2. View masks the token so plaintext is never echoed over IPC.
+        let view = saved.to_view(&data, &docs);
+        assert_eq!(view.telemetry_read_token.as_deref(), Some(TELEMETRY_TOKEN_MASK));
+
+        // 3. Sending the masked sentinel back with the same host (even a different path or :443) preserves the stored token.
+        let preserved = save_to_dir(
+            &data,
+            AppConfig {
+                language: "en".into(),
+                telemetry_opt_in: true,
+                telemetry_endpoint: Some("https://STATS-A.EXAMPLE.EU:443/v2".into()),
+                telemetry_read_token: view.telemetry_read_token.clone(),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(preserved.telemetry_read_token.as_deref(), Some("super-secret-bearer-1"));
+        assert_eq!(load_from_dir(&data).telemetry_read_token.as_deref(), Some("super-secret-bearer-1"));
+
+        // 4. Providing a new non-sentinel token updates the stored token.
+        let rotated = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_opt_in: true,
+                telemetry_endpoint: Some("https://stats-a.example.eu/v2".into()),
+                telemetry_read_token: Some("rotated-secret-2".into()),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rotated.telemetry_read_token.as_deref(), Some("rotated-secret-2"));
+
+        // 5. Changing endpoint host while sending sentinel clears stored token (blocks exfiltration!).
+        let host_changed = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_opt_in: true,
+                telemetry_endpoint: Some("https://stats-b.example.eu/v2".into()),
+                telemetry_read_token: Some(TELEMETRY_TOKEN_MASK.into()),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(host_changed.telemetry_read_token, None);
+        assert_eq!(host_changed.to_view(&data, &docs).telemetry_read_token, None);
+        assert_eq!(load_from_dir(&data).telemetry_read_token, None);
+
+        // 6. Direct struct mutation that changes host (e.g. port change or reverting to None default) also clears old stored token.
+        let reseeded = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_endpoint: Some("https://stats-b.example.eu/v2".into()),
+                telemetry_read_token: Some("secret-for-b".into()),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(reseeded.telemetry_read_token.as_deref(), Some("secret-for-b"));
+
+        let port_changed = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_endpoint: Some("https://stats-b.example.eu:8443/v2".into()),
+                ..reseeded
+            },
+        )
+        .unwrap();
+        assert_eq!(port_changed.telemetry_read_token, None);
+
+        // 7. Explicit empty string "" clears an existing stored token on the same host.
+        let with_tok = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_read_token: Some("default-host-secret".into()),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(with_tok.telemetry_read_token.as_deref(), Some("default-host-secret"));
+
+        let cleared_empty = save_to_dir(
+            &data,
+            AppConfig {
+                telemetry_read_token: Some("".into()),
+                ..AppConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared_empty.telemetry_read_token, None);
+        assert_eq!(cleared_empty.to_view(&data, &docs).telemetry_read_token, None);
+
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&docs);
     }
 }

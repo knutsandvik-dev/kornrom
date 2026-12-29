@@ -2,6 +2,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 pub mod app_config;
+pub mod fs_atomic;
 pub mod net;
 pub mod decode;
 pub mod contact_sheet;
@@ -183,6 +184,60 @@ fn take_pending_open_negative(state: tauri::State<'_, ExternalNegativeState>) ->
     state.pending.lock().ok().and_then(|mut g| g.take())
 }
 
+const MAX_EXTERNAL_NEGATIVE_BYTES: u64 = 256 * 1024 * 1024;
+
+fn is_supported_external_negative_path(path: &std::path::Path) -> bool {
+    // The external-negative flow hands bytes to the webview as a raster Blob (JPEG/PNG/WebP/TIFF),
+    // so only raster image extensions are accepted here.
+    formats::ext_lower(path).is_some_and(|ext| formats::RASTER_EXTENSIONS.contains(&ext.as_str()))
+}
+
+fn read_authorized_external_negative(path: &str, allowed: Option<&str>) -> Result<Vec<u8>, String> {
+    if allowed != Some(path) {
+        return Err("External file path was not authorized by launch arguments.".to_string());
+    }
+    let p = std::path::Path::new(path);
+    if !is_supported_external_negative_path(p) {
+        return Err("Unsupported image file extension for external negative.".to_string());
+    }
+    let meta = std::fs::metadata(p).map_err(|e| format!("Could not inspect file metadata: {e}"))?;
+    if !meta.is_file() {
+        return Err("External negative path is not a regular file.".to_string());
+    }
+    if meta.len() > MAX_EXTERNAL_NEGATIVE_BYTES {
+        return Err(format!(
+            "External negative file exceeds maximum size ({} bytes > {} bytes).",
+            meta.len(),
+            MAX_EXTERNAL_NEGATIVE_BYTES
+        ));
+    }
+    use std::io::Read;
+    let file = std::fs::File::open(p).map_err(|e| format!("Could not open file: {e}"))?;
+    let fd_meta = file
+        .metadata()
+        .map_err(|e| format!("Could not inspect open file metadata: {e}"))?;
+    if !fd_meta.is_file() {
+        return Err("External negative path is not a regular file.".to_string());
+    }
+    if fd_meta.len() > MAX_EXTERNAL_NEGATIVE_BYTES {
+        return Err(format!(
+            "External negative file exceeds maximum size ({} bytes > {} bytes).",
+            fd_meta.len(),
+            MAX_EXTERNAL_NEGATIVE_BYTES
+        ));
+    }
+    let cap = usize::try_from(fd_meta.len())
+        .map_err(|_| "External negative file is too large for memory.".to_string())?;
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(MAX_EXTERNAL_NEGATIVE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Could not read file: {e}"))?;
+    if bytes.len() as u64 > MAX_EXTERNAL_NEGATIVE_BYTES {
+        return Err("External negative file grew past 256 MiB limit while reading.".to_string());
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 fn read_external_negative_file(
     path: String,
@@ -193,10 +248,7 @@ fn read_external_negative_file(
         .lock()
         .map_err(|_| "Internal lock error".to_string())?
         .clone();
-    if allowed.as_deref() != Some(path.as_str()) {
-        return Err("External file path was not authorized by launch arguments.".to_string());
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("Could not read file: {e}"))?;
+    let bytes = read_authorized_external_negative(&path, allowed.as_deref())?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -244,6 +296,56 @@ mod launch_tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(format!("{}-wal", path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+
+    #[test]
+    fn external_negative_enforces_auth_extension_and_size_cap() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("skimre-ext-neg-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ok_img = dir.join("scan.tif");
+        std::fs::write(&ok_img, b"II*\0fake-tiff").unwrap();
+        let ok_str = ok_img.to_string_lossy().into_owned();
+
+        // Unauthorized path is rejected.
+        assert!(read_authorized_external_negative(&ok_str, None).is_err());
+        assert!(read_authorized_external_negative(&ok_str, Some("/tmp/other.tif")).is_err());
+
+        // Authorized supported image within cap succeeds.
+        assert_eq!(
+            read_authorized_external_negative(&ok_str, Some(&ok_str)).unwrap(),
+            b"II*\0fake-tiff"
+        );
+
+        // Unsupported extensions (and extensionless paths) are rejected even if authorized.
+        for bad_name in ["secret.txt", "katalog.sqlite", "config.json", "passwd", "raw.CR3"] {
+            let bad = dir.join(bad_name);
+            std::fs::write(&bad, b"secret").unwrap();
+            let bad_str = bad.to_string_lossy().into_owned();
+            let err = read_authorized_external_negative(&bad_str, Some(&bad_str)).unwrap_err();
+            assert!(err.contains("extension"), "expected extension rejection for {bad_name}, got {err}");
+        }
+
+        // Directory with an image-looking suffix is rejected.
+        let fake_dir = dir.join("folder.jpg");
+        std::fs::create_dir_all(&fake_dir).unwrap();
+        let fake_dir_str = fake_dir.to_string_lossy().into_owned();
+        assert!(read_authorized_external_negative(&fake_dir_str, Some(&fake_dir_str)).is_err());
+
+        // Sparse file > 256 MiB is rejected by metadata check before reading into memory.
+        let huge = dir.join("oversized.png");
+        let f = std::fs::File::create(&huge).unwrap();
+        f.set_len(MAX_EXTERNAL_NEGATIVE_BYTES + 1).unwrap();
+        drop(f);
+        let huge_str = huge.to_string_lossy().into_owned();
+        let err = read_authorized_external_negative(&huge_str, Some(&huge_str)).unwrap_err();
+        assert!(err.contains("maximum size"), "expected size cap error, got {err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -933,18 +933,8 @@ pub async fn lensfun_update_db(app: tauri::AppHandle) -> Result<LensfunStatus, S
             if let Ok(xml) = fetch_db_file(file_name) {
                 if validate_lensfun_xml(&xml).is_ok() {
                     let target = dir_clone.join(file_name);
-                    let tmp = dir_clone.join(format!("{file_name}.tmp"));
-                    let write_ok = std::fs::File::create(&tmp)
-                        .and_then(|mut f| {
-                            use std::io::Write;
-                            f.write_all(xml.as_bytes())?;
-                            f.sync_all()
-                        })
-                        .and_then(|()| fs::rename(&tmp, &target));
-                    if write_ok.is_ok() {
+                    if crate::fs_atomic::write_atomic(&target, xml.as_bytes(), None).is_ok() {
                         ok_count += 1;
-                    } else {
-                        let _ = fs::remove_file(&tmp);
                     }
                 }
             }

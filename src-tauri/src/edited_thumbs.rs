@@ -108,12 +108,7 @@ pub fn store(cache_dir: &Path, loc: &db::FileLocation, shash: &str, width: u32, 
     let target = path_for(cache_dir, &fkey, shash);
     let dir = target.parent().ok_or("Ugyldig cache-sti")?;
     fs::create_dir_all(dir).map_err(|e| format!("Kunne ikke opprette {}: {e}", dir.display()))?;
-    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(".{fkey}.tmp-{}-{seq}", std::process::id()));
-    fs::write(&tmp, &jpeg).map_err(|e| format!("Kunne ikke skrive miniatyr: {e}"))?;
-    if let Err(e) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
+    if let Err(e) = crate::fs_atomic::write_atomic(&target, &jpeg, None) {
         if !target.exists() {
             return Err(format!("Kunne ikke lagre miniatyr: {e}"));
         }

@@ -47,9 +47,112 @@ PRAGMA user_version = 1;
 COMMIT;
 "#;
 
+/// Highest catalog schema version understood by this build (`PRAGMA user_version`).
+pub const LATEST_SCHEMA_VERSION: i64 = 11;
+
+fn newer_schema_error(version: i64) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+        Some(format!(
+            "Katalogen er opprettet av en nyere versjon av Skimre (skjemaversjon {version}, \
+             denne versjonen støtter opptil {LATEST_SCHEMA_VERSION}). Oppdater Skimre for å åpne katalogen; \
+             ingen endringer er gjort."
+        )),
+    )
+}
+
+fn is_file_backed(path: &Path) -> bool {
+    let s = path.as_os_str();
+    !s.is_empty() && s != ":memory:" && !path.to_string_lossy().starts_with("file::memory:")
+}
+
+/// `<db_path>.pre-v{LATEST_SCHEMA_VERSION}.bak`
+pub fn pre_migration_backup_path(db_path: &Path) -> PathBuf {
+    let mut s = db_path.as_os_str().to_owned();
+    s.push(format!(".pre-v{LATEST_SCHEMA_VERSION}.bak"));
+    PathBuf::from(s)
+}
+
+/// WAL-safe pre-migration snapshot via the SQLite Online Backup API (includes committed WAL frames).
+/// Never overwrites an earlier snapshot: if `<db>.pre-v11.bak` exists, a timestamped sibling is used.
+fn snapshot_before_migration(conn: &Connection, db_path: &Path) -> rusqlite::Result<PathBuf> {
+    use rusqlite::backup::Backup;
+
+    let io_fail = |e: std::io::Error| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+            Some(format!("Kunne ikke ta sikkerhetskopi av katalogen før oppgradering: {e}")),
+        )
+    };
+
+    let mut dest = pre_migration_backup_path(db_path);
+    if std::fs::symlink_metadata(&dest).is_ok() {
+        let mut s = db_path.as_os_str().to_owned();
+        s.push(format!(".pre-v{LATEST_SCHEMA_VERSION}-{}.bak", now_unix()));
+        dest = PathBuf::from(s);
+    }
+    let dir = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let prefix = format!(
+        ".{}",
+        dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    );
+    let (file, tmp) = crate::fs_atomic::create_unique_temp(&dir, &prefix, None).map_err(io_fail)?;
+    drop(file);
+
+    let result = (|| -> rusqlite::Result<()> {
+        let mut dst = Connection::open(&tmp)?;
+        {
+            let backup = Backup::new(conn, &mut dst)?;
+            backup.run_to_completion(256, Duration::from_millis(25), None)?;
+        }
+        // Standalone snapshot must not depend on a -wal sidecar.
+        let _: String = dst.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+        let check: String = dst.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        if check != "ok" {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(format!("Sikkerhetskopien før oppgradering feilet kontroll: {check}")),
+            ));
+        }
+        drop(dst);
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            return Err(io_fail(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} finnes allerede", dest.display()),
+            )));
+        }
+        std::fs::rename(&tmp, &dest).map_err(io_fail)?;
+        let _ = crate::fs_atomic::sync_parent_dir(&dest);
+        Ok(())
+    })();
+
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(format!("{}-journal", tmp.display()));
+        return Err(e);
+    }
+    Ok(dest)
+}
+
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(10))?;
+    // Read the schema version BEFORE any journal-mode change, migration or index DDL so a catalog
+    // written by a newer Skimre is rejected with zero mutations.
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > LATEST_SCHEMA_VERSION {
+        return Err(newer_schema_error(version));
+    }
+    if version > 0 && version < LATEST_SCHEMA_VERSION && is_file_backed(path) {
+        let snap = snapshot_before_migration(&conn, path)?;
+        eprintln!(
+            "[kornrom] Katalog v{version} oppgraderes til v{LATEST_SCHEMA_VERSION}; sikkerhetskopi: {}",
+            snap.display()
+        );
+    }
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
     // Tuned for large 100k+ photo Lightroom catalogs: 64 MB page cache, in-memory temp tables, 256 MB mmap.
     conn.execute_batch(
@@ -104,6 +207,14 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             crate::culling::SCHEMA_V10_CULLING,
             crate::organize::SCHEMA_V10_SMART,
         ))?;
+    }
+    if version < 11 {
+        // v11: negative export history (formerly migrated ad hoc after open). Idempotent even when
+        // `negative_export_history::migrate` already ran on a v10 catalog.
+        let tx = conn.unchecked_transaction()?;
+        crate::develop::negative_export_history::migrate(&tx)?;
+        tx.execute_batch("PRAGMA user_version = 11;")?;
+        tx.commit()?;
     }
     Ok(())
 }
@@ -680,6 +791,175 @@ mod tests {
         set_setting(&conn, "ui", "{\"a\":1}").expect("set");
         set_setting(&conn, "ui", "{\"a\":2}").expect("set");
         assert_eq!(get_setting(&conn, "ui").expect("get").as_deref(), Some("{\"a\":2}"));
+    }
+
+    fn temp_db(label: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("kornrom-db-{label}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("katalog.sqlite")
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn fresh_catalog_reaches_latest_schema_with_export_history_and_no_snapshot() {
+        let mem = open(Path::new(":memory:")).unwrap();
+        assert_eq!(user_version(&mem), LATEST_SCHEMA_VERSION);
+        let n: i64 = mem
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('negative_export_runs','negative_export_items')", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+
+        let path = temp_db("fresh");
+        let conn = open(&path).unwrap();
+        assert_eq!(user_version(&conn), LATEST_SCHEMA_VERSION);
+        drop(conn);
+        assert!(!pre_migration_backup_path(&path).exists(), "fresh catalog (v0) must not be snapshotted");
+        // Re-opening an up-to-date catalog takes no snapshot either.
+        drop(open(&path).unwrap());
+        assert!(!pre_migration_backup_path(&path).exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn rejects_newer_user_version_99_with_zero_mutations() {
+        let path = temp_db("v99");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("CREATE TABLE future_only(x INTEGER); INSERT INTO future_only VALUES (7); PRAGMA user_version = 99;")
+                .unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+
+        let err = open(&path).expect_err("newer catalog must be rejected");
+        let msg = err.to_string();
+        assert!(msg.contains("nyere versjon av Skimre"), "unexpected error: {msg}");
+        assert!(msg.contains("99"), "error should name the schema version: {msg}");
+
+        // Byte-identical main file, no WAL/SHM sidecars, no snapshot, no schema/index DDL.
+        assert_eq!(std::fs::read(&path).unwrap(), before, "catalog bytes must be untouched");
+        assert!(!PathBuf::from(format!("{}-wal", path.display())).exists());
+        assert!(!pre_migration_backup_path(&path).exists());
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(user_version(&c), 99);
+        let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+        let tables: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
+        assert_eq!(tables, 1, "no tables or indexes may be created");
+        drop(c);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn takes_wal_safe_pre_v11_snapshot_before_migrating() {
+        let path = temp_db("snapshot");
+        let root;
+        {
+            let mut conn = open(&path).unwrap();
+            root = insert_root(&conn, "/snap").unwrap();
+            upsert_files(&mut conn, root, &[file("a.jpg", 1)]).unwrap();
+            // Simulate a v10 catalog from before negative export history was folded into db.rs.
+            conn.execute_batch(
+                "DROP TABLE negative_export_items; DROP TABLE negative_export_runs; PRAGMA user_version = 10;",
+            )
+            .unwrap();
+        }
+        // Keep committed-but-uncheckpointed frames in the -wal file while the upgrade runs.
+        let holder = Connection::open(&path).unwrap();
+        holder.execute_batch("PRAGMA wal_autocheckpoint = 0;").unwrap();
+        upsert_files(&mut Connection::open(&path).unwrap(), root, &[file("wal-only.jpg", 2)]).unwrap();
+
+        let conn = open(&path).expect("v10 -> v11 upgrade");
+        assert_eq!(user_version(&conn), LATEST_SCHEMA_VERSION);
+        let has_runs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='negative_export_runs'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(has_runs, 1);
+
+        let bak = pre_migration_backup_path(&path);
+        assert!(bak.ends_with("katalog.sqlite.pre-v11.bak"));
+        assert!(bak.is_file(), "pre-v11 snapshot must exist");
+        assert!(!PathBuf::from(format!("{}-wal", bak.display())).exists(), "snapshot must be standalone");
+        let snap = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&snap), 10, "snapshot must capture the pre-migration schema");
+        let names: Vec<String> = snap
+            .prepare("SELECT file_name FROM files ORDER BY file_name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(names, ["a.jpg", "wal-only.jpg"], "snapshot must include committed WAL frames");
+        let snap_runs: i64 = snap
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='negative_export_runs'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(snap_runs, 0);
+        let leftovers = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .count();
+        assert_eq!(leftovers, 0);
+        drop(snap);
+        drop(conn);
+        drop(holder);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn v10_to_v11_is_idempotent_when_export_history_already_migrated() {
+        use crate::develop::negative_export_history as neh;
+        let path = temp_db("idempotent");
+        let run;
+        {
+            let conn = open(&path).unwrap();
+            // Legacy builds ran negative_export_history::migrate after db::open on v10 catalogs.
+            neh::migrate(&conn).unwrap();
+            run = neh::begin(&conn, 100, "tiff16", "{}").unwrap();
+            neh::record(&conn, run, &neh::ExportItem {
+                source_path: "a.ARW".into(), output_path: Some("a.tiff".into()), status: "saved".into(),
+                error: None, width: Some(10), height: Some(10), bit_depth: Some(16),
+            }).unwrap();
+            neh::finish(&conn, run, 101, "completed").unwrap();
+            conn.execute_batch("PRAGMA user_version = 10;").unwrap();
+        }
+        let conn = open(&path).expect("idempotent v10 -> v11");
+        assert_eq!(user_version(&conn), LATEST_SCHEMA_VERSION);
+        assert_eq!(neh::items(&conn, run).unwrap().len(), 1, "existing history must be preserved");
+        neh::migrate(&conn).expect("standalone helper stays a no-op");
+        assert_eq!(user_version(&conn), LATEST_SCHEMA_VERSION);
+        drop(conn);
+
+        // Legacy v10 table without identity columns gets them added inside the v11 transaction.
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "DROP TABLE negative_export_items;
+                 CREATE TABLE negative_export_items (
+                   id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES negative_export_runs(id) ON DELETE CASCADE,
+                   source_path TEXT NOT NULL, output_path TEXT,
+                   status TEXT NOT NULL CHECK(status IN ('saved','skipped','failed')),
+                   error TEXT, width INTEGER, height INTEGER, bit_depth INTEGER);
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).expect("legacy columns upgrade");
+        assert_eq!(user_version(&conn), LATEST_SCHEMA_VERSION);
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(negative_export_items)")
+            .unwrap()
+            .query_map([], |r| r.get(1))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(cols.iter().any(|c| c == "settings_sha256"));
+        assert!(cols.iter().any(|c| c == "source_file_id"));
+        drop(conn);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
 

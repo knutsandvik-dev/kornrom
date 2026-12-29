@@ -2,7 +2,6 @@
 //! Bruker eksisterende miniatyr- og redigerte-miniatyr-cache (/DCTDecode JPEG) og
 //! innebygde Helvetica-fonter med WinAnsiEncoding (støtter æ, ø, å, ·, —).
 
-use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
@@ -476,16 +475,8 @@ pub async fn export_film_roll_contact_sheet(
         let pdf = build_contact_sheet_pdf(&roll, &frames, sheet_layout, sheet_theme, include_ratings);
         let (cols, rows) = sheet_layout.cols_rows();
         let pages = frames.len().div_ceil(cols * rows);
-        let tmp = target.with_extension(format!("pdf.tmp-{}", std::process::id()));
-        {
-            let mut f = File::create(&tmp).map_err(|e| format!("Kunne ikke opprette PDF: {e}"))?;
-            f.write_all(&pdf).map_err(|e| format!("Kunne ikke skrive PDF: {e}"))?;
-            f.sync_all().map_err(|e| format!("Kunne ikke lagre PDF: {e}"))?;
-        }
-        if let Err(e) = fs::rename(&tmp, &target) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("Kunne ikke flytte ferdig PDF: {e}"));
-        }
+        crate::fs_atomic::write_atomic(&target, &pdf, None)
+            .map_err(|e| format!("Kunne ikke lagre PDF: {e}"))?;
         Ok(ContactSheetResult {
             path: target.to_string_lossy().into_owned(),
             pages,

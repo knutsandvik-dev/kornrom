@@ -101,6 +101,9 @@ pub struct ExportRun {
 }
 fn valid_status(s: &str) -> bool { matches!(s, "saved" | "skipped" | "failed") }
 
+/// Idempotent schema helper. Production catalogs run this inside `library::db`'s v10 -> v11
+/// migration transaction; it remains callable standalone (e.g. on in-memory test connections) and
+/// is a no-op when the tables and identity columns already exist.
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
  conn.execute_batch(SCHEMA)?;
  let mut existing = std::collections::HashSet::new();

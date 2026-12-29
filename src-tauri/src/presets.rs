@@ -223,15 +223,12 @@ pub fn import_into(dir: &Path, source: &Path) -> Result<LutInfo, String> {
             }
             continue;
         }
-        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = dir.join(format!(".{id}.tmp-{}-{seq}", std::process::id()));
-        fs::write(&tmp, text.as_bytes()).map_err(|e| format!("Kunne ikke lagre LUT: {e}"))?;
-        if let Err(e) = fs::rename(&tmp, &target) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("Kunne ikke lagre LUT: {e}"));
+        match crate::fs_atomic::write_atomic_new(&target, text.as_bytes(), None) {
+            Ok(()) => return Ok(LutInfo { name: lut_name(&id), id }),
+            // Lost a race with a concurrent import of the same name: try the next free name.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Kunne ikke lagre LUT: {e}")),
         }
-        return Ok(LutInfo { name: lut_name(&id), id });
     }
     Err("For mange LUT-er med samme navn".into())
 }

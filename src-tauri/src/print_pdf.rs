@@ -1465,12 +1465,8 @@ pub async fn export_print_layout_pdf(
         }
 
         let pdf = build_print_pdf(&req, &pages, images, slot_to_img);
-        let tmp = target.with_extension(format!("pdf.tmp-{}", std::process::id()));
-        std::fs::write(&tmp, &pdf).map_err(|e| format!("Kunne ikke skrive PDF: {e}"))?;
-        std::fs::rename(&tmp, &target).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("Kunne ikke lagre PDF: {e}")
-        })?;
+        crate::fs_atomic::write_atomic(&target, &pdf, None)
+            .map_err(|e| format!("Kunne ikke lagre PDF: {e}"))?;
         Ok(target.to_string_lossy().into_owned())
     })
     .await
@@ -1515,12 +1511,8 @@ pub async fn save_layout_project(path: String, json: String) -> Result<String, S
     if !parent.is_dir() {
         return Err("Lagringsmappen finnes ikke.".into());
     }
-    let tmp = target.with_extension(format!("json.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("Kunne ikke lagre prosjekt: {e}"))?;
-    std::fs::rename(&tmp, &target).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Kunne ikke lagre prosjekt: {e}")
-    })?;
+    crate::fs_atomic::write_atomic(&target, json.as_bytes(), None)
+        .map_err(|e| format!("Kunne ikke lagre prosjekt: {e}"))?;
     Ok(target.to_string_lossy().into_owned())
 }
 

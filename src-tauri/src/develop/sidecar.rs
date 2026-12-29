@@ -5,9 +5,7 @@
 //! frontend eier formatet (`{"format":"kornrom-edit","version":1,"settings":{…}}`).
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::formats;
 
@@ -59,29 +57,13 @@ pub fn load(image: &Path) -> Result<Option<String>, SidecarError> {
 
 /// Skriver sidecar atomisk. Midlertidig fil starter med «.» så filovervåkingen ignorerer den.
 pub fn save_raw(image: &Path, json: &str) -> Result<PathBuf, SidecarError> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     validate(json)?;
     let target = formats::sidecar_path(image);
-    let dir = target.parent().unwrap_or_else(|| Path::new("."));
-    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!(".{name}.tmp-{}-{n}", std::process::id()));
-
-    let write = || -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(json.as_bytes())?;
-        file.write_all(b"\n")?;
-        file.sync_all()
-    };
-    if let Err(e) = write() {
-        let _ = fs::remove_file(&tmp);
-        return Err(io_err("skrive", &tmp)(e));
-    }
-    // rename erstatter eksisterende fil atomisk (også på Windows).
-    if let Err(e) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(io_err("lagre", &target)(e));
-    }
+    let mut bytes = Vec::with_capacity(json.len() + 1);
+    bytes.extend_from_slice(json.as_bytes());
+    bytes.push(b'\n');
+    // Exclusive temp file (create_new, unique nonce) + sync + rename; temp is cleaned on error.
+    crate::fs_atomic::write_atomic(&target, &bytes, None).map_err(io_err("lagre", &target))?;
     Ok(target)
 }
 

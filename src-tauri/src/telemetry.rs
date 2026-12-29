@@ -73,6 +73,122 @@ pub fn today_utc_ymd() -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
+fn is_forbidden_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    // 0.0.0.0/8 ("this network" / unspecified 0.0.0.0)
+    o[0] == 0
+        // 127.0.0.0/8 loopback
+        || o[0] == 127
+        // 10.0.0.0/8 RFC1918 private
+        || o[0] == 10
+        // 172.16.0.0/12 RFC1918 private
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        // 192.168.0.0/16 RFC1918 private
+        || (o[0] == 192 && o[1] == 168)
+        // 169.254.0.0/16 link-local / cloud metadata
+        || (o[0] == 169 && o[1] == 254)
+        // 100.64.0.0/10 CGNAT (RFC 6598)
+        || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
+        // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved, 255.255.255.255 broadcast
+        || o[0] >= 224
+}
+
+fn is_forbidden_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    let seg = ip.segments();
+    let oct = ip.octets();
+    // ::1 loopback or :: unspecified
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return true;
+    }
+    // fe80::/10 link-local
+    if (seg[0] & 0xffc0) == 0xfe80 {
+        return true;
+    }
+    // fc00::/7 unique-local (fc00::..fdff::)
+    if (oct[0] & 0xfe) == 0xfc {
+        return true;
+    }
+    // ::ffff:0:0/96 IPv4-mapped IPv6 (reject entire ::ffff:... prefix)
+    if seg[0..5] == [0, 0, 0, 0, 0] && seg[5] == 0xffff {
+        return true;
+    }
+    // ::/96 deprecated IPv4-compatible IPv6 (e.g. [::127.0.0.1])
+    if seg[0..6] == [0, 0, 0, 0, 0, 0] {
+        return true;
+    }
+    // ::ffff:0:0:0/96 SIIT IPv4-translated IPv6
+    if seg[0..6] == [0, 0, 0, 0, 0xffff, 0] {
+        return true;
+    }
+    // 64:ff9b::/96 NAT64 well-known prefix embedding forbidden IPv4
+    if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2..6] == [0, 0, 0, 0] {
+        let embedded = std::net::Ipv4Addr::from((u32::from(seg[6]) << 16) | u32::from(seg[7]));
+        if is_forbidden_ipv4(embedded) {
+            return true;
+        }
+    }
+    // 2002::/16 6to4 prefix embedding forbidden IPv4
+    if seg[0] == 0x2002 {
+        let embedded = std::net::Ipv4Addr::from((u32::from(seg[1]) << 16) | u32::from(seg[2]));
+        if is_forbidden_ipv4(embedded) {
+            return true;
+        }
+    }
+    false
+}
+
+fn validate_port(port_str: &str) -> Result<u16, String> {
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Ugyldig port i statistikk-URL.".into());
+    }
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| "Ugyldig port i statistikk-URL.".to_string())?;
+    if port == 0 {
+        return Err("Ugyldig port i statistikk-URL.".into());
+    }
+    Ok(port)
+}
+
+/// Returns normalized lowercase HTTPS authority (`host` or `host:port`, with default `:443` omitted)
+/// for comparing whether two telemetry endpoints point to the same origin host.
+pub fn telemetry_endpoint_authority(endpoint: Option<&str>) -> String {
+    let url = endpoint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_TELEMETRY_ENDPOINT);
+    let authority = url
+        .strip_prefix("https://")
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("");
+
+    if let Some(rest) = authority.strip_prefix('[') {
+        if let Some((ip_part, after)) = rest.split_once(']') {
+            let ip_norm = ip_part
+                .parse::<std::net::Ipv6Addr>()
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|_| ip_part.to_ascii_lowercase());
+            let port = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+            return match port {
+                Some(p) if p != 443 => format!("[{ip_norm}]:{p}"),
+                _ => format!("[{ip_norm}]"),
+            };
+        }
+    }
+
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().ok()),
+        None => (authority, None),
+    };
+    let host_norm = host.trim_end_matches('.').to_ascii_lowercase();
+    match port {
+        Some(p) if p != 443 => format!("{host_norm}:{p}"),
+        _ => host_norm,
+    }
+}
+
 pub fn validate_telemetry_endpoint(raw: &str) -> Result<&str, String> {
     let s = raw.trim();
     if s.is_empty() {
@@ -84,21 +200,97 @@ pub fn validate_telemetry_endpoint(raw: &str) -> Result<&str, String> {
     if !s.starts_with("https://") {
         return Err("Statistikk-URL må bruke https://.".into());
     }
-    if s.chars()
-        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#' | '@' | '"' | '\'' | '|'))
-    {
+    if s.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '?' | '#' | '@' | '"' | '\'' | '|' | '\\')
+    }) {
         return Err("Ugyldige tegn i statistikk-URL.".into());
     }
-    let host = s["https://".len()..].split('/').next().unwrap_or("");
-    let lower = host.to_ascii_lowercase();
-    if lower.is_empty()
-        || lower == "localhost"
-        || lower.starts_with("localhost:")
-        || lower.starts_with("127.")
-        || lower.starts_with("[::1]")
-    {
-        return Err("Statistikk-URL kan ikke peke til localhost.".into());
+    let authority = s["https://".len()..].split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("Statistikk-URL mangler vertsnavn.".into());
     }
+
+    if authority.starts_with('[') {
+        let Some(end_bracket) = authority.find(']') else {
+            return Err("Ugyldig IPv6-adresse i statistikk-URL.".into());
+        };
+        let ipv6_str = &authority[1..end_bracket];
+        let after = &authority[end_bracket + 1..];
+        if !after.is_empty() {
+            let Some(port_str) = after.strip_prefix(':') else {
+                return Err("Ugyldig port etter IPv6-adresse i statistikk-URL.".into());
+            };
+            validate_port(port_str)?;
+        }
+        if ipv6_str.contains('%') {
+            return Err("IPv6-soneidentifikator tillates ikke i statistikk-URL.".into());
+        }
+        let ipv6: std::net::Ipv6Addr = ipv6_str
+            .parse()
+            .map_err(|_| "Ugyldig IPv6-adresse i statistikk-URL.".to_string())?;
+        if is_forbidden_ipv6(ipv6) {
+            return Err("Statistikk-URL kan ikke peke til lokale eller private nettverk.".into());
+        }
+        return Ok(s);
+    }
+
+    if authority.contains('[') || authority.contains(']') {
+        return Err("Ugyldige klammer i statistikk-URL.".into());
+    }
+
+    let host_raw = if let Some((h, port_str)) = authority.split_once(':') {
+        validate_port(port_str)?;
+        h
+    } else {
+        authority
+    };
+
+    let host = host_raw.trim_end_matches('.');
+    if host.is_empty() {
+        return Err("Statistikk-URL mangler vertsnavn.".into());
+    }
+
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower == "ip6-localhost"
+        || lower == "ip6-loopback"
+    {
+        return Err("Statistikk-URL kan ikke peke til localhost eller lokale adresser.".into());
+    }
+
+    if let Ok(ipv4) = host.parse::<std::net::Ipv4Addr>() {
+        if is_forbidden_ipv4(ipv4) {
+            return Err("Statistikk-URL kan ikke peke til lokale eller private nettverk.".into());
+        }
+        return Ok(s);
+    }
+
+    // Non-IPv4 hostnames must be valid multi-label public DNS names whose TLD starts with an ASCII letter.
+    // This rejects inet_aton SSRF bypasses (decimal integers like 2130706433, hex 0x7f000001, octal 0177.0.0.1,
+    // shorthand 127.1 / 10.1) as well as single-label intranet hosts.
+    let labels: Vec<&str> = lower.split('.').collect();
+    if labels.len() < 2 {
+        return Err("Statistikk-URL må bruke et gyldig offentlig domenenavn.".into());
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err("Ugyldig vertsnavn i statistikk-URL.".into());
+        }
+    }
+    let tld = labels[labels.len() - 1];
+    if !tld.as_bytes()[0].is_ascii_alphabetic() {
+        return Err("Statistikk-URL kan ikke bruke numeriske eller ikke-standard IP-formater.".into());
+    }
+
     Ok(s)
 }
 
@@ -252,10 +444,92 @@ mod tests {
     fn validates_https_telemetry_endpoint_strictly() {
         assert!(validate_telemetry_endpoint(DEFAULT_TELEMETRY_ENDPOINT).is_ok());
         assert!(validate_telemetry_endpoint("https://stats.example.eu/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://stats.example.eu:8443/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://1.1.1.1/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://172.15.255.255/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://172.32.0.1/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://100.63.255.255/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://100.128.0.1/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://[2606:4700:4700::1111]/ping").is_ok());
+        assert!(validate_telemetry_endpoint("https://[2606:4700:4700::1111]:8443/ping").is_ok());
+
         assert!(validate_telemetry_endpoint("http://stats.example.eu/ping").is_err());
         assert!(validate_telemetry_endpoint("https://localhost/ping").is_err());
         assert!(validate_telemetry_endpoint("https://user:pass@stats.example.eu/ping").is_err());
         assert!(validate_telemetry_endpoint("https://stats.example.eu/ping?x=1").is_err());
+    }
+
+    #[test]
+    fn rejects_all_ipv4_and_ipv6_ssrf_bypass_vectors() {
+        let blocked = [
+            // Localhost & local hostnames
+            "https://localhost:8443/ping",
+            "https://localhost./ping",
+            "https://sub.localhost/ping",
+            "https://nas.local/ping",
+            "https://ip6-localhost/ping",
+            "https://intranet-single-label/ping",
+            // IPv4 loopback (127.0.0.0/8) & unspecified (0.0.0.0/8)
+            "https://127.0.0.1/ping",
+            "https://127.0.0.1./ping",
+            "https://127.255.255.254:8443/ping",
+            "https://0.0.0.0/ping",
+            "https://0.1.2.3/ping",
+            // IPv4 link-local / cloud IMDS (169.254.0.0/16)
+            "https://169.254.169.254/latest/meta-data",
+            "https://169.254.0.1/ping",
+            // IPv4 RFC1918 private (10/8, 172.16/12, 192.168/16)
+            "https://10.0.0.1/ping",
+            "https://10.255.255.254/ping",
+            "https://172.16.0.1/ping",
+            "https://172.31.255.254/ping",
+            "https://192.168.0.1/ping",
+            "https://192.168.255.254/ping",
+            // IPv4 CGNAT (100.64.0.0/10)
+            "https://100.64.0.1/ping",
+            "https://100.100.100.100/ping",
+            "https://100.127.255.254/ping",
+            // IPv4 multicast & broadcast
+            "https://224.0.0.1/ping",
+            "https://255.255.255.255/ping",
+            // Non-standard inet_aton IPv4 SSRF bypasses (octal, hex, dword, shorthand)
+            "https://2130706433/ping",
+            "https://0x7f000001/ping",
+            "https://0x7f.0.0.1/ping",
+            "https://0177.0.0.1/ping",
+            "https://127.1/ping",
+            "https://10.1/ping",
+            "https://0/ping",
+            // IPv6 loopback, unspecified, link-local (fe80::/10), unique-local (fc00::/7)
+            "https://[::1]/ping",
+            "https://[0:0:0:0:0:0:0:1]:8443/ping",
+            "https://::1/ping",
+            "https://[::]/ping",
+            "https://[fe80::1]/ping",
+            "https://[fe80::1%25eth0]/ping",
+            "https://[febf:ffff::1]/ping",
+            "https://[fc00::1]/ping",
+            "https://[fd12:3456:789a::1]/ping",
+            // IPv4-mapped IPv6 (::ffff:...) & embedded IPv4 translations
+            "https://[::ffff:127.0.0.1]/ping",
+            "https://[::ffff:7f00:1]/ping",
+            "https://[0:0:0:0:0:ffff:169.254.169.254]/ping",
+            "https://[::ffff:10.0.0.1]/ping",
+            "https://[::ffff:192.168.1.1]/ping",
+            "https://[::ffff:100.64.0.1]/ping",
+            "https://[::ffff:8.8.8.8]/ping",
+            "https://[::127.0.0.1]/ping",
+            "https://[64:ff9b::127.0.0.1]/ping",
+            "https://[2002:7f00:1::1]/ping",
+            "https://[ff02::1]/ping",
+        ];
+
+        for url in blocked {
+            assert!(
+                validate_telemetry_endpoint(url).is_err(),
+                "SSRF vector should have been rejected: {url}"
+            );
+        }
     }
 
     #[test]

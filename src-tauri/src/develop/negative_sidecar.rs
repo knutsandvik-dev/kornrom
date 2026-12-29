@@ -65,41 +65,10 @@ pub fn validate(json:&str)->Result<String,String>{
     Ok(json.to_owned())
 }
 fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
-    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let pid = std::process::id();
-    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "negative".into());
-    let tmp = path.with_file_name(format!(".{file_name}.tmp-{pid}-{seq}"));
-    use std::io::Write;
-    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)
-        .map_err(|e|format!("Kunne ikke opprette midlertidig fil: {e}"))?;
-    let result=(|| -> Result<(),String> {
-        file.write_all(text.as_bytes()).map_err(|e|e.to_string())?;
-        file.sync_all().map_err(|e|e.to_string())?;
-        drop(file);
-        #[cfg(unix)]
-        {
-            fs::rename(&tmp,&path).map_err(|e|format!("Kunne ikke erstatte sidecar: {e}"))?;
-        }
-        #[cfg(not(unix))]
-        {
-            // Keep old sidecar if replacing fails; Windows rename cannot overwrite.
-            let backup = path.with_file_name(format!(".{file_name}.bak-{pid}-{seq}"));
-            if path.exists() {
-                fs::rename(&path,&backup).map_err(|e|e.to_string())?;
-                if let Err(e)=fs::rename(&tmp,&path) {
-                    let _=fs::rename(&backup,&path);
-                    return Err(format!("Kunne ikke erstatte sidecar: {e}"));
-                }
-                let _=fs::remove_file(backup);
-            } else {
-                fs::rename(&tmp,&path).map_err(|e|e.to_string())?;
-            }
-        }
-        Ok(())
-    })();
-    if result.is_err(){let _=fs::remove_file(tmp);}
-    result
+    // std::fs::rename uses MoveFileExW(MOVEFILE_REPLACE_EXISTING) on Windows, so the shared helper
+    // replaces atomically on every platform without the old non-atomic rename-to-backup dance.
+    crate::fs_atomic::write_atomic(path, text.as_bytes(), None)
+        .map_err(|e| format!("Kunne ikke erstatte sidecar: {e}"))
 }
 #[tauri::command]
 pub async fn load_negative_sidecar(library:State<'_,LibraryState>,file_id:i64)->Result<Option<String>,String>{
