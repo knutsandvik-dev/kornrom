@@ -29,6 +29,7 @@ export interface FilmProfileData {
     r: [number, number][];
     g: [number, number][];
     b: [number, number][];
+    dMax?: { r: number; g: number; b: number };
   };
   /** Schema v2: row-normalized 3x3 spectral dye unmixing matrix (CC BY 4.0 spectra). */
   schemaVersion?: number;
@@ -44,6 +45,11 @@ export interface FilmProfileData {
     sourceFile: string;
     license: string;
     conditionNumber: number;
+    forwardCrossTalk?: readonly [
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+    ];
     note: string;
   };
 }
@@ -55,15 +61,25 @@ export interface NormalizedRoi {
   h: number;
 }
 
+function attachCurveDMax(raw: FilmProfileData): FilmProfileData {
+  return {
+    ...raw,
+    invDLogE: {
+      ...raw.invDLogE,
+      dMax: { r: raw.dMax.r, g: raw.dMax.g, b: raw.dMax.b },
+    },
+  };
+}
+
 export const VERIFIED_FILM_PROFILES: readonly FilmProfileData[] = [
-  ultramax400 as unknown as FilmProfileData,
-  portra400 as unknown as FilmProfileData,
-  portra160 as unknown as FilmProfileData,
-  portra800 as unknown as FilmProfileData,
-  gold200 as unknown as FilmProfileData,
-  ektar100 as unknown as FilmProfileData,
-  superia400 as unknown as FilmProfileData,
-  vision3_250d as unknown as FilmProfileData,
+  attachCurveDMax(ultramax400 as unknown as FilmProfileData),
+  attachCurveDMax(portra400 as unknown as FilmProfileData),
+  attachCurveDMax(portra160 as unknown as FilmProfileData),
+  attachCurveDMax(portra800 as unknown as FilmProfileData),
+  attachCurveDMax(gold200 as unknown as FilmProfileData),
+  attachCurveDMax(ektar100 as unknown as FilmProfileData),
+  attachCurveDMax(superia400 as unknown as FilmProfileData),
+  attachCurveDMax(vision3_250d as unknown as FilmProfileData),
 ];
 
 const PROFILE_BY_PRESET = new Map<string, FilmProfileData>(
@@ -118,6 +134,43 @@ export function lookupLogExposure(curve: readonly [number, number][], netDensity
   const dx = p1[0] - p0[0];
   const t = dx > 1e-6 ? Math.max(0, Math.min(1, (netDensity - p0[0]) / dx)) : 0;
   return p0[1] + (p1[1] - p0[1]) * t;
+}
+
+/** Allokeringsfri Float32Array-variant av `lookupLogExposure` for tette pikselløkker (eksakt samme matematikk). */
+export function lookupLogExposureFlat(curveD: Float32Array, curveH: Float32Array, netDensity: number): number {
+  const n = curveD.length;
+  if (n === 0) return netDensity > 0 ? netDensity : 0;
+  const dFirst = curveD[0]!;
+  if (netDensity <= dFirst) return curveH[0]!;
+  const dLast = curveD[n - 1]!;
+  const hLast = curveH[n - 1]!;
+  if (netDensity >= dLast) {
+    if (n >= 2) {
+      const dx = dLast - curveD[n - 2]!;
+      const slope = dx > 1e-5 ? (hLast - curveH[n - 2]!) / dx : 1;
+      const clampedSlope = slope < 0.5 ? 0.5 : slope > 4 ? 4 : slope;
+      const extra = (netDensity - dLast) * clampedSlope;
+      return hLast + (extra < 1.5 ? extra : 1.5);
+    }
+    return hLast;
+  }
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (curveD[mid]! <= netDensity) lo = mid;
+    else hi = mid;
+  }
+  const d0 = curveD[lo]!;
+  const h0 = curveH[lo]!;
+  const dx = curveD[hi]! - d0;
+  let t = 0;
+  if (dx > 1e-6) {
+    t = (netDensity - d0) / dx;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+  }
+  return h0 + (curveH[hi]! - h0) * t;
 }
 
 function percentile(sorted: readonly number[], p: number): number {

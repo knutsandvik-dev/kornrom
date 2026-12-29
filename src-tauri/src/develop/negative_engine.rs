@@ -6,14 +6,46 @@
 
 use rayon::prelude::*;
 use serde::Deserialize;
+use std::sync::OnceLock;
 
 const D_MAX: f32 = 4.0;
 const NEG_INV_LN10: f32 = -std::f32::consts::LOG10_E;
 const LOG_SPAN: f32 = 0.96;
 const MID_TARGET_LIN: f32 = 0.215;
-const BLACK_TOE: f32 = 0.008;
+pub const BLACK_TOE: f32 = 0.0008;
 const SHOULDER: f32 = 0.70;
 const SHOULDER_SPAN: f32 = 1.0 - SHOULDER;
+const SRGB_TOE: f32 = 0.0031308;
+const SRGB_LUT_N: usize = 8192;
+const SRGB_INV_SPAN: f32 = (SRGB_LUT_N - 1) as f32 / (1.0 - SRGB_TOE);
+
+fn log10_u16_lut() -> &'static [f32; 65536] {
+    static LUT: OnceLock<Box<[f32; 65536]>> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut lut = vec![0.0f32; 65536];
+        // Index 0 corresponds to 0 / 65535 -> log10 = -inf; -100.0 ensures (log10_base - lut[0]) clamps cleanly to D_MAX (4.0).
+        lut[0] = -100.0;
+        for (i, slot) in lut.iter_mut().enumerate().skip(1) {
+            *slot = ((i as f64) / 65535.0).log10() as f32;
+        }
+        lut.into_boxed_slice().try_into().expect("65536 log10 LUT")
+    })
+}
+
+fn srgb_oetf_lut() -> &'static [f32; SRGB_LUT_N] {
+    static LUT: OnceLock<Box<[f32; SRGB_LUT_N]>> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut lut = vec![0.0f32; SRGB_LUT_N];
+        let denom = (SRGB_LUT_N - 1) as f64;
+        let toe = SRGB_TOE as f64;
+        let span = 1.0 - toe;
+        for (i, slot) in lut.iter_mut().enumerate() {
+            let x = toe + (i as f64 / denom) * span;
+            *slot = (1.055 * x.powf(1.0 / 2.4) - 0.055) as f32;
+        }
+        lut.into_boxed_slice().try_into().expect("8192 sRGB LUT")
+    })
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,12 +64,31 @@ pub struct NeutralPointPair {
     pub light_linear: [f32; 3],
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub enum CurveDMax {
+    Named { r: f32, g: f32, b: f32 },
+    Array([f32; 3]),
+}
+
+impl CurveDMax {
+    #[inline]
+    pub fn to_array(self) -> [f32; 3] {
+        match self {
+            Self::Named { r, g, b } => [r, g, b],
+            Self::Array(arr) => arr,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvDLogECurves {
     pub r: Vec<[f32; 2]>,
     pub g: Vec<[f32; 2]>,
     pub b: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub d_max: Option<CurveDMax>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -69,20 +120,27 @@ pub struct PhysicsParams {
 }
 
 fn lookup_log_exposure(curve: &[[f32; 2]], d: f32) -> f32 {
-    if curve.is_empty() {
-        return d;
+    let n = curve.len();
+    if n == 0 {
+        return d.max(0.0);
     }
     if d <= curve[0][0] {
         return curve[0][1];
     }
-    let last = curve.len() - 1;
-    if d >= curve[last][0] {
-        return curve[last][1];
+    let last = curve[n - 1];
+    if d >= last[0] {
+        if n >= 2 {
+            let prev = curve[n - 2];
+            let dx = last[0] - prev[0];
+            let slope = if dx > 1e-5 { (last[1] - prev[1]) / dx } else { 1.0 };
+            return last[1] + ((d - last[0]) * slope.clamp(0.5, 4.0)).min(1.5);
+        }
+        return last[1];
     }
     let mut lo = 0usize;
-    let mut hi = last;
+    let mut hi = n - 1;
     while hi - lo > 1 {
-        let mid = (lo + hi) / 2;
+        let mid = (lo + hi) >> 1;
         if curve[mid][0] <= d {
             lo = mid;
         } else {
@@ -91,8 +149,9 @@ fn lookup_log_exposure(curve: &[[f32; 2]], d: f32) -> f32 {
     }
     let [d0, h0] = curve[lo];
     let [d1, h1] = curve[hi];
-    let span = (d1 - d0).max(1e-6);
-    h0 + ((d - d0) / span) * (h1 - h0)
+    let dx = d1 - d0;
+    let t = if dx > 1e-6 { ((d - d0) / dx).clamp(0.0, 1.0) } else { 0.0 };
+    h0 + (h1 - h0) * t
 }
 
 #[inline]
@@ -128,8 +187,21 @@ pub fn srgb_to_linear(v: f32) -> f32 {
 
 #[inline]
 pub fn linear_to_srgb(v: f32) -> f32 {
-    let c = v.clamp(0.0, 1.0);
-    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+    if !(v > 0.0) {
+        return 0.0;
+    }
+    if v <= SRGB_TOE {
+        return v * 12.92;
+    }
+    if v >= 1.0 {
+        return 1.0;
+    }
+    let lut = srgb_oetf_lut();
+    let pos = (v - SRGB_TOE) * SRGB_INV_SPAN;
+    let idx = (pos as usize).min(SRGB_LUT_N - 2);
+    let frac = pos - idx as f32;
+    let v0 = lut[idx];
+    v0 + (lut[idx + 1] - v0) * frac
 }
 
 pub fn build_unmix_matrix(strength: f32, stock_unmix: Option<[f32; 9]>) -> [f32; 9] {
@@ -357,20 +429,33 @@ pub fn process_physics_rgb16(
             }
         }
     }
-    let inv_base = [
-        1.0 / (65535.0 * base_lin[0].max(1e-4)),
-        1.0 / (65535.0 * base_lin[1].max(1e-4)),
-        1.0 / (65535.0 * base_lin[2].max(1e-4)),
+    let clean_base = [
+        if base_lin[0].is_finite() { base_lin[0].max(1e-4) } else { 1.0 },
+        if base_lin[1].is_finite() { base_lin[1].max(1e-4) } else { 1.0 },
+        if base_lin[2].is_finite() { base_lin[2].max(1e-4) } else { 1.0 },
     ];
+    let inv_base = [
+        1.0 / (65535.0 * clean_base[0]),
+        1.0 / (65535.0 * clean_base[1]),
+        1.0 / (65535.0 * clean_base[2]),
+    ];
+    let log10_base = [
+        clean_base[0].log10(),
+        clean_base[1].log10(),
+        clean_base[2].log10(),
+    ];
+    let log10_lut = log10_u16_lut();
+    let _ = srgb_oetf_lut(); // warm OnceLock before parallel rayon loop
     let unmix = build_unmix_matrix(params.unmix_strength, params.stock_unmix_matrix);
     let neutral_fit = params
         .neutral_pair
         .as_ref()
-        .and_then(|pair| solve_two_point_neutral(pair, inv_base.map(|v| v * 65535.0), unmix));
+        .and_then(|pair| solve_two_point_neutral(pair, [1.0 / clean_base[0], 1.0 / clean_base[1], 1.0 / clean_base[2]], unmix));
     let requested_bal = if neutral_fit.is_some() { 0.0 } else { params.channel_balance.clamp(0.0, 1.0) };
     let ev = if params.exposure.is_finite() { params.exposure.clamp(-4.0, 4.0) } else { 0.0 };
     let gamma = if params.gamma.is_finite() { params.gamma.clamp(0.4, 2.5) } else { 1.0 };
     let inv_gamma = 1.0 / gamma;
+    let bypass_gamma = (inv_gamma - 1.0).abs() < 1e-6;
     let lin_gain = 2.0_f32.powf(ev);
     let ff_ref = params.flat_field.as_ref();
     let w_denom = (w.saturating_sub(1)).max(1) as f32;
@@ -386,12 +471,20 @@ pub fn process_physics_rgb16(
     };
 
     let read_analytical = |x: u32, y: u32, rgb: &[u16]| -> [f32; 3] {
-        let ff = ff_ref
-            .map(|g| sample_flat_field(g, x as f32 / w_denom, y as f32 / h_denom))
-            .unwrap_or([1.0, 1.0, 1.0]);
-        let r = (((rgb[0] as f32 / ff[0]) * inv_base[0]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
-        let g = (((rgb[1] as f32 / ff[1]) * inv_base[1]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
-        let b = (((rgb[2] as f32 / ff[2]) * inv_base[2]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
+        let (r, g, b) = if let Some(grid) = ff_ref {
+            let ff = sample_flat_field(grid, x as f32 / w_denom, y as f32 / h_denom);
+            (
+                (((rgb[0] as f32 / ff[0]) * inv_base[0]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX),
+                (((rgb[1] as f32 / ff[1]) * inv_base[1]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX),
+                (((rgb[2] as f32 / ff[2]) * inv_base[2]).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX),
+            )
+        } else {
+            (
+                (log10_base[0] - log10_lut[rgb[0] as usize]).clamp(-0.5, D_MAX),
+                (log10_base[1] - log10_lut[rgb[1] as usize]).clamp(-0.5, D_MAX),
+                (log10_base[2] - log10_lut[rgb[2] as usize]).clamp(-0.5, D_MAX),
+            )
+        };
         // Keep signed analytical density through unmix & neutral_fit (matches TS).
         let mut a = [
             unmix[0] * r + unmix[1] * g + unmix[2] * b,
@@ -486,8 +579,21 @@ pub fn process_physics_rgb16(
         .inv_d_log_e
         .as_ref()
         .filter(|c| c.r.len() >= 2 && c.g.len() >= 2 && c.b.len() >= 2);
+    let pick_d_max = |explicit: Option<f32>, curve: &[[f32; 2]]| -> f32 {
+        match explicit {
+            Some(v) if v.is_finite() && v > 0.0 => v,
+            _ => curve[curve.len() - 1][0],
+        }
+    };
     let d_max_prof = curves_opt
-        .map(|c| [c.r[c.r.len() - 1][0], c.g[c.g.len() - 1][0], c.b[c.b.len() - 1][0]])
+        .map(|c| {
+            let dm = c.d_max.map(CurveDMax::to_array);
+            [
+                pick_d_max(dm.map(|a| a[0]), &c.r),
+                pick_d_max(dm.map(|a| a[1]), &c.g),
+                pick_d_max(dm.map(|a| a[2]), &c.b),
+            ]
+        })
         .unwrap_or([1.8, 1.8, 1.8]);
     let h_bounds = curves_opt.map(|c| {
         let ch = [&c.r[..], &c.g[..], &c.b[..]];
@@ -742,7 +848,14 @@ pub fn process_physics_rgb16(
                 let fin = finish_linear_rgb(lin[0], lin[1], lin[2]);
                 for c in 0..3 {
                     // Apply inv_gamma BEFORE BLACK_TOE so gamma > 1 never lifts black to milky gray.
-                    let gamma_lin = BLACK_TOE + (1.0 - BLACK_TOE) * if fin[c] <= 0.0 { 0.0 } else { fin[c].powf(inv_gamma) };
+                    let curved = if fin[c] <= 0.0 {
+                        0.0
+                    } else if bypass_gamma {
+                        fin[c]
+                    } else {
+                        fin[c].powf(inv_gamma)
+                    };
+                    let gamma_lin = BLACK_TOE + (1.0 - BLACK_TOE) * curved;
                     let mut srgb = linear_to_srgb(gamma_lin);
                     if has_mid_gamma {
                         if let Some(mg) = mid_gamma {
@@ -807,7 +920,8 @@ mod tests {
         let right = (w - 1) as usize * 3;
         let right_lum = (out[right] as u32 + out[right + 1] as u32 + out[right + 2] as u32) / 3;
         assert!(left_lum > 50_000, "left_lum={left_lum}");
-        assert!(right_lum > 3_500 && right_lum < 10_000, "right_lum={right_lum}");
+        // BLACK_TOE = 0.0008 -> linear_to_srgb(0.0008) * 65535 ≈ 677 (~2.64 / 255)
+        assert!(right_lum > 400 && right_lum < 2_000, "right_lum={right_lum}");
         let max_step = (1..w as usize)
             .map(|x| out[x * 3 + 1].abs_diff(out[(x - 1) * 3 + 1]))
             .max()
@@ -908,7 +1022,7 @@ mod tests {
         let g1 = run(1.0);
         let g2 = run(2.0);
         assert!(g1.abs_diff(g2) < 500, "g1={g1} g2={g2}");
-        assert!(g2 < 7000, "g2={g2}");
+        assert!(g2 < 1_500, "g2={g2}");
     }
 
     #[test]
@@ -989,5 +1103,168 @@ mod tests {
         let out_none = process_physics_rgb16(&buf, w, h, &mk("none")).unwrap();
         assert_eq!(out_sampled.len(), buf.len());
         assert_eq!(out_none.len(), buf.len());
+    }
+
+    #[test]
+    fn linear_to_srgb_lut_has_exact_toe_and_sub_half_lsb_max_error_across_u16() {
+        for &c in &[0.0f32, 0.0001, 0.0008, 0.002, 0.0031308] {
+            let diff = (linear_to_srgb(c) - c * 12.92).abs();
+            assert!(diff < 1e-9, "toe mismatch at {c}: diff={diff}");
+        }
+        assert_eq!(linear_to_srgb(-0.5), 0.0);
+        assert_eq!(linear_to_srgb(f32::NAN), 0.0);
+        assert_eq!(linear_to_srgb(1.5), 1.0);
+
+        let mut max_err_lsb = 0.0f64;
+        for i in 0..=65535u32 {
+            let c_f32 = i as f32 / 65535.0;
+            let c = c_f32 as f64;
+            let exact = if c <= 0.0031308 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
+            let approx = linear_to_srgb(c_f32) as f64;
+            let err_lsb = (approx - exact).abs() * 65535.0;
+            if err_lsb > max_err_lsb {
+                max_err_lsb = err_lsb;
+            }
+        }
+        assert!(max_err_lsb < 0.5, "max_err_lsb={max_err_lsb} (>= 0.5 LSB!)");
+    }
+
+    #[test]
+    fn log10_u16_lut_matches_exact_beer_lambert_across_all_65536_steps() {
+        let lut = log10_u16_lut();
+        let base = 0.68f32;
+        let log10_base = base.log10();
+        let inv_base = 1.0 / (65535.0 * base);
+        for i in 0..=65535u32 {
+            let from_lut = (log10_base - lut[i as usize]).clamp(-0.5, D_MAX);
+            let exact = (((i as f32) * inv_base).max(1e-5).ln() * NEG_INV_LN10).clamp(-0.5, D_MAX);
+            assert!(
+                (from_lut - exact).abs() < 1e-5,
+                "step {i}: from_lut={from_lut} exact={exact}"
+            );
+        }
+    }
+
+    #[test]
+    fn lookup_log_exposure_tail_extrapolates_and_honors_explicit_dmax() {
+        let curve = [[0.0f32, 0.0], [0.5, 1.0], [1.0, 2.0], [1.4, 2.8]];
+        assert!((lookup_log_exposure(&curve, -0.2) - 0.0).abs() < 1e-6);
+        assert!((lookup_log_exposure(&curve, 0.75) - 1.5).abs() < 1e-6);
+        // Above tail (1.4), slope = (2.8 - 2.0) / (1.4 - 1.0) = 2.0
+        assert!((lookup_log_exposure(&curve, 1.6) - 3.2).abs() < 1e-5);
+        // Capped at +1.5 above last[1]
+        assert!((lookup_log_exposure(&curve, 10.0) - 4.3).abs() < 1e-5);
+
+        let json_named = r#"{"dMax":{"r":1.75,"g":1.80,"b":1.90},"r":[[0,0],[1.4,2.8]],"g":[[0,0],[1.4,2.8]],"b":[[0,0],[1.4,2.8]]}"#;
+        let parsed: InvDLogECurves = serde_json::from_str(json_named).unwrap();
+        assert_eq!(parsed.d_max.unwrap().to_array(), [1.75, 1.80, 1.90]);
+    }
+
+    #[test]
+    fn matches_cross_language_physics_golden_fixture() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct GoldenParams {
+            film_base_linear: [f32; 3],
+            base_source: Option<String>,
+            exposure: f32,
+            gamma: f32,
+            unmix_strength: f32,
+            stock_unmix_matrix: Option<[f32; 9]>,
+            channel_balance: f32,
+            shades_of_gray_strength: f32,
+            zone_strength: f32,
+            zone_grid: Option<String>,
+            rgb_midtones: Option<[f32; 3]>,
+            inv_d_log_e: Option<InvDLogECurves>,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct GoldenCase {
+            name: String,
+            params: GoldenParams,
+            expected_srgb8: Vec<u8>,
+            #[serde(default)]
+            expected_rgb16: Option<Vec<u16>>,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct GoldenFixture {
+            width: u32,
+            height: u32,
+            input_u16: Vec<u16>,
+            cases: Vec<GoldenCase>,
+        }
+
+        let raw = include_str!("../../../src/negative/__fixtures__/physics_golden.json");
+        let fixture: GoldenFixture = serde_json::from_str(raw).expect("valid physics_golden.json");
+        assert!(fixture.cases.len() >= 4);
+
+        for case in &fixture.cases {
+            let p = &case.params;
+            let params = PhysicsParams {
+                film_base_linear: p.film_base_linear,
+                exposure: p.exposure,
+                gamma: p.gamma,
+                unmix_strength: p.unmix_strength,
+                stock_unmix_matrix: p.stock_unmix_matrix,
+                channel_balance: p.channel_balance,
+                flat_field: None,
+                neutral_pair: None,
+                inv_d_log_e: p.inv_d_log_e.clone(),
+                locked_anchors: None,
+                shades_of_gray_strength: p.shades_of_gray_strength,
+                color_checker_matrix: None,
+                zone_strength: p.zone_strength,
+                zone_grid: p.zone_grid.clone(),
+                base_source: p.base_source.clone(),
+                rgb_midtones: p.rgb_midtones,
+                region: None,
+            };
+            let out16 = process_physics_rgb16(&fixture.input_u16, fixture.width, fixture.height, &params)
+                .unwrap_or_else(|e| panic!("case {} failed: {e}", case.name));
+            assert_eq!(out16.len(), case.expected_srgb8.len());
+
+            let mut max_srgb8_diff = 0i32;
+            let mut max_u16_div257_diff = 0.0f32;
+            for (&u16_val, &exp8) in out16.iter().zip(case.expected_srgb8.iter()) {
+                let srgb8_from_u16 = ((u16_val as u32 + 128) / 257) as i32;
+                max_srgb8_diff = max_srgb8_diff.max((srgb8_from_u16 - exp8 as i32).abs());
+                let diff_f = (u16_val as f32 / 257.0 - exp8 as f32).abs();
+                if diff_f > max_u16_div257_diff {
+                    max_u16_div257_diff = diff_f;
+                }
+            }
+            assert!(
+                max_srgb8_diff <= 1,
+                "case {}: max_srgb8_diff={max_srgb8_diff} > 1",
+                case.name
+            );
+            assert!(
+                max_u16_div257_diff <= 1.0,
+                "case {}: max_u16_div257_diff={max_u16_div257_diff} > 1.0",
+                case.name
+            );
+            if let Some(ref exp16) = case.expected_rgb16 {
+                let mut max_ref16_div257 = 0.0f32;
+                for (&actual, &expected) in out16.iter().zip(exp16.iter()) {
+                    let d = (actual as f32 - expected as f32).abs() / 257.0;
+                    if d > max_ref16_div257 {
+                        max_ref16_div257 = d;
+                    }
+                }
+                assert!(
+                    max_ref16_div257 <= 1.0,
+                    "case {}: max_ref16_div257={max_ref16_div257} > 1.0",
+                    case.name
+                );
+            }
+        }
     }
 }

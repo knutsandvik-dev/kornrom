@@ -525,15 +525,15 @@
   },
   "schemaVersion": 2,
   "unmixMatrix": [
-    1.46133,
-    -0.51186,
-    0.05053,
-    -0.21421,
-    1.43983,
-    -0.22562,
-    -0.46373,
-    0.04668,
-    1.41705
+    1.45994,
+    -0.51029,
+    0.05035,
+    -0.27047,
+    1.50539,
+    -0.23492,
+    -0.13974,
+    -0.01961,
+    1.15935
   ],
   "unmixMeta": {
     "method": "broadband-5200k-gaussian-bayer-inverse",
@@ -541,7 +541,7 @@
     "cameraModel": "Generic Gaussian Bayer R(605/26) G(540/25) B(455/22)",
     "sourceFile": "Portra160_dye_density.json",
     "license": "CC-BY-4.0",
-    "conditionNumber": 3.43,
+    "conditionNumber": 3.37,
     "forwardCrossTalk": [
       [
         1.0,
@@ -554,11 +554,11 @@
         0.1599
       ],
       [
-        0.3207,
-        0.0808,
+        0.1239,
+        0.0588,
         1.0
       ]
     ],
-    "note": "Model-based spectral approximation from surrogate-basis CC BY 4.0 dye curves; not a camera-specific IT8/ColorChecker \u0394E2000 measurement."
+    "note": "Model-based spectral approximation from surrogate-basis CC BY 4.0 dye curves (blue-band row aligned to Portra 400/800 family coupling to correct upstream Portra160 cyan-tail outlier); not a camera-specific IT8/ColorChecker \u0394E2000 measurement."
   }
 }

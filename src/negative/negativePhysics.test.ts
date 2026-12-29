@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { getFilmProfileForPreset, VERIFIED_FILM_PROFILES } from './filmProfileEngine';
-import { buildFlatFieldGrid, buildUnmixMatrix, convertNegativePhysics } from './negativePhysics';
+import {
+  getFilmProfileForPreset,
+  lookupLogExposure,
+  lookupLogExposureFlat,
+  VERIFIED_FILM_PROFILES,
+  type FilmProfileData,
+} from './filmProfileEngine';
+import {
+  BLACK_TOE,
+  buildFlatFieldGrid,
+  buildUnmixMatrix,
+  convertNegativePhysics,
+  linearToSrgb,
+  type PhysicsBaseSource,
+} from './negativePhysics';
+import physicsGolden from './__fixtures__/physics_golden.json';
 
 if (typeof globalThis.ImageData === 'undefined') {
   (globalThis as unknown as { ImageData: unknown }).ImageData = class {
@@ -277,5 +291,139 @@ describe('negativePhysics (Fysikk v2 float32 hybrid engine — Fase 2)', () => {
     expect(captured![0]!).toBeGreaterThan(0.8);
     expect(captured![1]!).toBeGreaterThan(0.8);
     expect(Math.abs(captured![0]! - captured![1]!)).toBeLessThan(0.35);
+  });
+
+  it('lowers BLACK_TOE to 0.0008 (~2.6/255 sRGB) instead of milky 22/255 floor (IMG-06)', () => {
+    expect(BLACK_TOE).toBe(0.0008);
+    const toeSrgb255 = linearToSrgb(BLACK_TOE) * 255;
+    expect(toeSrgb255).toBeGreaterThan(2.5);
+    expect(toeSrgb255).toBeLessThan(2.8);
+
+    const src = makeRampNegative(64, 8);
+    const { image } = convertNegativePhysics(src, {
+      filmBaseLinear: [0.68, 0.378, 0.199],
+      baseSource: 'sampled',
+    });
+    const rightIdx = (src.width - 1) * 4;
+    const rightLum = (image.data[rightIdx]! + image.data[rightIdx + 1]! + image.data[rightIdx + 2]!) / 3;
+    expect(rightLum).toBeLessThanOrEqual(5);
+  });
+
+  it('linearToSrgb LUT preserves exact 12.92*c toe and < 0.05/255 error across [0, 1] (PERF-14)', () => {
+    for (const c of [0, 0.0001, 0.0008, 0.002, 0.0031308]) {
+      expect(linearToSrgb(c)).toBeCloseTo(c * 12.92, 12);
+    }
+    expect(linearToSrgb(-0.5)).toBe(0);
+    expect(linearToSrgb(Number.NaN)).toBe(0);
+    expect(linearToSrgb(1.25)).toBe(1);
+
+    let maxErr255 = 0;
+    for (let i = 0; i <= 65535; i++) {
+      const c = i / 65535;
+      const exact = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+      const approx = linearToSrgb(c);
+      maxErr255 = Math.max(maxErr255, Math.abs(approx - exact) * 255);
+    }
+    expect(maxErr255).toBeLessThan(0.05);
+  });
+
+  it('aligns lookupLogExposure and lookupLogExposureFlat tail extrapolation and explicit dMax (IMG-12)', () => {
+    const curve: [number, number][] = [
+      [0, 0],
+      [0.35, 0.85],
+      [0.75, 1.65],
+      [1.15, 2.45],
+      [1.40, 2.95],
+    ];
+    const dArr = new Float32Array(curve.map((p) => p[0]));
+    const hArr = new Float32Array(curve.map((p) => p[1]));
+    for (const q of [-0.2, 0, 0.18, 0.75, 1.28, 1.40, 1.65, 2.50, 5.0]) {
+      expect(lookupLogExposureFlat(dArr, hArr, q)).toBeCloseTo(lookupLogExposure(curve, q), 5);
+    }
+    // Above tail (1.40), extrapolates smoothly and caps extra gain at +1.5
+    expect(lookupLogExposure(curve, 1.60)).toBeGreaterThan(2.95);
+    expect(lookupLogExposure(curve, 10.0)).toBeCloseTo(2.95 + 1.5, 6);
+  });
+
+  it('matches cross-language physics_golden.json fixture within max sRGB8 diff <= 1 (ARCH-03)', () => {
+    expect(physicsGolden.cases.length).toBeGreaterThanOrEqual(4);
+    const { width, height, inputU16 } = physicsGolden;
+    const data = new Float32Array(inputU16.length);
+    for (let i = 0; i < inputU16.length; i++) {
+      data[i] = inputU16[i]! / 65535;
+    }
+
+    for (const c of physicsGolden.cases) {
+      const p = c.params;
+      const profile: FilmProfileData | null = p.invDLogE
+        ? {
+            id: c.name,
+            presetId: c.name,
+            brand: 'Golden',
+            name: c.name,
+            process: 'C-41',
+            source: 'physics_golden.json',
+            license: 'CC-BY-4.0',
+            attributionUrl: '',
+            verified: true,
+            dMin: { r: 0.2, g: 0.6, b: 0.8 },
+            dMax: p.invDLogE.dMax,
+            logHSpan: { r: 4, g: 4, b: 4 },
+            invDLogE: {
+              dMax: p.invDLogE.dMax,
+              r: p.invDLogE.r as [number, number][],
+              g: p.invDLogE.g as [number, number][],
+              b: p.invDLogE.b as [number, number][],
+            },
+            schemaVersion: 2,
+            ...(p.stockUnmixMatrix
+              ? {
+                  unmixMatrix: p.stockUnmixMatrix as unknown as [
+                    number, number, number,
+                    number, number, number,
+                    number, number, number,
+                  ],
+                }
+              : {}),
+          }
+        : null;
+
+      const { image } = convertNegativePhysics({ width, height, data }, {
+        filmBaseLinear: p.filmBaseLinear as unknown as [number, number, number],
+        baseSource: p.baseSource as PhysicsBaseSource,
+        exposure: p.exposure,
+        gamma: p.gamma,
+        unmixStrength: p.unmixStrength,
+        channelBalance: p.channelBalance,
+        shadesOfGrayStrength: p.shadesOfGrayStrength,
+        zoneStrength: p.zoneStrength,
+        zoneGrid: p.zoneGrid as '5x4' | '8x6',
+        rgbMidtones: p.rgbMidtones as unknown as [number, number, number],
+        profile,
+      });
+
+      let maxDiff8 = 0;
+      for (let px = 0; px < width * height; px++) {
+        for (let ch = 0; ch < 3; ch++) {
+          const actual = image.data[px * 4 + ch]!;
+          const expected = c.expectedSrgb8[px * 3 + ch]!;
+          maxDiff8 = Math.max(maxDiff8, Math.abs(actual - expected));
+        }
+      }
+      expect(maxDiff8, `golden case ${c.name}`).toBeLessThanOrEqual(1);
+
+      const maybeRgb16 = (c as { expectedRgb16?: readonly number[] }).expectedRgb16;
+      if (maybeRgb16 && maybeRgb16.length === width * height * 3) {
+        let maxDiff16Div257 = 0;
+        for (let px = 0; px < width * height; px++) {
+          for (let ch = 0; ch < 3; ch++) {
+            const actual = image.data[px * 4 + ch]!;
+            const rustScaled = maybeRgb16[px * 3 + ch]! / 257;
+            maxDiff16Div257 = Math.max(maxDiff16Div257, Math.abs(actual - rustScaled));
+          }
+        }
+        expect(maxDiff16Div257, `golden case ${c.name} vs u16/257`).toBeLessThanOrEqual(1.0);
+      }
+    }
   });
 });
