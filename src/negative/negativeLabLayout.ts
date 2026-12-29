@@ -3,6 +3,78 @@ import './negativeLabLayout.css';
 import { t } from '../i18n';
 import { createHelpBadge } from '../ui/helpDialog';
 
+export type NegativeActionSlot = 'left' | 'right' | 'more';
+
+/** UX-03: canonical slot per `data-neg-action` (used when a button has an action but no explicit `data-neg-slot`). */
+export const NEG_ACTION_SLOTS: Readonly<Record<string, NegativeActionSlot>> = Object.freeze({
+  measureBase: 'left',
+  smartConvert: 'left',
+  toggleView: 'left',
+  exportPng: 'right',
+  saveCopy: 'right',
+  openInEditor: 'right',
+  close: 'right',
+  exportPair: 'more',
+  openDemo: 'more',
+  convertPos: 'more',
+  copyAll: 'more',
+  copyBaseRoll: 'more',
+  resetAll: 'more',
+  resetAdjustments: 'more',
+  undoReset: 'more',
+  defaultView: 'more',
+});
+
+/** Stable right-side order (unchanged from v4.6A): Lagre kopi i bibliotek · Eksporter PNG · Åpne i Rediger · Lukk. */
+const RIGHT_RANK: Readonly<Record<string, number>> = Object.freeze({ saveCopy: 0, exportPng: 1, openInEditor: 2, close: 3 });
+
+/**
+ * UX-03: Classifies a Negative Lab action button. Routes primarily by `data-neg-slot`, then by
+ * `data-neg-action`; only unannotated nodes fall back to (translated) label matching.
+ */
+export function classifyNegativeActionButton(btn: HTMLButtonElement): NegativeActionSlot {
+  const explicitSlot = btn.dataset.negSlot;
+  const action = btn.dataset.negAction;
+  if (action === 'exportPng') btn.classList.add('is-primary');
+  if (explicitSlot === 'left' || explicitSlot === 'right' || explicitSlot === 'more') return explicitSlot;
+  if (action && NEG_ACTION_SLOTS[action]) return NEG_ACTION_SLOTS[action]!;
+  if (action) return 'more';
+  // Safe fallback for unannotated buttons (legacy / third-party additions).
+  const txt = (btn.textContent ?? '').trim().toLowerCase();
+  const is = (key: Parameters<typeof t>[0]) => txt === t(key).trim().toLowerCase();
+  const starts = (key: Parameters<typeof t>[0]) => txt.startsWith(t(key).trim().toLowerCase());
+  if (is('neg.exportPng') || txt === 'eksporter png' || txt === 'export png') {
+    btn.classList.add('is-primary');
+    return 'right';
+  }
+  if (
+    is('neg.close') || txt === 'lukk' || txt === 'close' ||
+    is('neg.saveCopy') || txt === 'lagre kopi i bibliotek' || txt === 'save copy to library' ||
+    is('neg.openInEditor') || txt === 'åpne i rediger' || txt === 'open in develop'
+  ) return 'right';
+  if (
+    starts('neg.measureBase') || txt.startsWith('mål filmbase') || txt.startsWith('sample film base') ||
+    starts('neg.measureCancel') || txt.startsWith('avbryt måling') || txt.startsWith('cancel sampling') ||
+    starts('neg.viewPos') || txt.startsWith('vis positiv') || txt.startsWith('show positive') ||
+    starts('neg.viewOrig') || txt.startsWith('vis originalnegativ') || txt.startsWith('show original negative') ||
+    starts('neg.smartConvert') || txt.startsWith('smart konvertering') || txt.startsWith('smart convert')
+  ) {
+    return 'left';
+  }
+  return 'more';
+}
+
+/** Rank used to keep a stable order in the right action group (dataset first, label fallback). */
+export function rankNegativeRightAction(btn: HTMLButtonElement): number {
+  const act = btn.dataset.negAction;
+  if (act && act in RIGHT_RANK) return RIGHT_RANK[act]!;
+  const txt = (btn.textContent ?? '').toLowerCase();
+  if (txt.includes('lagre kopi') || txt.includes('save copy')) return 0;
+  if (txt.includes('eksporter png') || txt.includes('export png')) return 1;
+  if (txt.includes('rediger') || txt.includes('develop')) return 2;
+  return 3;
+}
+
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   baseStatus?: HTMLElement;
   presets?: HTMLElement;
@@ -210,35 +282,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   toolbarLabel.textContent = t('mode.negative');
   leftGroup.append(toolbarLabel);
 
-  const classifyButton = (btn: HTMLButtonElement): 'left' | 'right' | 'more' => {
-    const explicitSlot = btn.dataset.negSlot;
-    if (explicitSlot === 'left' || explicitSlot === 'right' || explicitSlot === 'more') {
-      if (btn.dataset.negAction === 'exportPng') btn.classList.add('is-primary');
-      return explicitSlot;
-    }
-    const txt = (btn.textContent ?? '').trim().toLowerCase();
-    const is = (key: Parameters<typeof t>[0]) => txt === t(key).trim().toLowerCase();
-    const starts = (key: Parameters<typeof t>[0]) => txt.startsWith(t(key).trim().toLowerCase());
-    if (is('neg.exportPng') || txt === 'eksporter png' || txt === 'export png') {
-      btn.classList.add('is-primary');
-      return 'right';
-    }
-    if (
-      is('neg.close') || txt === 'lukk' || txt === 'close' ||
-      is('neg.saveCopy') || txt === 'lagre kopi i bibliotek' || txt === 'save copy to library' ||
-      is('neg.openInEditor') || txt === 'åpne i rediger' || txt === 'open in develop'
-    ) return 'right';
-    if (
-      starts('neg.measureBase') || txt.startsWith('mål filmbase') || txt.startsWith('sample film base') ||
-      starts('neg.measureCancel') || txt.startsWith('avbryt måling') || txt.startsWith('cancel sampling') ||
-      starts('neg.viewPos') || txt.startsWith('vis positiv') || txt.startsWith('show positive') ||
-      starts('neg.viewOrig') || txt.startsWith('vis originalnegativ') || txt.startsWith('show original negative') ||
-      starts('neg.smartConvert') || txt.startsWith('smart konvertering') || txt.startsWith('smart convert')
-    ) {
-      return 'left';
-    }
-    return 'more';
-  };
+  const classifyButton = classifyNegativeActionButton;
 
   const arrangeActions = (): void => {
     const nodes = Array.from(sections.actions.children).filter(
@@ -249,7 +293,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     const leftBtns: HTMLButtonElement[] = [];
     const rightBtns: HTMLButtonElement[] = [];
     for (const node of nodes) {
-      if (node instanceof HTMLOutputElement) {
+      if (node instanceof HTMLOutputElement || (node instanceof HTMLElement && node.dataset.negSlot === 'status')) {
         statusOut = node;
       } else if (node instanceof HTMLButtonElement) {
         const slot = classifyButton(node);
@@ -260,21 +304,9 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     }
     for (const b of leftBtns) leftGroup.append(b);
     if (!leftGroup.contains(moreWrap)) leftGroup.append(moreWrap);
-    // Stabil rekkefølge til høyre: status · Lagre kopi i bibliotek · Eksporter PNG · Lukk
+    // Stabil rekkefølge til høyre: status · Lagre kopi i bibliotek · Eksporter PNG · Åpne i Rediger · Lukk
     if (statusOut) rightGroup.append(statusOut);
-    rightBtns.sort((a, b) => {
-      const rank = (btn: HTMLButtonElement) => {
-        const act = btn.dataset.negAction;
-        if (act === 'saveCopy') return 0;
-        if (act === 'exportPng') return 1;
-        if (act === 'close') return 2;
-        const txt = (btn.textContent ?? '').toLowerCase();
-        if (txt.includes('lagre kopi') || txt.includes('save copy')) return 0;
-        if (txt.includes('eksporter png') || txt.includes('export png')) return 1;
-        return 2;
-      };
-      return rank(a) - rank(b);
-    });
+    rightBtns.sort((a, b) => rankNegativeRightAction(a) - rankNegativeRightAction(b));
     for (const b of rightBtns) rightGroup.append(b);
     if (!sections.actions.contains(leftGroup)) sections.actions.append(leftGroup, rightGroup);
   };
@@ -286,6 +318,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
       if (b.dataset.negAction && actions.includes(b.dataset.negAction)) return b;
     }
     for (const b of btns) {
+      if (b.dataset.negAction) continue; // annotated buttons never fall back to label matching
       const txt = (b.textContent ?? '').trim().toLowerCase();
       if (keys.some((k) => txt.startsWith(t(k).trim().toLowerCase())) || fallbacks.some((f) => txt.startsWith(f))) {
         return b;

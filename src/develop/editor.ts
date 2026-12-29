@@ -63,8 +63,9 @@ import { computeAutoTone, decodeF16 } from "./autoTone";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
 import type { ExportWriteResult } from "../api";
 
-/** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse). */
-const PREVIEW_SIZE = 2048;
+/** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse).
+ *  PERF-07: Negativlab bruker samme størrelse (`NEGATIVE_PREVIEW_SIZE`) slik at PreviewLoader-cachen deles. */
+export const PREVIEW_SIZE = 2048;
 /**
  * Rekkefølgen her ER fargepipelinen:
  * a WB → b eksponering → c høylys/skygger → d tonekurve → d2 preset-kurve → e metning/vibrance
@@ -1130,6 +1131,9 @@ export class Editor {
   private commit(updatePanel = false): void {
     if (!this.restoring) this.history.touched();
     if (updatePanel) this.panel.setValues(this.settings);
+    // UX-12: lokale masker / flekkfjerning / skjulte glidere endres uten full panel-oppdatering –
+    // hold «Avansert · N»-merket i Enkel-modus synkront med faktiske redigeringer.
+    else this.panel.syncHiddenEdits(this.settings);
     this.crop?.sync();
     this.local?.sync();
     this.spotHeal?.sync();

@@ -182,8 +182,15 @@ export function isRawNegativeFileName(fileName: string): boolean {
 }
 export const FAST_PREVIEW_MAX_SIDE = 960;
 export const FAST_SETTLE_MS = 140;
+/**
+ * PERF-07: Negative Lab preview long edge. Must equal `PREVIEW_SIZE` in `develop/editor.ts` (2048) so
+ * switching Editor <-> Negative Lab hits the Rust `PreviewLoader` cache (same fileId/maxSize/raw params)
+ * instead of decoding the RAW twice. 2048 still lets LibRaw use half-size decoding on 16+ MP RAWs.
+ */
+export const NEGATIVE_PREVIEW_SIZE = 2048;
 
 const FAST_SRGB_LUT_N = 4096;
+/** PERF-12: module-scope linear -> 8-bit sRGB LUT shared by preview decode, full-res copy and fast preview. */
 const FAST_SRGB_LUT = (() => {
   const lut = new Uint8Array(FAST_SRGB_LUT_N);
   for (let k = 0; k < FAST_SRGB_LUT_N; k++) {
@@ -194,13 +201,43 @@ const FAST_SRGB_LUT = (() => {
   return lut;
 })();
 
+/** PERF-12: decodes a KRP1 half-float preview into linear Float32 RGB + 8-bit sRGB in one pass using the module LUT. */
+export function decodeHalfFloatPreview(
+  pixels: ArrayLike<number>,
+  width: number,
+  height: number,
+): { lin: Float32Array; bytes: Uint8ClampedArray<ArrayBuffer> } {
+  const n = width * height;
+  const lin = new Float32Array(n * 3);
+  const bytes = new Uint8ClampedArray(n * 4);
+  const lut = FAST_SRGB_LUT;
+  const top = FAST_SRGB_LUT_N - 1;
+  for (let i = 0; i < n; i++) {
+    const si = i * 4, li = i * 3;
+    for (let c = 0; c < 3; c++) {
+      const v = float16ToNumber(pixels[si + c]!);
+      if (Number.isFinite(v) && v > 0) {
+        lin[li + c] = v;
+        bytes[si + c] = lut[v >= 1 ? top : (v * top + 0.5) | 0]!;
+      }
+    }
+    bytes[si + 3] = 255;
+  }
+  return { lin, bytes };
+}
+
+/** Exposes the shared module-scope sRGB LUT (identity-stable across calls) for tests. */
+export function getSharedSrgbLut(): Uint8Array {
+  return FAST_SRGB_LUT;
+}
+
 function makeImageDataCompat(data: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): ImageData {
   if (typeof ImageData !== 'undefined') return new ImageData(data, width, height);
   return { data, width, height, colorSpace: 'srgb' } as unknown as ImageData;
 }
 
 /**
- * Downsamples loaded full preview buffers (~2400px) once per image into a ~960px max-side
+ * Downsamples loaded full preview buffers (~2048px) once per image into a ~960px max-side
  * linear + sRGB cache used during continuous slider drag (`PERF-14`).
  * Returns `null` when the image already fits within `maxSide`.
  */
@@ -1532,6 +1569,7 @@ dialog.addEventListener('keydown', ev => {
 });
 const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = t('neg.resetBase');
+  reset.dataset.negAction = 'resetBase';
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = t('neg.exportPng'); exportButton.disabled = true;
   exportButton.dataset.negSlot = 'right';
   exportButton.dataset.negAction = 'exportPng';
@@ -1586,10 +1624,13 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   let sidecarEnabled = false;
   let sidecarLoadError: unknown = null;
   const sidecarStatus = document.createElement('output');
+  sidecarStatus.dataset.negSlot = 'status';
   sidecarStatus.setAttribute('aria-live', 'polite');
   sidecarStatus.textContent = t('neg.sidecarNone');
   const copyAll = document.createElement('button'); copyAll.type = 'button';
   copyAll.textContent = t('neg.copyAll');
+  copyAll.dataset.negSlot = 'more';
+  copyAll.dataset.negAction = 'copyAll';
   const negativeViewButton = document.createElement('button');
   negativeViewButton.type = 'button';
   negativeViewButton.dataset.negSlot = 'left';
@@ -1606,25 +1647,35 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   // KR-SMARTBASE-V6: propose robust film-base from both long film windows.
   const autoBaseV6Button = document.createElement('button');
   autoBaseV6Button.type = 'button';
+  autoBaseV6Button.dataset.negAction = 'autoBase';
   autoBaseV6Button.textContent = t('neg.autoBase');
   const diagnoseBaseButton = document.createElement('button');
   diagnoseBaseButton.type = 'button';
+  diagnoseBaseButton.dataset.negAction = 'diagnoseBase';
   diagnoseBaseButton.textContent = t('neg.diagnoseBase');
   const negativeResetButton = document.createElement('button');
   negativeResetButton.type = 'button';
+  negativeResetButton.dataset.negAction = 'resetToNeg';
   negativeResetButton.textContent = t('neg.resetToNeg');
   const averageButton = document.createElement('button');
   averageButton.type = 'button';
+  averageButton.dataset.negAction = 'averageBase';
   averageButton.textContent = t('neg.average');
   const resetAll = document.createElement('button'); resetAll.type = 'button';
+  resetAll.dataset.negSlot = 'more';
+  resetAll.dataset.negAction = 'resetAll';
   resetAll.textContent = t('neg.resetAll');
   resetAll.title = t('neg.resetAllTip');
   // KORNROM-RESET-KEEP-BASE-V1
   const resetAdjustments = document.createElement('button');
   resetAdjustments.type = 'button';
+  resetAdjustments.dataset.negSlot = 'more';
+  resetAdjustments.dataset.negAction = 'resetAdjustments';
   resetAdjustments.textContent = t('neg.resetAdj');
   resetAdjustments.title = t('neg.resetAdjTip');
   const undoReset = document.createElement('button'); undoReset.type = 'button';
+  undoReset.dataset.negSlot = 'more';
+  undoReset.dataset.negAction = 'undoReset';
   undoReset.textContent = t('neg.undoReset'); undoReset.disabled = true;
   // KR-SMART-CONVERT-V1: one transaction; V6 + frame geometry + UltraMax.
   const smartConvertButton = document.createElement('button');
@@ -3223,6 +3274,8 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
   // KR-ROLL-BASE-V2: Scoped by roll + baseClass compatibility (plus legacy mirror).
   const copyBaseOnly = document.createElement('button');
   copyBaseOnly.type = 'button'; copyBaseOnly.textContent = t('neg.copyBaseRoll');
+  copyBaseOnly.dataset.negSlot = 'more';
+  copyBaseOnly.dataset.negAction = 'copyBaseRoll';
   copyBaseOnly.addEventListener('click', () => {
     if (!source || (activeBaseSource === 'none' && base.every(v => v === 255))) { status.textContent = t('neg.measureManualFirst'); return; }
     copyScopedRollFilmBase({
@@ -3752,7 +3805,7 @@ renderHealOverlay();
     }
     saveGuard.markEdited();
   }
-  // Catalog library item (RAW or raster TIFF/JPEG/PNG/WebP): show quick placeholder while decoding 2400px linear KRP1 preview.
+  // Catalog library item (RAW or raster TIFF/JPEG/PNG/WebP): show quick placeholder while decoding 2048px linear KRP1 preview.
   if (raw) {
     const isRawFile = isRawNegativeFileName(raw.fileName);
     input.hidden = true;
@@ -3811,42 +3864,19 @@ renderHealOverlay();
             bmp.close();
           }
         })
-        .catch(() => { /* valgfri miniatyr-plassholder mens 2400px raster dekodes */ });
+        .catch(() => { /* valgfri miniatyr-plassholder mens 2048px raster dekodes */ });
     }
 
     void (async () => {
       try {
-        // 2400 px lets LibRaw use half-size decoding for 16 MP Fujifilm RAF (4934 -> 2467), Canon 60D (5184 -> 2592), 5D II (5634 -> 2817), and 24+ MP RAWs (~20x faster on RAF).
-        const decoded = parsePreview(await api.loadPreview(raw.fileId, 2400));
+        // PERF-07: same 2048 px size as the editor (PREVIEW_SIZE) -> shared PreviewLoader cache hit, no duplicate RAW decode.
+        // 2048 px still lets LibRaw use half-size decoding for 16 MP Fujifilm RAF (4934 -> 2467), Canon 60D, 5D II and 24+ MP RAWs.
+        const decoded = parsePreview(await api.loadPreview(raw.fileId, NEGATIVE_PREVIEW_SIZE));
         if (!dialog.open) return;
         const width = decoded.width, height = decoded.height;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error(t('neg.badSize'));
-        // Single pass: decode each half-float once into both linear Float32 RGB and 8-bit sRGB (via LUT).
-        const pixels = decoded.data;
-        const n = width * height;
-        const lin = new Float32Array(n * 3);
-        const bytes = new Uint8ClampedArray(n * 4);
-        const SRGB_N = 4096;
-        const srgbLut = new Uint8Array(SRGB_N);
-        for (let k = 0; k < SRGB_N; k++) {
-          const linear = k / (SRGB_N - 1);
-          const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
-          srgbLut[k] = Math.round(srgb * 255);
-        }
-        for (let i = 0; i < n; i++) {
-          const si = i * 4, li = i * 3;
-          for (let c = 0; c < 3; c++) {
-            const v = float16ToNumber(pixels[si + c]);
-            if (Number.isFinite(v) && v > 0) {
-              lin[li + c] = v;
-              bytes[si + c] = srgbLut[v >= 1 ? SRGB_N - 1 : (v * (SRGB_N - 1) + 0.5) | 0];
-            } else {
-              lin[li + c] = 0;
-              bytes[si + c] = 0;
-            }
-          }
-          bytes[si + 3] = 255;
-        }
+        // Single pass: decode each half-float once into both linear Float32 RGB and 8-bit sRGB (module-scope LUT, PERF-12).
+        const { lin, bytes } = decodeHalfFloatPreview(decoded.data, width, height);
         rawLinear = { width, height, data: lin };
         canvas.width = width; canvas.height = height;
         source = new ImageData(bytes, width, height);
@@ -4608,6 +4638,8 @@ canvas.addEventListener('click', ev => {
   });
   const allNegativeButton = document.createElement('button');
 allNegativeButton.type = 'button';
+allNegativeButton.dataset.negSlot = 'more';
+allNegativeButton.dataset.negAction = 'defaultView';
 const updateDefaultViewLabel = () => {
   const isNeg = localStorage.getItem(defaultNegativeKey) === '1';
   allNegativeButton.textContent = isNeg ? t('neg.allOpenPos') : t('neg.allOpenNeg');
@@ -4866,28 +4898,7 @@ negativeViewButton.addEventListener('click', () => {
       }
       onProgress?.(28, t('neg.saveQ.converting'));
       await yieldFrame();
-      const n = width * height;
-      const pixels = decoded.data;
-      const fullLinData = new Float32Array(n * 3);
-      const fullBytes = new Uint8ClampedArray(n * 4);
-      const SRGB_N = 4096;
-      const srgbLut = new Uint8Array(SRGB_N);
-      for (let k = 0; k < SRGB_N; k++) {
-        const linear = k / (SRGB_N - 1);
-        const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
-        srgbLut[k] = Math.round(srgb * 255);
-      }
-      for (let i = 0; i < n; i++) {
-        const si = i * 4, li = i * 3;
-        for (let c = 0; c < 3; c++) {
-          const v = float16ToNumber(pixels[si + c]);
-          if (Number.isFinite(v) && v > 0) {
-            fullLinData[li + c] = v;
-            fullBytes[si + c] = srgbLut[v >= 1 ? SRGB_N - 1 : (v * (SRGB_N - 1) + 0.5) | 0];
-          }
-        }
-        fullBytes[si + 3] = 255;
-      }
+      const { lin: fullLinData, bytes: fullBytes } = decodeHalfFloatPreview(decoded.data, width, height);
       const fullSrc = new ImageData(fullBytes, width, height);
       const fullLin: LinearRgb = { width, height, data: fullLinData };
       const isBw = frozen.colorModeVal === 'bw';

@@ -1,11 +1,16 @@
 import { addNegativeBadge, buildPositiveStemSet } from './negativeStatus';
 // Kornrom 31B-2: filmstripe for raskt bildebytte, merking og arbeidsflyt.
 import { api, thumbUrl, type FileEntry } from '../api';
-import { intlLocale, t } from '../i18n';
+import { getLocale, intlLocale, t } from '../i18n';
 import './filmstrip.css';
 import './filmstrip33b.css';
 import { persistCatalogSetting } from '../util/catalogSettings';
 const KEY = 'kornrom.filmstrip.visible.v1';
+
+const loc = (nb: string, en: string, se: string): string => {
+  const l = getLocale();
+  return l === 'en' ? en : l === 'se' ? se : nb;
+};
 
 export interface FilmstripHost {
   files(): FileEntry[];
@@ -24,7 +29,13 @@ export class Filmstrip {
   private label = document.createElement('span');
   private prev = document.createElement('button');
   private next = document.createElement('button');
+  private sizeLabelText = document.createElement('span');
+  private sizeInput = document.createElement('input');
   private lastKey = '';
+  private lastSyncSig = '';
+  private lastItemsSig = '';
+  private lastLocale = '';
+  private lastAtIndex = -1;
   private busy = false;
   private visible = true;
   private thumbHeight = 84; // TRINN33B
@@ -36,7 +47,6 @@ export class Filmstrip {
     try { const n = Number(localStorage.getItem('kornrom.filmstrip.height.v1')); if (n >= 60 && n <= 140) this.thumbHeight = n; } catch { /* optional */ }
     this.root.className = 'kr-filmstrip';
     this.root.style.setProperty('--kr-filmstrip-img-height', `${this.thumbHeight}px`);
-    this.root.setAttribute('aria-label', 'Filmstripe');
     const header = document.createElement('div'); header.className = 'kr-filmstrip-head';
     this.toggle.type = 'button'; this.toggle.className = 'small';
     this.toggle.addEventListener('click', () => {
@@ -50,11 +60,10 @@ export class Filmstrip {
     this.label.className = 'kr-filmstrip-count';
     const sizeLabel = document.createElement('label');
     sizeLabel.className = 'kr-filmstrip-size';
-    sizeLabel.textContent = t('strip.height');
-    const size = document.createElement('input');
+    this.sizeLabelText.textContent = t('strip.height');
+    const size = this.sizeInput;
     size.type = 'range'; size.min = '60'; size.max = '140'; size.step = '10';
     size.value = String(this.thumbHeight);
-    size.setAttribute('aria-label', t('strip.heightAria'));
     size.addEventListener('input', () => {
       this.thumbHeight = Number(size.value);
       this.root.style.setProperty('--kr-filmstrip-img-height', `${this.thumbHeight}px`);
@@ -63,73 +72,123 @@ export class Filmstrip {
       persistCatalogSetting('filmstrip_height', v);
       window.dispatchEvent(new Event('resize'));
     });
-    sizeLabel.append(size);
-      this.prev.type = this.next.type = 'button';
-      this.prev.textContent = '‹'; this.next.textContent = '›';
-      this.prev.title = t('strip.prev'); this.next.title = t('strip.next');
-      this.prev.setAttribute('aria-label', 'Forrige bilde');
-      this.next.setAttribute('aria-label', 'Neste bilde');
-      this.prev.addEventListener('click', () => this.navigate(-1));
-      this.next.addEventListener('click', () => this.navigate(1));
-      header.append(this.toggle, this.prev, this.next, this.label, sizeLabel);
+    sizeLabel.append(this.sizeLabelText, size);
+    this.prev.type = this.next.type = 'button';
+    this.prev.textContent = '‹'; this.next.textContent = '›';
+    this.prev.addEventListener('click', () => this.navigate(-1));
+    this.next.addEventListener('click', () => this.navigate(1));
+    header.append(this.toggle, this.prev, this.next, this.label, sizeLabel);
     this.track.className = 'kr-filmstrip-track';
     this.track.setAttribute('role', 'listbox');
-    this.track.setAttribute('aria-label', 'Bilder i gjeldende visning');
+    this.track.setAttribute('aria-multiselectable', 'true');
+    this.applyStaticTranslations();
     this.root.append(header, this.track);
     container.append(this.root);
     this.sync();
   }
 
+  private applyStaticTranslations(): void {
+    const locale = getLocale();
+    if (locale === this.lastLocale) return;
+    this.lastLocale = locale;
+    this.root.setAttribute('aria-label', loc('Filmstripe', 'Filmstrip', 'Filbmabáddi'));
+    this.sizeLabelText.textContent = t('strip.height');
+    this.sizeInput.setAttribute('aria-label', t('strip.heightAria'));
+    this.prev.title = t('strip.prev');
+    this.next.title = t('strip.next');
+    this.prev.setAttribute('aria-label', t('strip.prev'));
+    this.next.setAttribute('aria-label', t('strip.next'));
+    this.track.setAttribute('aria-label', loc('Bilder i gjeldende visning', 'Photos in current view', 'Govat dálá čájáhusas'));
+  }
+
   sync(): void {
     const files = this.host.files();
     const current = this.host.current();
-    this.root.hidden = !current;
-    if (!current) return;
+    if (!current) {
+      if (this.lastSyncSig === 'none') return;
+      this.root.hidden = true;
+      this.lastSyncSig = 'none';
+      this.lastItemsSig = '';
+      return;
+    }
+    const locale = getLocale();
+    const atIndex = this.lastAtIndex >= 0 && files[this.lastAtIndex]?.id === current.id
+      ? this.lastAtIndex
+      : files.findIndex(f => f.id === current.id);
+    this.lastAtIndex = atIndex;
+    const selCount = this.selectedIds.size;
+
+    // Limit DOM to 80 thumbnails around the current image, even for huge libraries.
+    const at = Math.max(0, atIndex);
+    const start = Math.max(0, Math.min(at - 35, files.length - 80));
+    const end = Math.min(files.length, start + 80);
+
+    let key = '';
+    let selMask = '';
+    if (this.visible) {
+      const parts: string[] = [locale, String(files.length)];
+      for (let i = start; i < end; i++) {
+        const f = files[i]!;
+        parts.push(`${f.id}:${f.rating}:${f.flag}:${f.hasEdit ? 1 : 0}:${f.fileName}`);
+        selMask += this.selectedIds.has(f.id) ? '1' : '0';
+      }
+      key = parts.join('|');
+    }
+
+    const syncSig = `${locale}|${this.visible ? 1 : 0}|${current.id}|${atIndex}|${files.length}|${selCount}|${selMask}|${key}`;
+    if (syncSig === this.lastSyncSig) return;
+    this.lastSyncSig = syncSig;
+
+    this.applyStaticTranslations();
+    this.root.hidden = false;
     this.toggle.textContent = this.visible ? t('strip.hide') : t('strip.show');
     this.toggle.setAttribute('aria-expanded', String(this.visible));
     this.track.hidden = !this.visible;
-      const atIndex = files.findIndex(f => f.id === current.id);
-      const selCount = this.selectedIds.size;
-      this.label.textContent = t('strip.count', {
-        pos: atIndex + 1,
-        total: files.length.toLocaleString(intlLocale()),
-        sel: selCount > 1 ? t('strip.selected', { n: selCount }) : '',
-      });
-      this.prev.disabled = atIndex <= 0;
-      this.next.disabled = atIndex < 0 || atIndex >= files.length - 1;
+    this.label.textContent = t('strip.count', {
+      pos: atIndex + 1,
+      total: files.length.toLocaleString(intlLocale()),
+      sel: selCount > 1 ? t('strip.selected', { n: selCount }) : '',
+    });
+    this.prev.disabled = atIndex <= 0;
+    this.next.disabled = atIndex < 0 || atIndex >= files.length - 1;
     if (!this.visible) return;
-    // Limit DOM to 80 thumbnails around the current image, even for huge libraries.
-    const at = Math.max(0, files.findIndex(f => f.id === current.id));
-    const start = Math.max(0, Math.min(at - 35, files.length - 80));
-    const shown = files.slice(start, start + 80);
-    const key = shown.map(f => `${f.id}:${f.rating}:${f.flag}:${f.hasEdit}`).join('|');
+
     if (key !== this.lastKey) {
       this.lastKey = key;
+      this.lastItemsSig = '';
+      const shown = files.slice(start, end);
       const positiveStems = buildPositiveStemSet(files.map(f => f.fileName));
       this.track.replaceChildren(...shown.map(f => this.card(f, positiveStems)));
     }
+
+    const itemsSig = `${key}|${current.id}|${selMask}`;
+    if (itemsSig === this.lastItemsSig) return;
+    this.lastItemsSig = itemsSig;
+
+    const currentIdStr = String(current.id);
     for (const el of this.track.querySelectorAll<HTMLElement>('.kr-filmstrip-item')) {
       const id = Number(el.dataset.id);
-      const active = el.dataset.id === String(current.id);
+      const active = el.dataset.id === currentIdStr;
       const isMulti = this.selectedIds.has(id);
       el.classList.toggle('active', active);
       el.classList.toggle('multi-selected', isMulti);
       el.setAttribute('aria-selected', String(active || isMulti));
       if (active && !el.dataset.scrolled) {
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         el.dataset.scrolled = '1';
       }
       if (!active) delete el.dataset.scrolled;
     }
   }
 
-    private navigate(direction: -1 | 1): void {
-      const files = this.host.files();
-      const at = files.findIndex(f => f.id === this.host.current()?.id);
-      const next = files[at + direction];
-      if (at >= 0 && next) this.host.open(next);
-    }
-    private card(file: FileEntry, positiveStems: ReadonlySet<string>): HTMLElement {
+  private navigate(direction: -1 | 1): void {
+    const files = this.host.files();
+    const at = files.findIndex(f => f.id === this.host.current()?.id);
+    const next = files[at + direction];
+    if (at >= 0 && next) this.host.open(next);
+  }
+
+  private card(file: FileEntry, positiveStems: ReadonlySet<string>): HTMLElement {
     const item = document.createElement('div');
     item.className = 'kr-filmstrip-item'; item.dataset.id = String(file.id);
     item.setAttribute('role', 'option');
@@ -163,7 +222,14 @@ export class Filmstrip {
     check.type = 'button'; check.className = 'kr-filmstrip-check';
     check.textContent = '✓';
     check.title = t('strip.selectTip');
-    check.setAttribute('aria-label', `Velg ${file.fileName} for flervalg`);
+    check.setAttribute(
+      'aria-label',
+      loc(
+        `Velg ${file.fileName} for flervalg`,
+        `Select ${file.fileName} for multi-selection`,
+        `Vállje ${file.fileName} máŋggaválljemii`,
+      ),
+    );
     check.addEventListener('click', (ev) => { ev.stopPropagation(); toggleSelect(file.id, ev.shiftKey); });
     photo.append(img, type); if (file.hasEdit) { const dot = document.createElement('span'); dot.className = 'kr-filmstrip-edited'; dot.title = t('strip.edited'); dot.setAttribute('aria-label', t('strip.edited')); photo.append(dot); } // UI2B
     open.append(photo, name);
@@ -217,13 +283,15 @@ export class Filmstrip {
     try {
       const result = await api.setFileMarks([file.id], patch);
       const saved = result.files.find(f => f.id === file.id);
-      if (!saved) throw new Error('Bildet ble ikke funnet.');
+      if (!saved) throw new Error(loc('Bildet ble ikke funnet.', 'Photo was not found.', 'Govva ii gávdnon.'));
       file.rating = saved.rating; file.flag = saved.flag; file.label = saved.label;
       this.host.changed(file);
       this.lastKey = '';
+      this.lastSyncSig = '';
+      this.lastItemsSig = '';
       this.sync();
       if (result.warnings.length) this.host.status(result.warnings.join(' · '), true);
-    } catch (err) { this.host.status(`Kunne ikke lagre merking: ${String(err)}`, true); }
+    } catch (err) { this.host.status(t('cv.saveErr', { err: String(err) }), true); }
     finally { this.busy = false; }
   }
 }

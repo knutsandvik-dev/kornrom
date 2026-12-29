@@ -63,13 +63,18 @@ export class VirtualGrid {
   private anchorId: number | null = null;
   private lastCount = 0;
   private frame = 0;
+  private readonly optionIdPrefix: string;
 
   constructor(
     private readonly viewport: HTMLElement,
     private readonly cb: GridCallbacks,
   ) {
+    this.optionIdPrefix = viewport.id || "kr-grid";
+    viewport.setAttribute("role", "listbox");
+    viewport.setAttribute("aria-multiselectable", "true");
     this.spacer = document.createElement("div");
     this.spacer.className = "grid-spacer";
+    this.spacer.setAttribute("aria-hidden", "true");
     viewport.append(this.spacer);
     this.installSizeControl();
     this.installHelp();
@@ -126,6 +131,7 @@ export class VirtualGrid {
     }
     this.notifyCount();
     this.layout();
+    this.syncActiveDescendant();
   }
 
   /** Velger ett bilde ut fra ID (f.eks. gjenoppretting ved oppstart). Returnerer om det fantes. */
@@ -196,10 +202,33 @@ export class VirtualGrid {
 
   // ---------- Utvalg ----------
 
+  private cellIdForKey(key: number): string {
+    return key < 0 ? `${this.optionIdPrefix}-opt-vc-${-key}` : `${this.optionIdPrefix}-opt-${key}`;
+  }
+
+  private syncActiveDescendant(): void {
+    if (this.selectedId === null) {
+      this.viewport.removeAttribute("aria-activedescendant");
+      return;
+    }
+    // O(visible cells): never scans the full file list on scroll/render.
+    const targetId = this.cellIdForKey(this.selectedId);
+    let found = false;
+    for (const cell of this.active.values()) {
+      if (cell.id === targetId) { found = true; break; }
+    }
+    if (found) {
+      this.viewport.setAttribute("aria-activedescendant", targetId);
+    } else {
+      this.viewport.removeAttribute("aria-activedescendant");
+    }
+  }
+
   private setPrimary(file: FileEntry | null): void {
     const id = file ? entryKey(file) : null;
     if (id === this.selectedId) return;
     this.selectedId = id;
+    this.syncActiveDescendant();
     this.cb.onSelect(file);
   }
 
@@ -376,6 +405,7 @@ export class VirtualGrid {
       }
       this.fill(cell, i);
     }
+    this.syncActiveDescendant();
   }
 
   private acquire(): HTMLDivElement {
@@ -386,12 +416,15 @@ export class VirtualGrid {
 
   private release(cell: HTMLDivElement): void {
     cell.hidden = true;
+    cell.removeAttribute("id");
+    cell.setAttribute("aria-selected", "false");
     this.free.push(cell);
   }
 
   private createCell(): HTMLDivElement {
     const cell = document.createElement("div");
     cell.className = "cell";
+    cell.setAttribute("role", "option");
     const thumb = document.createElement("div");
     thumb.className = "thumb";
     const img = document.createElement("img");
@@ -437,6 +470,8 @@ export class VirtualGrid {
     cell.dataset.index = String(index);
     const key = entryKey(file);
     const inSelection = this.selection.has(key);
+    cell.id = this.cellIdForKey(key);
+    cell.setAttribute("role", "option");
     cell.classList.toggle("selected", inSelection);
     cell.classList.toggle("primary", inSelection && this.selection.size > 1 && key === this.selectedId);
     cell.setAttribute("aria-selected", String(inSelection));

@@ -1,7 +1,19 @@
 // NEGATIVLAB8N-STABLE: persistent editable numeric inputs for Negative Lab sliders.
-// The dialog may replace its control markup after image loading. Reattach as needed.
+// Bound lazily to #kr-negative-dialog (attributes: ['open']) with active-only sync (PERF-09).
+import { getLocale } from '../i18n';
+
 type Pair = { wrapper: HTMLSpanElement; field: HTMLInputElement };
 const pairs = new WeakMap<HTMLInputElement, Pair>();
+
+const loc = (nb: string, en: string, se: string): string => {
+  const l = getLocale();
+  return l === 'en' ? en : l === 'se' ? se : nb;
+};
+
+function isDialogOpen(dlg: HTMLDialogElement | null): dlg is HTMLDialogElement {
+  return Boolean(dlg && dlg.isConnected && (dlg.open || dlg.hasAttribute('open')));
+}
+
 function attachNumber(slider: HTMLInputElement): void {
   if (!slider.isConnected || !slider.closest('#kr-negative-dialog')) return;
   // Skjul eventuell gammel <output>-leseverdi ved siden av glidebryteren for å unngå doble tall.
@@ -14,10 +26,12 @@ function attachNumber(slider: HTMLInputElement): void {
   const scaleAttr = Number(slider.dataset.displayScale);
   const displayScale = Number.isFinite(scaleAttr) && scaleAttr > 0 ? scaleAttr : 1;
   const formatVal = (rawVal: string): string => {
-    const n = Number(rawVal);
-    if (!Number.isFinite(n)) return rawVal.replace('.', ',');
+    const sep = getLocale() === 'en' ? '.' : ',';
+    const normalized = rawVal.replace(',', '.');
+    const n = Number(normalized);
+    if (!Number.isFinite(n)) return sep === '.' ? normalized : normalized.replace('.', ',');
     if (displayScale !== 1) return String(Math.round(n * displayScale));
-    return rawVal.replace('.', ',');
+    return sep === '.' ? normalized : normalized.replace('.', ',');
   };
   let pair = pairs.get(slider);
   if (!pair) {
@@ -30,8 +44,17 @@ function attachNumber(slider: HTMLInputElement): void {
     const field = document.createElement('input');
     field.type = 'text'; field.inputMode = 'decimal';
     field.className = 'kr-numeric-value';
-    field.setAttribute('aria-label', `${slider.getAttribute('aria-label') || slider.id || 'Glidebryter'}: skriv verdi`);
-    field.title = 'Klikk for å skrive tallverdi (Enter bekrefter)';
+    const fallbackSliderName = loc('Glidebryter', 'Slider', 'Sirdán');
+    const sliderLabel = slider.getAttribute('aria-label') || slider.id || fallbackSliderName;
+    field.setAttribute(
+      'aria-label',
+      loc(`${sliderLabel}: skriv verdi`, `${sliderLabel}: type value`, `${sliderLabel}: čále árvvu`),
+    );
+    field.title = loc(
+      'Klikk for å skrive tallverdi (Enter bekrefter)',
+      'Click to type numeric value (Enter confirms)',
+      'Coahkkal čállit lohkoárvvu (Enter nannema)',
+    );
     field.style.setProperty('display', 'inline-block', 'important');
     field.style.setProperty('visibility', 'visible', 'important');
     field.style.setProperty('opacity', '1', 'important');
@@ -45,7 +68,7 @@ function attachNumber(slider: HTMLInputElement): void {
     let skipBlur = false;
     const commit = () => {
       if (skipBlur) { skipBlur = false; sync(); return; }
-      const input = field.value.trim().replace(',', '.');
+      const input = field.value.trim().replace(/\u2212/g, '-').replace(',', '.');
       if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input)) { sync(); return; }
       let v = Number(input);
       if (!Number.isFinite(v)) { sync(); return; }
@@ -81,37 +104,127 @@ function attachNumber(slider: HTMLInputElement): void {
   }
   if (document.activeElement !== pair.field) pair.field.value = formatVal(slider.value);
 }
-function scanNumeric(): void {
-  const dlg = document.querySelector<HTMLDialogElement>('#kr-negative-dialog[open]');
-  if (!dlg) return;
+
+let boundDialog: HTMLDialogElement | null = null;
+let dialogOpenObserver: MutationObserver | null = null;
+let activeContentObserver: MutationObserver | null = null;
+let activeEventCleanup: (() => void) | null = null;
+let scanScheduled = false;
+
+export function syncNegativeNumericInputs(dialog?: HTMLDialogElement | null): void {
+  if (typeof document === 'undefined') return;
+  const dlg = dialog ?? boundDialog ?? document.querySelector<HTMLDialogElement>('#kr-negative-dialog');
+  if (!isDialogOpen(dlg)) return;
   dlg.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach(attachNumber);
 }
-if (typeof document !== 'undefined') {
-  let scheduled = false;
-  let polling: number | null = null;
-  const syncWatcher = () => {
-    const hasOpen = document.querySelector('#kr-negative-dialog[open]') !== null;
-    if (hasOpen && polling === null) {
-      scanNumeric();
-      // Only poll while a dialog is actually open (programmatic value updates do not emit events).
-      polling = window.setInterval(scanNumeric, 300);
-    } else if (!hasOpen && polling !== null) {
-      window.clearInterval(polling);
-      polling = null;
+
+function scheduleActiveScan(dlg: HTMLDialogElement): void {
+  if (scanScheduled) return;
+  scanScheduled = true;
+  queueMicrotask(() => {
+    scanScheduled = false;
+    if (isDialogOpen(dlg)) syncNegativeNumericInputs(dlg);
+  });
+}
+
+function teardownActiveObserver(): void {
+  if (activeContentObserver) {
+    activeContentObserver.disconnect();
+    activeContentObserver = null;
+  }
+  if (activeEventCleanup) {
+    activeEventCleanup();
+    activeEventCleanup = null;
+  }
+}
+
+function syncDialogActiveState(dlg: HTMLDialogElement): void {
+  if (isDialogOpen(dlg)) {
+    syncNegativeNumericInputs(dlg);
+    if (!activeContentObserver && typeof MutationObserver !== 'undefined') {
+      // Active only while open: markup swaps (childList) and programmatic slider updates, which
+      // always rewrite the paired <output> text (characterData/childList), trigger one coalesced scan.
+      activeContentObserver = new MutationObserver(() => scheduleActiveScan(dlg));
+      activeContentObserver.observe(dlg, { childList: true, subtree: true, characterData: true });
     }
-  };
-  const scheduleSync = () => {
-    if (scheduled) return;
-    scheduled = true;
-    queueMicrotask(() => {
-      scheduled = false;
-      syncWatcher();
-    });
-  };
+    if (!activeEventCleanup) {
+      // Preset buttons / undo / reset change slider.value programmatically without DOM mutations.
+      const onUserAction = (): void => scheduleActiveScan(dlg);
+      const onDeferredAction = (): void => { setTimeout(() => scheduleActiveScan(dlg), 0); };
+      dlg.addEventListener('input', onUserAction);
+      dlg.addEventListener('change', onUserAction);
+      dlg.addEventListener('click', onDeferredAction);
+      dlg.addEventListener('keyup', onDeferredAction);
+      activeEventCleanup = () => {
+        dlg.removeEventListener('input', onUserAction);
+        dlg.removeEventListener('change', onUserAction);
+        dlg.removeEventListener('click', onDeferredAction);
+        dlg.removeEventListener('keyup', onDeferredAction);
+      };
+    }
+  } else {
+    teardownActiveObserver();
+  }
+}
+
+/** Lazily binds an open-attribute observer directly to `#kr-negative-dialog` (no `document.body` subtree observer or 300ms poll). */
+export function bindNegativeDialogNumericInputs(dialog?: HTMLDialogElement | null): void {
+  if (typeof document === 'undefined') return;
+  const target = dialog ?? document.querySelector<HTMLDialogElement>('#kr-negative-dialog');
+  if (!target) {
+    teardownActiveObserver();
+    if (dialogOpenObserver) {
+      dialogOpenObserver.disconnect();
+      dialogOpenObserver = null;
+    }
+    boundDialog = null;
+    return;
+  }
+  if (target !== boundDialog) {
+    teardownActiveObserver();
+    if (dialogOpenObserver) {
+      dialogOpenObserver.disconnect();
+      dialogOpenObserver = null;
+    }
+    boundDialog = target;
+    if (typeof MutationObserver !== 'undefined') {
+      dialogOpenObserver = new MutationObserver(() => syncDialogActiveState(target));
+      dialogOpenObserver.observe(target, { attributes: true, attributeFilter: ['open'] });
+    }
+    target.addEventListener('close', () => syncDialogActiveState(target));
+  }
+  syncDialogActiveState(target);
+}
+
+if (typeof document !== 'undefined') {
   const start = () => {
-    syncWatcher();
-    const observer = new MutationObserver(scheduleSync);
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+    bindNegativeDialogNumericInputs();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('kornrom:negative-opened', () => bindNegativeDialogNumericInputs());
+      window.addEventListener('kornrom:negative-closed', () => {
+        if (boundDialog) syncDialogActiveState(boundDialog);
+      });
+    }
+    // Lightweight direct-children-only observer (subtree: false) in case #kr-negative-dialog is appended directly to body.
+    if (document.body && typeof MutationObserver !== 'undefined') {
+      const rootChildObserver = new MutationObserver((records) => {
+        for (const rec of records) {
+          for (const node of Array.from(rec.addedNodes)) {
+            if (node instanceof HTMLElement && node.id === 'kr-negative-dialog') {
+              bindNegativeDialogNumericInputs(node as HTMLDialogElement);
+              return;
+            }
+          }
+          for (const node of Array.from(rec.removedNodes)) {
+            if (node === boundDialog) {
+              bindNegativeDialogNumericInputs(null);
+              return;
+            }
+          }
+        }
+      });
+      rootChildObserver.observe(document.body, { childList: true });
+    }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

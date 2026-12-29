@@ -1,12 +1,12 @@
 import { installLutAdmin, readHiddenLuts } from "./lutAdmin";
-import { t } from "../i18n";
+import { getLocale, t, type Locale } from "../i18n";
 import { lensfunSearchLenses, type LensfunListItem } from "../api";
 import { FilmLooksPanel } from "./filmLooksPanel";
 import type { PassStages } from "../gl/pass";
 import type { PreviewImage } from "./previewData";
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
-import { applyWorkflowLayout } from "./workflowLayout";
+import { applyWorkflowLayout, devGroupIdFor, DEV_GROUP_TO_WORKFLOW, type DevGroupId, type WorkflowLayoutHandle } from "./workflowLayout";
 import { openShortcutHelp } from "../ui/shortcutHelp";
 import { LeftLibrary } from "./leftLibrary";
 import { isIdentityCurve, sampleCurve, type CurvePoint } from "./curve";
@@ -59,6 +59,37 @@ interface SliderParts {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/** UX-06: Tiny locale picker for UI strings that have no i18n key yet (nb / en / se). */
+function loc(nb: string, en: string, se: string): string {
+  const l = getLocale();
+  return l === "en" ? en : l === "se" ? se : nb;
+}
+
+/** UX-06: Decimal separator for the active UI locale (`en` → ".", `nb`/`se` → ","). */
+export function decimalSeparator(locale: Locale = getLocale()): "." | "," {
+  return locale === "en" ? "." : ",";
+}
+
+/** UX-06: Formats a slider value for the typed numeric field (`1.25` in en, `1,25` in nb/se). */
+export function formatDecimalForLocale(value: number, locale: Locale = getLocale()): string {
+  const s = String(value);
+  return decimalSeparator(locale) === "." ? s : s.replace(".", ",");
+}
+
+/**
+ * UX-06: Parses typed numeric input in any locale. Accepts both "." and "," as decimal separator,
+ * Unicode minus (−) and surrounding / thin / no-break spaces. Returns `NaN` for empty or invalid input.
+ */
+export function parseLocaleDecimal(text: string): number {
+  const cleaned = text
+    .trim()
+    .replace(/[\s\u00a0\u202f]/g, "")
+    .replace(/\u2212/g, "-")
+    .replace(",", ".");
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(cleaned)) return Number.NaN;
+  return Number(cleaned);
+}
+
 export class DevelopPanel {
   private readonly sliders = new Map<NumericKey, SliderParts>();
   private readonly saveState: HTMLSpanElement;
@@ -96,6 +127,8 @@ export class DevelopPanel {
   readonly hslSlot: HTMLDivElement = document.createElement("div");
   /** Trinn 19: lokale justeringer. */
   readonly localSlot: HTMLDivElement = document.createElement("div");
+  /** UX-12: Enkel/Avansert-bryteren med «Avansert · N»-merke for skjulte redigeringer. */
+  private workflow: WorkflowLayoutHandle | null = null;
 
   constructor(
     container: HTMLElement,
@@ -104,21 +137,21 @@ export class DevelopPanel {
     const frag = document.createDocumentFragment();
 
     // ---------- Presets ----------
-    const presetSection = section("Presets");
+    const presetSection = section(t("dev.group.presets"), "presets");
     this.presetList = document.createElement("div");
     this.presetList.className = "preset-list";
     this.presetList.setAttribute("role", "list");
     this.presetList.addEventListener("mouseleave", () => this.h.onPresetHover(null));
 
-    this.presetSaveButton = button("Lagre som preset…", "small");
+    this.presetSaveButton = button(loc("Lagre som preset…", "Save as preset…", "Vurke ovdaheivehussan…"), "small");
     this.presetName = document.createElement("input");
     this.presetName.type = "text";
     this.presetName.maxLength = 60;
     this.presetName.placeholder = t("panel.presetPlaceholder");
     this.presetName.setAttribute("aria-label", t("panel.presetPlaceholder"));
-    const ok = button("Lagre", "small");
+    const ok = button(t("action.save"), "small");
     ok.type = "submit";
-    const cancel = button("Avbryt", "small");
+    const cancel = button(t("action.cancel"), "small");
     this.presetForm = document.createElement("form");
     this.presetForm.className = "preset-form";
     this.presetForm.hidden = true;
@@ -171,12 +204,12 @@ export class DevelopPanel {
     svg.append(diag, this.curvePath);
     this.curveInfo = document.createElement("span");
     this.curveInfo.className = "muted small-text";
-    this.curveReset = button("Nullstill kurve", "small");
+    this.curveReset = button(loc("Nullstill kurve", "Reset curve", "Máhcat gárrá"), "small");
     this.curveReset.addEventListener("click", () => this.h.onCurveReset());
 
     this.filmSelect = document.createElement("select");
-    this.filmSelect.setAttribute("aria-label", "Filmsimulering");
-    for (const [id, label] of [["", "Ingen"], ["portra160", "Kodak Portra 160"], ["portra400", "Kodak Portra 400"], ["portra800", "Kodak Portra 800"], ["gold200", "Kodak Gold 200"], ["ektar100", "Kodak Ektar 100"], ["kodachrome64", "Kodak Kodachrome 64"], ["pro400h", "Fujifilm Pro 400H"], ["velvia100", "Fujifilm Velvia 100"], ["provia100f", "Fujifilm Provia 100F"]]) this.filmSelect.append(option(id, label));
+    this.filmSelect.setAttribute("aria-label", t("dev.group.film"));
+    for (const [id, label] of [["", t("leftLib.none")], ["portra160", "Kodak Portra 160"], ["portra400", "Kodak Portra 400"], ["portra800", "Kodak Portra 800"], ["gold200", "Kodak Gold 200"], ["ektar100", "Kodak Ektar 100"], ["kodachrome64", "Kodak Kodachrome 64"], ["pro400h", "Fujifilm Pro 400H"], ["velvia100", "Fujifilm Velvia 100"], ["provia100f", "Fujifilm Provia 100F"]]) this.filmSelect.append(option(id, label));
     this.filmSelect.addEventListener("change", () => this.h.onFilmSelect(this.filmSelect.value));
     this.filmLooks = new FilmLooksPanel({
       onFilmSelect: (id) => this.h.onFilmSelect(id),
@@ -208,8 +241,9 @@ export class DevelopPanel {
     this.autoToneButton.addEventListener("click", () => this.h.onAutoTone?.());
 
     for (const group of SLIDER_GROUPS) {
-      const s = section(group.title);
-      if (group.title === t("dev.group.wb")) {
+      const devId = devGroupIdFor(group);
+      const s = section(group.title, devId);
+      if (devId === "wb") {
         const wbChips = document.createElement("div");
         wbChips.className = "kr-quick-chips";
         const presets: Array<[string, number, number]> = [
@@ -234,9 +268,9 @@ export class DevelopPanel {
           this.controls.push(b);
         }
         s.append(this.wbPickButton, wbChips);
-      } else if (group.title === t("dev.group.tone")) {
+      } else if (devId === "tone") {
         s.append(this.autoToneButton);
-      } else if (group.title === t("dev.group.lens")) {
+      } else if (devId === "lens") {
         const lfRow = document.createElement("div");
         lfRow.className = "kr-quick-chips";
         const autoLensBtn = button(t("panel.lens.auto"), "small kr-wb-pick-btn");
@@ -272,7 +306,7 @@ export class DevelopPanel {
           this.controls.push(b);
         }
         s.append(lfRow, activeRow, lensChips);
-      } else if (group.title === t("dev.group.detail")) {
+      } else if (devId === "detail") {
         const autoNoiseBtn = button(t("panel.noise.auto"), "small kr-wb-pick-btn");
         autoNoiseBtn.title = t("panel.noise.autoTip");
         autoNoiseBtn.addEventListener("click", () => this.h.onAutoNoise?.());
@@ -316,7 +350,7 @@ export class DevelopPanel {
           this.controls.push(b);
         }
         s.append(row, chips);
-      } else if (group.title === t("dev.group.split")) {
+      } else if (devId === "split") {
         const chips = document.createElement("div");
         chips.className = "kr-quick-chips";
         const presets: Array<[string, string, number, number, number, number]> = [
@@ -378,7 +412,7 @@ export class DevelopPanel {
 
     frag.append(actions, helpBtn);
     container.replaceChildren(frag);
-    applyWorkflowLayout(container);
+    this.workflow = applyWorkflowLayout(container);
     this.controls.push(this.presetSaveButton, this.wbPickButton, this.autoToneButton, this.filmSelect, this.lutSelect, this.lutImport, this.curveReset, reset);
     this.renderLuts();
   }
@@ -395,12 +429,19 @@ export class DevelopPanel {
     select.id = id;
     if (def.key === "rawHighlight") {
       label.textContent = t("panel.rawHighlight");
-      for (const [val, text] of [["0", "Av"], ["1", "Bland"], ["3", "Rekonstruer"]]) {
+      for (const [val, text] of [
+        ["0", t("common.off")],
+        ["1", loc("Bland", "Blend", "Seaguhit")],
+        ["3", loc("Rekonstruer", "Reconstruct", "Ráhkat ođđasit")],
+      ]) {
         select.append(option(val, text));
       }
     } else {
       label.textContent = t("panel.rawWb");
-      for (const [val, text] of [["0", "Som kamera"], ["1", "Automatisk"]]) {
+      for (const [val, text] of [
+        ["0", loc("Som kamera", "As shot", "Kámera mielde")],
+        ["1", t("main.wb.auto")],
+      ]) {
         select.append(option(val, text));
       }
     }
@@ -417,6 +458,7 @@ export class DevelopPanel {
 
   setValues(settings: DevelopSettings): void {
     this.current = settings;
+    this.syncHiddenEdits(settings);
     this.filmSelect.value = settings.filmStock;
     this.filmLooks.sync(settings, this.sourceIsRaw);
     for (const [key, parts] of this.sliders) this.show(parts, settings[key]);
@@ -497,6 +539,14 @@ export class DevelopPanel {
   }
 
   private sourceIsRaw = false;
+
+  /**
+   * UX-12: Oppdaterer «Avansert · N» på Enkel/Avansert-bryteren når skjulte grupper (Detalj/støy,
+   * Objektiv, RAW, lokale masker/flekkfjerning) har redigeringer. Returnerer antallet som vises.
+   */
+  syncHiddenEdits(settings: DevelopSettings): number {
+    return this.workflow?.syncHiddenEdits(settings) ?? 0;
+  }
 
   setPreview(preview: PreviewImage | null, stages: PassStages): void {
     this.sourceIsRaw = Boolean(preview?.sourceIsRaw);
@@ -597,7 +647,7 @@ export class DevelopPanel {
     const selected = this.current.lut;
     const hidden = readHiddenLuts();
     const visibleLuts = this.luts.filter((l) => l.builtin || l.id === selected || !hidden.has(l.id));
-    const opts: HTMLOptionElement[] = [option("", "Ingen")];
+    const opts: HTMLOptionElement[] = [option("", t("leftLib.none"))];
     const builtin = visibleLuts.filter((l) => l.builtin);
     const imported = visibleLuts.filter((l) => !l.builtin);
     const group = (label: string, list: LutInfo[]): HTMLOptGroupElement | null => {
@@ -608,12 +658,12 @@ export class DevelopPanel {
       return g;
     };
     this.lutSelect.replaceChildren(...opts);
-    const b = group("Innebygde", builtin);
-    const i = group("Importerte", imported);
+    const b = group(loc("Innebygde", "Built-in", "Sisabidjon"), builtin);
+    const i = group(loc("Importerte", "Imported", "Buktojuvvon"), imported);
     if (b) this.lutSelect.append(b);
     if (i) this.lutSelect.append(i);
     if (selected && !visibleLuts.some((l) => l.id === selected)) {
-      this.lutSelect.append(option(selected, `${selected} (mangler)`));
+      this.lutSelect.append(option(selected, `${selected} (${t("lut.err.missing")})`));
     }
     this.lutSelect.value = selected;
     const strength = this.sliders.get("lutStrength");
@@ -681,9 +731,9 @@ export class DevelopPanel {
     };
  const commitTypedValue = (): void => {
    if (input.disabled) return;
-   const parsed = Number(valueInput.value.trim().replace(",", "."));
+   const parsed = parseLocaleDecimal(valueInput.value);
    if (!Number.isFinite(parsed)) {
-     valueInput.value = String(input.value).replace(".", ",");
+     valueInput.value = formatDecimalForLocale(Number(input.value));
      return;
    }
    const value = clampSetting(def.key, parsed);
@@ -702,7 +752,7 @@ export class DevelopPanel {
      valueInput.select();
    } else if (ev.key === "Escape") {
      ev.preventDefault();
-     valueInput.value = String(input.value).replace(".", ",");
+     valueInput.value = formatDecimalForLocale(Number(input.value));
      valueInput.blur();
    }
  });
@@ -721,7 +771,7 @@ export class DevelopPanel {
  parts.input.value = String(value);
  parts.output.textContent = parts.def.format(value);
  if (document.activeElement !== parts.valueInput) {
-   parts.valueInput.value = String(value).replace(".", ",");
+   parts.valueInput.value = formatDecimalForLocale(value);
  }
  const changed = value !== DEFAULT_SETTINGS[parts.def.key];
  parts.row.classList.toggle("changed", changed);
@@ -745,9 +795,14 @@ export class DevelopPanel {
   }
 }
 
-function section(title: string): HTMLElement {
+function section(title: string, devId?: DevGroupId): HTMLElement {
   const s = document.createElement("section");
   s.className = "develop-group";
+  if (devId && devId !== "other") {
+    // UX-03: eksplisitt, språkuavhengig ruting i workflowLayout (ingen oversatt-tittel-regex).
+    s.dataset.devGroup = devId;
+    s.dataset.wfGroup = DEV_GROUP_TO_WORKFLOW[devId];
+  }
   const h3 = document.createElement("h3");
   h3.textContent = title;
   s.append(h3);
