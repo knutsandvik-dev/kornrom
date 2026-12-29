@@ -104,6 +104,34 @@
   color: var(--muted);
 }
 .kr22-cards-row[hidden] { display: none; }
+.kr22-keywords-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  font-size: 12px;
+}
+.kr22-keywords-row label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.kr22-keywords-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong, var(--panel-border));
+  background: var(--surface-1, #141416);
+  color: var(--text);
+  font-size: 12px;
+}
 .kr22-card-chip {
   padding: 3px 9px !important;
   font-size: 11px !important;

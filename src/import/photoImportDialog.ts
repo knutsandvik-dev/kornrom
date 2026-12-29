@@ -15,6 +15,7 @@ type ImportProgress = { done: number; total: number; bytesDone: number; bytesTot
 type DuplicateInfo = { relativePath: string; sameSize: boolean; existingSize: number };
 type RollOption = { id: number; name: string; filmStock: string };
 type DetectedSource = { label: string; path: string };
+type KeywordCount = { keyword: string; count: number };
 type FilterMode = "all" | "new" | "raw" | "raster";
 type SortMode = "name" | "size_desc" | "size_asc";
 
@@ -30,6 +31,20 @@ function formatBytes(bytes: number): string {
 function fileNameOnly(rel: string): string {
   const idx = rel.lastIndexOf("/");
   return idx >= 0 ? rel.slice(idx + 1) : rel;
+}
+
+function parseKeywords(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,;]+/)) {
+    const clean = part.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
 }
 
 function extOf(f: Candidate): string {
@@ -106,6 +121,22 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   const cardsRow = document.createElement("div");
   cardsRow.className = "kr22-cards-row";
   cardsRow.hidden = true;
+
+  const keywordsRow = document.createElement("div");
+  keywordsRow.className = "kr22-keywords-row";
+  const keywordsLabel = document.createElement("label");
+  keywordsLabel.htmlFor = "kr22-keywords-input";
+  keywordsLabel.textContent = t("import.keywordsLabel");
+  const keywordsList = document.createElement("datalist");
+  keywordsList.id = "kr22-keywords-list";
+  const keywordsInput = document.createElement("input");
+  keywordsInput.id = "kr22-keywords-input";
+  keywordsInput.type = "text";
+  keywordsInput.maxLength = 400;
+  keywordsInput.setAttribute("list", keywordsList.id);
+  keywordsInput.placeholder = t("import.keywordsPh");
+  keywordsInput.title = t("import.keywordsTip");
+  keywordsRow.append(keywordsLabel, keywordsInput, keywordsList);
 
   const analogDetails = document.createElement("details");
   analogDetails.className = "kr22-analog";
@@ -307,7 +338,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
   lbStage.append(lbPrev, lbImg, lbNext, lbStatus);
   lightbox.append(lbHead, lbStage);
 
-  dialog.append(header, pathsBox, cardsRow, analogDetails, toolbar, list, choose, summary, busyBar, foot, lightbox);
+  dialog.append(header, pathsBox, cardsRow, keywordsRow, analogDetails, toolbar, list, choose, summary, busyBar, foot, lightbox);
   document.body.append(dialog);
 
   let source = "";
@@ -384,6 +415,19 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     } catch {
       rollSelect.replaceChildren(new Option(t("import.noRoll"), ""), new Option(t("import.newRollOpt"), "__new__"));
     }
+  };
+
+  const loadKeywordSuggestions = async (): Promise<void> => {
+    try {
+      const items = await invoke<KeywordCount[]>("get_all_keywords");
+      keywordsList.replaceChildren(
+        ...items.slice(0, 80).map((item) => {
+          const o = document.createElement("option");
+          o.value = item.keyword;
+          return o;
+        }),
+      );
+    } catch { /* optional autocomplete */ }
   };
 
   const clearThumbs = (): void => {
@@ -962,15 +1006,27 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
       let rollNote = "";
       const rels = copiedItems.map((r) => r.destRelativePath || r.relativePath);
       const tagSource = filmTagInput.value.trim() || (rollSelect.value === "__new__" ? newRollStock.value.trim() : "");
-      if (copied && tagSource) {
+      const userKeywords = parseKeywords(keywordsInput.value);
+      const stockTags = tagSource ? filmStockTags(tagSource) : [];
+      const seenTag = new Set<string>();
+      const allTags: string[] = [];
+      for (const kw of [...userKeywords, ...stockTags]) {
+        const key = kw.toLowerCase();
+        if (seenTag.has(key)) continue;
+        seenTag.add(key);
+        allTags.push(kw);
+      }
+      if (copied && allTags.length > 0) {
         try {
-          const tags = filmStockTags(tagSource);
-          if (tags.length > 0) {
-            let tagged = await invoke<number>("add_keywords_by_paths", { destination, relativePaths: rels, add: tags });
-            if (tagged === 0) {
-              await new Promise((r) => window.setTimeout(r, 900));
-              tagged = await invoke<number>("add_keywords_by_paths", { destination, relativePaths: rels, add: tags });
-            }
+          let tagged = await invoke<number>("add_keywords_by_paths", { destination, relativePaths: rels, add: allTags });
+          if (tagged === 0) {
+            await new Promise((r) => window.setTimeout(r, 900));
+            tagged = await invoke<number>("add_keywords_by_paths", { destination, relativePaths: rels, add: allTags });
+          }
+          if (userKeywords.length > 0) {
+            rollNote += tagged > 0
+              ? t("import.keywordsAdded", { n: userKeywords.length })
+              : t("import.keywordsLater");
           }
         } catch { /* best-effort tagging */ }
       }
@@ -1119,6 +1175,7 @@ export function initPhotoImportDialog(register: (path: string) => Promise<void>)
     } catch { /* optional default */ }
     updateSubfolderHint();
     void loadRolls();
+    void loadKeywordSuggestions();
     void loadDetectedCards();
     if (files.length > 0) {
       render(false);
