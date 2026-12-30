@@ -503,6 +503,39 @@ pub fn file_location(conn: &Connection, id: i64) -> rusqlite::Result<Option<File
     Ok(row.and_then(|(id, root, rel, size, mtime, ext)| make_location(id, root, rel, size, mtime, ext)))
 }
 
+pub fn file_locations(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<FileLocation>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    const CHUNK_SIZE: usize = 500;
+    let mut out = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(CHUNK_SIZE) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT f.id, r.path, f.rel_path, f.size, f.mtime, f.ext
+             FROM files f JOIN library_roots r ON r.id = f.root_id
+             WHERE f.id IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            Ok(make_location(
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?;
+        for row in rows {
+            if let Some(loc) = row? {
+                out.push(loc);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Filer i en rotmappe som mangler miniatyr, nyeste først.
 pub fn pending_thumbs(conn: &Connection, root_id: i64) -> rusqlite::Result<Vec<FileLocation>> {
     let mut stmt = conn.prepare(
@@ -962,6 +995,36 @@ mod tests {
         assert!(cols.iter().any(|c| c == "source_file_id"));
         drop(conn);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn file_locations_batches_across_chunks() {
+        let mut conn = open(Path::new(":memory:")).expect("open");
+        let root = insert_root(&conn, "/batch").expect("root");
+        let scanned: Vec<ScannedFile> = (0..1005)
+            .map(|i| file(&format!("f_{i:04}.jpg"), i as i64))
+            .collect();
+        upsert_files(&mut conn, root, &scanned).expect("upsert");
+
+        let mut all_ids: Vec<i64> = list_files(&conn, root, "", true, SortMode::Name)
+            .expect("list")
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(all_ids.len(), 1005);
+
+        assert!(file_locations(&conn, &[]).expect("empty").is_empty());
+
+        // Include non-existent IDs across chunk boundaries (> 500 per chunk).
+        all_ids.push(999_999);
+        all_ids.insert(0, -1);
+        let locs = file_locations(&conn, &all_ids).expect("batched");
+        assert_eq!(locs.len(), 1005);
+        let mut got_ids: Vec<i64> = locs.iter().map(|l| l.id).collect();
+        got_ids.sort_unstable();
+        let mut expected_ids = all_ids[1..1006].to_vec();
+        expected_ids.sort_unstable();
+        assert_eq!(got_ids, expected_ids);
     }
 }
 

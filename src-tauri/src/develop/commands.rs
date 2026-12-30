@@ -31,13 +31,15 @@ async fn preview_bytes(
     max_size: Option<u32>,
     raw_highlight: Option<i32>,
     raw_white_balance: Option<i32>,
+    raw_output_color: Option<i32>,
 ) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let max = preview::clamp_size(max_size);
     let location = locate(library, file_id)?;
     // Map legacy Develop UI value 1 ("Bland") to LibRaw's actual blend mode (2).
     let raw_highlight = if location.kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 | 2 => 2, 3 => 3, _ => 0 } } else { 0 };
     let raw_white_balance = if location.kind == FileKind::Raw { match raw_white_balance.unwrap_or(0) { 1 => 1, 2 => 2, _ => 0 } } else { 0 };
-    let key = PreviewKey { file_id, size: location.size, mtime: location.mtime, max, raw_highlight, raw_white_balance };
+    let raw_output_color = if location.kind == FileKind::Raw { match raw_output_color.unwrap_or(0) { 1 => 1, _ => 0 } } else { 0 };
+    let key = PreviewKey { file_id, size: location.size, mtime: location.mtime, max, raw_highlight, raw_white_balance, raw_output_color };
     if let Some(bytes) = loader.cached(&key) {
         return Ok(bytes);
     }
@@ -61,8 +63,9 @@ pub async fn load_preview(
     max_size: Option<u32>,
     raw_highlight: Option<i32>,
     raw_white_balance: Option<i32>,
+    raw_output_color: Option<i32>,
 ) -> Result<Response, String> {
-    let bytes = preview_bytes(&library, &loader, file_id, max_size, raw_highlight, raw_white_balance).await?;
+    let bytes = preview_bytes(&library, &loader, file_id, max_size, raw_highlight, raw_white_balance, raw_output_color).await?;
     Ok(Response::new(bytes.as_ref().clone()))
 }
 
@@ -74,10 +77,11 @@ pub async fn prefetch_preview(
     loader: State<'_, PreviewLoader>,
     file_id: i64,
     max_size: Option<u32>,
-raw_highlight: Option<i32>,
- raw_white_balance: Option<i32>,
+    raw_highlight: Option<i32>,
+    raw_white_balance: Option<i32>,
+    raw_output_color: Option<i32>,
 ) -> Result<(), String> {
-    let _ = preview_bytes(&library, &loader, file_id, max_size, raw_highlight, raw_white_balance).await;
+    let _ = preview_bytes(&library, &loader, file_id, max_size, raw_highlight, raw_white_balance, raw_output_color).await;
     Ok(())
 }
 
@@ -103,6 +107,7 @@ pub async fn load_export_source(
     max_size: Option<u32>,
     raw_highlight: Option<i32>,
     raw_white_balance: Option<i32>,
+    raw_output_color: Option<i32>,
 ) -> Result<Response, String> {
     let max = preview::clamp_export_size(max_size);
     let location = locate(&library, file_id)?;
@@ -114,7 +119,8 @@ pub async fn load_export_source(
     // Map legacy Develop UI value 1 ("Bland") to LibRaw's actual blend mode (2).
     let h = if kind == FileKind::Raw { match raw_highlight.unwrap_or(0) { 1 | 2 => 2, 3 => 3, _ => 0 } } else { 0 };
     let wb = if kind == FileKind::Raw { match raw_white_balance.unwrap_or(0) { 1 => 1, 2 => 2, _ => 0 } } else { 0 };
-    let bytes = tauri::async_runtime::spawn_blocking(move || preview::build_preview_with_raw(&path, kind, max, h, wb))
+    let oc = if kind == FileKind::Raw { match raw_output_color.unwrap_or(0) { 1 => 1, _ => 0 } } else { 0 };
+    let bytes = tauri::async_runtime::spawn_blocking(move || preview::build_preview_with_raw(&path, kind, max, h, wb, oc))
         .await
         .map_err(|e| format!("Dekodingen ble avbrutt: {e}"))?
         .map_err(|e| format!("Kunne ikke dekode {}: {e}", location.abs_path.display()))?;

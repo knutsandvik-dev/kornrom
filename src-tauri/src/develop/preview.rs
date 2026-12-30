@@ -34,10 +34,26 @@ pub fn clamp_size(requested: Option<u32>) -> u32 {
 
 /// Dekoder et bilde og lager ferdig binær forhåndsvisning (lengste side ≤ `max`).
 pub fn build_preview(path: &Path, kind: FileKind, max: u32) -> Result<Vec<u8>, DecodeError> {
-    build_preview_with_raw(path, kind, max, 0, 0)
+    build_preview_with_raw(path, kind, max, 0, 0, 0)
 }
-pub fn build_preview_with_raw(path: &Path, kind: FileKind, max: u32, raw_highlight: i32, raw_white_balance: i32) -> Result<Vec<u8>, DecodeError> {
-    let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max), raw_highlight, raw_white_balance })?;
+pub fn build_preview_with_raw(
+    path: &Path,
+    kind: FileKind,
+    max: u32,
+    raw_highlight: i32,
+    raw_white_balance: i32,
+    raw_output_color: i32,
+) -> Result<Vec<u8>, DecodeError> {
+    let img = decode::decode(
+        path,
+        kind,
+        &DecodeHints {
+            target_long_side: Some(max),
+            raw_highlight,
+            raw_white_balance,
+            raw_output_color,
+        },
+    )?;
     let small = downscale(img, max)?;
     let flags = if kind == FileKind::Raw { FLAG_RAW } else { 0 };
     Ok(encode_rgba16f(&small, flags))
@@ -132,6 +148,7 @@ pub struct PreviewKey {
     pub max: u32,
     pub raw_highlight: i32,
     pub raw_white_balance: i32,
+    pub raw_output_color: i32,
 }
 
 #[derive(Default)]
@@ -207,7 +224,7 @@ mod tests {
     #[test]
     fn cache_keeps_latest() {
         let cache = PreviewCache::default();
-        let key = |id| PreviewKey { file_id: id, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
+        let key = |id| PreviewKey { file_id: id, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
         for id in 0..(CACHE_ENTRIES as i64 + 2) {
             cache.put(key(id), Arc::new(vec![id as u8]));
         }
@@ -215,6 +232,19 @@ mod tests {
         assert_eq!(cache.get(&key(CACHE_ENTRIES as i64 + 1)).as_deref(), Some(&vec![(CACHE_ENTRIES + 1) as u8]));
         let changed = PreviewKey { mtime: 2, ..key(CACHE_ENTRIES as i64 + 1) };
         assert!(cache.get(&changed).is_none(), "endret fil skal ikke treffe cache");
+    }
+
+    #[test]
+    fn preview_key_distinguishes_raw_output_color() {
+        let srgb = PreviewKey { file_id: 42, size: 100, mtime: 200, max: 2560, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
+        let rec2020 = PreviewKey { raw_output_color: 1, ..srgb };
+        assert_eq!(srgb, PreviewKey { raw_output_color: 0, ..srgb });
+        assert_ne!(srgb, rec2020);
+
+        let cache = PreviewCache::default();
+        cache.put(srgb, Arc::new(vec![1, 2, 3]));
+        assert!(cache.get(&srgb).is_some());
+        assert!(cache.get(&rec2020).is_none(), "Rec2020 key must not collide with Srgb entry");
     }
 }
 

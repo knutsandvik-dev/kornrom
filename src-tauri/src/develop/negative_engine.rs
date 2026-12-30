@@ -115,8 +115,34 @@ pub struct PhysicsParams {
     pub zone_strength: f32,
     pub zone_grid: Option<String>,
     pub base_source: Option<String>,
+    pub output_color: Option<String>,
     pub rgb_midtones: Option<[f32; 3]>,
     pub region: Option<[f32; 4]>,
+}
+
+/// Converts linear Rec.2020 (D65) RGB to linear sRGB (D65) with luminance-preserving
+/// soft gamut roll-off so out-of-sRGB-gamut values compress smoothly without
+/// hard-clipping negative channels to 0.
+#[inline]
+pub fn rec2020_linear_to_srgb_soft_gamut(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = crate::raw::linear_rec2020_to_srgb_matrix(rgb);
+    if !r.is_finite() || !g.is_finite() || !b.is_finite() {
+        return [0.0, 0.0, 0.0];
+    }
+    let min_c = r.min(g).min(b);
+    if min_c >= 0.0 {
+        return [r, g, b];
+    }
+    let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0);
+    if y <= 1e-6 {
+        return [0.0, 0.0, 0.0];
+    }
+    let t = (y / (y - min_c)).clamp(0.0, 1.0);
+    [
+        (y + t * (r - y)).max(0.0),
+        (y + t * (g - y)).max(0.0),
+        (y + t * (b - y)).max(0.0),
+    ]
 }
 
 fn lookup_log_exposure(curve: &[[f32; 2]], d: f32) -> f32 {
@@ -408,6 +434,11 @@ pub fn process_physics_rgb16(
     if n_px == 0 || input.len() != expected {
         return Err("Invalid RGB buffer".into());
     }
+    let use_rec2020 = match params.output_color.as_deref() {
+        None | Some("srgb") => false,
+        Some("rec2020") => true,
+        Some(other) => return Err(format!("Unsupported outputColor: {other}")),
+    };
 
     let region = params.region.filter(|r| {
         r.iter().all(|v| v.is_finite()) && r[2] > 0.02 && r[3] > 0.02
@@ -617,7 +648,7 @@ pub fn process_physics_rgb16(
 
     // EV (`2^ev`) applied outside ANCHOR_POW and BLACK_TOE moved post-invGamma so gamma never lifts blacks.
     let map_pixel = |a: [f32; 3]| -> [f32; 3] {
-        if let (Some(c), Some((h_lo, h_inv))) = (curves_opt, h_bounds) {
+        let lin = if let (Some(c), Some((h_lo, h_inv))) = (curves_opt, h_bounds) {
             let ch = [&c.r[..], &c.g[..], &c.b[..]];
             [0, 1, 2].map(|i| {
                 let span = (hi_c[i] - lo_c[i]).max(0.08);
@@ -635,6 +666,11 @@ pub fn process_physics_rgb16(
                 let anchored = if scene <= 0.0 { 0.0 } else { scene.powf(anchor_pow) };
                 anchored * lin_gain
             })
+        };
+        if use_rec2020 {
+            rec2020_linear_to_srgb_soft_gamut(lin)
+        } else {
+            lin
         }
     };
 
@@ -912,6 +948,7 @@ mod tests {
             zone_strength: 0.0,
             zone_grid: None,
             base_source: None,
+            output_color: None,
             rgb_midtones: None,
             region: None,
         };
@@ -969,6 +1006,7 @@ mod tests {
             zone_strength: 0.0,
             zone_grid: None,
             base_source: None,
+            output_color: None,
             rgb_midtones: None,
             region: None,
         };
@@ -1012,6 +1050,7 @@ mod tests {
                 zone_strength: 0.0,
                 zone_grid: None,
                 base_source: Some("sampled".into()),
+                output_color: None,
                 rgb_midtones: None,
                 region: None,
             };
@@ -1060,6 +1099,7 @@ mod tests {
             zone_strength: 0.5,
             zone_grid: Some("8x6".into()),
             base_source: Some("sampled".into()),
+            output_color: None,
             rgb_midtones: Some([0.0, 0.0, 0.0]),
             region: Some([0.08, 0.1, 0.84, 0.8]),
         };
@@ -1096,6 +1136,7 @@ mod tests {
             zone_strength: 0.0,
             zone_grid: None,
             base_source: Some(src.into()),
+            output_color: None,
             rgb_midtones: None,
             region: None,
         };
@@ -1224,6 +1265,7 @@ mod tests {
                 zone_strength: p.zone_strength,
                 zone_grid: p.zone_grid.clone(),
                 base_source: p.base_source.clone(),
+                output_color: None,
                 rgb_midtones: p.rgb_midtones,
                 region: None,
             };
@@ -1266,5 +1308,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rec2020_soft_gamut_preserves_in_gamut_and_rolls_off_out_of_gamut() {
+        let n = rec2020_linear_to_srgb_soft_gamut([0.25, 0.25, 0.25]);
+        assert!((n[0] - 0.25).abs() < 1e-6 && (n[1] - 0.25).abs() < 1e-6 && (n[2] - 0.25).abs() < 1e-6);
+
+        let raw_srgb = crate::raw::linear_rec2020_to_srgb_matrix([0.8, 0.05, 0.02]);
+        assert!(raw_srgb[1] < 0.0 || raw_srgb[2] < 0.0);
+        let y_expected = 0.2126 * raw_srgb[0] + 0.7152 * raw_srgb[1] + 0.0722 * raw_srgb[2];
+        let rolled = rec2020_linear_to_srgb_soft_gamut([0.8, 0.05, 0.02]);
+        assert!(rolled.iter().all(|&c| c >= 0.0 && c.is_finite()), "rolled={rolled:?}");
+        let y_actual = 0.2126 * rolled[0] + 0.7152 * rolled[1] + 0.0722 * rolled[2];
+        assert!((y_actual - y_expected).abs() < 1e-5, "y_actual={y_actual} y_expected={y_expected}");
+        assert!(rolled[0] > rolled[1] && rolled[0] > rolled[2]);
+        assert_eq!(rec2020_linear_to_srgb_soft_gamut([f32::NAN, 0.5, 0.5]), [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn physics_rec2020_handles_unclipped_orange_mask_spectra_smoothly() {
+        let w = 32u32;
+        let h = 4u32;
+        let base = [0.72f32, 0.42, 0.21];
+        let mut buf = vec![0u16; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let t = x as f32 / (w - 1) as f32;
+                let k = (y * w + x) as usize * 3;
+                buf[k] = ((base[0] * (0.06 + 0.90 * (1.0 - t))) * 65535.0) as u16;
+                buf[k + 1] = ((base[1] * (0.06 + 0.90 * (1.0 - t))) * 65535.0) as u16;
+                buf[k + 2] = ((base[2] * (0.06 + 0.90 * (1.0 - t))) * 65535.0) as u16;
+            }
+        }
+        let mk_params = |oc: Option<&str>| PhysicsParams {
+            film_base_linear: base,
+            exposure: 0.0,
+            gamma: 1.0,
+            unmix_strength: 0.45,
+            stock_unmix_matrix: Some([1.369, -0.409, 0.039, -0.406, 1.780, -0.374, -0.129, -0.018, 1.147]),
+            channel_balance: 0.55,
+            flat_field: None,
+            neutral_pair: None,
+            inv_d_log_e: None,
+            locked_anchors: None,
+            shades_of_gray_strength: 0.0,
+            color_checker_matrix: None,
+            zone_strength: 0.0,
+            zone_grid: None,
+            base_source: Some("sampled".into()),
+            output_color: oc.map(str::to_string),
+            rgb_midtones: None,
+            region: None,
+        };
+        let out_rec2020 = process_physics_rgb16(&buf, w, h, &mk_params(Some("rec2020"))).unwrap();
+        let mid = (w as usize / 2) * 3;
+        assert!(out_rec2020[mid].abs_diff(out_rec2020[mid + 1]) <= 200);
+        assert!(out_rec2020[mid + 2].abs_diff(out_rec2020[mid + 1]) <= 200);
+        assert!(out_rec2020[(w as usize - 1) * 3 + 1] > out_rec2020[1] + 30_000);
+
+        let mut chroma = buf.clone();
+        for px in chroma.chunks_exact_mut(3) {
+            px[0] = (px[0] as f32 * 0.95) as u16;
+            px[1] = (px[1] as f32 * 0.55) as u16;
+        }
+        let c_srgb = process_physics_rgb16(&chroma, w, h, &mk_params(Some("srgb"))).unwrap();
+        let c_2020 = process_physics_rgb16(&chroma, w, h, &mk_params(Some("rec2020"))).unwrap();
+        assert_ne!(c_srgb, c_2020);
+        assert!(process_physics_rgb16(&buf, w, h, &mk_params(Some("bad-space"))).is_err());
     }
 }

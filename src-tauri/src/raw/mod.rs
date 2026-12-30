@@ -73,6 +73,29 @@ impl OutputColor {
     pub fn as_libraw(self) -> i32 {
         match self { Self::Raw => 0, Self::Srgb => 1, Self::ProPhoto => 4, Self::Rec2020 => 8 }
     }
+
+    pub fn from_hint(v: i32) -> Self {
+        match v {
+            1 => Self::Rec2020,
+            2 => Self::ProPhoto,
+            3 => Self::Raw,
+            _ => Self::Srgb,
+        }
+    }
+}
+
+/// Exact ITU-R BT.2020 (D65) linear RGB to linear sRGB / BT.709 (D65) 3x3 conversion matrix.
+/// Computed from standard CIE 1931 primaries:
+///   BT.2020: R(0.708, 0.292), G(0.170, 0.797), B(0.131, 0.046), W(0.3127, 0.3290)
+///   BT.709:  R(0.640, 0.330), G(0.300, 0.600), B(0.150, 0.060), W(0.3127, 0.3290)
+#[inline]
+pub fn linear_rec2020_to_srgb_matrix(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb;
+    [
+        1.660491002 * r - 0.587641139 * g - 0.072849863 * b,
+        -0.124550475 * r + 1.132899897 * g - 0.008349423 * b,
+        -0.018150763 * r - 0.100578898 * g + 1.118729661 * b,
+    ]
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -422,6 +445,29 @@ mod tests {
         assert_eq!(OutputColor::Srgb.as_libraw(), 1);
         assert_eq!(OutputColor::ProPhoto.as_libraw(), 4);
         assert_eq!(OutputColor::Rec2020.as_libraw(), 8);
+        assert_eq!(OutputColor::from_hint(0), OutputColor::Srgb);
+        assert_eq!(OutputColor::from_hint(1), OutputColor::Rec2020);
+        assert_eq!(OutputColor::from_hint(2), OutputColor::ProPhoto);
+        assert_eq!(OutputColor::from_hint(3), OutputColor::Raw);
+        assert_eq!(OutputColor::from_hint(99), OutputColor::Srgb);
+    }
+
+    #[test]
+    fn rec2020_to_srgb_matrix_preserves_d65_neutrals_and_recovers_srgb_primaries() {
+        for v in [0.0f32, 0.18, 0.5, 1.0] {
+            let out = linear_rec2020_to_srgb_matrix([v, v, v]);
+            assert!((out[0] - v).abs() < 1e-6 && (out[1] - v).abs() < 1e-6 && (out[2] - v).abs() < 1e-6);
+        }
+        // Standard sRGB primaries expressed in linear Rec.2020 (inverse of M_2020->709).
+        let srgb_r_in_2020 = [0.62740390, 0.06909729, 0.01639144];
+        let srgb_g_in_2020 = [0.32928304, 0.91954040, 0.08801331];
+        let srgb_b_in_2020 = [0.04331307, 0.01136232, 0.89559525];
+        let r = linear_rec2020_to_srgb_matrix(srgb_r_in_2020);
+        let g = linear_rec2020_to_srgb_matrix(srgb_g_in_2020);
+        let b = linear_rec2020_to_srgb_matrix(srgb_b_in_2020);
+        assert!((r[0] - 1.0).abs() < 1e-5 && r[1].abs() < 1e-5 && r[2].abs() < 1e-5, "r={r:?}");
+        assert!(g[0].abs() < 1e-5 && (g[1] - 1.0).abs() < 1e-5 && g[2].abs() < 1e-5, "g={g:?}");
+        assert!(b[0].abs() < 1e-5 && b[1].abs() < 1e-5 && (b[2] - 1.0).abs() < 1e-5, "b={b:?}");
     }
 
     #[test]

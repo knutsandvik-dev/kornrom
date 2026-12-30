@@ -94,7 +94,11 @@ fn is_stale(cache_dir: &Path, loc: &db::FileLocation) -> bool {
 
 /// Skalerer ned, koder JPEG og lagrer. Eldre versjoner for samme bilde slettes.
 pub fn store(cache_dir: &Path, loc: &db::FileLocation, shash: &str, width: u32, height: u32, pixels: &[u8]) -> Result<(), String> {
-    let img = RgbImage::from_raw(width, height, pixels.to_vec()).ok_or("Feil bildestørrelse")?;
+    store_vec(cache_dir, loc, shash, width, height, pixels.to_vec())
+}
+
+fn store_vec(cache_dir: &Path, loc: &db::FileLocation, shash: &str, width: u32, height: u32, pixels: Vec<u8>) -> Result<(), String> {
+    let img = RgbImage::from_raw(width, height, pixels).ok_or("Feil bildestørrelse")?;
     let mut img = DynamicImage::ImageRgb8(img);
     if width > SIZE || height > SIZE {
         img = img.thumbnail(SIZE, SIZE);
@@ -172,11 +176,11 @@ fn parse(body: &[u8]) -> Result<(Meta, &[u8]), String> {
 /// Lagrer en redigert miniatyr. `false` = redigeringene er endret i mellomtiden (ikke lagret).
 #[tauri::command]
 pub async fn save_edited_thumb(library: State<'_, LibraryState>, request: Request<'_>) -> Result<bool, String> {
-    let body: Vec<u8> = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.as_slice(),
         _ => return Err("Forventet binære bildedata".into()),
     };
-    let (meta, pixel_offset) = parse_with_offset(&body)?;
+    let (meta, pixel_offset) = parse_with_offset(bytes)?;
     let doc: Value = serde_json::from_str(&meta.edit).map_err(|e| format!("Ugyldige redigeringer: {e}"))?;
     let Some(shash) = settings_hash(&doc) else { return Ok(false) };
     let loc = {
@@ -185,17 +189,26 @@ pub async fn save_edited_thumb(library: State<'_, LibraryState>, request: Reques
             .map_err(|e| format!("Databasefeil: {e}"))?
             .ok_or("Bildet finnes ikke lenger i biblioteket")?
     };
+    let pixels = bytes[pixel_offset..].to_vec();
     let cache_dir = library.cache_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Ikke lagre en miniatyr for redigeringer som allerede er erstattet.
         if sidecar_settings_hash(&loc.abs_path).as_deref() != Some(shash.as_str()) {
             return Ok(false);
         }
-        store(&cache_dir, &loc, &shash, meta.width, meta.height, &body[pixel_offset..])?;
+        store_vec(&cache_dir, &loc, &shash, meta.width, meta.height, pixels)?;
         Ok(true)
     })
     .await
     .map_err(|e| format!("Avbrutt: {e}"))?
+}
+
+fn stale_edited_thumb_ids(cache_dir: &Path, locations: Vec<db::FileLocation>) -> Vec<i64> {
+    locations
+        .into_iter()
+        .filter(|l| l.abs_path.is_file() && is_stale(cache_dir, l))
+        .map(|l| l.id)
+        .collect()
 }
 
 /// Hvilke av bildene som er redigert, men mangler oppdatert redigert miniatyr.
@@ -206,20 +219,12 @@ pub async fn missing_edited_thumbs(library: State<'_, LibraryState>, file_ids: V
     }
     let locations: Vec<db::FileLocation> = {
         let conn = library.lock_db();
-        let mut out = Vec::with_capacity(file_ids.len());
-        for id in file_ids {
-            if let Some(loc) = db::file_location(&conn, id).map_err(|e| format!("Databasefeil: {e}"))? {
-                out.push(loc);
-            }
-        }
-        out
+        db::file_locations(&conn, &file_ids).map_err(|e| format!("Databasefeil: {e}"))?
     };
     let cache_dir = library.cache_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        locations.into_iter().filter(|l| l.abs_path.is_file() && is_stale(&cache_dir, l)).map(|l| l.id).collect()
-    })
-    .await
-    .map_err(|e| format!("Avbrutt: {e}"))
+    tauri::async_runtime::spawn_blocking(move || stale_edited_thumb_ids(&cache_dir, locations))
+        .await
+        .map_err(|e| format!("Avbrutt: {e}"))
 }
 
 #[cfg(test)]
@@ -293,5 +298,50 @@ mod tests {
         body.pop();
         assert!(parse(&body).is_err());
         assert!(parse(&[1, 0]).is_err());
+    }
+
+    #[test]
+    fn batch_missing_edited_thumbs_filters_stale_only() {
+        let dir = std::env::temp_dir().join(format!("kornrom-ethumb-batch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root_dir = dir.join("photos");
+        let cache = dir.join("cache");
+        fs::create_dir_all(&root_dir).expect("root");
+
+        for name in ["unedited.jpg", "cached.jpg", "stale.jpg"] {
+            fs::write(root_dir.join(name), b"img").expect("write img");
+        }
+        // Only cached.jpg and stale.jpg have edited sidecars; missing.jpg has no file on disk.
+        fs::write(formats::sidecar_path(&root_dir.join("cached.jpg")), r#"{"settings":{"exposure":1}}"#).unwrap();
+        fs::write(formats::sidecar_path(&root_dir.join("stale.jpg")), r#"{"settings":{"exposure":2}}"#).unwrap();
+
+        let mut conn = db::open(Path::new(":memory:")).expect("db");
+        let root_id = db::insert_root(&conn, &root_dir.to_string_lossy()).expect("root");
+        let mk = |name: &str| db::ScannedFile {
+            rel_path: name.into(),
+            file_name: name.into(),
+            folder: String::new(),
+            ext: "jpg".into(),
+            size: 3,
+            mtime: 10,
+            has_edit: name != "unedited.jpg",
+            marks: None,
+        };
+        db::upsert_files(&mut conn, root_id, &[mk("unedited.jpg"), mk("cached.jpg"), mk("stale.jpg"), mk("missing.jpg")]).unwrap();
+        let files = db::list_files(&conn, root_id, "", true, db::SortMode::Name).unwrap();
+        let id_of = |name: &str| files.iter().find(|f| f.file_name == name).unwrap().id;
+        let cached_id = id_of("cached.jpg");
+        let stale_id = id_of("stale.jpg");
+        let unedited_id = id_of("unedited.jpg");
+        let missing_id = id_of("missing.jpg");
+
+        let cached_loc = db::file_location(&conn, cached_id).unwrap().unwrap();
+        let shash = sidecar_settings_hash(&cached_loc.abs_path).unwrap();
+        store(&cache, &cached_loc, &shash, 4, 4, &[128u8; 4 * 4 * 3]).unwrap();
+
+        let locs = db::file_locations(&conn, &[unedited_id, cached_id, stale_id, missing_id, 99999]).unwrap();
+        let stale_ids = stale_edited_thumb_ids(&cache, locs);
+        assert_eq!(stale_ids, vec![stale_id]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

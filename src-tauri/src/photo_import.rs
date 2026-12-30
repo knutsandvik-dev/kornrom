@@ -271,10 +271,39 @@ pub fn cancel_import() {
     IMPORT_CANCEL.store(true, Ordering::Relaxed);
 }
 
+fn detect_import_sources_in(bases: &[PathBuf]) -> Vec<DetectedSource> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for base in bases {
+        let Ok(entries) = fs::read_dir(base) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let has_dcim = path.join("DCIM").is_dir() || path.join("dcim").is_dir();
+            if !has_dcim {
+                continue;
+            }
+            let path_str = path.to_string_lossy().into_owned();
+            if !seen.insert(path_str.clone()) {
+                continue;
+            }
+            let label = entry.file_name().to_string_lossy().into_owned();
+            found.push(DetectedSource { label, path: path_str });
+        }
+    }
+    found.sort_by(|a, b| a.label.cmp(&b.label));
+    found
+}
+
 #[tauri::command]
 pub async fn detect_import_sources() -> Vec<DetectedSource> {
     tauri::async_runtime::spawn_blocking(|| {
-        let mut bases = Vec::new();
+        #[allow(unused_mut)]
+        let mut bases: Vec<PathBuf> = Vec::new();
         #[cfg(target_os = "macos")]
         {
             bases.push(PathBuf::from("/Volumes"));
@@ -289,31 +318,7 @@ pub async fn detect_import_sources() -> Vec<DetectedSource> {
             }
             bases.push(PathBuf::from("/media"));
         }
-        let mut found = Vec::new();
-        let mut seen = HashSet::new();
-        for base in bases {
-            let Ok(entries) = fs::read_dir(&base) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let has_dcim = path.join("DCIM").is_dir() || path.join("dcim").is_dir();
-                if !has_dcim {
-                    continue;
-                }
-                let path_str = path.to_string_lossy().into_owned();
-                if !seen.insert(path_str.clone()) {
-                    continue;
-                }
-                let label = entry.file_name().to_string_lossy().into_owned();
-                found.push(DetectedSource { label, path: path_str });
-            }
-        }
-        found.sort_by(|a, b| a.label.cmp(&b.label));
-        found
+        detect_import_sources_in(&bases)
     })
     .await
     .unwrap_or_default()
@@ -1056,5 +1061,26 @@ mod tests {
             None,
         ));
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn detect_import_sources_in_finds_dcim_volumes_and_dedups() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("kornrom-detect-src-{}-{nonce}", std::process::id()));
+        let card_a = base.join("CARD_B");
+        let card_b = base.join("CARD_A");
+        let non_dcim = base.join("OTHER");
+        fs::create_dir_all(card_a.join("DCIM")).unwrap();
+        fs::create_dir_all(card_b.join("dcim")).unwrap();
+        fs::create_dir_all(&non_dcim).unwrap();
+
+        let empty = detect_import_sources_in(&[]);
+        assert!(empty.is_empty());
+
+        let found = detect_import_sources_in(&[base.clone(), base.clone(), base.join("missing")]);
+        let labels: Vec<&str> = found.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["CARD_A", "CARD_B"]);
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -33,6 +33,7 @@ pub struct DecodeHints {
     pub target_long_side: Option<u32>,
     pub raw_highlight: i32,
     pub raw_white_balance: i32,
+    pub raw_output_color: i32,
 }
 
 /// Lineært RGB-bilde (f32, interleaved). Verdier er normalt 0–1, men kan være høyere.

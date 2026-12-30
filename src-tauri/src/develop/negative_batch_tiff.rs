@@ -39,6 +39,7 @@ pub struct NegativeBatchItem {
     #[serde(default)] region: Option<[f32; 4]>,
     #[serde(default)] base_source: Option<String>,
     #[serde(default)] decode_space: Option<String>,
+    #[serde(default)] output_color: Option<String>,
     #[serde(default)] engine_version: Option<u32>,
 }
 fn default_gamma() -> f32 { 1.0 }
@@ -161,8 +162,14 @@ fn decode_options_for_item(s: &NegativeBatchItem) -> Result<DecodeOptions, Strin
         Some("raw-neutral") => WhiteBalanceMode::Neutral,
         Some(ds) => return Err(format!("Ugyldig decodeSpace: {ds}")),
     };
+    let output_color = match s.output_color.as_deref() {
+        None | Some("srgb") => raw::OutputColor::Srgb,
+        Some("rec2020") => raw::OutputColor::Rec2020,
+        Some(oc) => return Err(format!("Ugyldig outputColor: {oc}")),
+    };
     Ok(DecodeOptions {
         white_balance,
+        output_color,
         ..DecodeOptions::default()
     })
 }
@@ -197,6 +204,7 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
             zone_strength: s.zone_strength.unwrap_or(0.0),
             zone_grid: s.zone_grid.clone(),
             base_source: s.base_source.clone(),
+            output_color: s.output_color.clone(),
             rgb_midtones: if s.rgb_midtones.iter().all(|v| v.is_finite()) {
                 Some(s.rgb_midtones)
             } else {
@@ -210,14 +218,22 @@ fn process_rgb(input: &[u16], w: u32, h: u32, s: &NegativeBatchItem) -> Result<(
         // percentiles -> exposure/gamma -> per-channel auto balance -> RGB midtones.
         let inv_base = base.map(|b| 1.0 / (65535.0 * b));
         let mut pixels = vec![0f32; input.len()];
+        let use_rec2020 = s.output_color.as_deref() == Some("rec2020");
         let (lum_hist, ()) = pixels.par_chunks_mut(3 * 4096).zip(input.par_chunks(3 * 4096))
             .fold(
                 || ([0u32; 256], ()),
                 |(mut h, ()), (dst_chunk, src_chunk)| {
                     for (d, rgb) in dst_chunk.chunks_exact_mut(3).zip(src_chunk.chunks_exact(3)) {
-                        let v0 = (1.0 - rgb[0] as f32 * inv_base[0]).clamp(0.0, 1.0);
-                        let v1 = (1.0 - rgb[1] as f32 * inv_base[1]).clamp(0.0, 1.0);
-                        let v2 = (1.0 - rgb[2] as f32 * inv_base[2]).clamp(0.0, 1.0);
+                        let raw_v = [
+                            (1.0 - rgb[0] as f32 * inv_base[0]).clamp(0.0, 1.0),
+                            (1.0 - rgb[1] as f32 * inv_base[1]).clamp(0.0, 1.0),
+                            (1.0 - rgb[2] as f32 * inv_base[2]).clamp(0.0, 1.0),
+                        ];
+                        let [v0, v1, v2] = if use_rec2020 {
+                            negative_engine::rec2020_linear_to_srgb_soft_gamut(raw_v).map(|c| c.clamp(0.0, 1.0))
+                        } else {
+                            raw_v
+                        };
                         d[0] = v0; d[1] = v1; d[2] = v2;
                         let luminance = 0.2126 * v0 + 0.7152 * v1 + 0.0722 * v2;
                         let bin = (luminance * 255.0).floor().clamp(0.0, 255.0) as usize;
@@ -539,7 +555,7 @@ mod tests {
             engine: None, unmix_strength: None, stock_unmix_matrix: None,
             channel_balance: None, flat_field: None, neutral_pair: None,
             inv_d_log_e: None, locked_anchors: None, shades_of_gray_strength: None, color_checker_matrix: None, zone_strength: None,
-            zone_grid: None, region: None, base_source: None, decode_space: None, engine_version: None }
+            zone_grid: None, region: None, base_source: None, decode_space: None, output_color: None, engine_version: None }
     }
 
     #[test]
@@ -741,6 +757,55 @@ mod tests {
 
         item.decode_space = Some("unknown-space".into());
         assert!(decode_options_for_item(&item).is_err());
+    }
+
+    #[test]
+    fn output_color_maps_rec2020_to_decode_options_and_rejects_invalid() {
+        let mut item = v47b3_item();
+        assert_eq!(decode_options_for_item(&item).unwrap().output_color, raw::OutputColor::Srgb);
+
+        item.output_color = Some("srgb".into());
+        assert_eq!(decode_options_for_item(&item).unwrap().output_color, raw::OutputColor::Srgb);
+
+        item.output_color = Some("rec2020".into());
+        assert_eq!(decode_options_for_item(&item).unwrap().output_color, raw::OutputColor::Rec2020);
+
+        item.output_color = Some("adobergb".into());
+        assert!(decode_options_for_item(&item).is_err());
+
+        let json = r#"{"fileId":7,"filmBase":[200,150,100],"rgbMidtones":[0,0,0],"outputColor":"rec2020"}"#;
+        let parsed: NegativeBatchItem = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.output_color.as_deref(), Some("rec2020"));
+        assert_eq!(decode_options_for_item(&parsed).unwrap().output_color, raw::OutputColor::Rec2020);
+    }
+
+    #[test]
+    fn physics_batch_with_rec2020_produces_valid_16bit_srgb_output() {
+        let w = 32u32;
+        let h = 16u32;
+        let mut buf = vec![0u16; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let t = x as f32 / (w - 1) as f32;
+                let k = (y * w + x) as usize * 3;
+                buf[k] = ((0.08 + t * 0.72) * 65535.0) as u16;
+                buf[k + 1] = ((0.04 + t * 0.50) * 65535.0) as u16;
+                buf[k + 2] = ((0.02 + t * 0.28) * 65535.0) as u16;
+            }
+        }
+        let mut item = v47b3_item();
+        item.engine = Some("physics".into());
+        item.film_base_linear = Some([0.80, 0.54, 0.30]);
+        item.base_source = Some("sampled".into());
+        item.output_color = Some("rec2020".into());
+
+        let (ow, oh, out_rec2020) = process_rgb(&buf, w, h, &item).unwrap();
+        assert_eq!((ow, oh, out_rec2020.len()), (w, h, buf.len()));
+        // Neutral ratio point (t=1 -> buf == base) stays dark and neutral.
+        let last = (w as usize - 1) * 3;
+        assert!(out_rec2020[last].abs_diff(out_rec2020[last + 1]) <= 200);
+        assert!(out_rec2020[last + 2].abs_diff(out_rec2020[last + 1]) <= 200);
+        assert!(out_rec2020[1] > out_rec2020[last + 1] + 20_000);
     }
 }
 

@@ -1435,6 +1435,7 @@ pub async fn export_print_layout_pdf(
                                 target_long_side: Some(multi_sheet_cap),
                                 raw_highlight: 0,
                                 raw_white_balance: 0,
+                                raw_output_color: 0,
                             },
                         )
                         .map_err(|e| format!("Kunne ikke dekode {}: {e}", loc.abs_path.display()))?;

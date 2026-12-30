@@ -116,7 +116,7 @@ impl PreviewLoader {
                 }
             }
             Role::Builder(slot) => {
-                let result: Outcome = catch_unwind(AssertUnwindSafe(|| build(path, kind, key.max, key.raw_highlight, key.raw_white_balance)))
+                let result: Outcome = catch_unwind(AssertUnwindSafe(|| build(path, kind, key.max, key.raw_highlight, key.raw_white_balance, key.raw_output_color)))
                     .unwrap_or_else(|_| Err("Intern feil under dekoding".to_string()))
                     .map(Arc::new);
                 {
@@ -146,10 +146,26 @@ fn ms(a: Instant, b: Instant) -> u128 {
     b.duration_since(a).as_millis()
 }
 
-fn build(path: &Path, kind: FileKind, max: u32, raw_highlight: i32, raw_white_balance: i32) -> Result<Vec<u8>, String> {
+fn build(
+    path: &Path,
+    kind: FileKind,
+    max: u32,
+    raw_highlight: i32,
+    raw_white_balance: i32,
+    raw_output_color: i32,
+) -> Result<Vec<u8>, String> {
     let t0 = Instant::now();
-    let img = decode::decode(path, kind, &DecodeHints { target_long_side: Some(max), raw_highlight, raw_white_balance })
-        .map_err(|e| format!("Kunne ikke åpne {}: {e}", path.display()))?;
+    let img = decode::decode(
+        path,
+        kind,
+        &DecodeHints {
+            target_long_side: Some(max),
+            raw_highlight,
+            raw_white_balance,
+            raw_output_color,
+        },
+    )
+    .map_err(|e| format!("Kunne ikke åpne {}: {e}", path.display()))?;
     let (sw, sh) = (img.width, img.height);
     let t1 = Instant::now();
     let small = downscale(img, max).map_err(|e| e.to_string())?;
@@ -187,7 +203,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("tmp");
         let path = png(&dir, "a.png");
         let loader = PreviewLoader::default();
-        let key = PreviewKey { file_id: 1, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
+        let key = PreviewKey { file_id: 1, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
 
         let results: Vec<Outcome> = std::thread::scope(|s| {
             let handles: Vec<_> = (0..4).map(|_| s.spawn(|| loader.get_or_build(key, &path, FileKind::Raster))).collect();
@@ -205,7 +221,7 @@ mod tests {
     #[test]
     fn errors_are_not_cached() {
         let loader = PreviewLoader::default();
-        let key = PreviewKey { file_id: 2, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0 };
+        let key = PreviewKey { file_id: 2, size: 1, mtime: 1, max: 2560, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
         assert!(loader.get_or_build(key, Path::new("finnes/ikke.png"), FileKind::Raster).is_err());
         assert!(loader.cached(&key).is_none());
     }
@@ -218,12 +234,12 @@ mod tests {
         let loader = PreviewLoader::default();
         let built = AtomicUsize::new(0);
         for id in 0..8 {
-            let key = PreviewKey { file_id: id, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 };
+            let key = PreviewKey { file_id: id, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
             loader.get_or_build(key, &path, FileKind::Raster).expect("ok");
             built.fetch_add(1, Ordering::Relaxed);
         }
-        assert!(loader.cached(&PreviewKey { file_id: 0, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 }).is_none());
-        assert!(loader.cached(&PreviewKey { file_id: 7, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 }).is_some());
+        assert!(loader.cached(&PreviewKey { file_id: 0, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 }).is_none());
+        assert!(loader.cached(&PreviewKey { file_id: 7, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 }).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -241,7 +257,7 @@ mod tests {
                 ..Inner::default()
             }),
         };
-        let key = |file_id| PreviewKey { file_id, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0 };
+        let key = |file_id| PreviewKey { file_id, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
         let b0 = loader.get_or_build(key(0), &path, FileKind::Raster).expect("ok");
         assert_eq!(b0.len(), 16_400);
         loader.get_or_build(key(1), &path, FileKind::Raster).expect("ok");
@@ -264,6 +280,26 @@ mod tests {
         tiny_loader.get_or_build(key(11), &path, FileKind::Raster).expect("ok");
         assert!(tiny_loader.cached(&key(10)).is_none());
         assert!(tiny_loader.cached(&key(11)).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loader_isolates_srgb_and_rec2020_keys() {
+        let dir = std::env::temp_dir().join(format!("kornrom-loader-oc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmp");
+        let path = png(&dir, "oc.png");
+        let loader = PreviewLoader::default();
+        let srgb_key = PreviewKey { file_id: 99, size: 1, mtime: 1, max: 256, raw_highlight: 0, raw_white_balance: 0, raw_output_color: 0 };
+        let rec2020_key = PreviewKey { raw_output_color: 1, ..srgb_key };
+
+        let buf_srgb = loader.get_or_build(srgb_key, &path, FileKind::Raster).expect("srgb");
+        assert!(loader.cached(&srgb_key).is_some());
+        assert!(loader.cached(&rec2020_key).is_none(), "Rec2020 must not hit Srgb cache entry");
+
+        let buf_rec2020 = loader.get_or_build(rec2020_key, &path, FileKind::Raster).expect("rec2020");
+        assert!(!Arc::ptr_eq(&buf_srgb, &buf_rec2020));
+        assert!(loader.cached(&srgb_key).is_some());
+        assert!(loader.cached(&rec2020_key).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
