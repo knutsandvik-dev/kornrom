@@ -15,13 +15,13 @@ Skimre er en rask, lokal og ikke-destruktiv fotoeditor med analog filmfølelse o
 
 ## 2. Bibliotek, utvalg og organisering
 
-- **Importer bilder…**: Kopier fra minnekort eller mappe med SHA-256-verifisering, duplikatkontroll, filmrull-tilknytning og valgfri datostruktur (f.eks. `ÅÅÅÅ / ÅÅMMDD`).
+- **Importer bilder & Drag-and-drop**: Slipp mapper eller bilder rett inn i Skimre, eller kopier fra minnekort med SHA-256-verifisering, duplikatkontroll, filmrull-tilknytning og valgfri datostruktur (f.eks. `ÅÅÅÅ / ÅÅMMDD`). Dra bilder fra rutenettet rett inn på samlinger og filmruller.
 - **Søk og Smarte album**: Søk på navn, mappe, kamera, nøkkelord, dato (`år:2024`), stjerner (`stjerner:4`), flagg (`er:valgt`), ISO (`iso:>3200`), fargeetikett og filtype (`type:raw`). Lagre søk som **Smarte album** (`Mer → Smarte album`).
-- **Utvalg og vurdering**:
-  - **Gjennomgang** (`Ctrl+Shift+R`): Uforstyrret fullskjermvurdering med rask flagging og stjerner.
-  - **Sammenlign** (`C`): Sammenlign 2–4 bilder side ved side.
-  - **Serier / dup.** (`Mer → Serier / dup.`): Finn burst-serier, visuelle duplikater (dHash) og skarphetsscore.
-  - **Velg beste…** (`Mer → Velg beste…`): Parvis A/B-utvelgelse for å kåre beste bilde i en serie.
+- **Utvalg og vurdering (samlet Review & Cull-bro)**: Hopp med ett klikk mellom alle fire arbeidsflytene i topplinjen:
+  - **Gjennomgang** (`Ctrl+Shift+R`): Uforstyrret fullskjermvurdering med `2048 px`-detaljkontroll, focus peaking, rask flagging og stjerner.
+  - **Sammenlign** (`C`): Sammenlign 2–4 bilder side ved side med synkron `2048 px`-zoom.
+  - **Serier / dup.** (`Mer → Serier / dup.`): Finn burst-serier, visuelle duplikater (dHash), skarphetsscore og `2048 px` hurtiglupe.
+  - **Velg beste…** (`Mer → Velg beste…`): Parvis A/B-utvelgelse med `2048 px` `100 %`-zoom for å kåre beste bilde i en serie.
   - **Lysbildeserie** (`Shift+F`): Fullskjermvisning av utvalget eller mappen.
 - **Virtuelle kopier**: Lag ikke-destruktive redigeringsvarianter side ved side i biblioteket uten å duplisere originalfilen (`Mer → + Virtuell kopi` eller høyreklikk).
 - **Kart & GPX** (topplinjen / `Ctrl+K`): Vis bilder med EXIF-GPS på kart, importer **GPX-spor** for tidsbasert geotagging, eller plasser bilder manuelt via stedsøk.
@@ -42,7 +42,7 @@ Skimre er en rask, lokal og ikke-destruktiv fotoeditor med analog filmfølelse o
 ## 4. Negativlab
 
 - **Tredelt modusvelger**: Bytt raskt mellom **Farge**, **S/H** (svart-hvitt) og **Dias** (positiv) øverst i Negativlab.
-- **Konverteringsmotorer inkl. Fysikk v2**: Velg mellom Auto, **Fysikk v2** (hybrid float32-motor med CC BY 4.0 spektral 3×3-avblanding, midttone-ankret D-logE, 2-punkts nøytral og flat-field/ColorChecker), Filmprofil, Kalibrert eller Egenkalibrert.
+- **Forenklet konvertering med Fysikk v2**: Velg **Automatisk (Fysikk v2)** (valgfri filmprofil bruker spektral 3×3-avblanding og D-logE med full 16-bit TIFF-paritet) eller **Rullkalibrert**. Avanserte verktøy (2-punkts nøytral, flat-field, ColorChecker, soneanalyse, valgfri **Rec.2020** bredgamut-dekoding og manuelle motorer) ligger under **Steg 5 (Avansert)** med aktiv-merke. Eldre sidecar-profiler kan oppgraderes til Fysikk v2 med ett klikk.
 - **Filmruller & Filmbase**: Mål og lagre filmbase på rullen, bruk valgfri filmkant-OCR (`tesseract` hvis installert), fjern støv/riper og gå gjennom endringshistorikk.
 - **Batch 16-bit TIFF & Kontaktark**: Eksporter konverterte negativer til 16-bit TIFF (*foreløpig kun RAW farge: Fysikk / Klassisk — ikke raster eller S/H/Dias*) eller generer PDF-kontaktark.
 
@@ -66,9 +66,9 @@ Skimre er en rask, lokal og ikke-destruktiv fotoeditor med analog filmfølelse o
 **Skimre** is a fast, local, non-destructive RAW & analog-inspired photo editor and print studio. Your original files are never modified.
 
 - **Quick Actions (`Ctrl+K`) & Help (`F1`)**: Press `Ctrl+K` anywhere to jump between modules or trigger actions; press `F1` for keyboard shortcuts.
-- **Library & Organization**: Import with SHA-256 verification, search & save **Smart Albums**, use **Review** (`Ctrl+Shift+R`), **Compare** (`C`), **Bursts / Duplicates**, **Pick best…**, **Slideshow** (`Shift+F`), **Virtual Copies**, **Map / GPX** track matching, **Faces** (local YuNet/Haar + XMP MWG-RS), and relink moved folders. Lightroom `.lrcat` import brings in **metadata & collections only (no Develop adjustments)**.
+- **Library & Organization**: Drag-and-drop folders/files or import with SHA-256 verification, drag grid photos onto collections/film rolls, search & save **Smart Albums**, switch with 1 click across the **Review & Cull** bar (**Review** `Ctrl+Shift+R`, **Compare** `C`, **Bursts / Duplicates** with 2048 px loupe, **Pick best…** with 2048 px zoom), **Slideshow** (`Shift+F`), **Virtual Copies**, **Map / GPX** track matching, **Faces** (local YuNet/Haar + XMP MWG-RS), and relink moved folders. Lightroom `.lrcat` import brings in **metadata & collections only (no Develop adjustments)**.
 - **Develop (WebGL2 `RGBA16F`)**: Non-destructive tone, curve, compact 8-color HSL, **Lensfun** lens corrections, local brush/gradient & **AI Subject Masking** (local U2-Netp / optional Silueta HD model), spot healing (`H`/`P`/`K`/`E`), film simulations, `.cube` LUTs, halation, vignette, and deterministic grain (`G`).
-- **Negative Lab**: 3-way **Color / B&W / Slide** switch, **Physics v2** spectral unmixing & D-logE engine, film rolls, dust/scratch healing, PDF contact sheets, and **batch 16-bit TIFF** (*RAW Color `Fysikk`/`Klassisk` only*).
+- **Negative Lab**: 3-way **Color / B&W / Slide** switch, **Automatic (Physics v2)** with Stock Profiles folded into 3×3 unmixing & D-logE (full 16-bit TIFF parity) or **Roll Calibrated**, optional **Rec.2020** wide-gamut decode & calibration controls under Step 5 (**Advanced** with active count badge), film rolls, dust/scratch healing, PDF contact sheets, and **batch 16-bit TIFF** (*RAW Color `Fysikk`/`Klassisk` only*).
 - **Layout & Print (Beta)**: Multi-page zine/book templates, flipbook reader, booklet/mini-zine imposition, and CMYK/RGB print PDF. *Beta limitation: Layout Print PDF currently prints original source files without Develop or Negative adjustments.*
 - **2nd Screen (`F2`) & Export (`Ctrl+E`)**: Fullscreen live WebGL2 preview on a secondary monitor; export JPEG, 16-bit TIFF, 8/16-bit PNG, **WebP (Lossless 8-bit)**, and AVIF.
 - **Settings (`Ctrl+,`)**: Switch between **Norsk**, **English**, and **Davvisámegiella**, configure folders/Lensfun/AI models, and manage catalog backups.
