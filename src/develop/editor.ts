@@ -7,30 +7,14 @@ import { api, lensfunMatchLens, thumbUrl, type FileEntry } from "../api";
 import { parseApertureF, parseFocalMm, suggestLensFromExif, suggestNoiseFromCameraAndIso } from "./autoLensNoise";
 import { getLocale, t } from "../i18n";
 import { Placeholder, parseQuick } from "./quickPreview";
-import type { PassStages, RenderInput } from "../gl/pass";
+import type { RenderInput } from "../gl/pass";
+import { STAGES } from "../gl/stages";
 import { Pipeline } from "../gl/pipeline";
 import { generateGlobalCube } from "./cubeGlobalExport";
 import { downloadCube } from "./cubeExport";
 import { loadFilmTable } from "../filmsim/filmTable";
-import { exposurePass } from "../gl/passes/exposure";
-import { curvePass } from "../gl/passes/curve";
-import { lensCorrectionPass } from "../gl/passes/lensCorrection";
 import { persistCatalogSetting } from "../util/catalogSettings";
-import { detailPass } from "../gl/passes/detail";
-import { spotHealPass } from "../gl/passes/spotHeal";
-import { hslPass } from "../gl/passes/hsl";
-import { localDisplayPass, localLinearPass } from "../gl/passes/local";
-import { maskViewPass } from "../gl/passes/maskView";
-import { clipWarnPass } from "../gl/passes/clipWarn";
-import { grainPass, grainSeedFor } from "../gl/passes/grain";
-import { halationPass } from "../gl/passes/halation";
-import { lutPass } from "../gl/passes/lut";
-import { splitTonePass } from "../gl/passes/splitTone";
-import { vignettePass } from "../gl/passes/vignette";
-import { highlightsShadowsPass } from "../gl/passes/highlightsShadows";
-import { saturationPass } from "../gl/passes/saturation";
-import { toneCurvePass } from "../gl/passes/toneCurve";
-import { whiteBalancePass } from "../gl/passes/whiteBalance";
+import { grainSeedFor } from "../gl/passes/grain";
 import { PresetStore, type Preset } from "../presets/store";
 import { IDENTITY_CURVE, type CurvePoint } from "./curve";
 import { LutStore } from "./lut";
@@ -66,16 +50,7 @@ import type { ExportWriteResult } from "../api";
 /** Lengste side på forhåndsvisningen (begrenses også av GPU-ens maks teksturstørrelse).
  *  PERF-07: Negativlab bruker samme størrelse (`NEGATIVE_PREVIEW_SIZE`) slik at PreviewLoader-cachen deles. */
 export const PREVIEW_SIZE = 2048;
-/**
- * Rekkefølgen her ER fargepipelinen:
- * a WB → b eksponering → c høylys/skygger → d tonekurve → d2 preset-kurve → e metning/vibrance
- * → e2 splitt-toning → f LUT → g halation → h vignett → i korn → j sRGB (i tonekurven).
- */
-export const STAGES: PassStages = {
-  linear: [lensCorrectionPass, spotHealPass, detailPass, whiteBalancePass, exposurePass, highlightsShadowsPass, localLinearPass],
-  tone: toneCurvePass,
-  display: [curvePass, saturationPass, hslPass, localDisplayPass, splitTonePass, lutPass, halationPass, vignettePass, grainPass, maskViewPass, clipWarnPass],
-};
+export { STAGES };
 /** Ventetid etter siste glider-endring før redigeringene skrives til disk. */
 const SAVE_DELAY_MS = 300;
 

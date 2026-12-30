@@ -2,7 +2,7 @@ import "./window.css";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { api, getAppConfig, thumbUrl, type FileEntry } from "../api";
-import { STAGES } from "../develop/editor";
+import { PREVIEW_SIZE, STAGES } from "../gl/stages";
 import { geometryFor } from "../develop/geometry";
 import { LutStore } from "../develop/lut";
 import { parsePreview, type PreviewImage } from "../develop/previewData";
@@ -23,8 +23,6 @@ import {
   type SecondScreenSnapshot,
   type SecondScreenStatus,
 } from "./types";
-
-const PREVIEW_SIZE = 2048;
 
 const BG_RGB: Record<SecondScreenBg, [number, number, number]> = {
   dark: [0x10 / 255, 0x10 / 255, 0x10 / 255],

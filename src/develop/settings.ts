@@ -4,6 +4,7 @@ import { sanitizeGeometry } from "./geometry";
 import { cloneMasks, masksEqual, sanitizeMasks, type LocalMask } from "./localMasks";
 import { cloneSpotHeals, sanitizeSpotHeals, spotHealsEqual, type SpotHeal } from "./spotHeals";
 import { HSL_DEFAULTS, HSL_SLIDERS, type HslSettings } from "./hsl";
+import type { SliderDef as BaseSliderDef } from "./sliderDef";
 import { t } from "../i18n";
 
 export interface DevelopSettings extends HslSettings {
@@ -189,16 +190,7 @@ export const LOOK_KEYS = [
 export type LookKey = (typeof LOOK_KEYS)[number];
 export type Look = Partial<Pick<DevelopSettings, LookKey>>;
 
-export interface SliderDef {
-  key: NumericKey;
-  label: string;
-  min: number;
-  max: number;
-  step: number;
-  format: (value: number) => string;
-  /** CSS-gradient for sporet (valgfritt), f.eks. blå→gul for temperatur. */
-  track?: string;
-}
+export type SliderDef<K extends string = NumericKey> = BaseSliderDef<K>;
 
 export type GroupExtra = "curve" | "lut" | "film" | "crop" | "hsl" | "local";
 

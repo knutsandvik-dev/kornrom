@@ -1,7 +1,7 @@
 // Lightroom-style welcome tour with slimmer controls and interactive module spotlight.
 import "./onboardingTour.css";
 import { getAppConfig, saveAppConfig } from "../api";
-import { openHelpDialog } from "./helpDialog";
+import { registerOnboardingTour, requestOpenHelpDialog } from "./tourBus";
 import { t, type I18nKey } from "../i18n";
 
 export const ONBOARDING_DISMISSED_KEY = "kornrom.onboarding.dismissed.v1";
@@ -273,7 +273,7 @@ export function openOnboardingTour(onOpenHelp?: () => void, onOpenFeedback?: () 
   statsBtn.textContent = t("help.tab.stats");
   statsBtn.addEventListener("click", () => {
     dlg.close();
-    openHelpDialog("stats");
+    requestOpenHelpDialog("stats");
   });
 
   actions.append(statsBtn, fbBtn, helpBtn, prevBtn, nextBtn);
@@ -350,3 +350,5 @@ export function maybeOpenOnboardingTour(onOpenHelp?: () => void, onOpenFeedback?
     openOnboardingTour(onOpenHelp, onOpenFeedback);
   }
 }
+
+registerOnboardingTour(openOnboardingTour);

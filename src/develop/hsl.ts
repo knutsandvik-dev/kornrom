@@ -1,7 +1,7 @@
 // HSL-fargemikser (trinn 18): fargetone, metning og lysstyrke for åtte fargeområder.
 // Innstillingene er vanlige tall-felt (hslRedHue, hslRedSat, …), så lagring, angre, kopier/lim inn,
 // eksport og miniatyrer virker automatisk. Panelet viser én av tre faner om gangen.
-import type { SliderDef } from "./settings";
+import type { SliderDef } from "./sliderDef";
 import { t } from "../i18n";
 
 export const HSL_COLORS = [
@@ -41,9 +41,9 @@ function track(color: (typeof HSL_COLORS)[number], channel: HslChannel): string 
 }
 
 /** Alle 24 glidere (Fargetone ×8, Metning ×8, Lysstyrke ×8). Fanene viser én kanal om gangen. */
-export const HSL_SLIDERS: SliderDef[] = HSL_CHANNELS.flatMap((ch) =>
+export const HSL_SLIDERS: SliderDef<HslKey>[] = HSL_CHANNELS.flatMap((ch) =>
   HSL_COLORS.map(
-    (c): SliderDef => ({
+    (c): SliderDef<HslKey> => ({
       key: hslKey(c.id, ch.id),
       label: c.name,
       min: -100,

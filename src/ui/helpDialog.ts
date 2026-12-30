@@ -2,7 +2,7 @@
 import "./helpDialog.css";
 import { api, getReleaseDownloads, getUsageStats, openBackupFolder, openDataFolder, openDocsUrl, openFeedbackGithubIssue, openFeedbackMailto, openReleaseUrl, type ReleaseDownloadSummary, type StatEntry, type UsageStats } from "../api";
 import { t, getLocale, type I18nKey } from "../i18n";
-import { openOnboardingTour } from "./onboardingTour";
+import { registerHelpDialog, requestOpenOnboardingTour } from "./tourBus";
 import { openShortcutHelp } from "./shortcutHelp";
 import { dismissUpdateTag, getCachedUpdate, getUpdateError, isCheckingUpdates, onUpdateStateChange, runUpdateCheck } from "./updateNotifier";
 
@@ -147,7 +147,7 @@ export function openHelpDialog(initialSection = "start"): void {
   tourBtn.textContent = t("help.openTour");
   tourBtn.addEventListener("click", () => {
     dlg.close();
-    openOnboardingTour(() => openHelpDialog());
+    requestOpenOnboardingTour(() => openHelpDialog());
   });
   const shortcutBtn = document.createElement("button");
   shortcutBtn.type = "button";
@@ -804,3 +804,5 @@ export function createHelpBadge(section: string | (() => string), titleText?: st
   });
   return b;
 }
+
+registerHelpDialog(openHelpDialog);

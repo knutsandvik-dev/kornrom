@@ -3,15 +3,14 @@
 import { api, type FileEntry } from "../api";
 import type { RenderInput } from "../gl/pass";
 import { grainSeedFor } from "../gl/passes/grain";
-import { STAGES } from "./editor";
+import { PREVIEW_SIZE, STAGES } from "../gl/stages";
 import { ExportCancelled, MAX_EXPORT_SIZE, renderToBody, type ExportOptions } from "./exporter";
 import { geometryFor } from "./geometry";
 import { LutStore } from "./lut";
 import { parsePreview } from "./previewData";
 import { cloneDefaults, fromSidecar } from "./settings";
 
-/** Samme som forhåndsvisningen i editoren – korn og halation er definert i disse pikslene. */
-const PREVIEW_SIZE = 2048;
+// PREVIEW_SIZE importeres fra ../gl/stages
 
 export interface BatchFailure {
   file: FileEntry;
