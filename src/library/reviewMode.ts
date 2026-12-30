@@ -7,6 +7,15 @@ import {
   createStatusPill,
   type HighResPreview,
 } from './highResPreview';
+import {
+  canOpenHubCull,
+  canOpenHubPair,
+  createReviewCullBar,
+  openHubCull,
+  openHubPair,
+  registerReviewPeer,
+  type ReviewCullSwitchers,
+} from './reviewCullHub';
 import './reviewMode.css';
 
 const clamp = (n: number, a: number, b: number): number => Math.max(a, Math.min(b, n));
@@ -17,6 +26,7 @@ export interface ReviewHost {
   updated(file: FileEntry): void;
   status(message: string, error?: boolean): void;
   compare(first: FileEntry, second: FileEntry): void; // TRINN33_COMPARE
+  switchers?: ReviewCullSwitchers;
 }
 
 export class ReviewMode {
@@ -45,12 +55,14 @@ export class ReviewMode {
   private dragging: { pointer: number; x: number; y: number } | null = null;
   private busy = false;
   private openState = false;
+  private hubSlot = document.createElement('div');
 
   constructor(private host: ReviewHost) {
     this.dialog.className = 'kr-review';
     this.dialog.setAttribute('aria-label', t('rev.aria'));
     const header = document.createElement('header');
     const heading = document.createElement('strong'); heading.textContent = t('rev.title');
+    this.hubSlot.className = 'kr-rc-slot';
     this.sharpBadge.className = 'kr-review-sharp';
     const zoomOut = this.button('−', () => this.setZoom(this.zoom / 1.25));
     zoomOut.title = t('cv.zoomOut');
@@ -62,7 +74,7 @@ export class ReviewMode {
     this.peakBtn = this.button(t('rev.focusPeak'), () => this.toggleFocusPeak());
     this.peakBtn.setAttribute('aria-pressed', 'false');
     const close = this.button(t('rev.close'), () => this.close());
-    header.append(heading, this.title, this.sharpBadge, this.count, zoomOut, this.zoomText, zoomIn, fit, this.peakBtn, close);
+    header.append(heading, this.hubSlot, this.title, this.sharpBadge, this.count, zoomOut, this.zoomText, zoomIn, fit, this.peakBtn, close);
     this.stage.className = 'kr-review-stage';
     this.stage.style.touchAction = 'none';
     this.image.alt = ''; this.image.draggable = false; this.image.crossOrigin = 'anonymous';
@@ -143,6 +155,14 @@ export class ReviewMode {
       else if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); this.setZoom(this.zoom * 1.25); }
       else if (ev.key === '-') { ev.preventDefault(); this.setZoom(this.zoom / 1.25); }
       else if (ev.key.toLowerCase() === 'z') { ev.preventDefault(); this.setZoom(1); }
+    });
+    registerReviewPeer({
+      open: (focusFile) => this.open(focusFile),
+      files: () => this.host.files(),
+      selected: () => this.host.selected(),
+      updated: (f) => this.host.updated(f),
+      status: (msg, err) => this.host.status(msg, err),
+      compare: (a, b) => this.host.compare(a, b),
     });
   }
 
@@ -309,17 +329,66 @@ export class ReviewMode {
     button.addEventListener('click', click); return button;
   }
 
+  private refreshHubBar(): void {
+    const handlers: ReviewCullSwitchers = this.host.switchers ?? {
+      review: () => {},
+      compare: () => this.switchToCompare(),
+      ...(canOpenHubCull()
+        ? {
+            cull: () => {
+              this.close();
+              openHubCull({
+                files: () => this.host.files(),
+                updated: (f) => this.host.updated(f),
+                compare: (a, b) => this.host.compare(a, b),
+                status: (msg, err) => this.host.status(msg, err),
+                onReviewFile: (f) => this.open(f),
+              });
+            },
+          }
+        : {}),
+      ...(canOpenHubPair()
+        ? {
+            pair: () => {
+              const focus = this.current();
+              this.close();
+              openHubPair(focus);
+            },
+          }
+        : {}),
+    };
+    this.hubSlot.replaceChildren(createReviewCullBar('review', handlers));
+  }
+
+  private switchToCompare(): void {
+    if (this.busy) return;
+    if (this.files.length < 2) {
+      this.host.status(t('rev.noNext'), true);
+      return;
+    }
+    const i = this.index < this.files.length - 1 ? this.index : this.index - 1;
+    const first = this.files[i];
+    const second = this.files[i + 1];
+    if (!first || !second) {
+      this.host.status(t('rev.noNext'), true);
+      return;
+    }
+    this.close();
+    this.host.compare(first, second);
+  }
+
   get active(): boolean { return this.openState; }
-  open(): void {
+  open(focusFile?: FileEntry): void {
     if (this.dialog.open) return;
     this.files = [...this.host.files()];
     if (!this.files.length) { this.host.status(t('rev.empty'), true); return; }
-    const selected = this.host.selected();
+    const selected = focusFile ?? this.host.selected();
     this.index = Math.max(0, selected ? this.files.findIndex(f => f.id === selected.id) : 0);
     this.zoom = 1;
     this.x = 0;
     this.y = 0;
     this.openState = true;
+    this.refreshHubBar();
     this.render();
     this.dialog.showModal();
   }

@@ -9,11 +9,23 @@ import {
   createStatusPill,
   type HighResPreview,
 } from './highResPreview';
+import {
+  canOpenHubCull,
+  canOpenHubPair,
+  canOpenHubReview,
+  createReviewCullBar,
+  openHubCull,
+  openHubPair,
+  openHubReview,
+  registerComparePeer,
+  type ReviewCullSwitchers,
+} from './reviewCullHub';
 
 type MarkPatch = { rating?: number; flag?: number };
 interface Hooks {
   updated(file: FileEntry): void;
   status(text: string, error?: boolean): void;
+  switchers?: ReviewCullSwitchers;
 }
 const clamp = (n: number, a: number, b: number): number => Math.max(a, Math.min(b, n));
 export const MAX_COMPARE = 4;
@@ -31,6 +43,7 @@ interface CardSlot {
 export class CompareView {
   private readonly dialog = document.createElement('dialog');
   private readonly grid = document.createElement('div');
+  private readonly hubSlot = document.createElement('div');
   private readonly summary = document.createElement('span');
   private readonly zoomText = document.createElement('span');
   private readonly highRes = new HighResPreviewCache();
@@ -54,7 +67,8 @@ export class CompareView {
     const fit = this.button(t('cv.fit'), t('cv.fitTip'), () => this.setZoom(1));
     const close = this.button(t('cv.close'), t('cv.closeTip'), () => this.close());
     this.zoomText.className = 'compare-zoom';
-    header.append(title, this.summary, minus, this.zoomText, plus, fit, close);
+    this.hubSlot.className = 'kr-rc-slot';
+    header.append(title, this.hubSlot, this.summary, minus, this.zoomText, plus, fit, close);
     this.grid.className = 'compare-grid';
     this.dialog.append(header, this.grid);
     document.body.append(this.dialog);
@@ -90,6 +104,58 @@ export class CompareView {
       if (ev.key === '-') { ev.preventDefault(); this.setZoom(this.zoom / 1.25); }
       if (ev.key === '0') { ev.preventDefault(); this.setZoom(1); }
     });
+    registerComparePeer({
+      open: (files) => this.open(files),
+      updated: (f) => this.hooks.updated(f),
+      status: (text, err) => this.hooks.status(text, err),
+    });
+  }
+
+  private refreshHubBar(): void {
+    if (this.hooks.switchers) {
+      this.hubSlot.replaceChildren(createReviewCullBar('compare', this.hooks.switchers));
+      return;
+    }
+    const canRev = canOpenHubReview();
+    const canCull = canOpenHubCull();
+    const canPair = canOpenHubPair();
+    const hasPeer = canRev || canCull || canPair;
+    const handlers: ReviewCullSwitchers = {
+      ...(hasPeer ? { compare: () => {} } : {}),
+      ...(canRev
+        ? {
+            review: () => {
+              const focus = this.files[0];
+              this.close();
+              openHubReview(focus);
+            },
+          }
+        : {}),
+      ...(canCull
+        ? {
+            cull: () => {
+              const fallback = [...this.files];
+              this.close();
+              openHubCull({
+                files: fallback.length ? () => fallback : undefined,
+                updated: (f) => this.hooks.updated(f),
+                status: (text, err) => this.hooks.status(text, err),
+                compare: (a, b) => this.open([a, b]),
+              });
+            },
+          }
+        : {}),
+      ...(canPair
+        ? {
+            pair: () => {
+              const focus = this.files[0];
+              this.close();
+              openHubPair(focus);
+            },
+          }
+        : {}),
+    };
+    this.hubSlot.replaceChildren(createReviewCullBar('compare', handlers));
   }
 
   get isOpen(): boolean { return this.dialog.open; }
@@ -100,6 +166,7 @@ export class CompareView {
     this.files = files;
     this.zoom = 1; this.x = 0; this.y = 0;
     this.summary.textContent = t('cv.summary', { n: files.length, more: selected.length > MAX_COMPARE ? t('cv.moreFour') : '' });
+    this.refreshHubBar();
     this.render();
     if (!this.dialog.open) this.dialog.showModal();
     this.transform();
