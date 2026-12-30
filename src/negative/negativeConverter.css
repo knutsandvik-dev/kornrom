@@ -133,21 +133,43 @@
   white-space: nowrap;
 }
 .kr-neg-default-pos input { accent-color: var(--accent, #c9a26b); }
-.kr-neg-save-roll-copies {
-  width: 100%;
+.kr-neg-roll-lib-card {
   margin-top: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+.kr-neg-roll-lib-btn {
+  width: 100%;
   padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid rgba(201, 162, 107, 0.55);
-  background: rgba(201, 162, 107, 0.14);
+  background: rgba(201, 162, 107, 0.18);
   color: var(--accent-text, #f0d7ae);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
-.kr-neg-save-roll-copies:hover:not(:disabled) {
-  background: rgba(201, 162, 107, 0.24);
+.kr-neg-roll-lib-btn:hover:not(:disabled) {
+  background: rgba(201, 162, 107, 0.28);
   border-color: var(--accent, #c9a26b);
+}
+.kr-neg-save-roll-copies {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #e2e2e2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.kr-neg-save-roll-copies:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.28));
 }
 .kr-neg-save-roll-hint {
   margin: 4px 0 0;
