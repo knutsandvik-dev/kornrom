@@ -10,6 +10,7 @@ import {
   canvasToPngBlob as sharedCanvasToPngBlob,
   computeFullGeometryTransform,
   computeGeometryOutputMatrix,
+  computeNegativeReadiness,
   convertNegative,
   createGeometryWorkSurface,
   decodeHalfFloatPreview,
@@ -510,27 +511,38 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   defaultPosLbl.title = t('neg.allPosTip');
   defaultPosLbl.append(defaultPosCb, document.createTextNode(t('neg.allPosLabel')));
   const updateReadiness = (): void => {
-    const hasImg = Boolean(source);
-    const hasBase = colorMode.value === 'bw' || colorMode.value === 'slide' || activeBaseSource === 'sampled' || activeBaseSource === 'auto' || !(base[0] === 255 && base[1] === 255 && base[2] === 255);
-    const hasCrop = Boolean(activeCrop || (visualRect && visualRect.w >= 0.02 && visualRect.h >= 0.02));
-    const hasTone =
-      Math.abs(Number(exposure.value)) > 0.01 ||
-      Math.abs(Number(gamma.value) - 1) > 0.01 ||
-      Number(balanceStrength.value) !== 0 ||
-      colorMode.value !== 'rawlinear' ||
-      Math.abs(rgbShifts[0]) > 0.001 ||
-      Math.abs(rgbShifts[1]) > 0.001 ||
-      Math.abs(rgbShifts[2]) > 0.001;
+    const r = computeNegativeReadiness({
+      hasImage: Boolean(source),
+      colorMode: colorMode.value as NegativeColorMode,
+      conversionMode: activeConversionMode,
+      filmProfileId: activeFilmProfileId,
+      filmBase: base,
+      baseSource: activeBaseSource,
+      baseClass: activeBaseClass,
+      hasActiveCrop: Boolean(activeCrop),
+      cropMode,
+      visualRect,
+      insetPct: Number(inset.value),
+      exposure: Number(exposure.value),
+      gamma: Number(gamma.value),
+      autoBalance: Number(balanceStrength.value),
+      rgbMidtones: rgbShifts,
+      rawToneCheck: rawToneCheck.checked,
+      rawChannelBalance: Number(rawChannelBalance.value),
+      shadesOfGrayStrength: Number(physSogSlider.value),
+      zoneStrength: Number(physZoneSlider.value),
+      hasNeutralPair: Boolean(activeNeutralPair()),
+      hasColorChecker: Boolean(activeColorChecker),
+      hasLockedAnchors: Boolean(lockedAnchors),
+    });
     const steps: [boolean, string][] = [
-      [hasImg, t('neg.ready.img')],
-      [hasBase, t('neg.ready.base')],
-      [hasCrop, t('neg.ready.crop')],
-      [hasTone, t('neg.ready.tone')],
+      [r.hasImg, t('neg.ready.img')],
+      [r.hasBase, t('neg.ready.base')],
+      [r.hasCrop, t('neg.ready.crop')],
+      [r.hasTone, t('neg.ready.tone')],
     ];
-    const done = steps.filter(([ok]) => ok).length;
-    const pct = Math.round((done / steps.length) * 100);
     const label = document.createElement('strong');
-    label.textContent = t('neg.ready.label', { pct });
+    label.textContent = t('neg.ready.label', { pct: r.pct });
     const dots = document.createElement('div');
     dots.className = 'kr-neg-ready-dots';
     for (const [ok, name] of steps) {
@@ -539,7 +551,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       chip.textContent = `${ok ? '✓' : '○'} ${name}`;
       dots.append(chip);
     }
-    readinessEl.classList.toggle('is-complete', done === steps.length);
+    readinessEl.classList.toggle('is-complete', r.done === steps.length);
     readinessEl.replaceChildren(label, dots, defaultPosLbl);
   };
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
@@ -3660,6 +3672,8 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
       }
       showSelection();
       status.textContent = t('neg.showingNeg');
+      updateReadiness();
+      updateStep5Badge?.();
       return;
     }
     if (!source) return;
@@ -3975,6 +3989,8 @@ renderHealOverlay();
     saveGuard.flushBeforeNavigate(forceWriteForRoll);
 
   function schedule(fast = false) {
+    updateReadiness();
+    updateStep5Badge?.();
     renderScheduler.schedule(fast);
     if (source && !applyingStored && !applyingHistory) {
       negHistory.touched();

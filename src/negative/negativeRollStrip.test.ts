@@ -25,7 +25,7 @@ import {
   loadRollFrameSettings,
   primeRollFrameSettingsCache,
 } from './negativeRollPreview';
-import { srgbImageDataToLinearRgb } from './negativePipelineCore';
+import { computeNegativeReadiness, srgbImageDataToLinearRgb } from './negativePipelineCore';
 import { installNegativeRoll, setNegativeRoll } from './negativeRoll';
 
 class FakeEl {
@@ -255,6 +255,55 @@ describe('negativeRollPreview helpers', () => {
     expect(pipe.exposure).toBeCloseTo(0.5, 4);
     expect(pipe.gamma).toBeCloseTo(1.1, 4);
     expect(pipe.filmBaseLinear?.[0]).toBeGreaterThan(pipe.filmBaseLinear?.[2] ?? 0);
+  });
+
+  it('computes 100% readiness for Physics v2, Profile, and Clear-base frames without artificial slider nudges', () => {
+    const baseState = {
+      hasImage: true,
+      colorMode: 'rawlinear' as const,
+      conversionMode: 'physics' as const,
+      filmProfileId: undefined,
+      filmBase: [164, 100, 81] as [number, number, number],
+      baseSource: 'sampled' as const,
+      baseClass: 'orange-mask',
+      hasActiveCrop: false,
+      cropMode: 'visual' as const,
+      visualRect: { w: 0.9, h: 0.88 },
+      insetPct: 4,
+      exposure: 0,
+      gamma: 1,
+      autoBalance: 0,
+      rgbMidtones: [0, 0, 0] as [number, number, number],
+      rawToneCheck: false,
+      rawChannelBalance: 0,
+      shadesOfGrayStrength: 0,
+      zoneStrength: 0,
+      hasNeutralPair: false,
+      hasColorChecker: false,
+      hasLockedAnchors: false,
+    };
+    const phys = computeNegativeReadiness(baseState);
+    expect(phys.hasTone).toBe(true);
+    expect(phys.pct).toBe(100);
+
+    const clearBase = computeNegativeReadiness({
+      ...baseState,
+      filmBase: [255, 255, 255],
+      baseSource: 'none',
+      baseClass: 'clear',
+    });
+    expect(clearBase.hasBase).toBe(true);
+    expect(clearBase.pct).toBe(100);
+
+    const uncropped = computeNegativeReadiness({
+      ...baseState,
+      hasActiveCrop: false,
+      cropMode: 'none',
+      visualRect: null,
+      insetPct: 0,
+    });
+    expect(uncropped.hasCrop).toBe(false);
+    expect(uncropped.pct).toBe(75);
   });
 });
 

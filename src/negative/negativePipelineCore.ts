@@ -489,6 +489,84 @@ export function createGeometryWorkSurface(opts?: {
   return { ensureTransformed, sampleRoi, cropToScratch, hasTransformed, reset, release };
 }
 
+export interface NegativeReadinessInput {
+  hasImage: boolean;
+  colorMode: NegativeColorMode;
+  conversionMode: NegativeConversionMode;
+  filmProfileId?: string;
+  filmBase: RGB;
+  baseSource: PhysicsBaseSource;
+  baseClass: string;
+  hasActiveCrop: boolean;
+  cropMode: 'auto' | 'manual' | 'visual' | 'none';
+  visualRect: { w: number; h: number } | null;
+  insetPct: number;
+  exposure: number;
+  gamma: number;
+  autoBalance: number;
+  rgbMidtones: RGBShift;
+  rawToneCheck: boolean;
+  rawChannelBalance: number;
+  shadesOfGrayStrength: number;
+  zoneStrength: number;
+  hasNeutralPair: boolean;
+  hasColorChecker: boolean;
+  hasLockedAnchors: boolean;
+}
+
+export interface NegativeReadinessResult {
+  hasImg: boolean;
+  hasBase: boolean;
+  hasCrop: boolean;
+  hasTone: boolean;
+  done: number;
+  total: number;
+  pct: number;
+}
+
+/** Computes accurate 4-step readiness state (Bilde, Filmbase, Utsnitt, Tone/farge) for all conversion engines. */
+export function computeNegativeReadiness(input: NegativeReadinessInput): NegativeReadinessResult {
+  const hasImg = input.hasImage;
+  const hasBase = hasImg && (
+    input.colorMode === 'bw' ||
+    input.colorMode === 'slide' ||
+    input.baseSource === 'sampled' ||
+    input.baseSource === 'auto' ||
+    input.baseClass === 'clear' ||
+    input.baseClass === 'bw-neutral' ||
+    input.baseClass === 'slide-positive' ||
+    !(input.filmBase[0] === 255 && input.filmBase[1] === 255 && input.filmBase[2] === 255)
+  );
+  const hasCrop = hasImg && (
+    input.hasActiveCrop ||
+    (input.cropMode === 'visual' && Boolean(input.visualRect && input.visualRect.w >= 0.02 && input.visualRect.h >= 0.02)) ||
+    (input.cropMode === 'manual' && input.insetPct > 0)
+  );
+  const hasTone = hasImg && (
+    input.colorMode !== 'rawlinear' ||
+    input.conversionMode === 'physics' ||
+    input.conversionMode === 'profile' ||
+    input.conversionMode === 'calibrated' ||
+    Boolean(input.filmProfileId) ||
+    input.rawToneCheck ||
+    input.rawChannelBalance > 0 ||
+    input.autoBalance !== 0 ||
+    input.shadesOfGrayStrength > 0 ||
+    input.zoneStrength > 0 ||
+    input.hasNeutralPair ||
+    input.hasColorChecker ||
+    input.hasLockedAnchors ||
+    Math.abs(input.exposure) > 0.01 ||
+    Math.abs(input.gamma - 1) > 0.01 ||
+    Math.abs(input.rgbMidtones[0]) > 0.001 ||
+    Math.abs(input.rgbMidtones[1]) > 0.001 ||
+    Math.abs(input.rgbMidtones[2]) > 0.001
+  );
+  const done = [hasImg, hasBase, hasCrop, hasTone].filter(Boolean).length;
+  const total = 4;
+  return { hasImg, hasBase, hasCrop, hasTone, done, total, pct: Math.round((done / total) * 100) };
+}
+
 export function canvasToPngBlob(c: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     c.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG conversion failed'))), 'image/png');
