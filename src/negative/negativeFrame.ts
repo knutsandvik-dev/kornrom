@@ -900,7 +900,8 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     if (sr.length < 16) return false;
     const mr = median(sr), mg = median(sg), mb = median(sb);
     const ds = sr.map((_, k) => Math.hypot(sr[k] - mr, sg[k] - mg, sb[k] - mb)).sort((a, b) => a - b);
-    return percentile(ds, 0.8) <= 32;
+    const isDarkBedSide = mr + mg + mb < 90;
+    return percentile(ds, 0.8) <= 32 || (isDarkBedSide && percentile(ds, 0.60) <= 22);
   });
   const borderSides = candidateSides.length;
   if (borderSides < 2) return null;
@@ -920,7 +921,8 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
   borderDists.sort((a, b) => a - b);
   const borderMad = percentile(borderDists, 0.5);
   const borderP80 = percentile(borderDists, 0.8);
-  if (borderP80 > 38) return null;
+  const isDarkBed = base[0] + base[1] + base[2] < 90;
+  if (borderP80 > 38 && !(isDarkBed && percentile(borderDists, 0.65) <= 26)) return null;
 
   // Build adaptive RGB-distance threshold separating foreground from background bed/rebate.
   const allDists = new Float32Array(n);
@@ -1085,15 +1087,24 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
   // Final safety trim removes any residual dark carrier bar introduced by edge refinement.
   const finalCornersSmall = trimDarkCarrierBars(p, cw, ch, quad.refined, base, distThresh);
 
-  // Compute refined angle unwrapped around targetObb.angleDeg so ±45° edges never cancel out in median!
+  // Compute refined angle unwrapped around targetObb.angleDeg so ±45° edges never cancel out in median,
+  // ignoring canvas-clipped boundary segments when genuine interior edges exist.
   const unwrap = (deg: number, ref: number): number => ref + foldAngle45(deg - ref);
   const edgeVecAngle = (a: Point2D, b: Point2D): number => Math.atan2(b.y - a.y, b.x - a.x) * (180 / Math.PI);
-  const sideAngles = [
-    unwrap(edgeVecAngle(finalCornersSmall[0], finalCornersSmall[1]), targetObb.angleDeg),
-    unwrap(edgeVecAngle(finalCornersSmall[2], finalCornersSmall[3]), targetObb.angleDeg),
-    unwrap(edgeVecAngle(finalCornersSmall[1], finalCornersSmall[2]), targetObb.angleDeg),
-    unwrap(edgeVecAngle(finalCornersSmall[3], finalCornersSmall[0]), targetObb.angleDeg),
+  const isClippedHorizontal = (a: Point2D, b: Point2D): boolean =>
+    (a.y <= 2 && b.y <= 2) || (a.y >= ch - 3 && b.y >= ch - 3);
+  const isClippedVertical = (a: Point2D, b: Point2D): boolean =>
+    (a.x <= 2 && b.x <= 2) || (a.x >= cw - 3 && b.x >= cw - 3);
+  const rawEdges: Array<[Point2D, Point2D, boolean]> = [
+    [finalCornersSmall[0], finalCornersSmall[1], isClippedHorizontal(finalCornersSmall[0], finalCornersSmall[1])],
+    [finalCornersSmall[2], finalCornersSmall[3], isClippedHorizontal(finalCornersSmall[2], finalCornersSmall[3])],
+    [finalCornersSmall[1], finalCornersSmall[2], isClippedVertical(finalCornersSmall[1], finalCornersSmall[2])],
+    [finalCornersSmall[3], finalCornersSmall[0], isClippedVertical(finalCornersSmall[3], finalCornersSmall[0])],
   ];
+  const unclipped = rawEdges.filter(([, , clipped]) => !clipped);
+  const sideAngles = (unclipped.length >= 2 ? unclipped : rawEdges).map(([a, b]) =>
+    unwrap(edgeVecAngle(a, b), targetObb.angleDeg),
+  );
   const dominantTilt = foldAngle45(median(sideAngles));
   // Correction angle in drawGeometry(): rotate clockwise by -dominantTilt to straighten.
   const corrAngle = clamp(-dominantTilt, -45, 45);

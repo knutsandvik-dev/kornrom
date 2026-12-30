@@ -130,6 +130,17 @@ function foldAngle45(deg: number): number {
 export function estimateStraighten(image: ImageData): { angle: number; confidence: number } {
   if (image.width < 24 || image.height < 24) return { angle: 0, confidence: 0 };
   const { luma: rawLuma, w, h } = downsampleLumaBox(image, 480);
+  const lumaSamples: number[] = [];
+  for (let i = 0; i < rawLuma.length; i += 8) lumaSamples.push(rawLuma[i]!);
+  lumaSamples.sort((a, b) => a - b);
+  const lLo = lumaSamples[Math.floor(lumaSamples.length * 0.02)] ?? 0;
+  const lHi = lumaSamples[Math.floor(lumaSamples.length * 0.98)] ?? 255;
+  if (lHi - lLo >= 8 && lHi - lLo < 160) {
+    const scale = 255 / (lHi - lLo);
+    for (let i = 0; i < rawLuma.length; i++) {
+      rawLuma[i] = Math.max(0, Math.min(255, (rawLuma[i]! - lLo) * scale));
+    }
+  }
   // Moderate isotropic Gaussian smoothing (sigma ~1.6) suppresses grain and staircase bias on shallow angles.
   const luma = blur3x3(blur3x3(blur3x3(rawLuma, w, h), w, h), w, h);
 
@@ -229,46 +240,117 @@ export function estimateStraighten(image: ImageData): { angle: number; confidenc
     }
   };
 
+  // Edge-projection concentration (Radon variance) defeats discrete staircase aliasing on shallow 0.5–8° lines.
+  const radonEstimate = (): { angle: number; confidence: number } => {
+    const pts: Array<{ x: number; y: number; wt: number }> = [];
+    const stride = Math.max(1, Math.floor(Math.sqrt(strongCount / 900)));
+    let k = 0;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    for (let y = 3; y < h - 3; y++) {
+      const row = y * w;
+      for (let x = 3; x < w - 3; x++) {
+        const m = mags[row + x]!;
+        if (m < magThresh) continue;
+        if (k++ % stride !== 0) continue;
+        pts.push({ x: x - cx, y: y - cy, wt: Math.min(m, magThresh * 4) });
+      }
+    }
+    if (pts.length < 40) return { angle: 0, confidence: 0 };
+    const maxR = Math.ceil(Math.hypot(w, h) * 0.5) + 4;
+    const binSize = 1.25;
+    const nBins = Math.ceil((2 * maxR) / binSize) + 2;
+    const hu = new Float64Array(nBins);
+    const hv = new Float64Array(nBins);
+    const evalAngle = (deg: number): number => {
+      const rad = (deg * Math.PI) / 180;
+      const ca = Math.cos(rad);
+      const sa = Math.sin(rad);
+      hu.fill(0);
+      hv.fill(0);
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i]!;
+        const bu = Math.floor((pt.x * ca - pt.y * sa + maxR) / binSize);
+        const bv = Math.floor((pt.x * sa + pt.y * ca + maxR) / binSize);
+        if (bu >= 0 && bu < nBins) hu[bu]! += pt.wt;
+        if (bv >= 0 && bv < nBins) hv[bv]! += pt.wt;
+      }
+      let energy = 0;
+      for (let b = 0; b < nBins; b++) {
+        energy += hu[b]! * hu[b]! + hv[b]! * hv[b]!;
+      }
+      return energy;
+    };
+    const coarse: number[] = [];
+    let bestCoarseIdx = 0;
+    for (let deg = -45; deg < 45; deg++) {
+      const e = evalAngle(deg);
+      coarse.push(e);
+      if (e > coarse[bestCoarseIdx]!) bestCoarseIdx = coarse.length - 1;
+    }
+    const sortedCoarse = [...coarse].sort((a, b) => a - b);
+    const bgEnergy = sortedCoarse[Math.floor(sortedCoarse.length * 0.5)] || 1;
+    const bestDegCoarse = -45 + bestCoarseIdx;
+    let bestFine = bestDegCoarse;
+    let bestE = -1;
+    for (let s = -15; s <= 15; s++) {
+      const d = bestDegCoarse + s * 0.1;
+      const e = evalAngle(d);
+      if (e > bestE) {
+        bestE = e;
+        bestFine = d;
+      }
+    }
+    const excess = (bestE - bgEnergy) / Math.max(1e-6, bestE);
+    const conf = Math.max(0, Math.min(1, (excess - 0.18) / 0.52));
+    if (conf < 0.24) return { angle: 0, confidence: conf };
+    const folded = foldAngle45(bestFine);
+    return { angle: Math.abs(folded) < 0.05 ? 0 : Math.max(-45, Math.min(45, folded)), confidence: conf };
+  };
+
+  const scoreHistogram = (): { angle: number; confidence: number } => {
+    if (usedEdges < 30 || totalWeight <= 0) return { angle: 0, confidence: 0 };
+    const smooth = new Float64Array(BINS);
+    for (let i = 0; i < BINS; i++) {
+      smooth[i] = (hist[(i - 1 + BINS) % BINS] + 2 * hist[i] + hist[(i + 1) % BINS]) * 0.25;
+    }
+    let best = 0;
+    for (let i = 1; i < BINS; i++) {
+      if (smooth[i] > smooth[best]) best = i;
+    }
+    const ym = smooth[(best - 1 + BINS) % BINS];
+    const y0 = smooth[best];
+    const yp = smooth[(best + 1) % BINS];
+    const denom = ym - 2 * y0 + yp;
+    const delta = Math.abs(denom) > 1e-12 ? Math.max(-0.5, Math.min(0.5, 0.5 * (ym - yp) / denom)) : 0;
+    const peakDeg = (((best + delta) * 0.5) % 90 + 90) % 90;
+    let localWeight = 0;
+    let secondPeak = 0;
+    for (let i = 0; i < BINS; i++) {
+      const dist = Math.min(Math.abs(i - best), BINS - Math.abs(i - best));
+      if (dist <= 5) localWeight += hist[i];
+      if (dist >= 16 && smooth[i] > secondPeak) secondPeak = smooth[i];
+    }
+    const concentration = localWeight / totalWeight;
+    const dominance = secondPeak > 0 ? Math.min(1, Math.max(0, (y0 - secondPeak) / y0)) : 1;
+    const confidence = Math.max(0, Math.min(1, concentration * (0.4 + 0.6 * dominance)));
+    if (confidence < 0.24) return { angle: 0, confidence };
+    const skew = foldAngle45(peakDeg);
+    const angle = Math.max(-45, Math.min(45, -skew));
+    return { angle: Math.abs(angle) < 0.05 ? 0 : angle, confidence };
+  };
+
+  const radon = radonEstimate();
+  if (radon.confidence >= 0.30) return radon;
+
   accumulate(true);
-  if (usedEdges < 40) accumulate(false);
-  if (usedEdges < 30 || totalWeight <= 0) return { angle: 0, confidence: 0 };
-
-  // Circular 3-tap smoothing [1, 2, 1] / 4 preserves sharp peaks at shallow angles.
-  const smooth = new Float64Array(BINS);
-  for (let i = 0; i < BINS; i++) {
-    smooth[i] = (hist[(i - 1 + BINS) % BINS] + 2 * hist[i] + hist[(i + 1) % BINS]) * 0.25;
+  let res = scoreHistogram();
+  if (usedEdges < 40 || res.confidence < 0.24) {
+    accumulate(false);
+    const fullRes = scoreHistogram();
+    if (fullRes.confidence > res.confidence) res = fullRes;
   }
-
-  let best = 0;
-  for (let i = 1; i < BINS; i++) {
-    if (smooth[i] > smooth[best]) best = i;
-  }
-
-  // Parabolic sub-bin interpolation around circular peak.
-  const ym = smooth[(best - 1 + BINS) % BINS];
-  const y0 = smooth[best];
-  const yp = smooth[(best + 1) % BINS];
-  const denom = ym - 2 * y0 + yp;
-  const delta = Math.abs(denom) > 1e-12 ? Math.max(-0.5, Math.min(0.5, 0.5 * (ym - yp) / denom)) : 0;
-  const peakDeg = (((best + delta) * 0.5) % 90 + 90) % 90;
-
-  // Confidence combines local peak concentration (±2.5° window) and dominance over off-peak background.
-  let localWeight = 0;
-  let secondPeak = 0;
-  for (let i = 0; i < BINS; i++) {
-    const dist = Math.min(Math.abs(i - best), BINS - Math.abs(i - best));
-    if (dist <= 5) localWeight += hist[i];
-    if (dist >= 16 && smooth[i] > secondPeak) secondPeak = smooth[i];
-  }
-  const concentration = localWeight / totalWeight;
-  const dominance = secondPeak > 0 ? Math.min(1, Math.max(0, (y0 - secondPeak) / y0)) : 1;
-  const confidence = Math.max(0, Math.min(1, concentration * (0.4 + 0.6 * dominance)));
-
-  if (confidence < 0.24) return { angle: 0, confidence };
-  // Rotate clockwise by -skew to align dominant edge family with horizontal/vertical axes.
-  const skew = foldAngle45(peakDeg);
-  const angle = Math.max(-45, Math.min(45, -skew));
-  return { angle: Math.abs(angle) < 0.05 ? 0 : angle, confidence };
+  return radon.confidence > res.confidence ? radon : res;
 }
 
 /**

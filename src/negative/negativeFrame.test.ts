@@ -220,6 +220,49 @@ describe('negativeFrame & negativeV2 full-angle CV [SYNTHETIC]', () => {
     expect(res!.y).toBeLessThan(70);
   });
 
+  it('detects tilted 35mm vertical film strip with dark holder sides, bright sprocket cutouts, and adjacent frames touching top/bottom', () => {
+    const W = 380;
+    const H = 560;
+    const tiltDeg = -3.2;
+    const rad = (-tiltDeg * Math.PI) / 180;
+    const ca = Math.cos(rad), sa = Math.sin(rad);
+    const data = new Uint8ClampedArray(W * H * 4);
+    const cx = W / 2, cy = H / 2;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const fx = (x - cx) * ca - (y - cy) * sa;
+        const fy = (x - cx) * sa + (y - cy) * ca;
+        // Dark carrier sides around vertical film strip
+        let r = 8, g = 3, b = 3;
+        // Bright backlit sprocket holes piercing the outer dark carrier tracks on left & right
+        const inSprocketX = Math.abs(fx) > 132 && Math.abs(fx) < 166;
+        const sprockPhase = (((fy + 600) % 44) + 44) % 44;
+        if (inSprocketX && sprockPhase > 10 && sprockPhase < 30) {
+          r = 165; g = 100; b = 82;
+        }
+        // Main center exposed frame + adjacent frames bleeding off top & bottom canvas edges
+        const inMainY = fy >= -170 && fy <= 170;
+        const inTopAdj = fy <= -196;
+        const inBotAdj = fy >= 196;
+        if (Math.abs(fx) <= 116 && (inMainY || inTopAdj || inBotAdj)) {
+          const wave = Math.round(Math.sin(fx * 0.14) * 14 + Math.cos(fy * 0.09) * 10);
+          r = Math.max(0, Math.min(255, 132 + wave));
+          g = Math.max(0, Math.min(255, 78 + Math.round(wave * 0.6)));
+          b = Math.max(0, Math.min(255, 68 + Math.round(wave * 0.5)));
+        }
+        const i = (y * W + x) * 4;
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const img = makeImageData(W, H, data);
+    const frame = analyzeFilmFrame(img);
+    expect(frame).not.toBeNull();
+    expect(mod90Diff(frame!.angle, -tiltDeg)).toBeLessThanOrEqual(0.9);
+    const est = estimateStraighten(img);
+    expect(est.confidence).toBeGreaterThanOrEqual(0.24);
+    expect(mod90Diff(est.angle, -tiltDeg)).toBeLessThanOrEqual(1.2);
+  });
+
   it('memoizes analyzeFilmFrame per source buffer', () => {
     const img = makeRotatedFrame(360, 360, 200, 133, 0, { withRebate: false, contentBase: [140, 100, 75] });
     const a = analyzeFilmFrame(img);

@@ -1400,23 +1400,38 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     geometry.straighten = Number(straighten.value);
     straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`; schedule(true);
   });
-  const auto = geoButton(t('neg.autoStraighten'), () => {
+  const auto = document.createElement('button');
+  auto.type = 'button';
+  auto.textContent = t('neg.autoStraighten');
+  auto.title = t('neg.tip.autoStraighten'); // NEGATIVLAB8L-V4
+  auto.addEventListener('click', () => {
     if (!source) return;
-    const frame = analyzeFilmFrame(source); // NEGATIVLAB8L-V4
-    const estimate = frame && frame.confidence >= 0.3
-      ? { angle: Math.round(frame.angle * (geometry.mirrorX !== geometry.mirrorY ? -1 : 1) * 10) / 10, confidence: frame.confidence }
+    const mirrorSign = geometry.mirrorX !== geometry.mirrorY ? -1 : 1;
+    const frame = analyzeFilmFrame(source);
+    const rawEst = frame && frame.confidence >= 0.3
+      ? { angle: frame.angle, confidence: frame.confidence }
       : estimateStraighten(source);
-    if (estimate.confidence < 0.24) {
+    if (rawEst.confidence < 0.24) {
       status.textContent = t('neg.status.noEdge');
       return;
     }
-    geometry.straighten = estimate.angle;
-    straighten.value = String(estimate.angle);
-    straightenOut.textContent = `${estimate.angle.toFixed(1)}°`;
-    status.textContent = t('neg.straightenProposed', { deg: estimate.angle.toFixed(1) });
+    const nextAngle = Math.round(rawEst.angle * mirrorSign * 10) / 10;
+    const cleanAngle = Math.abs(nextAngle) < 0.05 ? 0 : nextAngle;
+    const oldGeometry = { ...geometry };
+    geometry.straighten = cleanAngle;
+    straighten.value = String(cleanAngle);
+    straightenOut.textContent = `${cleanAngle.toFixed(1)}°`;
+    straighten.dispatchEvent(new Event('change', { bubbles: true }));
+    status.textContent = t('neg.straightenProposed', { deg: cleanAngle.toFixed(1) });
+    if (cleanAngle === oldGeometry.straighten) return;
+    if (visualRect && cropMode === 'visual') {
+      const moved = remapCropAfterGeometry(visualRect, oldGeometry, geometry, source.width, source.height);
+      if (moved) visualRect = moved;
+      else status.textContent = t('neg.cropRemapErr');
+    }
     schedule();
   });
-  auto.title = t('neg.tip.autoStraighten'); // NEGATIVLAB8L-V4
+  geomControls.append(auto);
   geoButton(t('neg.resetGeo'), () => {
     geometry.quarterTurns = 0; geometry.mirrorX = geometry.mirrorY = false;
     geometry.straighten = 0; straighten.value = '0'; straightenOut.textContent = '0°';
