@@ -1150,6 +1150,7 @@ rawToneStrength.parentElement!.hidden = false;
 colorMode.title = t('neg.tip.colorMode');
 let syncStep3AndLegacyUi: (() => void) | null = null;
 let updateStep5Badge: (() => void) | null = null;
+let reloadRawPreviewIfNeeded: (() => Promise<void>) | null = null;
 let setConversionModeFromTab: ((mode: NegativeConversionMode) => void) | null = null;
 let getActiveConversionMode: (() => NegativeConversionMode) | null = null;
 let lastColorMotor: 'classic' | 'natural' | 'density' | 'rawlinear' = 'rawlinear';
@@ -1188,6 +1189,7 @@ for (const [id, label, tip] of [
     updateDensityControls();
     syncStep3AndLegacyUi?.();
     updateStep5Badge?.();
+    void reloadRawPreviewIfNeeded?.();
     schedule();
   });
   negTypeButtons.push([id, b]);
@@ -1205,6 +1207,7 @@ syncNegTypeBar();
 colorMode.addEventListener('change', () => {
   syncColorModeOptions();
   syncNegTypeBar();
+  void reloadRawPreviewIfNeeded?.();
   schedule();
 });
 modeLabel.append(colorMode); advColorBody.append(modeLabel);
@@ -2138,6 +2141,22 @@ cropMode = 'auto';
   // Fase 2: kompakte Fysikk v2-verktøy (2-punkts nøytral + flattbilde) — kun synlig i Fysikk v2-fanen.
   let activeFlatField: FlatFieldGrid | null = loadSavedFlatField();
   let activeDecodeSpace: 'srgb-cam' | 'raw-neutral' = 'srgb-cam';
+  let activeOutputColor: 'srgb' | 'rec2020' = 'srgb';
+  let loadedRawWb = 0;
+  let loadedRawOutputColor = 0;
+  let rawReloadSeq = 0;
+  const isRawSource = raw ? isRawNegativeFileName(raw.fileName) : false;
+  const getEffectiveOutputColor = (): 'srgb' | 'rec2020' =>
+    colorMode.value === 'rawlinear' && activeOutputColor === 'rec2020' ? 'rec2020' : 'srgb';
+  const getRawDecodeArgs = (): { wb: number; outputColor: number } => {
+    if (!raw || !isRawSource || colorMode.value !== 'rawlinear') {
+      return { wb: 0, outputColor: 0 };
+    }
+    return {
+      wb: activeDecodeSpace === 'raw-neutral' ? 2 : 0,
+      outputColor: activeOutputColor === 'rec2020' ? 1 : 0,
+    };
+  };
   let activeColorChecker: Matrix3x3 | null = null;
   let lastCcKey = '';
   const syncColorCheckerForStock = (): void => {
@@ -2280,7 +2299,45 @@ cropMode = 'auto';
   physZoneSummary.style.marginTop = '2px';
   physZoneSummary.hidden = true;
 
-  physicsBox.append(physTitle, physStatusEl, physNeutralRow, physFfRow, physRollRow, physSogRow, physZoneRow, physZoneSummary);
+  const physLoc = getLocale();
+  const physGamutRow = document.createElement('div');
+  physGamutRow.className = 'kr-neg-selfcal-btns';
+  physGamutRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11px;margin-top:4px;';
+  const physRawNeutralLbl = document.createElement('label');
+  physRawNeutralLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;';
+  const physRawNeutralCb = document.createElement('input');
+  physRawNeutralCb.type = 'checkbox';
+  physRawNeutralCb.dataset.negOption = 'rawNeutral';
+  physRawNeutralLbl.title = physLoc === 'en'
+    ? 'Decode RAW without camera white balance (neutral sensor WB) and enable wide gamut'
+    : physLoc === 'se'
+      ? 'Dekode RAW almmá kamera-vielgesbáikkálašvuođa haga ja bijá johtui govda ivdneguovllu'
+      : 'Dekod RAW uten kamera-hvitbalanse (nøytral sensor-WB) og aktiver bredt fargerom';
+  physRawNeutralLbl.append(
+    physRawNeutralCb,
+    document.createTextNode(
+      physLoc === 'en' ? 'Neutral RAW (raw-neutral)' : physLoc === 'se' ? 'Neutrála RAW (raw-neutral)' : 'Nøytral RAW (raw-neutral)',
+    ),
+  );
+  const physRec2020Lbl = document.createElement('label');
+  physRec2020Lbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;';
+  const physRec2020Cb = document.createElement('input');
+  physRec2020Cb.type = 'checkbox';
+  physRec2020Cb.dataset.negOption = 'rec2020';
+  physRec2020Lbl.title = physLoc === 'en'
+    ? 'Decode RAW in linear Rec.2020 wide gamut with soft roll-off to sRGB (prevents orange-mask clipping)'
+    : physLoc === 'se'
+      ? 'Dekode RAW lineára Rec.2020 govda ivdneguovllus ja dipma sRGB-heivehemiin'
+      : 'Dekod RAW i lineært Rec.2020 bredt fargerom med myk overgang til sRGB (hindrer klipping av oransjemaske)';
+  physRec2020Lbl.append(
+    physRec2020Cb,
+    document.createTextNode(
+      physLoc === 'en' ? 'Wide Gamut (Rec.2020)' : physLoc === 'se' ? 'Govda ivdneguovlu (Rec.2020)' : 'Bredt fargerom (Rec.2020)',
+    ),
+  );
+  physGamutRow.append(physRawNeutralLbl, physRec2020Lbl);
+
+  physicsBox.append(physTitle, physStatusEl, physNeutralRow, physFfRow, physRollRow, physSogRow, physZoneRow, physGamutRow, physZoneSummary);
 
   const renderPhysicsUi = (): void => {
     physDarkBtn.setAttribute('aria-pressed', String(physPickMode === 'dark'));
@@ -2291,7 +2348,14 @@ cropMode = 'auto';
     physClearNeutralBtn.disabled = !physDarkLinear && !physLightLinear;
     physFfClearBtn.disabled = !activeFlatField;
     physCcClearBtn.disabled = !activeColorChecker;
+    const canWideRaw = isRawSource && colorMode.value === 'rawlinear';
+    physRawNeutralCb.disabled = !canWideRaw;
+    physRec2020Cb.disabled = !canWideRaw;
+    physRawNeutralCb.checked = canWideRaw && activeDecodeSpace === 'raw-neutral';
+    physRec2020Cb.checked = canWideRaw && activeOutputColor === 'rec2020';
     const parts: string[] = [];
+    if (canWideRaw && activeOutputColor === 'rec2020') parts.push('Rec.2020');
+    if (canWideRaw && activeDecodeSpace === 'raw-neutral') parts.push('raw-neutral');
     if (activeFlatField) parts.push(t('neg.phys.partFf'));
     if (lockedAnchors) parts.push(t('neg.phys.partLock'));
     if (activeColorChecker) parts.push(t('neg.phys.partCc'));
@@ -2385,6 +2449,33 @@ cropMode = 'auto';
     status.textContent = t('neg.phys.ccCleared');
     renderPhysicsUi();
     schedule();
+  });
+  physRawNeutralCb.addEventListener('change', () => {
+    activeDecodeSpace = physRawNeutralCb.checked ? 'raw-neutral' : 'srgb-cam';
+    if (physRawNeutralCb.checked && colorMode.value === 'rawlinear') {
+      activeOutputColor = 'rec2020';
+      physRec2020Cb.checked = true;
+    }
+    syncColorCheckerForStock();
+    renderPhysicsUi();
+    saveGuard.markEdited();
+    if (!applyingStored && !applyingHistory && source) negHistory.touched();
+    if (isRawSource && raw && source) {
+      void reloadRawPreviewIfNeeded?.();
+    } else {
+      schedule();
+    }
+  });
+  physRec2020Cb.addEventListener('change', () => {
+    activeOutputColor = physRec2020Cb.checked ? 'rec2020' : 'srgb';
+    renderPhysicsUi();
+    saveGuard.markEdited();
+    if (!applyingStored && !applyingHistory && source) negHistory.touched();
+    if (isRawSource && raw && source) {
+      void reloadRawPreviewIfNeeded?.();
+    } else {
+      schedule();
+    }
   });
   renderPhysicsUi();
 
@@ -3417,6 +3508,40 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     fastSource = built?.source ?? null;
     fastRawLinear = built?.rawLinear ?? null;
   };
+  reloadRawPreviewIfNeeded = async (): Promise<void> => {
+    if (!raw || !isRawSource || !dialog.open || !source) return;
+    const { wb, outputColor } = getRawDecodeArgs();
+    if (wb === loadedRawWb && outputColor === loadedRawOutputColor) return;
+    const seq = ++rawReloadSeq;
+    try {
+      const decoded = parsePreview(
+        await api.loadPreview(raw.fileId, NEGATIVE_PREVIEW_SIZE, 0, wb, outputColor),
+      );
+      if (!dialog.open || seq !== rawReloadSeq) return;
+      const width = decoded.width, height = decoded.height;
+      if (width < 1 || height < 1 || width * height > 12000000) return;
+      const { lin, bytes } = decodeHalfFloatPreview(decoded.data, width, height);
+      rawLinear = { width, height, data: lin };
+      source = new ImageData(bytes, width, height);
+      loadedRawWb = wb;
+      loadedRawOutputColor = outputColor;
+      rebuildFastPreviewBuffers();
+      if (activeBaseSource === 'auto') {
+        const autoBase = measureInitialBase(source);
+        if (autoBase) {
+          base = autoBase.srgb;
+          activeFilmBaseLinear = autoBase.linear;
+          activeBaseClass = autoBase.baseClass;
+          baseText.textContent = t('neg.baseAutoOpen', { base: base.join(' / ') });
+        }
+      }
+      render(false);
+    } catch (err) {
+      if (dialog.open) {
+        status.textContent = t('neg.status.rawDecodeErr', { err: String(err) });
+      }
+    }
+  };
   let linearInfo = '';
   let base: RGB = [255, 255, 255];
   // SMARTANALYSE-TEST-1: Explicit, non-destructive geometry suggestion.
@@ -3604,6 +3729,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
       zoneGrid: zoneGridMode,
       unmixStrength: 0.38,
       decodeSpace: activeDecodeSpace,
+      ...(getEffectiveOutputColor() === 'rec2020' ? { outputColor: 'rec2020' as const } : {}),
       engineVersion: 2,
       ...(activeCropNorm ? { region: [activeCropNorm.x, activeCropNorm.y, activeCropNorm.w, activeCropNorm.h] as [number, number, number, number] } : {}),
       ...(activeFilmProfileId ? { filmProfileId: activeFilmProfileId } : {}),
@@ -3640,6 +3766,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     activeBaseSource = v.baseSource ?? (base.every(c => c >= 254) ? 'none' : 'sampled');
     activeBaseClass = v.baseClass ?? 'unknown';
     activeDecodeSpace = v.decodeSpace ?? 'srgb-cam';
+    activeOutputColor = v.outputColor === 'rec2020' ? 'rec2020' : 'srgb';
     lockedAnchors = v.lockedAnchors
       ? { loC: [...v.lockedAnchors.loC] as [number, number, number], hiC: [...v.lockedAnchors.hiC] as [number, number, number] }
       : null;
@@ -3702,6 +3829,7 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
     straightenOut.textContent = `${v.straighten.toFixed(1)}°`;
     visualRect = v.crop ? { ...v.crop } : null;
     cropMode = visualRect ? 'visual' : 'none';
+    void reloadRawPreviewIfNeeded?.();
     schedule();
   };
   let applyingHistory = false;
@@ -3840,6 +3968,7 @@ if (colorMode.value === 'rawlinear') {
       computeZones: showZoneOverlay,
       colorCheckerMatrix: activeColorChecker,
       region: buildLinearRegion(workLinear),
+      outputColor: getEffectiveOutputColor(),
     });
     lastComputedAnchors = physOut.anchors;
     lastZoneAnalysis = physOut.zoneAnalysis;
@@ -4182,10 +4311,33 @@ renderHealOverlay();
 
     void (async () => {
       try {
+        let sidecar: string | null = null;
+        let preSidecarErr: unknown = null;
+        try {
+          sidecar = await invoke<string | null>('load_negative_sidecar', { fileId: raw.fileId });
+        } catch (err) {
+          preSidecarErr = err;
+        }
+        if (!dialog.open) return;
+        let preStored: NegativeSettings | null = null;
+        if (sidecar && !preSidecarErr) {
+          try {
+            preStored = sanitizeNegativeSettings((JSON.parse(sidecar) as { settings: unknown }).settings);
+          } catch (err) {
+            preSidecarErr = err;
+          }
+        } else if (!preSidecarErr) {
+          preStored = getNegativeSettings(raw.fileId);
+        }
+        const initRawLinearMode = preStored?.colorMode === undefined || preStored.colorMode === 'rawlinear';
+        const initWb = isRawFile && initRawLinearMode && preStored?.decodeSpace === 'raw-neutral' ? 2 : 0;
+        const initOc = isRawFile && initRawLinearMode && preStored?.outputColor === 'rec2020' ? 1 : 0;
         // PERF-07: same 2048 px size as the editor (PREVIEW_SIZE) -> shared PreviewLoader cache hit, no duplicate RAW decode.
         // 2048 px still lets LibRaw use half-size decoding for 16 MP Fujifilm RAF (4934 -> 2467), Canon 60D, 5D II and 24+ MP RAWs.
-        const decoded = parsePreview(await api.loadPreview(raw.fileId, NEGATIVE_PREVIEW_SIZE));
+        const decoded = parsePreview(await api.loadPreview(raw.fileId, NEGATIVE_PREVIEW_SIZE, 0, initWb, initOc));
         if (!dialog.open) return;
+        loadedRawWb = initWb;
+        loadedRawOutputColor = initOc;
         const width = decoded.width, height = decoded.height;
         if (width < 1 || height < 1 || width * height > 12000000) throw new Error(t('neg.badSize'));
         // Single pass: decode each half-float once into both linear Float32 RGB and 8-bit sRGB (module-scope LUT, PERF-12).
@@ -4199,10 +4351,8 @@ renderHealOverlay();
         exportButton.disabled = false; exportPairButton.disabled = false; saveCopy.disabled = false; openInEditorBtn.disabled = false;
           applyingStored = true;
           try {
-            const sidecar = await invoke<string | null>('load_negative_sidecar', { fileId: raw.fileId });
-            const stored = sidecar
-              ? sanitizeNegativeSettings((JSON.parse(sidecar) as { settings: unknown }).settings)
-              : getNegativeSettings(raw.fileId);
+            if (preSidecarErr) throw preSidecarErr;
+            const stored = preStored;
             if (stored) applySettings(stored);
             else if (source) {
               let effectiveInitialMode = opts?.initialMode;
@@ -4609,6 +4759,7 @@ canvas.addEventListener('click', ev => {
         zoneGrid: zoneGridMode,
         colorCheckerMatrix: null,
         region: buildLinearRegion(),
+        outputColor: getEffectiveOutputColor(),
         capturePreFinishLinear: (rgb, w, h) => {
           preFinish = { width: w, height: h, data: rgb };
         },
@@ -5157,6 +5308,9 @@ negativeViewButton.addEventListener('click', () => {
       zoneStr: Number(physZoneSlider.value) / 100,
       zoneGridCopy: zoneGridMode,
       ccCopy: activeColorChecker,
+      outputColorCopy: getEffectiveOutputColor(),
+      rawWbCopy: getRawDecodeArgs().wb,
+      rawOutputColorCopy: getRawDecodeArgs().outputColor,
     };
     const exportSurface = createGeometryWorkSurface();
     const renderGeoCropFromFrozen = async (imgData: ImageData): Promise<{ blob: Blob; width: number; height: number }> => {
@@ -5196,7 +5350,15 @@ negativeViewButton.addEventListener('click', () => {
     try {
       onProgress?.(10, t('neg.saveQ.loading'));
       await yieldFrame();
-      const decoded = parsePreview(await api.loadExportSource(frozen.fileId, MAX_COPY_LONG_EDGE));
+      const decoded = parsePreview(
+        await api.loadExportSource(
+          frozen.fileId,
+          MAX_COPY_LONG_EDGE,
+          0,
+          frozen.rawWbCopy,
+          frozen.rawOutputColorCopy,
+        ),
+      );
       const width = decoded.width, height = decoded.height;
       if (width < 1 || height < 1 || width * height > MAX_COPY_PIXELS) {
         throw new Error(t('neg.badExportSize'));
@@ -5236,6 +5398,7 @@ negativeViewButton.addEventListener('click', () => {
               zoneStrength: frozen.zoneStr,
               zoneGrid: frozen.zoneGridCopy,
               colorCheckerMatrix: frozen.ccCopy,
+              outputColor: frozen.outputColorCopy,
               region: frozen.roiChk && frozen.visualCopy && frozen.visualCopy.w > .02 && frozen.visualCopy.h > .02
                 ? (() => {
                     const geo = computeGeometryOutputMatrix(fullLin.width, fullLin.height, frozen.geomCopy);

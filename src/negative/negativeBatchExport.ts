@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { darkAlert } from '../ui/darkDialogs';
 import { RAW_EXTENSIONS } from '../library/query';
-import { sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
+import { buildNegativeBatchItem, sanitizeNegativeSettings, type NegativeSettings } from './negativeBatch';
 import { getFilmProfileById } from './filmProfileEngine';
 import { loadSavedFlatField } from './negativePhysicsState';
 import { loadSavedColorCheckerMatrix } from './colorCheckerCalibrate';
@@ -169,35 +169,15 @@ export function openNegativeBatchExport(
       const isPhysics = s.conversionMode === 'physics';
       const physProf = isPhysics && s.filmProfileId ? getFilmProfileById(s.filmProfileId) : null;
       const savedFf = isPhysics ? loadSavedFlatField() : null;
-      const srgbToLin = (v: number): number => {
-        const c = Math.max(0, Math.min(1, v / 255));
-        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-      };
-      const filmBaseLinear = s.filmBaseLinear ?? (s.filmBase.map(srgbToLin) as [number, number, number]);
-      const isIdentityGeo = !s.quarterTurns && !s.mirrorX && !s.mirrorY && Math.abs(s.straighten ?? 0) <= 0.05;
-      const item = { fileId:f.id, filmBase:s.filmBase.map(v=>Math.round(v)), rgbMidtones:s.rgbMidtones,
-        exposure:s.exposure, gamma:s.gamma, autoBalance:s.autoBalance,
-        quarterTurns:s.quarterTurns, mirrorX:s.mirrorX, mirrorY:s.mirrorY,
-        straighten:s.straighten, crop:s.crop,
-        ...(s.decodeSpace ? { decodeSpace: s.decodeSpace } : {}),
-        ...(s.engineVersion !== undefined ? { engineVersion: s.engineVersion } : {}),
-        ...(isPhysics ? {
-          engine: 'physics',
-          filmBaseLinear,
-          unmixStrength: s.unmixStrength ?? 0.38,
-          stockUnmixMatrix: physProf?.unmixMatrix ?? null,
-          channelBalance: typeof s.rawChannelBalance === 'number' ? Math.max(0, Math.min(1, s.rawChannelBalance / 100)) : 0.55,
-          flatField: savedFf,
-          neutralPair: s.neutralPair ?? null,
-          invDLogE: physProf?.invDLogE ?? null,
-          lockedAnchors: s.lockedAnchors ?? null,
-          shadesOfGrayStrength: typeof s.shadesOfGrayStrength === 'number' ? Math.max(0, Math.min(1, s.shadesOfGrayStrength / 100)) : 0,
-          zoneStrength: typeof s.zoneStrength === 'number' ? Math.max(0, Math.min(1, s.zoneStrength / 100)) : 0,
-          zoneGrid: s.zoneGrid ?? '5x4',
-          baseSource: s.baseSource ?? (s.filmBase.every(v => v >= 254) ? 'none' : 'sampled'),
-          region: s.crop && isIdentityGeo ? [s.crop.x, s.crop.y, s.crop.w, s.crop.h] : null,
-          colorCheckerMatrix: loadSavedColorCheckerMatrix(),
-        } : {}) };
+      const item = buildNegativeBatchItem({
+        fileId: f.id,
+        settings: s,
+        stockUnmixMatrix: physProf?.unmixMatrix ?? null,
+        invDLogE: physProf?.invDLogE ?? null,
+        flatField: savedFf,
+        colorCheckerMatrix: isPhysics ? loadSavedColorCheckerMatrix() : null,
+        ...(s.outputColor === 'rec2020' && s.colorMode === 'rawlinear' ? { outputColor: 'rec2020' as const } : {}),
+      });
       output.textContent = `${progress.value + 1} / ${files.length}: ${f.fileName}`;
       try {
         const results = await invoke<Result[]>('export_negative_batch_tiff', { items:[item], existing:existing.value });

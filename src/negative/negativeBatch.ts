@@ -4,7 +4,8 @@
 export type NegativeColorMode = 'classic' | 'natural' | 'density' | 'rawlinear' | 'bw' | 'slide';
 export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom' | 'physics';
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
-import type { LockedDensityAnchors, NeutralPointPair } from './negativePhysics';
+import type { FlatFieldGrid, LockedDensityAnchors, Matrix3x3, NeutralPointPair } from './negativePhysics';
+import type { FilmProfileData } from './filmProfileEngine';
 import { t } from '../i18n';
 
 export interface NegativeSettings {
@@ -42,6 +43,7 @@ export interface NegativeSettings {
   filmBaseLinear?: [number, number, number];
   region?: [number, number, number, number];
   decodeSpace?: 'srgb-cam' | 'raw-neutral';
+  outputColor?: 'srgb' | 'rec2020';
   engineVersion?: number;
   healSpots?: HealSpot[];
 }
@@ -133,6 +135,7 @@ export function sanitizeNegativeSettings(input: unknown): NegativeSettings {
         }
       : {}),
     ...(o.decodeSpace === 'srgb-cam' || o.decodeSpace === 'raw-neutral' ? { decodeSpace: o.decodeSpace } : {}),
+    ...(o.outputColor === 'srgb' || o.outputColor === 'rec2020' ? { outputColor: o.outputColor } : {}),
     ...(typeof o.engineVersion === 'number' && Number.isFinite(o.engineVersion) ? { engineVersion: Math.round(finite(o.engineVersion, 2, 1, 99)) } : {}),
     ...(Array.isArray(o.healSpots) && o.healSpots.length > 0 ? { healSpots: sanitizeHealSpots(o.healSpots) } : {}),
   };
@@ -158,4 +161,95 @@ export function getNegativeSettings(fileId: number): NegativeSettings | null {
   const raw = localStorage.getItem(PREFIX + fileId);
   if (!raw) return null;
   try { return sanitizeNegativeSettings(JSON.parse(raw) as unknown); } catch { return null; }
+}
+
+export interface NegativeBatchOptions {
+  fileId: number;
+  settings: NegativeSettings;
+  stockUnmixMatrix?: Matrix3x3 | null;
+  invDLogE?: FilmProfileData['invDLogE'] | null;
+  flatField?: FlatFieldGrid | null;
+  colorCheckerMatrix?: Matrix3x3 | null;
+  outputColor?: 'srgb' | 'rec2020';
+}
+
+export interface NegativeBatchItemPayload {
+  fileId: number;
+  filmBase: number[];
+  rgbMidtones: [number, number, number];
+  exposure: number;
+  gamma: number;
+  autoBalance: number;
+  quarterTurns: number;
+  mirrorX: boolean;
+  mirrorY: boolean;
+  straighten: number;
+  crop: { x: number; y: number; w: number; h: number } | null;
+  decodeSpace?: 'srgb-cam' | 'raw-neutral';
+  outputColor?: 'srgb' | 'rec2020';
+  engineVersion?: number;
+  engine?: 'physics';
+  filmBaseLinear?: [number, number, number];
+  unmixStrength?: number;
+  stockUnmixMatrix?: Matrix3x3 | null;
+  channelBalance?: number;
+  flatField?: FlatFieldGrid | null;
+  neutralPair?: NeutralPointPair | null;
+  invDLogE?: FilmProfileData['invDLogE'] | null;
+  lockedAnchors?: LockedDensityAnchors | null;
+  shadesOfGrayStrength?: number;
+  zoneStrength?: number;
+  zoneGrid?: '5x4' | '8x6';
+  baseSource?: 'sampled' | 'auto' | 'none';
+  region?: [number, number, number, number] | null;
+  colorCheckerMatrix?: Matrix3x3 | null;
+}
+
+const srgbByteToLinear = (v: number): number => {
+  const c = Math.max(0, Math.min(1, v / 255));
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+
+/** Builds a serialized batch TIFF export item for `export_negative_batch_tiff` IPC. */
+export function buildNegativeBatchItem(opts: NegativeBatchOptions): NegativeBatchItemPayload {
+  const s = opts.settings;
+  const isPhysics = s.conversionMode === 'physics';
+  const filmBaseLinear = s.filmBaseLinear ?? (s.filmBase.map(srgbByteToLinear) as [number, number, number]);
+  const isIdentityGeo = !s.quarterTurns && !s.mirrorX && !s.mirrorY && Math.abs(s.straighten ?? 0) <= 0.05;
+  const requestedOutputColor = opts.outputColor ?? s.outputColor;
+  const allowRec2020 = s.colorMode === undefined || s.colorMode === 'rawlinear';
+  const outputColor = allowRec2020 && requestedOutputColor === 'rec2020' ? 'rec2020' : undefined;
+  return {
+    fileId: opts.fileId,
+    filmBase: s.filmBase.map((v) => Math.round(v)),
+    rgbMidtones: s.rgbMidtones,
+    exposure: s.exposure,
+    gamma: s.gamma,
+    autoBalance: s.autoBalance,
+    quarterTurns: s.quarterTurns,
+    mirrorX: s.mirrorX,
+    mirrorY: s.mirrorY,
+    straighten: s.straighten,
+    crop: s.crop,
+    ...(s.decodeSpace ? { decodeSpace: s.decodeSpace } : {}),
+    ...(outputColor ? { outputColor } : {}),
+    ...(s.engineVersion !== undefined ? { engineVersion: s.engineVersion } : {}),
+    ...(isPhysics ? {
+      engine: 'physics',
+      filmBaseLinear,
+      unmixStrength: s.unmixStrength ?? 0.38,
+      stockUnmixMatrix: opts.stockUnmixMatrix ?? null,
+      channelBalance: typeof s.rawChannelBalance === 'number' ? Math.max(0, Math.min(1, s.rawChannelBalance / 100)) : 0.55,
+      flatField: opts.flatField ?? null,
+      neutralPair: s.neutralPair ?? null,
+      invDLogE: opts.invDLogE ?? null,
+      lockedAnchors: s.lockedAnchors ?? null,
+      shadesOfGrayStrength: typeof s.shadesOfGrayStrength === 'number' ? Math.max(0, Math.min(1, s.shadesOfGrayStrength / 100)) : 0,
+      zoneStrength: typeof s.zoneStrength === 'number' ? Math.max(0, Math.min(1, s.zoneStrength / 100)) : 0,
+      zoneGrid: s.zoneGrid ?? '5x4',
+      baseSource: s.baseSource ?? (s.filmBase.every((v) => v >= 254) ? 'none' : 'sampled'),
+      region: s.crop && isIdentityGeo ? [s.crop.x, s.crop.y, s.crop.w, s.crop.h] : null,
+      colorCheckerMatrix: opts.colorCheckerMatrix ?? null,
+    } : {}),
+  };
 }

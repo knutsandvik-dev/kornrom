@@ -95,6 +95,8 @@ export interface PhysicsConversionOptions {
   region?: LinearAnalysisRegion;
   /** Normalisert akserett ROI `[x, y, w, h]` i 0..1 (brukes når `region` ikke er gitt, speiler Rust `region`). */
   regionNorm?: readonly [number, number, number, number];
+  /** Kilde-/arbeidsfargerom for lineær RAW-input: `'srgb'` (standard) eller `'rec2020'` (myk gamut-komprimering til lineær sRGB). */
+  outputColor?: 'srgb' | 'rec2020';
   /** Valgfri callback for å fange lineær float32 RGB før `colorCheckerMatrix`, `finishLinearRgb`, `invGamma`, `BLACK_TOE` og `linearToSrgb`. */
   capturePreFinishLinear?: (rgb: Float32Array, width: number, height: number) => void;
 }
@@ -135,6 +137,64 @@ export function linearToSrgb(v: number): number {
   const frac = pos - idx;
   const v0 = SRGB_OETF_LUT[idx]!;
   return v0 + (SRGB_OETF_LUT[idx + 1]! - v0) * frac;
+}
+
+/**
+ * Eksakt 3x3-matrise fra lineær ITU-R BT.2020 (D65) RGB til lineær sRGB / BT.709 (D65).
+ * Speiler `linear_rec2020_to_srgb_matrix` i `src-tauri/src/raw/mod.rs`.
+ */
+export function linearRec2020ToSrgbMatrix(r: number, g: number, b: number): [number, number, number] {
+  return [
+    1.660491002 * r - 0.587641139 * g - 0.072849863 * b,
+    -0.124550475 * r + 1.132899897 * g - 0.008349423 * b,
+    -0.018150763 * r - 0.100578898 * g + 1.118729661 * b,
+  ];
+}
+
+function rec2020SoftGamutInto(
+  r: number,
+  g: number,
+  b: number,
+  out: Float64Array | [number, number, number],
+): void {
+  const sr = 1.660491002 * r - 0.587641139 * g - 0.072849863 * b;
+  const sg = -0.124550475 * r + 1.132899897 * g - 0.008349423 * b;
+  const sb = -0.018150763 * r - 0.100578898 * g + 1.118729661 * b;
+  if (!Number.isFinite(sr) || !Number.isFinite(sg) || !Number.isFinite(sb)) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    return;
+  }
+  const minC = Math.min(sr, sg, sb);
+  if (minC >= 0) {
+    out[0] = sr;
+    out[1] = sg;
+    out[2] = sb;
+    return;
+  }
+  const y = Math.max(0, 0.2126 * sr + 0.7152 * sg + 0.0722 * sb);
+  if (y <= 1e-6) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    return;
+  }
+  const t = Math.min(1, Math.max(0, y / (y - minC)));
+  out[0] = Math.max(0, y + t * (sr - y));
+  out[1] = Math.max(0, y + t * (sg - y));
+  out[2] = Math.max(0, y + t * (sb - y));
+}
+
+/**
+ * Konverterer lineær Rec.2020 (D65) RGB til lineær sRGB (D65) med luminansbevarende
+ * myk gamut-komprimering så verdier utenfor sRGB-gamut ikke hard-klippes til 0.
+ * Speiler `rec2020_linear_to_srgb_soft_gamut` i `src-tauri/src/develop/negative_engine.rs`.
+ */
+export function rec2020LinearToSrgbSoftGamut(r: number, g: number, b: number): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0];
+  rec2020SoftGamutInto(r, g, b, out);
+  return out;
 }
 
 // Fast, IEEE-754 float32 mantissa LUT for -log10(t) clamped to [-0.5, D_MAX] (~1.8e-8 max density error).
@@ -513,6 +573,7 @@ export function convertNegativePhysics(
   const ev = clamp(Number.isFinite(opts.exposure ?? 0) ? (opts.exposure ?? 0) : 0, -4, 4);
   const gamma = clamp(Number.isFinite(opts.gamma ?? 1) ? (opts.gamma ?? 1) : 1, 0.4, 2.5);
   const invGamma = 1 / gamma;
+  const useRec2020 = opts.outputColor === 'rec2020';
   const flatField = opts.flatField ?? null;
   const region = opts.region;
   const regionNorm = opts.regionNorm && opts.regionNorm.length === 4 && opts.regionNorm.every((v) => Number.isFinite(v))
@@ -824,6 +885,19 @@ export function convertNegativePhysics(
     if (normD > 1.35) normD = 1.35;
     return evalToneAnchoredFromU(normD * LOG_SPAN) * linGain;
   };
+  const linScratch = new Float64Array(3);
+  const mapPixelInto = (a0: number, a1: number, a2: number, dst: Float64Array | [number, number, number]): void => {
+    const lr = mapCh0(a0);
+    const lg = mapCh1(a1);
+    const lb = mapCh2(a2);
+    if (useRec2020) {
+      rec2020SoftGamutInto(lr, lg, lb, dst);
+    } else {
+      dst[0] = lr;
+      dst[1] = lg;
+      dst[2] = lb;
+    }
+  };
 
   // Multi-zone scene analysis & Shades of Gray are mutually exclusive (Zone wins when > 0) to prevent double WB!
   const zoneStrength = Number.isFinite(opts.zoneStrength)
@@ -842,9 +916,10 @@ export function convertNegativePhysics(
       for (let x = 0; x < width; x += pStep) {
         if (!inRegion(x, y)) continue;
         readAnalyticalInto(x, y, (y * width + x) * 3, aScratch);
-        const r = mapCh0(aScratch[0]!);
-        const g = mapCh1(aScratch[1]!);
-        const b = mapCh2(aScratch[2]!);
+        mapPixelInto(aScratch[0]!, aScratch[1]!, aScratch[2]!, linScratch);
+        const r = linScratch[0]!;
+        const g = linScratch[1]!;
+        const b = linScratch[2]!;
         const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         if (lum < 0.06 || lum > 0.88) continue;
         const r2 = r * r; const g2 = g * g; const b2 = b * b;
@@ -906,9 +981,7 @@ export function convertNegativePhysics(
       const cx = clamp(px, 0, width - 1);
       const cy = clamp(py, 0, height - 1);
       readAnalyticalInto(cx, cy, (cy * width + cx) * 3, aScratch);
-      zoneSampleTuple[0] = mapCh0(aScratch[0]!);
-      zoneSampleTuple[1] = mapCh1(aScratch[1]!);
-      zoneSampleTuple[2] = mapCh2(aScratch[2]!);
+      mapPixelInto(aScratch[0]!, aScratch[1]!, aScratch[2]!, zoneSampleTuple);
       return zoneSampleTuple;
     }, 6, zCols, zRows);
     if (zoneStrength > 1e-4) {
@@ -1058,6 +1131,13 @@ export function convertNegativePhysics(
         }
       }
 
+      if (useRec2020) {
+        rec2020SoftGamutInto(linR, linG, linB, linScratch);
+        linR = linScratch[0]!;
+        linG = linScratch[1]!;
+        linB = linScratch[2]!;
+      }
+
       if (hasWbMul) {
         linR *= wbMul0;
         linG *= wbMul1;
@@ -1180,6 +1260,7 @@ export function convertNegativePhysics(
     ...(sogStrength > 1e-4 ? [`SoG ${Math.round(sogStrength * 100)} %`] : []),
     ...(zoneStrength > 1e-4 ? [`soner ${Math.round(zoneStrength * 100)} %`] : []),
     ...(cc ? ['ColorChecker'] : []),
+    ...(useRec2020 ? ['Rec.2020'] : []),
     ...(neutralFit ? ['2-pkt nøytral'] : [`bal. ${Math.round(safeBal * 100)} %`]),
     'f32',
   ];
