@@ -1,43 +1,30 @@
 import { applyHtmlTranslations, getLocale, intlLocale, setLocale, t } from "./i18n";
 import { getAppConfig } from "./api";
-import { initPhotoImportDialog } from "./import/photoImportDialog";
-import { initSettingsDialog } from "./ui/settingsDialog";
 import { invoke } from "@tauri-apps/api/core";
 import { syncCatalogSettings } from "./util/catalogSettings";
 import { RAW_EXTENSIONS } from "./library/query";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
-import { inspectNegativeFrames } from './negative/negativeBatchAnalyse';
-import { openFilmrollWizard } from './negative/filmrollWizard';
-import { openShortcutHelp } from "./ui/shortcutHelp";
 import "./ui/toolbarGroups";
 import "./ui/tokens.css";
-import { BackupPanel } from "./ui/backupPanel";
-import "./ui/backupPanel.css";
+import "./ui/helpDialog.css";
 import { getMissingSummary, moveFolder, relinkRootFolder, relinkSubfolder, thumbUrl } from './api';
-import { setNegativeRoll } from './negative/negativeRoll';
 import { isNegativeCandidate, negativeStatus } from "./ui/negativeStatus";
-import { openNegativeBatchExport } from './negative/negativeBatchExport';
-import { closeNegativeConverter, flushOpenNegativeSidecar, openNegativeConverter } from "./negative/negativeConverter";
-import { getRollFilmBase, pasteRollFilmBase } from './negative/negativeRollFilmBase';
-import { saveCopiedNegativeSidecars } from './negative/negativeSidecarBatch';
-import { SeriesPicker } from "./library/seriesPicker";
-import { ReviewMode } from "./library/reviewMode";
-import { openCullingDialog } from "./library/cullingDialog";
-import { openSmartCollectionsDialog } from "./library/smartCollectionsDialog";
-import { Slideshow } from "./library/slideshow";
-import { LayoutModule } from "./layout/layoutModule";
+import { registerHelpDialog, registerOnboardingTour } from "./ui/tourBus";
+import { registerComparePeer, registerCullOpener, registerPairPeer, registerReviewPeer, type CullHostShape } from "./library/reviewCullHub";
+import type { BackupPanel } from "./ui/backupPanel";
+import type { ExportDialog } from "./develop/exportDialog";
+import type { LayoutModule } from "./layout/layoutModule";
+import type { CompareView } from "./library/compareView";
+import type { ReviewMode } from "./library/reviewMode";
+import type { SeriesPicker } from "./library/seriesPicker";
+import type { Slideshow } from "./library/slideshow";
 import { installUiZoomGuard, toggleFullscreen } from "./ui/fullscreen";
 import { Filmstrip } from "./ui/filmstrip";
 import { initCompactWorkspace } from "./ui/compactWorkspace";
 import { initSecondScreenClient, type SecondScreenClient } from "./secondScreen/client";
-import { createHelpBadge, initHelpButton, openHelpDialog } from "./ui/helpDialog";
 import { initBuildAndUpdateBar } from "./ui/updateNotifier";
 import { darkConfirm } from "./ui/darkDialogs";
-import { isOnboardingDismissed, maybeOpenOnboardingTour, openOnboardingTour } from "./ui/onboardingTour";
-import { maybeOpenSetupWizard, openSetupWizard } from "./ui/setupWizard";
 import { maybeSendDailyPing } from "./api";
-import { openMapDialog } from "./library/mapView";
-import { openFacesDialog } from "./library/facesView";
 import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
@@ -71,13 +58,9 @@ import { SettingsClipboard, mergePatch } from "./develop/settingsClipboard";
 
 import { editedThumbs } from "./develop/editedThumbs";
 
-import { ExportDialog } from "./develop/exportDialog";
-
 import { showContextMenu } from "./library/contextMenu";
 
 import { FilterBar } from "./library/filterBar";
-
-import { CompareView } from "./library/compareView";
 
 import { CollectionsPanel, KeywordEditor } from "./library/organize";
 import { FilmRollsPanel, listFilmRollFiles } from "./library/filmRolls";
@@ -693,16 +676,257 @@ function setMode(mode: Mode): void {
 
 }
 
-function syncNegativeRollFromState(): void {
-  setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
+function createLazy<T>(loader: () => Promise<T>): () => Promise<T> {
+  let promise: Promise<T> | null = null;
+  return () => {
+    if (!promise) {
+      promise = loader().catch((err) => {
+        promise = null;
+        throw err;
+      });
+    }
+    return promise;
+  };
+}
+
+let negativeLoaded = false;
+let negativeConverterMod: typeof import("./negative/negativeConverter") | null = null;
+
+const loadNegativeConverter = createLazy(async () => {
+  const mod = await import("./negative/negativeConverter");
+  negativeLoaded = true;
+  negativeConverterMod = mod;
+  return mod;
+});
+
+function openNegativeConverterLazy(...args: Parameters<typeof import("./negative/negativeConverter").openNegativeConverter>): void {
+  void loadNegativeConverter().then((mod) => mod.openNegativeConverter(...args));
+}
+
+function closeNegativeConverterLazy(): void {
+  if (!negativeLoaded || !negativeConverterMod) return;
+  negativeConverterMod.closeNegativeConverter();
+}
+
+function flushOpenNegativeSidecarLazy(): Promise<void> {
+  if (!negativeLoaded || !negativeConverterMod) return Promise.resolve();
+  return negativeConverterMod.flushOpenNegativeSidecar();
+}
+
+async function syncNegativeRollAndOpen(
+  ...args: Parameters<typeof import("./negative/negativeConverter").openNegativeConverter>
+): Promise<void> {
+  const entries = (state.files.length ? state.files : state.allFiles)
+    .slice(0, 500)
+    .map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) }));
+  const [{ setNegativeRoll }, { openNegativeConverter }] = await Promise.all([
+    import("./negative/negativeRoll"),
+    loadNegativeConverter(),
+  ]);
+  setNegativeRoll(entries);
+  openNegativeConverter(...args);
+}
+
+const openHelpDialogLazy = (initialSection?: string): void => {
+  void import("./ui/helpDialog").then(({ openHelpDialog }) => openHelpDialog(initialSection));
+};
+
+const openShortcutHelpLazy = (): void => {
+  void import("./ui/shortcutHelp").then(({ openShortcutHelp }) => openShortcutHelp());
+};
+
+const openOnboardingTourLazy = (
+  onOpenHelp: () => void = () => openHelpDialogLazy(),
+  onOpenFeedback: () => void = () => openHelpDialogLazy("feedback"),
+): void => {
+  void import("./ui/onboardingTour").then(({ openOnboardingTour }) => openOnboardingTour(onOpenHelp, onOpenFeedback));
+};
+
+const openSetupWizardLazy = (): void => {
+  void import("./ui/setupWizard").then(({ openSetupWizard }) => openSetupWizard(() => void refreshAll(true)));
+};
+
+registerHelpDialog(openHelpDialogLazy);
+registerOnboardingTour(openOnboardingTourLazy);
+
+function isOnboardingDismissedLocal(): boolean {
+  try {
+    return localStorage.getItem("kornrom.onboarding.dismissed.v1") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function isSetupWizardDoneLocal(): boolean {
+  try {
+    return localStorage.getItem("kornrom.setupDone.v1") === "1";
+  } catch {
+    return true;
+  }
+}
+
+function initLazyHelpButton(): void {
+  if (document.getElementById("kr-help-btn")) return;
+  const btn = document.createElement("button");
+  btn.id = "kr-help-btn";
+  btn.type = "button";
+  btn.dataset.i18n = "help.btn";
+  btn.dataset.i18nTitle = "help.btnTip";
+  btn.textContent = t("help.btn");
+  btn.title = t("help.btnTip");
+  btn.addEventListener("click", () => openHelpDialogLazy());
+
+  const fbBtn = document.createElement("button");
+  fbBtn.id = "kr-feedback-btn";
+  fbBtn.type = "button";
+  fbBtn.dataset.i18n = "feedback.shortBtn";
+  fbBtn.textContent = t("feedback.shortBtn");
+  fbBtn.title = t("welcome.feedbackBtn");
+  fbBtn.addEventListener("click", () => openHelpDialogLazy("feedback"));
+
+  const mount = (): void => {
+    if (btn.isConnected) return;
+    const panelButtons = document.getElementById("kr13-panel-buttons");
+    if (panelButtons) {
+      panelButtons.prepend(fbBtn);
+      panelButtons.prepend(btn);
+      return;
+    }
+    document.querySelector(".topbar")?.append(btn, fbBtn);
+  };
+  mount();
+  queueMicrotask(mount);
+}
+
+function createLazyHelpBadge(section: string | (() => string), titleText?: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "kr-help-ctx-btn";
+  b.dataset.krTb = "1";
+  b.textContent = "?";
+  const tip = titleText ?? t("help.ctxTip");
+  b.title = tip;
+  b.setAttribute("aria-label", tip);
+  b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    openHelpDialogLazy(typeof section === "function" ? section() : section);
+  });
+  return b;
+}
+
+const openMapDialogLazy = (): void => {
+  void import("./library/mapView").then(({ openMapDialog }) => openMapDialog({
+    selectedIds: () => grid.selectedIds(),
+    onOpenPhoto: openPhotoById,
+  }));
+};
+
+const openFacesDialogLazy = (): void => {
+  void import("./library/facesView").then(({ openFacesDialog }) => openFacesDialog({
+    selectedIds: () => grid.selectedIds(),
+    folderIds: () => state.files.map((f) => f.id),
+    onOpenPhoto: openPhotoById,
+  }));
+};
+
+let photoImportInitPromise: Promise<void> | null = null;
+let photoImportStub: HTMLButtonElement | null = null;
+
+function initLazyPhotoImportDialog(): void {
+  if (document.getElementById("kr22-import-open") || photoImportStub) return;
+  const add = document.getElementById("add-root");
+  if (!add?.parentElement) return;
+  const stub = document.createElement("button");
+  stub.type = "button";
+  stub.className = "small";
+  stub.textContent = t("import.open");
+  stub.addEventListener("click", () => { void openPhotoImportLazy(); });
+  add.insertAdjacentElement("afterend", stub);
+  photoImportStub = stub;
+}
+
+async function openPhotoImportLazy(): Promise<void> {
+  if (!photoImportInitPromise) {
+    photoImportStub?.remove();
+    photoImportStub = null;
+    photoImportInitPromise = import("./import/photoImportDialog")
+      .then(({ initPhotoImportDialog }) => {
+        initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
+      })
+      .catch((err) => {
+        photoImportInitPromise = null;
+        initLazyPhotoImportDialog();
+        throw err;
+      });
+  }
+  await photoImportInitPromise;
+  document.getElementById("kr22-import-open")?.click();
+}
+
+function initLazySettingsDialog(): { open: (tab?: "paths" | "backup" | "editor" | "lightroom") => void } {
+  const existing = document.getElementById("kr-settings-open");
+  if (existing) return { open: () => existing.click() };
+
+  const trigger = document.createElement("button");
+  trigger.id = "kr-settings-open";
+  trigger.type = "button";
+  trigger.className = "kr-settings-btn";
+  trigger.title = `${t("settings.title")} (Ctrl+,)`;
+  trigger.setAttribute("aria-label", t("settings.title"));
+  trigger.textContent = t("settings.button");
+  document.querySelector(".topbar")?.append(trigger);
+
+  let realCtrl: { open: (tab?: "paths" | "backup" | "editor" | "lightroom") => void } | null = null;
+  let pendingPromise: Promise<{ open: (tab?: "paths" | "backup" | "editor" | "lightroom") => void }> | null = null;
+
+  const ensureLoaded = (): Promise<{ open: (tab?: "paths" | "backup" | "editor" | "lightroom") => void }> => {
+    if (realCtrl) return Promise.resolve(realCtrl);
+    if (!pendingPromise) {
+      const parent = trigger.parentElement;
+      const next = trigger.nextSibling;
+      trigger.remove();
+      pendingPromise = import("./ui/settingsDialog")
+        .then(({ initSettingsDialog }) => {
+          realCtrl = initSettingsDialog(setStatus);
+          const realTrigger = document.getElementById("kr-settings-open");
+          if (parent && realTrigger) parent.insertBefore(realTrigger, next);
+          return realCtrl;
+        })
+        .catch((err) => {
+          if (parent && !document.getElementById("kr-settings-open")) parent.insertBefore(trigger, next);
+          pendingPromise = null;
+          throw err;
+        });
+    }
+    return pendingPromise;
+  };
+
+  const openSettings = (tab?: "paths" | "backup" | "editor" | "lightroom"): void => {
+    if (realCtrl) {
+      realCtrl.open(tab);
+      return;
+    }
+    void ensureLoaded().then((ctrl) => ctrl.open(tab));
+  };
+
+  trigger.addEventListener("click", () => openSettings());
+  document.addEventListener("keydown", (ev) => {
+    if (realCtrl) return;
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
+      if (document.querySelector("dialog[open]")) return;
+      ev.preventDefault();
+      openSettings();
+    }
+  });
+
+  return { open: openSettings };
 }
 
 async function openSmartFromLibrary(file: FileEntry): Promise<void> {
   if (!file.virtualCopyId && isNegativeCandidate(file.fileName)) {
     const negState = await negativeStatus(file, state.files.map((f) => f.fileName));
     if (negState === "ready" || negState === "exported") {
-      syncNegativeRollFromState();
-      openNegativeConverter({ fileId: file.id, fileName: file.fileName });
+      void syncNegativeRollAndOpen({ fileId: file.id, fileName: file.fileName });
       setStatus(t("main.openedNeg", { name: file.fileName }));
       return;
     }
@@ -1276,8 +1500,7 @@ el("grid").addEventListener("contextmenu", (ev) => {
     items.push({
       label: t("main.ctx.openNeg"),
       action: () => {
-        syncNegativeRollFromState();
-        openNegativeConverter({ fileId: target.id, fileName: target.fileName });
+        void syncNegativeRollAndOpen({ fileId: target.id, fileName: target.fileName });
       },
     });
     items.push({
@@ -1320,22 +1543,34 @@ function applyFilter(resetScroll: boolean): void {
 
 // Trinn 27: sammenlign valgte bilder side ved side.
 
-const compareView = new CompareView({
+let compareViewInstance: CompareView | null = null;
+const getCompareView = createLazy(async () => {
+  const { CompareView } = await import("./library/compareView");
+  compareViewInstance = new CompareView({
+    updated: (file) => {
+      syncFileMarks(file);
+      grid.setFiles(state.files, false);
+      showInfo(state.selectedFile);
+      syncFilmstrip();
+    },
+    status: (text, isError) => setStatus(text, isError),
+  });
+  return compareViewInstance;
+});
+const openCompareView = (files: readonly FileEntry[]): void => {
+  void getCompareView().then((cv) => cv.open(files));
+};
+const isCompareViewOpen = (): boolean => Boolean(compareViewInstance?.isOpen);
 
+registerComparePeer({
+  open: openCompareView,
   updated: (file) => {
-
     syncFileMarks(file);
-
     grid.setFiles(state.files, false);
-
     showInfo(state.selectedFile);
-
     syncFilmstrip();
-
   },
-
   status: (text, isError) => setStatus(text, isError),
-
 });
 
 const compareButton = document.createElement("button");
@@ -1350,11 +1585,24 @@ compareButton.textContent = t("main.compare");
 
 compareButton.title = t("main.compareTip");
 
-compareButton.addEventListener("click", () => compareView.open(selectedFiles()));
+compareButton.addEventListener("click", () => openCompareView(selectedFiles()));
 
 el("library-view").querySelector(".toolbar")?.append(compareButton);
 
-const backupPanel = new BackupPanel();
+let onBackupClosed: (() => void) | null = null;
+const getBackupPanel = createLazy<BackupPanel>(async () => {
+  const [, { BackupPanel }] = await Promise.all([
+    import("./ui/backupPanel.css"),
+    import("./ui/backupPanel"),
+  ]);
+  const panel = new BackupPanel();
+  const origClose = panel.close.bind(panel);
+  panel.close = () => {
+    origClose();
+    onBackupClosed?.();
+  };
+  return panel;
+});
 
 // UX-1: Diskret backup-statusprikk i bunnlinjen (klikkbar snarvei til Sikkerhetskopier).
 const statusBar = document.querySelector<HTMLElement>(".statusbar");
@@ -1364,7 +1612,7 @@ if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
   pill.className = "kr-backup-pill";
   pill.textContent = "Backup";
   pill.title = t("main.pill.openTip");
-  pill.addEventListener("click", () => backupPanel.open());
+  pill.addEventListener("click", () => { void getBackupPanel().then((p) => p.open()); });
   statusBar.append(pill);
   const refreshBackupPill = async (): Promise<void> => {
     try {
@@ -1389,9 +1637,7 @@ if (statusBar && !statusBar.querySelector(".kr-backup-pill")) {
   };
   void refreshBackupPill();
   // Oppdater statusprikken når backup-panelet lukkes.
-  const origClose = backupPanel.close.bind(backupPanel);
-  backupPanel.close = () => {
-    origClose();
+  onBackupClosed = () => {
     void refreshBackupPill();
   };
 }
@@ -1429,7 +1675,7 @@ const isModalOpen = (): boolean =>
 
 document.addEventListener("keydown", (ev) => {
 
-  if (state.mode !== "library" || compareView.isOpen || isModalOpen() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (state.mode !== "library" || isCompareViewOpen() || isModalOpen() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
 
   const target = ev.target;
 
@@ -1437,7 +1683,7 @@ document.addEventListener("keydown", (ev) => {
 
   if (target instanceof HTMLElement && target.isContentEditable) return;
 
-  if (ev.key.toLowerCase() === "c") { ev.preventDefault(); compareView.open(selectedFiles()); }
+  if (ev.key.toLowerCase() === "c") { ev.preventDefault(); openCompareView(selectedFiles()); }
 
 });
 
@@ -1972,12 +2218,12 @@ function initExternalDragDrop(): void {
         try {
           const buf = await invoke<ArrayBuffer>("read_external_negative_file", { path: scanPath });
           const mime = lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
-          openNegativeConverter(undefined, { initialBlob: { blob: new Blob([buf], { type: mime }), fileName } });
+          openNegativeConverterLazy(undefined, { initialBlob: { blob: new Blob([buf], { type: mime }), fileName } });
           return;
         } catch (err) {
           const match = findCatalogFileByPath(scanPath, state.allFiles, selectedRoot()?.path);
           if (match) {
-            openNegativeConverter({ fileId: match.id, fileName: match.fileName });
+            openNegativeConverterLazy({ fileId: match.id, fileName: match.fileName });
             return;
           }
           setStatus(dndStatusExternalReadErr(errorText(err)), true);
@@ -2065,20 +2311,26 @@ function initExternalDragDrop(): void {
 
 async function init(): Promise<void> {
 
-  const exportDialog = new ExportDialog(editor, setStatus);
+  let exportDialogInstance: ExportDialog | null = null;
+  const getExportDialog = createLazy(async () => {
+    const { ExportDialog } = await import("./develop/exportDialog");
+    exportDialogInstance = new ExportDialog(editor, setStatus);
+    return exportDialogInstance;
+  });
+  const isExportDialogOpen = (): boolean => Boolean(exportDialogInstance?.isOpen);
 
-  el("editor-export").addEventListener("click", () => void exportDialog.open());
+  el("editor-export").addEventListener("click", () => { void getExportDialog().then((d) => d.open()); });
 
-  const openBatchExport = (): void => void exportDialog.openBatch(selectedFiles());
+  const openBatchExport = (): void => { void getExportDialog().then((d) => d.openBatch(selectedFiles())); };
 
   batchExportButton.addEventListener("click", openBatchExport);
 
   el("add-root").addEventListener("click", () => void addFolders());
 
-initPhotoImportDialog(async (path) => { await api.addLibraryRoots([path]); });
-const settingsCtrl = initSettingsDialog(setStatus);
+initLazyPhotoImportDialog();
+const settingsCtrl = initLazySettingsDialog();
 // Contextual `?` help buttons in Bibliotek, Rediger, and Eksport dialog
-el("library-view").querySelector(".toolbar")?.append(createHelpBadge("library"));
+el("library-view").querySelector(".toolbar")?.append(createLazyHelpBadge("library"));
 // Subtle workflow bridge buttons in Rediger toolbar (→ Negativ / → Layout)
 const edToolbar = el("editor-view").querySelector(".editor-toolbar");
 const edNegBtn = document.createElement("button");
@@ -2091,17 +2343,17 @@ edLayBtn.type = "button";
 edLayBtn.className = "kr-editor-flow-btn";
 edLayBtn.textContent = `→ ${t("mode.layout")}`;
 edLayBtn.addEventListener("click", () => { document.getElementById("mode-layout")?.click(); });
-edToolbar?.append(edNegBtn, edLayBtn, createHelpBadge("develop"));
+edToolbar?.append(edNegBtn, edLayBtn, createLazyHelpBadge("develop"));
 
 const openDemoNegative = (): void => {
   void invoke<ArrayBuffer>("load_demo_negative").then((buf) => {
     const blob = new Blob([buf], { type: "image/jpeg" });
-    openNegativeConverter(undefined, { initialBlob: { blob, fileName: "akerselva-35mm-demo.jpg" } });
+    openNegativeConverterLazy(undefined, { initialBlob: { blob, fileName: "akerselva-35mm-demo.jpg" } });
   }).catch((err) => setStatus(t("welcome.demoErr", { err: errorText(err) }), true));
 };
 const showWelcomeScreen = (): void => {
   forceWelcome = true;
-  closeNegativeConverter();
+  closeNegativeConverterLazy();
   editor.close();
   setMode("library");
   const welcomeEl = el("welcome");
@@ -2137,12 +2389,12 @@ initCommandPalette(() => [
     },
   },
   { id: "batch-exp", label: t("main.export"), category: t("cmd.cat.action"), run: openBatchExport },
-  { id: "import", label: t("import.open"), category: t("cmd.cat.action"), run: () => document.getElementById("kr22-import-open")?.click() },
+  { id: "import", label: t("import.open"), category: t("cmd.cat.action"), run: () => { void openPhotoImportLazy(); } },
   { id: "add-folder", label: t("action.addFolderPrimary"), category: t("cmd.cat.action"), run: () => { void addFolders(); } },
-  { id: "compare", label: t("main.compare"), category: t("cmd.cat.action"), run: () => compareView.open(selectedFiles()) },
-  { id: "review", label: t("main.review"), category: t("cmd.cat.action"), run: () => reviewMode.open() },
+  { id: "compare", label: t("main.compare"), category: t("cmd.cat.action"), run: () => openCompareView(selectedFiles()) },
+  { id: "review", label: t("main.review"), category: t("cmd.cat.action"), run: () => openReviewModeLazy() },
   { id: "cull", label: t("cull.title"), category: t("cmd.cat.action"), run: () => cullBtn.click() },
-  { id: "series", label: t("main.series"), category: t("cmd.cat.action"), run: () => seriesPicker.open() },
+  { id: "series", label: t("main.series"), category: t("cmd.cat.action"), run: () => openSeriesPickerLazy() },
   { id: "smart-collections", label: t("smart.title"), category: t("cmd.cat.action"), run: () => smartBtn.click() },
   { id: "filmroll-wizard", label: t("main.wizardBtn"), category: t("cmd.cat.action"), run: () => filmrollButton.click() },
   { id: "batch-neg-tiff", label: t("main.batchNegBtn"), category: t("cmd.cat.action"), run: () => batchNegativeButton.click() },
@@ -2171,37 +2423,30 @@ initCommandPalette(() => [
     id: "map",
     label: t("map.title"),
     category: t("cmd.cat.action"),
-    run: () => openMapDialog({
-      selectedIds: () => grid.selectedIds(),
-      onOpenPhoto: openPhotoById,
-    }),
+    run: openMapDialogLazy,
   },
   {
     id: "faces",
     label: t("faces.title"),
     category: t("cmd.cat.action"),
-    run: () => openFacesDialog({
-      selectedIds: () => grid.selectedIds(),
-      folderIds: () => state.files.map((f) => f.id),
-      onOpenPhoto: openPhotoById,
-    }),
+    run: openFacesDialogLazy,
   },
-  { id: "backup", label: t("backup.title"), category: t("cmd.cat.action"), run: () => backupPanel.open() },
+  { id: "backup", label: t("backup.title"), category: t("cmd.cat.action"), run: () => { void getBackupPanel().then((p) => p.open()); } },
   { id: "relocate", label: t("settings.reloc.label"), category: t("cmd.cat.action"), run: () => settingsCtrl.open("paths") },
-  { id: "shortcuts", label: `${t("sc.title")} (F1)`, category: t("cmd.cat.action"), run: () => openShortcutHelp() },
+  { id: "shortcuts", label: `${t("sc.title")} (F1)`, category: t("cmd.cat.action"), run: openShortcutHelpLazy },
   { id: "set", label: t("cmd.goSettings"), category: t("cmd.cat.action"), run: () => settingsCtrl.open() },
-  { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialog() },
+  { id: "hlp", label: t("cmd.goHelp"), category: t("cmd.cat.action"), run: () => openHelpDialogLazy() },
   { id: "welcome", label: t("cmd.goWelcome"), category: t("cmd.cat.action"), run: showWelcomeScreen },
   { id: "demo-neg", label: t("welcome.demoBtn"), category: t("cmd.cat.action"), run: openDemoNegative },
-  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")) },
-  { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: () => openSetupWizard(() => void refreshAll(true)) },
+  { id: "tour", label: t("cmd.goTour"), category: t("cmd.cat.action"), run: () => openOnboardingTourLazy() },
+  { id: "setup-wizard", label: t("settings.roots.openWizard"), category: t("cmd.cat.action"), run: openSetupWizardLazy },
 ]);
 const expTitleEl = document.getElementById("export-title");
 if (expTitleEl) {
   expTitleEl.style.display = "flex";
   expTitleEl.style.alignItems = "center";
   expTitleEl.style.justifyContent = "space-between";
-  expTitleEl.append(createHelpBadge("export"));
+  expTitleEl.append(createLazyHelpBadge("export"));
 }
 applyHtmlTranslations();
 void getAppConfig().then((cfg) => { setLocale(cfg.language); applyHtmlTranslations(); }).catch(() => {});
@@ -2211,9 +2456,9 @@ void syncCatalogSettings();
 
   el("welcome-add").addEventListener("click", () => void addFolders());
   document.getElementById("welcome-demo")?.addEventListener("click", openDemoNegative);
-  document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback")));
+  document.getElementById("welcome-tour")?.addEventListener("click", () => openOnboardingTourLazy());
   document.getElementById("welcome-settings")?.addEventListener("click", () => settingsCtrl.open());
-  document.getElementById("welcome-feedback")?.addEventListener("click", () => openHelpDialog("feedback"));
+  document.getElementById("welcome-feedback")?.addEventListener("click", () => openHelpDialogLazy("feedback"));
 
   el("scan-cancel").addEventListener("click", () => {
 
@@ -2266,14 +2511,14 @@ void syncCatalogSettings();
 
   el("mode-library").addEventListener("click", () => {
     forceWelcome = false;
-    closeNegativeConverter();
+    closeNegativeConverterLazy();
     editor.close();
     setMode("library");
     syncModeTabs();
   });
 
   el("mode-develop").addEventListener("click", () => {
-    closeNegativeConverter();
+    closeNegativeConverterLazy();
     if (state.mode === "develop") { syncModeTabs(); return; }
     if (state.selectedFile) openEditor(state.selectedFile);
     else setStatus(t("main.selectFirst"));
@@ -2282,15 +2527,14 @@ void syncCatalogSettings();
 
   document.getElementById("mode-negative")?.addEventListener("click", () => {
     if (document.body.classList.contains("kr-negative-mode")) return;
-    setNegativeRoll((state.files.length ? state.files : state.allFiles).slice(0, 500).map((f) => ({ id: f.id, fileName: f.fileName, thumb: thumbUrl(f) })));
     const file = selectedFiles()[0] ?? state.selectedFile;
-    if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
-    else openNegativeConverter();
+    if (file) void syncNegativeRollAndOpen({ fileId: file.id, fileName: file.fileName });
+    else void syncNegativeRollAndOpen();
   });
 
   document.addEventListener("keydown", (ev) => {
 
-    if (exportDialog.isOpen || isModalOpen()) return;
+    if (isExportDialogOpen() || isModalOpen()) return;
 
     if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
 
@@ -2306,7 +2550,7 @@ void syncCatalogSettings();
 
       ev.preventDefault();
 
-      void exportDialog.open();
+      void getExportDialog().then((d) => d.open());
 
       return;
 
@@ -2315,7 +2559,7 @@ void syncCatalogSettings();
     if (ev.defaultPrevented) return;
     if (document.body.classList.contains("kr-negative-mode") || document.body.classList.contains("kr-layout-mode")) return;
     if (state.mode === "develop") editor.handleKey(ev);
-    else if (state.mode === "library" && !compareView.isOpen && !reviewMode.active && !slideshow.active) {
+    else if (state.mode === "library" && !isCompareViewOpen() && !isReviewModeActive() && !isSlideshowActive()) {
       const target = ev.target instanceof HTMLElement ? ev.target : null;
       const inGrid = Boolean(target?.closest("#grid"));
       if (!inGrid) {
@@ -2343,7 +2587,7 @@ void syncCatalogSettings();
   // Lagre ventende redigeringer hvis vinduet skjules/lukkes.
   const flushPendingSaves = (): void => {
     void editor.flushSave();
-    void flushOpenNegativeSidecar();
+    void flushOpenNegativeSidecarLazy();
   };
 
   document.addEventListener("visibilitychange", () => {
@@ -2395,7 +2639,7 @@ void syncCatalogSettings();
     appVersion = info.version;
 
     setStatus(t("main.ready", { version: info.version }));
-    initBuildAndUpdateBar(info, () => openHelpDialog("about"));
+    initBuildAndUpdateBar(info, () => openHelpDialogLazy("about"));
       // UI1B: teknisk info vises som verktøytips i stedet for i statuslinjen.
       const statusBarEl = document.querySelector<HTMLElement>('.statusbar');
       if (statusBarEl) statusBarEl.title = `SKIMRE ${info.version}${info.buildSha ? ` (${info.buildSha})` : ""} · ${info.os}/${info.arch} · LibRaw ${info.libraw} · IPC OK`;
@@ -2420,9 +2664,9 @@ void syncCatalogSettings();
     const key = `kornrom.fbBanner.dismissed.v${appVersion}`;
     let dismissed = false;
     try { dismissed = localStorage.getItem(key) === "1"; } catch { dismissed = false; }
-    if (fbBar && !dismissed && state.roots.length > 0 && isOnboardingDismissed()) {
+    if (fbBar && !dismissed && state.roots.length > 0 && isOnboardingDismissedLocal()) {
       fbBar.hidden = false;
-      fbSend?.addEventListener("click", () => openHelpDialog("feedback"));
+      fbSend?.addEventListener("click", () => openHelpDialogLazy("feedback"));
       fbClose?.addEventListener("click", () => {
         fbBar.hidden = true;
         try { localStorage.setItem(key, "1"); } catch { /* ignore */ }
@@ -2430,9 +2674,19 @@ void syncCatalogSettings();
     }
   }
   const startTourIfNeeded = (): void => {
-    maybeOpenOnboardingTour(() => openHelpDialog(), () => openHelpDialog("feedback"));
+    if (!isOnboardingDismissedLocal()) {
+      void import("./ui/onboardingTour").then(({ maybeOpenOnboardingTour }) => {
+        maybeOpenOnboardingTour(() => openHelpDialogLazy(), () => openHelpDialogLazy("feedback"));
+      });
+    }
   };
-  if (!maybeOpenSetupWizard(state.roots.length, () => { void refreshAll(true); startTourIfNeeded(); })) {
+  if (state.roots.length === 0 && !isSetupWizardDoneLocal()) {
+    void import("./ui/setupWizard").then(({ maybeOpenSetupWizard }) => {
+      if (!maybeOpenSetupWizard(state.roots.length, () => { void refreshAll(true); startTourIfNeeded(); })) {
+        startTourIfNeeded();
+      }
+    });
+  } else {
     startTourIfNeeded();
   }
   void invoke<string | null>("take_pending_open_negative").then(async (extPath) => {
@@ -2441,7 +2695,7 @@ void syncCatalogSettings();
     const lower = extPath.toLowerCase();
     const mime = lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
     const fileName = extPath.split(/[/\\]/).pop() || "negative.jpg";
-    openNegativeConverter(undefined, { initialBlob: { blob: new Blob([buf], { type: mime }), fileName } });
+    openNegativeConverterLazy(undefined, { initialBlob: { blob: new Blob([buf], { type: mime }), fileName } });
   }).catch(() => {});
   void maybeSendDailyPing().catch(() => {});
 
@@ -2569,7 +2823,7 @@ secondScreen = initSecondScreenClient({
     settings: null,
   }),
 });
-initHelpButton();
+initLazyHelpButton();
 {
   const modesNav = document.querySelector(".topbar .modes");
   if (modesNav) {
@@ -2586,12 +2840,7 @@ initHelpButton();
     mapBtn.setAttribute("aria-haspopup", "dialog");
     mapBtn.textContent = t("map.btn");
     mapBtn.title = t("map.title");
-    mapBtn.addEventListener("click", () => {
-      openMapDialog({
-        selectedIds: () => grid.selectedIds(),
-        onOpenPhoto: openPhotoById,
-      });
-    });
+    mapBtn.addEventListener("click", openMapDialogLazy);
 
     const facesBtn = document.createElement("button");
     facesBtn.id = "kr-faces-btn";
@@ -2600,13 +2849,7 @@ initHelpButton();
     facesBtn.setAttribute("aria-haspopup", "dialog");
     facesBtn.textContent = t("faces.btn");
     facesBtn.title = t("faces.title");
-    facesBtn.addEventListener("click", () => {
-      openFacesDialog({
-        selectedIds: () => grid.selectedIds(),
-        folderIds: () => state.files.map((f) => f.id),
-        onOpenPhoto: openPhotoById,
-      });
-    });
+    facesBtn.addEventListener("click", openFacesDialogLazy);
 
     dialogGroup.append(mapBtn, facesBtn);
     modesNav.after(dialogGroup);
@@ -2661,7 +2904,29 @@ if (krFilmstripContainer) {
 }
 
 // Trinn 32: gjennomgangsmodus, uforstyrret vurdering av bilder.
-const reviewMode = new ReviewMode({
+let reviewModeInstance: ReviewMode | null = null;
+const getReviewMode = createLazy(async () => {
+  const { ReviewMode } = await import("./library/reviewMode");
+  reviewModeInstance = new ReviewMode({
+    files: () => state.files,
+    selected: () => selectedFiles()[0] ?? state.selectedFile,
+    updated: (file) => {
+      syncFileMarks(file);
+      grid.setFiles(state.files, false);
+      syncFilmstrip();
+    },
+    status: (text, error) => setStatus(text, error),
+    compare: (first, second) => openCompareView([first, second]),
+  });
+  return reviewModeInstance;
+});
+const openReviewModeLazy = (focusFile?: FileEntry): void => {
+  void getReviewMode().then((rm) => rm.open(focusFile));
+};
+const isReviewModeActive = (): boolean => Boolean(reviewModeInstance?.active);
+
+registerReviewPeer({
+  open: openReviewModeLazy,
   files: () => state.files,
   selected: () => selectedFiles()[0] ?? state.selectedFile,
   updated: (file) => {
@@ -2670,29 +2935,40 @@ const reviewMode = new ReviewMode({
     syncFilmstrip();
   },
   status: (text, error) => setStatus(text, error),
-  compare: (first, second) => compareView.open([first, second]),
+  compare: (first, second) => openCompareView([first, second]),
 });
+
 const reviewButton = document.createElement('button');
 reviewButton.type = 'button';
 reviewButton.className = 'small';
 reviewButton.dataset.tbGroup = 'visible';
 reviewButton.textContent = t('main.review');
 reviewButton.title = t('main.reviewTip');
-reviewButton.addEventListener('click', () => reviewMode.open());
+reviewButton.addEventListener('click', () => openReviewModeLazy());
 el('library-view').querySelector('.toolbar')?.append(reviewButton);
 
-const slideshow = new Slideshow({
-  files: () => state.files,
-  selected: () => selectedFiles(),
-  status: (text, error) => setStatus(text, error),
+let slideshowInstance: Slideshow | null = null;
+const getSlideshow = createLazy(async () => {
+  const { Slideshow } = await import("./library/slideshow");
+  slideshowInstance = new Slideshow({
+    files: () => state.files,
+    selected: () => selectedFiles(),
+    status: (text, error) => setStatus(text, error),
+  });
+  return slideshowInstance;
 });
+const openSlideshowLazy = (): void => {
+  void getSlideshow().then((ss) => ss.open());
+};
+const isSlideshowActive = (): boolean => Boolean(slideshowInstance?.active);
+
 const slideshowButton = document.createElement('button');
 slideshowButton.type = 'button';
 slideshowButton.className = 'small';
 slideshowButton.dataset.tbGroup = 'visible';
 slideshowButton.textContent = t('slide.btn');
 slideshowButton.title = t('slide.btnTip');
-slideshowButton.addEventListener('click', () => slideshow.open());
+slideshowButton.addEventListener('click', openSlideshowLazy);
 el('library-view').querySelector('.toolbar')?.append(slideshowButton);
 
 const smartBtn = document.createElement('button');
@@ -2702,16 +2978,21 @@ smartBtn.dataset.tbGroup = 'org';
 smartBtn.textContent = t('smart.btn');
 smartBtn.title = t('smart.btnTip');
 smartBtn.addEventListener('click', () => {
-  void openSmartCollectionsDialog({
+  void import("./library/smartCollectionsDialog").then(({ openSmartCollectionsDialog }) => openSmartCollectionsDialog({
     currentQuery: () => filterBar.queryText,
     applyQuery: (q) => {
       filterBar.setScopeAll(true, true);
       filterBar.setQuery(q);
     },
     status: (text, error) => setStatus(text, error),
-  });
+  }));
 });
 el('library-view').querySelector('.toolbar')?.append(smartBtn);
+
+const openCullingDialogLazy = (host: CullHostShape): void => {
+  void import("./library/cullingDialog").then(({ openCullingDialog }) => openCullingDialog(host));
+};
+registerCullOpener(openCullingDialogLazy);
 
 const cullBtn = document.createElement('button');
 cullBtn.type = 'button';
@@ -2720,27 +3001,30 @@ cullBtn.dataset.tbGroup = 'cull';
 cullBtn.textContent = t('cull.btn');
 cullBtn.title = t('cull.btnTip');
 cullBtn.addEventListener('click', () => {
-  void openCullingDialog({
+  openCullingDialogLazy({
     files: () => state.files,
     updated: (file) => {
       syncFileMarks(file);
       grid.setFiles(state.files, false);
       syncFilmstrip();
     },
-    compare: (a, b) => compareView.open([a, b]),
+    compare: (a, b) => openCompareView([a, b]),
     status: (text, error) => setStatus(text, error),
   });
 });
 el('library-view').querySelector('.toolbar')?.append(cullBtn);
 
-const layoutModule = new LayoutModule({
-  files: () => state.files.length ? state.files : state.allFiles,
-  selected: () => selectedFiles(),
-  status: (text, error) => setStatus(text, error),
+const getLayoutModule = createLazy<LayoutModule>(async () => {
+  const { LayoutModule } = await import("./layout/layoutModule");
+  return new LayoutModule({
+    files: () => state.files.length ? state.files : state.allFiles,
+    selected: () => selectedFiles(),
+    status: (text, error) => setStatus(text, error),
+  });
 });
 document.getElementById('mode-layout')?.addEventListener('click', () => {
-  closeNegativeConverter();
-  layoutModule.open();
+  closeNegativeConverterLazy();
+  void getLayoutModule().then((m) => m.open());
 });
 
 // Global UI-zoom guard & F11 fullscreen mode
@@ -2759,20 +3043,38 @@ if (secondBtnForFs) {
 }
 
 document.addEventListener('keydown', ev => {
-  if (state.mode !== 'library' || reviewMode.active || slideshow.active || isModalOpen()) return;
+  if (state.mode !== 'library' || isReviewModeActive() || isSlideshowActive() || isModalOpen()) return;
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.shiftKey && ev.key.toLowerCase() === 'f') {
     const target = ev.target;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
     ev.preventDefault();
-    slideshow.open();
+    openSlideshowLazy();
     return;
   }
   if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.key.toLowerCase() !== 'r') return;
-  ev.preventDefault(); reviewMode.open();
+  ev.preventDefault(); openReviewModeLazy();
 });
 
 // Trinn 34: vurder bildepar og velg vinner.
-const seriesPicker = new SeriesPicker({
+const getSeriesPicker = createLazy<SeriesPicker>(async () => {
+  const { SeriesPicker } = await import("./library/seriesPicker");
+  return new SeriesPicker({
+    files: () => state.files,
+    selected: () => selectedFiles()[0] ?? state.selectedFile,
+    updated: (file) => {
+      syncFileMarks(file);
+      grid.setFiles(state.files, false);
+      syncFilmstrip();
+    },
+    status: (text, error) => setStatus(text, error),
+  });
+});
+const openSeriesPickerLazy = (focusFile?: FileEntry): void => {
+  void getSeriesPicker().then((sp) => sp.open(focusFile));
+};
+
+registerPairPeer({
+  open: openSeriesPickerLazy,
   files: () => state.files,
   selected: () => selectedFiles()[0] ?? state.selectedFile,
   updated: (file) => {
@@ -2782,20 +3084,21 @@ const seriesPicker = new SeriesPicker({
   },
   status: (text, error) => setStatus(text, error),
 });
+
 const seriesButton = document.createElement('button');
 seriesButton.type = 'button';
 seriesButton.className = 'small';
 seriesButton.dataset.tbGroup = 'cull';
 seriesButton.textContent = t('main.series');
 seriesButton.title = t('main.seriesTip');
-seriesButton.addEventListener('click', () => seriesPicker.open());
+seriesButton.addEventListener('click', () => openSeriesPickerLazy());
 el('library-view').querySelector('.toolbar')?.append(seriesButton);
 
 // Negativkonvertering v1: separat arbeidsflate for skannede negativfiler (#mode-negative i topplinjen).
 window.addEventListener('kornrom:negative-roll-open', (event: Event) => {
   const id = (event as CustomEvent<{ id: number }>).detail?.id;
   const file = state.allFiles.find(f => f.id === id);
-  if (file) openNegativeConverter({ fileId: file.id, fileName: file.fileName });
+  if (file) openNegativeConverterLazy({ fileId: file.id, fileName: file.fileName });
 });
 
 const negRawScopeShort = (): string => {
@@ -2820,7 +3123,9 @@ pasteNegativeButton.addEventListener('click', async () => {
   const arw = targets.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!arw.length) { setStatus(t('main.pasteNegNoRaw'), true); return; }
   if (!(await darkConfirm(t('main.pasteNeg'), t('main.pasteNegAsk', { n: arw.length })))) return;
-  try { const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
+  try {
+    const { saveCopiedNegativeSidecars } = await import('./negative/negativeSidecarBatch');
+    const result = await saveCopiedNegativeSidecars(arw.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
     setStatus(t('main.sidecarResult', { saved: result.saved, failed: result.failed, extra: result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : '' }), result.failed > 0);
   } catch (err) { setStatus(t('main.pasteErr', { err: errorText(err) }), true); }
 });
@@ -2833,7 +3138,9 @@ pasteAllNegativeButton.addEventListener('click', async () => {
   const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
   if (!files.length) { setStatus(t('main.pasteNegAllNoRaw'), true); return; }
   if (!(await darkConfirm(t('main.pasteNegAll'), t('main.pasteNegAllAsk', { n: files.length })))) return;
-  try { const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
+  try {
+    const { saveCopiedNegativeSidecars } = await import('./negative/negativeSidecarBatch');
+    const result = await saveCopiedNegativeSidecars(files.map(f => f.id), (done,total) => setStatus(t('main.savingSidecar', { done, total })));
     setStatus(t('main.sidecarResult', { saved: result.saved, failed: result.failed, extra: result.errors.length ? ' ' + result.errors.slice(0,2).join(' | ') : '' }), result.failed > 0);
   } catch (err) { setStatus(t('main.pasteErr', { err: errorText(err) }), true); }
 });
@@ -2846,6 +3153,7 @@ pasteBaseButton.textContent = `${t('main.pasteBase')} (${negRawScopeShort()})`;
 pasteBaseButton.title = negRawScopeShort();
 pasteBaseButton.addEventListener('click', async () => {
   const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
+  const { getRollFilmBase, pasteRollFilmBase } = await import('./negative/negativeRollFilmBase');
   const base = getRollFilmBase();
   if (!base) { setStatus(t('main.pasteBaseNeed'), true); return; }
   if (!selected.length) { setStatus(t('main.pasteBaseNeedRaw'), true); return; }
@@ -2871,6 +3179,7 @@ inspectBatchButton.addEventListener('click', async () => {
   if (files.length > 10) { setStatus(t('main.inspectMax'), true); return; }
   inspectBatchButton.disabled = true;
   try {
+    const { inspectNegativeFrames } = await import('./negative/negativeBatchAnalyse');
     const lines = await inspectNegativeFrames(files.map(f=>f.id), (n,total)=>setStatus(t('main.inspectProgress', { n, total })));
     const reportDlg = document.createElement('dialog');
     reportDlg.setAttribute('aria-label', t('main.inspectAria'));
@@ -2892,18 +3201,20 @@ batchNegativeButton.type = 'button'; batchNegativeButton.className = 'small';
 batchNegativeButton.dataset.tbGroup = 'negative';
 batchNegativeButton.textContent = `${t('main.batchNegBtn')} (${negRawScopeShort()})`;
 batchNegativeButton.title = `${t('main.batchNegTip')} — ${negRawScopeShort()}`;
-batchNegativeButton.addEventListener('click', () =>
-  openNegativeBatchExport(selectedFiles(), state.files, async (savedCount) => {
-    // kr45cAfterExport: queue one rescan per online library root, not per TIFF.
-    if (savedCount < 1) return;
-    const online = state.roots.filter(root => root.online);
-    if (!online.length) { setStatus(t('main.batchNegOffline'), true); return; }
-    const results = await Promise.allSettled(online.map(root => api.rescanRoot(root.id)));
-    const failed = results.filter(result => result.status === 'rejected').length;
-    if (failed) setStatus(t('main.batchNegScanFail', { failed }), true);
-    else setStatus(t('main.batchNegScanOk', { n: savedCount }));
-    // The existing library-changed event refreshes grid and thumbnails after scanning.
-  }));
+batchNegativeButton.addEventListener('click', () => {
+  void import('./negative/negativeBatchExport').then(({ openNegativeBatchExport }) =>
+    openNegativeBatchExport(selectedFiles(), state.files, async (savedCount) => {
+      // kr45cAfterExport: queue one rescan per online library root, not per TIFF.
+      if (savedCount < 1) return;
+      const online = state.roots.filter(root => root.online);
+      if (!online.length) { setStatus(t('main.batchNegOffline'), true); return; }
+      const results = await Promise.allSettled(online.map(root => api.rescanRoot(root.id)));
+      const failed = results.filter(result => result.status === 'rejected').length;
+      if (failed) setStatus(t('main.batchNegScanFail', { failed }), true);
+      else setStatus(t('main.batchNegScanOk', { n: savedCount }));
+      // The existing library-changed event refreshes grid and thumbnails after scanning.
+    }));
+});
 el('library-view').querySelector('.toolbar')?.append(batchNegativeButton);
 
 // KR_FILMROLL_WIZARD_V1: guided, read-only preview before existing actions.
@@ -2913,13 +3224,14 @@ filmrollButton.className = 'small';
 filmrollButton.dataset.tbGroup = 'negative';
 filmrollButton.textContent = t('main.wizardBtn');
 filmrollButton.title = `${t('main.wizardTip')} (${negRawScopeShort()})`;
-filmrollButton.addEventListener('click', () =>
-  openFilmrollWizard({
-    selected: selectedFiles(),
-    rawRe: RAW_NAME_RE,
-    onStatus: setStatus,
-    onPasteBase: () => pasteBaseButton.click(),
-    onBatchExport: () => batchNegativeButton.click(),
-  }),
-);
+filmrollButton.addEventListener('click', () => {
+  void import('./negative/filmrollWizard').then(({ openFilmrollWizard }) =>
+    openFilmrollWizard({
+      selected: selectedFiles(),
+      rawRe: RAW_NAME_RE,
+      onStatus: setStatus,
+      onPasteBase: () => pasteBaseButton.click(),
+      onBatchExport: () => batchNegativeButton.click(),
+    }));
+});
 el('library-view').querySelector('.toolbar')?.append(filmrollButton);
