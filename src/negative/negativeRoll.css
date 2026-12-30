@@ -61,6 +61,16 @@
   background:rgba(201,162,107,0.26);
   border-color:var(--accent,#c9a26b);
 }
+.kr-neg-roll-fmt {
+  min-height:28px;
+  padding:2px 8px;
+  border-radius:6px;
+  border:1px solid var(--border-subtle,rgba(255,255,255,0.16));
+  background:var(--surface-2,#1e1e1e);
+  color:var(--text,#e2e2e2);
+  font-size:11px;
+  cursor:pointer;
+}
 .kr-neg-roll-strip { display:flex; overflow-x:auto; gap:6px; padding:4px 0; scroll-snap-type:x proximity; }
 .kr-neg-roll-item {
   position:relative;

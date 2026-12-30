@@ -5,9 +5,12 @@ import { RAW_EXTENSIONS } from '../library/query';
 import type { NegativeSettings } from './negativeBatch';
 import {
   captureCanvasThumbDataUrl,
+  getNegativeLibraryCopyFormat,
   invalidateRollFrameSettingsCache,
   loadRollFrameSettings,
+  type NegativeLibraryCopyFormat,
   renderPositiveRollThumb,
+  setNegativeLibraryCopyFormat,
 } from './negativeRollPreview';
 
 const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
@@ -131,12 +134,36 @@ export function installNegativeRoll(
     actionsGroup.append(applyAllBtn);
   }
   if (opts?.onSaveRollToLibrary) {
+    const fmtSelect = document.createElement('select');
+    fmtSelect.className = 'kr-neg-roll-fmt';
+    fmtSelect.setAttribute('aria-label', t('neg.copyFmtLabel'));
+    fmtSelect.title = t('neg.copyFmtTip');
+    for (const [val, text] of [
+      ['png', t('neg.copyFmt.png')],
+      ['jpeg', t('neg.copyFmt.jpeg')],
+      ['tiff16', t('neg.copyFmt.tiff16')],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = text;
+      fmtSelect.append(opt);
+    }
+    fmtSelect.value = getNegativeLibraryCopyFormat();
+    fmtSelect.addEventListener('change', () => {
+      setNegativeLibraryCopyFormat(fmtSelect.value as NegativeLibraryCopyFormat);
+    });
+    const onFmtSync = (): void => {
+      fmtSelect.value = getNegativeLibraryCopyFormat();
+    };
+    window.addEventListener('kornrom:negative-copy-format-changed', onFmtSync);
+    dialog.addEventListener('close', () => window.removeEventListener('kornrom:negative-copy-format-changed', onFmtSync), { once: true });
+
     saveLibBtn = document.createElement('button');
     saveLibBtn.type = 'button';
     saveLibBtn.className = 'kr-neg-roll-action is-primary';
     saveLibBtn.textContent = t('nroll.saveLibShort');
     saveLibBtn.title = t('neg.saveRollLibraryTip');
-    actionsGroup.append(saveLibBtn);
+    actionsGroup.append(fmtSelect, saveLibBtn);
   }
 
   top.append(navGroup, centerGroup);

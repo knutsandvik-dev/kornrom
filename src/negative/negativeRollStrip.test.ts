@@ -24,6 +24,9 @@ import {
   invalidateRollFrameSettingsCache,
   loadRollFrameSettings,
   primeRollFrameSettingsCache,
+  getNegativeLibraryCopyFormat,
+  saveRenderedBlobToLibrary,
+  setNegativeLibraryCopyFormat,
 } from './negativeRollPreview';
 import { computeNegativeReadiness, srgbImageDataToLinearRgb } from './negativePipelineCore';
 import { installNegativeRoll, setNegativeRoll } from './negativeRoll';
@@ -43,6 +46,7 @@ class FakeEl {
   loading = '';
   title = '';
   type = '';
+  value = '';
   open = true;
   dataset: Record<string, string> = {};
   scrollIntoView = vi.fn();
@@ -380,5 +384,29 @@ describe('installNegativeRoll UX upgrades', () => {
     expect(rollItems[2].classList.contains('is-unconverted')).toBe(false);
 
     dialog.close();
+  });
+
+  it('persists library copy format and forwards x-format to save_negative_copy', async () => {
+    const { store } = setupFakeDom();
+    expect(getNegativeLibraryCopyFormat()).toBe('png');
+    setNegativeLibraryCopyFormat('jpeg');
+    expect(store.get('kornrom.neg.libraryCopyFormat.v1')).toBe('jpeg');
+    expect(getNegativeLibraryCopyFormat()).toBe('jpeg');
+
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'save_negative_copy') return '/photos/IMG_001-positiv.jpg';
+      if (cmd === 'register_negative_copy') return { id: 99, file_name: 'IMG_001-positiv.jpg' };
+      return null;
+    });
+    const fakeBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const saved = await saveRenderedBlobToLibrary(42, fakeBlob, 'tiff16');
+    expect(saved.path).toBe('/photos/IMG_001-positiv.jpg');
+    expect(saved.registered).toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith(
+      'save_negative_copy',
+      expect.any(Uint8Array),
+      { headers: { 'x-file-id': '42', 'x-format': 'tiff16' } },
+    );
+    setNegativeLibraryCopyFormat('png');
   });
 });

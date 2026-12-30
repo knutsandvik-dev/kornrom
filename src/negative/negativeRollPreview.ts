@@ -301,18 +301,41 @@ export async function renderHeadlessPositivePngCopy(
   }
 }
 
-/** Saves a converted positive PNG copy for `fileId` directly into the Library and notifies UI listeners. */
-export async function saveHeadlessPositiveCopyToLibrary(
+export type NegativeLibraryCopyFormat = 'png' | 'jpeg' | 'tiff16';
+const LIBRARY_COPY_FORMAT_KEY = 'kornrom.neg.libraryCopyFormat.v1';
+
+export function getNegativeLibraryCopyFormat(): NegativeLibraryCopyFormat {
+  try {
+    const v = localStorage.getItem(LIBRARY_COPY_FORMAT_KEY);
+    if (v === 'jpeg' || v === 'tiff16' || v === 'png') return v;
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return 'png';
+}
+
+export function setNegativeLibraryCopyFormat(fmt: NegativeLibraryCopyFormat): void {
+  try {
+    localStorage.setItem(LIBRARY_COPY_FORMAT_KEY, fmt);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('kornrom:negative-copy-format-changed', { detail: { format: fmt } }));
+  }
+}
+
+/** Uploads rendered PNG bytes to Rust backend in the chosen archival/compact format and registers the file. */
+export async function saveRenderedBlobToLibrary(
   fileId: number,
-  fileName: string,
-  settings: NegativeSettings,
+  blob: Blob,
+  format: NegativeLibraryCopyFormat = getNegativeLibraryCopyFormat(),
   onProgress?: SaveProgressFn,
-): Promise<{ path: string; width: number; height: number; registered: boolean }> {
-  const { blob, width, height } = await renderHeadlessPositivePngCopy(fileId, fileName, settings, onProgress);
+): Promise<{ path: string; registered: boolean }> {
   onProgress?.(88, t('neg.saveQ.writing'));
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const path = await invoke<string>('save_negative_copy', bytes, {
-    headers: { 'x-file-id': String(fileId) },
+    headers: { 'x-file-id': String(fileId), 'x-format': format },
   });
   let registered = false;
   try {
@@ -322,5 +345,18 @@ export async function saveHeadlessPositiveCopyToLibrary(
     // Fallback handled by library scan on save-event listener.
   }
   window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path, registered } }));
+  return { path, registered };
+}
+
+/** Saves a converted positive copy for `fileId` directly into the Library in the chosen format. */
+export async function saveHeadlessPositiveCopyToLibrary(
+  fileId: number,
+  fileName: string,
+  settings: NegativeSettings,
+  onProgress?: SaveProgressFn,
+  format: NegativeLibraryCopyFormat = getNegativeLibraryCopyFormat(),
+): Promise<{ path: string; width: number; height: number; registered: boolean }> {
+  const { blob, width, height } = await renderHeadlessPositivePngCopy(fileId, fileName, settings, onProgress);
+  const { path, registered } = await saveRenderedBlobToLibrary(fileId, blob, format, onProgress);
   return { path, width, height, registered };
 }

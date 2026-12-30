@@ -1,9 +1,13 @@
 import { getNegativeRoll, getNegativeRollMeta, installNegativeRoll } from './negativeRoll';
 import {
+  getNegativeLibraryCopyFormat,
   invalidateRollFrameSettingsCache,
   loadRollFrameSettings,
+  type NegativeLibraryCopyFormat,
   primeRollFrameSettingsCache,
   saveHeadlessPositiveCopyToLibrary,
+  saveRenderedBlobToLibrary,
+  setNegativeLibraryCopyFormat,
 } from './negativeRollPreview';
 import {
   buildDownsampledPreviewBuffers,
@@ -2872,6 +2876,34 @@ cropMode = 'auto';
 
   const rollLibCard = document.createElement('div');
   rollLibCard.className = 'kr-neg-roll-lib-card';
+  const rollFmtRow = document.createElement('label');
+  rollFmtRow.className = 'kr-neg-copy-fmt-row';
+  rollFmtRow.title = t('neg.copyFmtTip');
+  const rollFmtLabel = document.createElement('span');
+  rollFmtLabel.textContent = t('neg.copyFmtLabel');
+  const rollFmtSelect = document.createElement('select');
+  rollFmtSelect.className = 'kr-neg-copy-fmt';
+  for (const [val, text] of [
+    ['png', t('neg.copyFmt.png')],
+    ['jpeg', t('neg.copyFmt.jpeg')],
+    ['tiff16', t('neg.copyFmt.tiff16')],
+  ] as const) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = text;
+    rollFmtSelect.append(opt);
+  }
+  rollFmtSelect.value = getNegativeLibraryCopyFormat();
+  rollFmtSelect.addEventListener('change', () => {
+    setNegativeLibraryCopyFormat(rollFmtSelect.value as NegativeLibraryCopyFormat);
+  });
+  const onStep3FmtSync = (): void => {
+    rollFmtSelect.value = getNegativeLibraryCopyFormat();
+  };
+  window.addEventListener('kornrom:negative-copy-format-changed', onStep3FmtSync);
+  dialog.addEventListener('close', () => window.removeEventListener('kornrom:negative-copy-format-changed', onStep3FmtSync), { once: true });
+  rollFmtRow.append(rollFmtLabel, rollFmtSelect);
+
   const saveRollLibraryBtn = document.createElement('button');
   saveRollLibraryBtn.type = 'button';
   saveRollLibraryBtn.className = 'kr-neg-roll-lib-btn';
@@ -2884,7 +2916,7 @@ cropMode = 'auto';
   const saveRollLibHint = document.createElement('p');
   saveRollLibHint.className = 'kr-neg-save-roll-hint';
   saveRollLibHint.textContent = t('neg.saveRollLibraryHint');
-  rollLibCard.append(saveRollLibraryBtn, saveRollLibHint);
+  rollLibCard.append(rollFmtRow, saveRollLibraryBtn, saveRollLibHint);
 
   const saveRollToLibraryAction = async (): Promise<void> => {
     if (!source || !raw) {
@@ -2938,6 +2970,7 @@ cropMode = 'auto';
       }
 
       if (converted.length === 0) return;
+      const chosenFormat = getNegativeLibraryCopyFormat();
       saveGuard.markSavedOrExported();
       for (const entry of converted) {
         const { frame, settings } = entry;
@@ -2945,25 +2978,13 @@ cropMode = 'auto';
         enqueueNegativeSave(frame.fileName, async (onProgress) => {
           if (isCurrent && dialog.isConnected) {
             const { blob, width, height } = await renderFullResPngBlob(false, onProgress);
-            onProgress(88, t('neg.saveQ.writing'));
-            const bytes = new Uint8Array(await blob.arrayBuffer());
-            const path = await invoke<string>('save_negative_copy', bytes, {
-              headers: { 'x-file-id': String(frame.id) },
-            });
-            let registered = false;
-            try {
-              await invoke<Record<string, unknown>>('register_negative_copy', { path });
-              registered = true;
-            } catch {
-              // Fallback scanned on kornrom:negative-copy-saved.
-            }
-            window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path, registered } }));
+            const { path } = await saveRenderedBlobToLibrary(frame.id, blob, chosenFormat, onProgress);
             if (dialog.isConnected) {
               status.textContent = t('neg.status.copySaved', { w: width, h: height, path });
             }
             return;
           }
-          const res = await saveHeadlessPositiveCopyToLibrary(frame.id, frame.fileName, settings, onProgress);
+          const res = await saveHeadlessPositiveCopyToLibrary(frame.id, frame.fileName, settings, onProgress, chosenFormat);
           if (dialog.isConnected) {
             status.textContent = t('neg.status.copySaved', { w: res.width, h: res.height, path: res.path });
           }
@@ -5277,19 +5298,7 @@ saveCopy.addEventListener('click', () => {
     status.textContent = t('neg.saveQ.queued');
     enqueueNegativeSave(jobName, async (onProgress) => {
       const { blob, width, height } = await renderFullResPngBlob(false, onProgress);
-      onProgress(88, t('neg.saveQ.writing'));
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const path = await invoke<string>('save_negative_copy', bytes, {
-        headers: { 'x-file-id': String(jobFileId) },
-      });
-      let registered = false;
-      try {
-        await invoke<Record<string, unknown>>('register_negative_copy', { path });
-        registered = true;
-      } catch {
-        // Fallback: main.ts skanner rotmappen dersom enkeltregistrering ikke lyktes.
-      }
-      window.dispatchEvent(new CustomEvent('kornrom:negative-copy-saved', { detail: { path, registered } }));
+      const { path } = await saveRenderedBlobToLibrary(jobFileId, blob, getNegativeLibraryCopyFormat(), onProgress);
       if (dialog.isConnected) {
         status.textContent = t('neg.status.copySaved', { w: width, h: height, path });
       }

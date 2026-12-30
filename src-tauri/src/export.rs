@@ -824,7 +824,7 @@ pub(crate) fn srgb_icc_profile() -> &'static Vec<u8> {
     SRGB_ICC.get_or_init(build_srgb_icc_profile)
 }
 
-fn insert_icc_jpeg(jpeg: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn insert_icc_jpeg(jpeg: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
     if jpeg.len() < 4 || jpeg[0..2] != [0xFF, 0xD8] || icc.len() + 16 > 0xFFFF {
         return None;
     }
