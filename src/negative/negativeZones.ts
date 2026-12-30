@@ -171,13 +171,20 @@ export function analyzeSceneZones(
     const avgB = wB / wSum;
     const gray = 0.2126 * avgR + 0.7152 * avgG + 0.0722 * avgB;
     // Scale down correction when zones disagree (preserve intentional blue sky / green grass / warm sunset).
+    // When global castConsensus is strong (>= 0.68), low neutralCount is itself caused by the uniform cast
+    // pushing gray zones past sat > 0.38 — keep full boost and allow wider gain to clear strong casts.
     const trust = clamp((castConsensus - 0.35) / 0.55, 0.2, 1);
-    const neutralBoost = neutralCount >= 3 ? 1.0 : 0.55;
+    const neutralBoost = neutralCount >= 3 || castConsensus >= 0.68 ? 1.0 : 0.55;
     const factor = trust * neutralBoost;
+    const wide = castConsensus >= 0.70;
+    const cLo = wide ? 0.58 : 0.82;
+    const cHi = wide ? 1.72 : 1.22;
+    const gLo = wide ? 0.65 : 0.85;
+    const gHi = wide ? 1.55 : 1.18;
     if (gray > 1e-4 && avgR > 1e-4 && avgG > 1e-4 && avgB > 1e-4) {
-      const rawR = clamp(gray / avgR, 0.82, 1.22);
-      const rawG = clamp(gray / avgG, 0.85, 1.18);
-      const rawB = clamp(gray / avgB, 0.82, 1.22);
+      const rawR = clamp(gray / avgR, cLo, cHi);
+      const rawG = clamp(gray / avgG, gLo, gHi);
+      const rawB = clamp(gray / avgB, cLo, cHi);
       wbGain = [
         1 + (rawR - 1) * factor,
         1 + (rawG - 1) * factor,

@@ -99,6 +99,34 @@ describe('negativePhysics (Fysikk v2 float32 hybrid engine — Fase 2)', () => {
     expect(rPlus.data[mid + 1]!).toBeGreaterThan(r0.data[mid + 1]! + 10);
   });
 
+  it('balances asymmetric camera-scan density spans without starving red highlights into cyan', () => {
+    const w = 64;
+    const h = 8;
+    const data = new Float32Array(w * h * 3);
+    const base: [number, number, number] = [1.0, 0.45, 0.22];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = x / (w - 1); // 0 = bright highlight on negative (dark linear), 1 = shadow
+        const k = (y * w + x) * 3;
+        data[k] = base[0] * Math.pow(10, -(0.65 * (1 - t)));
+        data[k + 1] = base[1] * Math.pow(10, -(1.15 * (1 - t)));
+        data[k + 2] = base[2] * Math.pow(10, -(2.10 * (1 - t)));
+      }
+    }
+    const { image } = convertNegativePhysics({ width: w, height: h, data }, {
+      filmBaseLinear: base,
+      baseSource: 'sampled',
+      channelBalance: 0.75,
+    });
+    // Left highlight pixel must stay near-neutral white instead of red-starved cyan (R << 200, B=255).
+    const rHi = image.data[0]!;
+    const gHi = image.data[1]!;
+    const bHi = image.data[2]!;
+    expect(rHi).toBeGreaterThan(210);
+    expect(Math.abs(rHi - bHi)).toBeLessThan(25);
+    expect(Math.abs(gHi - bHi)).toBeLessThan(25);
+  });
+
   it('does not force a green forest frame into magenta', () => {
     const w = 32;
     const h = 32;

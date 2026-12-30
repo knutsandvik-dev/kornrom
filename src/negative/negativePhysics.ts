@@ -725,15 +725,25 @@ export function convertNegativePhysics(
     ? opts.lockedAnchors
     : null;
   const locked = lockedValid;
-  // Use full per-channel balance on shadow floor (removes orange-mask bias),
-  // but half strength on highlights so blue skies don't pull clouds green/yellow.
-  const hiBal = safeBal * 0.50;
+  // Proportional per-channel highlight balance matching shadow balance, plus highlight-spread safety floor
+  // so strong per-channel dye/sensor contrast asymmetry (e.g. R highlight starvation on raw camera scans)
+  // does not trap red below white while clipping blue highlights at 255.
+  const rawHiArr: [number, number, number] = [
+    robustHi(dSamples[0]!),
+    robustHi(dSamples[1]!),
+    robustHi(dSamples[2]!),
+  ];
+  const hiSpread = Math.max(...rawHiArr) - Math.min(...rawHiArr);
+  const hiFloor = safeBal > 0.05 && hiSpread > 0.35
+    ? clamp((hiSpread - 0.35) / 0.45, 0, 1) * 0.96
+    : 0;
+  const hiBal = neutralFit ? 0.0 : Math.max(safeBal * 0.92, hiFloor);
   const loC: [number, number, number] = locked
     ? [locked.loC[0], locked.loC[1], locked.loC[2]]
     : ([0, 1, 2].map((c) => sharedLo + safeBal * (rawLoC[c]! - sharedLo)) as [number, number, number]);
   const hiC: [number, number, number] = locked
     ? [Math.max(locked.loC[0] + 0.08, locked.hiC[0]), Math.max(locked.loC[1] + 0.08, locked.hiC[1]), Math.max(locked.loC[2] + 0.08, locked.hiC[2])]
-    : ([0, 1, 2].map((c) => Math.max(loC[c]! + 0.08, sharedHi + hiBal * (robustHi(dSamples[c]!) - sharedHi))) as [number, number, number]);
+    : ([0, 1, 2].map((c) => Math.max(loC[c]! + 0.08, sharedHi + hiBal * (rawHiArr[c]! - sharedHi))) as [number, number, number]);
 
   // Steg 2: beregn felles log-H arbeidsområde hvis D-logE-profil er aktiv.
   const curves = prof

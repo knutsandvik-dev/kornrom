@@ -343,8 +343,32 @@ export function estimateFilmBaseFromRebate(
   const pad = radius + 1;
   const maxPatchSpreadD = opts.maxPatchSpreadD ?? 0.075;
   const maxClusterDeltaD = opts.maxClusterDeltaD ?? 0.07;
+  // Estimate interior p85 luma so dark plastic holder flare (~0.008–0.018 linear) is never mistyped as "clear" film base.
+  let interiorLumaHigh = 0;
+  {
+    const lumSamples: number[] = [];
+    const ix0 = Math.max(0, Math.round(frame.x + frame.w * 0.2));
+    const ix1 = Math.min(width, Math.round(frame.x + frame.w * 0.8));
+    const iy0 = Math.max(0, Math.round(frame.y + frame.h * 0.2));
+    const iy1 = Math.min(height, Math.round(frame.y + frame.h * 0.8));
+    const stepI = Math.max(4, Math.round(Math.min(width, height) * 0.03));
+    for (let yy = iy0; yy < iy1; yy += stepI) {
+      for (let xx = ix0; xx < ix1; xx += stepI) {
+        const k = (yy * width + xx) * 3;
+        const l = luma709(lin.data[k]!, lin.data[k + 1]!, lin.data[k + 2]!);
+        if (Number.isFinite(l) && l > EPS) lumSamples.push(l);
+      }
+    }
+    if (lumSamples.length >= 8) {
+      lumSamples.sort((a, b) => a - b);
+      interiorLumaHigh = percentile(lumSamples, 0.85);
+    }
+  }
+  const hasExplicitMinLuma = typeof opts.minValidLuma === 'number' && Number.isFinite(opts.minValidLuma);
+  const minValidLuma = hasExplicitMinLuma
+    ? opts.minValidLuma!
+    : Math.max(0.02, interiorLumaHigh * 0.16);
   const maxSideAgreementD = opts.maxSideAgreementD ?? 0.08;
-  const minValidLuma = opts.minValidLuma ?? 0.004;
   const illRef = isValidPositiveRgb(opts.illuminantRef) ? opts.illuminantRef : null;
   const illLuma = illRef ? luma709(illRef[0], illRef[1], illRef[2]) : null;
 

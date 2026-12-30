@@ -508,13 +508,73 @@ function separateInnerFrame(
     lRes = null; rRes = null;
   }
 
+  const trimSingleOuterDivider = (horizontal: boolean, fromEnd: boolean): { pos: number; bandRgb: [number, number, number] } | null => {
+    const span = horizontal ? ph : pw;
+    const along = horizontal ? pw : ph;
+    const maxEdgeScan = Math.max(8, Math.floor(span * 0.14));
+    const t0 = Math.floor(along * 0.15);
+    const t1 = Math.floor(along * 0.85);
+    let uniformStart = -1;
+    let uniformEnd = -1;
+    const bandMedRs: number[] = [];
+    const bandMedGs: number[] = [];
+    const bandMedBs: number[] = [];
+    for (let d = 0; d < maxEdgeScan; d++) {
+      const idx = fromEnd ? span - 1 - d : d;
+      const st = lineStats(horizontal, idx);
+      const maxCh = Math.max(st.med[0], st.med[1], st.med[2]);
+      if (st.valid >= 0.70 && st.spread <= 22 && maxCh >= 75) {
+        if (uniformStart < 0) uniformStart = d;
+        uniformEnd = d;
+        bandMedRs.push(st.med[0]);
+        bandMedGs.push(st.med[1]);
+        bandMedBs.push(st.med[2]);
+      } else if (uniformStart >= 0) {
+        break;
+      } else if (d > 4) {
+        return null;
+      }
+    }
+    const barDepth = uniformEnd - uniformStart + 1;
+    if (uniformStart < 0 || uniformStart > 4 || barDepth < 2 || bandMedRs.length < 2) return null;
+    const bandRgb: [number, number, number] = [median(bandMedRs), median(bandMedGs), median(bandMedBs)];
+    if (Math.hypot(bandRgb[0] - bedBase[0], bandRgb[1] - bedBase[1], bandRgb[2] - bedBase[2]) < Math.max(24, bedDistThresh)) {
+      return null;
+    }
+    // Verify sustained transition into non-bar exposed photo content after the bar.
+    let contentOk = 0;
+    for (let d = uniformEnd + 1; d < Math.min(span, uniformEnd + 8); d++) {
+      const idx = fromEnd ? span - 1 - d : d;
+      let diff = 0, valid = 0;
+      for (let t = t0; t < t1; t++) {
+        const off = horizontal ? idx * pw + t : t * pw + idx;
+        if (isBed[off]) continue;
+        const pi = off * 3;
+        if (Math.hypot(patch[pi] - bandRgb[0], patch[pi + 1] - bandRgb[1], patch[pi + 2] - bandRgb[2]) > 26) diff++;
+        valid++;
+      }
+      if (valid >= (t1 - t0) * 0.5 && diff / valid >= 0.50) contentOk++;
+    }
+    if (contentOk < 3) return null;
+    return { pos: fromEnd ? span - 1 - (uniformEnd + 1) : uniformEnd + 1, bandRgb };
+  };
+
+  if (!tRes && !bRes) {
+    tRes = trimSingleOuterDivider(true, false);
+    bRes = trimSingleOuterDivider(true, true);
+  }
+  if (!lRes && !rRes) {
+    lRes = trimSingleOuterDivider(false, false);
+    rRes = trimSingleOuterDivider(false, true);
+  }
+
   let rebateSides = 0;
   if (tRes) rebateSides++;
   if (bRes) rebateSides++;
   if (lRes) rebateSides++;
   if (rRes) rebateSides++;
 
-  if (rebateSides < 2) {
+  if (rebateSides < 1) {
     return { innerBounds: null, sprocketsDetected, rebateSides };
   }
 
@@ -533,6 +593,301 @@ function separateInnerFrame(
   const v0 = -hh + py0 * dv;
   const v1 = -hh + (py1 + 1) * dv;
   return { innerBounds: { u0, u1, v0, v1 }, sprocketsDetected, rebateSides };
+}
+
+/**
+ * Detect a center film frame inside a multi-frame horizontal or vertical film strip scan
+ * where adjacent neighbor frames touch the outer edges and are separated from the center frame
+ * by two uniform, bright inter-frame rebate dividers.
+ */
+function detectStripCenterCorners(
+  p: Uint8Array,
+  cw: number,
+  ch: number,
+): { corners: [Point2D, Point2D, Point2D, Point2D]; dividerRgb: [number, number, number]; axis: 'x' | 'y' } | null {
+  const tryAxis = (horizontal: boolean): { corners: [Point2D, Point2D, Point2D, Point2D]; dividerRgb: [number, number, number]; axis: 'x' | 'y' } | null => {
+    const axisLen = horizontal ? cw : ch;
+    const orthoLen = horizontal ? ch : cw;
+    const v0 = Math.floor(orthoLen * 0.22);
+    const v1 = Math.floor(orthoLen * 0.78);
+    if (v1 - v0 < 16 || axisLen < 80) return null;
+
+    const isDiv = new Uint8Array(axisLen);
+    const colMedR = new Float32Array(axisLen);
+    const colMedG = new Float32Array(axisLen);
+    const colMedB = new Float32Array(axisLen);
+    const colSpr = new Float32Array(axisLen);
+
+    for (let u = 0; u < axisLen; u++) {
+      const rs: number[] = [];
+      const gs: number[] = [];
+      const bs: number[] = [];
+      for (let v = v0; v < v1; v += 2) {
+        const px = horizontal ? u : v;
+        const py = horizontal ? v : u;
+        const i = (py * cw + px) * 4;
+        if (p[i + 3] < 128) continue;
+        rs.push(p[i]);
+        gs.push(p[i + 1]);
+        bs.push(p[i + 2]);
+      }
+      if (rs.length < 8) continue;
+      rs.sort((a, b) => a - b);
+      gs.sort((a, b) => a - b);
+      bs.sort((a, b) => a - b);
+      const mr = percentile(rs, 0.5);
+      const mg = percentile(gs, 0.5);
+      const mb = percentile(bs, 0.5);
+      const spr = Math.max(
+        percentile(rs, 0.85) - percentile(rs, 0.15),
+        percentile(gs, 0.85) - percentile(gs, 0.15),
+        percentile(bs, 0.85) - percentile(bs, 0.15),
+      );
+      colMedR[u] = mr;
+      colMedG[u] = mg;
+      colMedB[u] = mb;
+      colSpr[u] = spr;
+      if (spr <= 16 && Math.max(mr, mg, mb) >= 120) {
+        isDiv[u] = 1;
+      }
+    }
+
+    // Require divider to be among the brightest uniform bands (D-min film rebate transmits more light than exposed film).
+    let maxUniformSum = 0;
+    for (let u = 0; u < axisLen; u++) {
+      if (isDiv[u]) {
+        const sum = colMedR[u] + colMedG[u] + colMedB[u];
+        if (sum > maxUniformSum) maxUniformSum = sum;
+      }
+    }
+    if (maxUniformSum < 260) return null;
+    for (let u = 0; u < axisLen; u++) {
+      if (isDiv[u] && colMedR[u] + colMedG[u] + colMedB[u] < maxUniformSum * 0.78) {
+        isDiv[u] = 0;
+      }
+    }
+
+    interface DivRun { u0: number; u1: number; med: [number, number, number]; avgSpr: number; }
+    const runs: DivRun[] = [];
+    const maxRun = Math.max(8, Math.round(axisLen * 0.14));
+    const minRun = 2;
+    let start = -1;
+    let seedR = 0, seedG = 0, seedB = 0;
+    const flushRun = (endExcl: number): void => {
+      if (start < 0) return;
+      const len = endExcl - start;
+      if (len >= minRun && len <= maxRun) {
+        const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+        let sprSum = 0;
+        for (let k = start; k < endExcl; k++) {
+          rs.push(colMedR[k]); gs.push(colMedG[k]); bs.push(colMedB[k]);
+          sprSum += colSpr[k];
+        }
+        runs.push({
+          u0: start,
+          u1: endExcl - 1,
+          med: [median(rs), median(gs), median(bs)],
+          avgSpr: sprSum / len,
+        });
+      }
+      start = -1;
+    };
+    for (let u = 0; u < axisLen; u++) {
+      if (isDiv[u] === 1) {
+        if (start < 0) {
+          start = u;
+          seedR = colMedR[u]; seedG = colMedG[u]; seedB = colMedB[u];
+        } else if (Math.hypot(colMedR[u] - seedR, colMedG[u] - seedG, colMedB[u] - seedB) > 18) {
+          flushRun(u);
+          start = u;
+          seedR = colMedR[u]; seedG = colMedG[u]; seedB = colMedB[u];
+        }
+      } else {
+        flushRun(u);
+      }
+    }
+    flushRun(axisLen);
+
+    const leftCands = runs.filter(r => r.u0 >= axisLen * 0.05 && r.u1 <= axisLen * 0.40);
+    const rightCands = runs.filter(r => r.u0 >= axisLen * 0.60 && r.u1 <= axisLen * 0.95);
+    if (leftCands.length === 0 && rightCands.length === 0) return null;
+
+    const hasOuterContent = (uFrom: number, uTo: number): boolean => {
+      if (uTo < uFrom) return false;
+      let nonBed = 0, tot = 0;
+      for (let u = uFrom; u <= uTo; u += 2) {
+        for (let v = v0; v < v1; v += 4) {
+          const px = horizontal ? u : v;
+          const py = horizontal ? v : u;
+          const i = (py * cw + px) * 4;
+          if (Math.max(p[i], p[i + 1], p[i + 2]) >= 45) nonBed++;
+          tot++;
+        }
+      }
+      return tot >= 8 && nonBed / tot >= 0.40;
+    };
+
+    const hasInnerContent = (uFrom: number, uTo: number, divRgb: readonly [number, number, number]): boolean => {
+      let diffCnt = 0, sampleCnt = 0;
+      for (let u = uFrom; u <= uTo; u += 3) {
+        for (let v = v0; v < v1; v += 4) {
+          const px = horizontal ? u : v;
+          const py = horizontal ? v : u;
+          const i = (py * cw + px) * 4;
+          const dist = Math.hypot(p[i] - divRgb[0], p[i + 1] - divRgb[1], p[i + 2] - divRgb[2]);
+          if (dist > 22) diffCnt++;
+          sampleCnt++;
+        }
+      }
+      return sampleCnt >= 20 && diffCnt / sampleCnt >= 0.38;
+    };
+
+    let bestChoice: { in0: number; in1: number; span: number; divRgb: [number, number, number]; pairScore: number } | null = null;
+    for (const L of leftCands) {
+      if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2))) continue;
+      for (const R of rightCands) {
+        const span = R.u0 - L.u1 - 1;
+        if (span < axisLen * 0.32 || span > axisLen * 0.80) continue;
+        const pairDist = Math.hypot(L.med[0] - R.med[0], L.med[1] - R.med[1], L.med[2] - R.med[2]);
+        if (pairDist > 36) continue;
+        const divRgb: [number, number, number] = [
+          (L.med[0] + R.med[0]) * 0.5,
+          (L.med[1] + R.med[1]) * 0.5,
+          (L.med[2] + R.med[2]) * 0.5,
+        ];
+        if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), Math.min(axisLen - 1, R.u1 + 16))) continue;
+        if (!hasInnerContent(L.u1 + 2, R.u0 - 2, divRgb)) continue;
+        const pairScore = span - pairDist * 2 - (L.avgSpr + R.avgSpr) * 3 + 50;
+        if (!bestChoice || pairScore > bestChoice.pairScore) {
+          bestChoice = { in0: L.u1 + 1, in1: R.u0 - 1, span, divRgb, pairScore };
+        }
+      }
+    }
+
+    // End-of-roll strip frames: one side has an inter-frame divider + neighbor frame,
+    // and the opposite side exits cleanly into the dark carrier bed (_DSF9228, _DSF9229, _DSF9235).
+    const findDarkCarrierBoundary = (fromEnd: boolean): number | null => {
+      const limit = Math.floor(axisLen * 0.42);
+      let darkRun = 0;
+      let darkStart = -1;
+      for (let d = 0; d < limit; d++) {
+        const u = fromEnd ? axisLen - 1 - d : d;
+        if (Math.max(colMedR[u], colMedG[u], colMedB[u]) < 42) {
+          darkRun++;
+          darkStart = u;
+        } else if (darkRun >= 4 && darkStart >= 0) {
+          return u;
+        } else {
+          darkRun = 0;
+        }
+      }
+      return null;
+    };
+
+    if (!bestChoice) {
+      const rightDarkEdge = findDarkCarrierBoundary(true);
+      if (rightDarkEdge !== null) {
+        for (const L of leftCands) {
+          if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2))) continue;
+          let in1 = rightDarkEdge;
+          // Trim any thin outer film rebate strip adjacent to the dark carrier edge.
+          while (
+            in1 > L.u1 + 16 &&
+            colSpr[in1] <= 18 &&
+            Math.hypot(colMedR[in1] - L.med[0], colMedG[in1] - L.med[1], colMedB[in1] - L.med[2]) <= 32
+          ) {
+            in1--;
+          }
+          const span = in1 - (L.u1 + 1);
+          if (span < axisLen * 0.32 || span > axisLen * 0.80) continue;
+          if (!hasInnerContent(L.u1 + 2, in1 - 2, L.med)) continue;
+          const score = span - L.avgSpr * 3;
+          if (!bestChoice || score > bestChoice.pairScore) {
+            bestChoice = { in0: L.u1 + 1, in1, span, divRgb: L.med, pairScore: score };
+          }
+        }
+      }
+      const leftDarkEdge = findDarkCarrierBoundary(false);
+      if (!bestChoice && leftDarkEdge !== null) {
+        for (const R of rightCands) {
+          if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), Math.min(axisLen - 1, R.u1 + 16))) continue;
+          let in0 = leftDarkEdge;
+          while (
+            in0 < R.u0 - 16 &&
+            colSpr[in0] <= 18 &&
+            Math.hypot(colMedR[in0] - R.med[0], colMedG[in0] - R.med[1], colMedB[in0] - R.med[2]) <= 32
+          ) {
+            in0++;
+          }
+          const span = R.u0 - 1 - in0;
+          if (span < axisLen * 0.32 || span > axisLen * 0.80) continue;
+          if (!hasInnerContent(in0 + 2, R.u0 - 2, R.med)) continue;
+          const score = span - R.avgSpr * 3;
+          if (!bestChoice || score > bestChoice.pairScore) {
+            bestChoice = { in0, in1: R.u0 - 1, span, divRgb: R.med, pairScore: score };
+          }
+        }
+      }
+    }
+    if (!bestChoice) return null;
+
+    const { in0, in1, span, divRgb } = bestChoice;
+    const bestPair = { span, divRgb };
+    // Trim dark carrier bars and uniform top/bottom rebate bands along orthogonal axis.
+    const findOrthoEdge = (fromEnd: boolean): number => {
+      const limit = Math.floor(orthoLen * 0.24);
+      const uStart = Math.min(in1, in0 + Math.max(4, Math.round(bestPair!.span * 0.08)));
+      const uEnd = Math.max(uStart + 4, in1 - Math.max(4, Math.round(bestPair!.span * 0.08)));
+      let contentRun = 0;
+      for (let d = 0; d < limit; d++) {
+        const v = fromEnd ? orthoLen - 1 - d : d;
+        const rs: number[] = [];
+        const gs: number[] = [];
+        const bs: number[] = [];
+        let contentPx = 0;
+        let totalPx = 0;
+        for (let u = uStart; u <= uEnd; u += 2) {
+          const px = horizontal ? u : v;
+          const py = horizontal ? v : u;
+          const i = (py * cw + px) * 4;
+          const r = p[i], g = p[i + 1], b = p[i + 2];
+          rs.push(r); gs.push(g); bs.push(b);
+          const isDark = Math.max(r, g, b) < 42;
+          const isReb = Math.hypot(r - bestPair!.divRgb[0], g - bestPair!.divRgb[1], b - bestPair!.divRgb[2]) <= 34;
+          if (!isDark && !isReb) contentPx++;
+          totalPx++;
+        }
+        rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
+        const spr = Math.max(
+          percentile(rs, 0.85) - percentile(rs, 0.15),
+          percentile(gs, 0.85) - percentile(gs, 0.15),
+          percentile(bs, 0.85) - percentile(bs, 0.15),
+        );
+        const frac = totalPx > 0 ? contentPx / totalPx : 0;
+        if (frac >= 0.48 || (spr >= 28 && frac >= 0.25)) {
+          contentRun++;
+          if (contentRun >= 3) {
+            const firstContent = d - 2;
+            return fromEnd ? orthoLen - 1 - firstContent : firstContent;
+          }
+        } else {
+          contentRun = 0;
+        }
+      }
+      return fromEnd ? orthoLen - 1 : 0;
+    };
+
+    const o0 = findOrthoEdge(false);
+    const o1 = findOrthoEdge(true);
+    if (o1 - o0 < orthoLen * 0.35) return null;
+
+    const corners: [Point2D, Point2D, Point2D, Point2D] = horizontal
+      ? [{ x: in0, y: o0 }, { x: in1, y: o0 }, { x: in1, y: o1 }, { x: in0, y: o1 }]
+      : [{ x: o0, y: in0 }, { x: o1, y: in0 }, { x: o1, y: in1 }, { x: o0, y: in1 }];
+    return { corners, dividerRgb: bestPair.divRgb, axis: horizontal ? 'x' : 'y' };
+  };
+
+  return tryAxis(true) ?? tryAxis(false);
 }
 
 /** Deterministic PRNG (Mulberry32) for repeatable RANSAC line fitting. */
@@ -903,13 +1258,81 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     const isDarkBedSide = mr + mg + mb < 90;
     return percentile(ds, 0.8) <= 32 || (isDarkBedSide && percentile(ds, 0.60) <= 22);
   });
+  const buildStripResult = (): FrameResult | null => {
+    const strip = detectStripCenterCorners(p, cw, ch);
+    if (!strip) return null;
+    const stripBed: [number, number, number] = [14, 14, 14];
+    const searchBand = Math.max(4, Math.min(8, Math.round(Math.min(cw, ch) * 0.025)));
+    const quad = refineQuadEdges(p, cw, ch, strip.corners, searchBand);
+    const finalSmall = trimDarkCarrierBars(p, cw, ch, quad.refined, stripBed, 28);
+    const edgeAngle = (a: Point2D, b: Point2D): number => Math.atan2(b.y - a.y, b.x - a.x) * (180 / Math.PI);
+    const sideAngles = [
+      foldAngle45(edgeAngle(finalSmall[0], finalSmall[1])),
+      foldAngle45(edgeAngle(finalSmall[2], finalSmall[3])),
+      foldAngle45(edgeAngle(finalSmall[1], finalSmall[2])),
+      foldAngle45(edgeAngle(finalSmall[3], finalSmall[0])),
+    ];
+    const dominantTilt = foldAngle45(median(sideAngles));
+    const corrAngle = clamp(-dominantTilt, -45, 45);
+    const cleanAngle = Math.abs(corrAngle) < 0.05 ? 0 : corrAngle;
+    const sx = w / cw;
+    const sy = h / ch;
+    const corners = finalSmall.map((pt) => ({
+      x: clamp(pt.x * sx, 0, w),
+      y: clamp(pt.y * sy, 0, h),
+    })) as [Point2D, Point2D, Point2D, Point2D];
+    const edgeW = (Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y) +
+      Math.hypot(corners[2].x - corners[3].x, corners[2].y - corners[3].y)) * 0.5;
+    const edgeH = (Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y) +
+      Math.hypot(corners[2].x - corners[1].x, corners[2].y - corners[1].y)) * 0.5;
+    if (edgeW < w * 0.20 || edgeH < h * 0.20) return null;
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    const ax0 = Math.round(Math.min(...xs));
+    const ay0 = Math.round(Math.min(...ys));
+    const ax1 = Math.round(Math.max(...xs));
+    const ay1 = Math.round(Math.max(...ys));
+    const meanInlier = (quad.inlierFrac[0] + quad.inlierFrac[1] + quad.inlierFrac[2] + quad.inlierFrac[3]) * 0.25;
+    const contrastScore = clamp(quad.edgeContrast / 36, 0, 1);
+    const confidence = clamp(0.45 + 0.35 * meanInlier + 0.20 * contrastScore, 0.45, 0.96);
+    const obbAspect = Math.max(edgeW, edgeH) / Math.max(1, Math.min(edgeW, edgeH));
+    return {
+      x: ax0,
+      y: ay0,
+      w: Math.max(1, ax1 - ax0),
+      h: Math.max(1, ay1 - ay0),
+      angle: cleanAngle,
+      confidence,
+      quality: 'good',
+      stripFound: true,
+      frameFound: true,
+      borderSides: 2,
+      sprocketsDetected: false,
+      obb: {
+        cx: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
+        cy: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) * 0.25,
+        w: edgeW,
+        h: edgeH,
+        angleDeg: dominantTilt,
+      },
+      corners,
+      perspectiveSkewDeg: quad.perspectiveSkewDeg,
+      aspect: obbAspect,
+      fillRatio: 0.95,
+      edgeInlierFrac: quad.inlierFrac,
+      edgeContrast: quad.edgeContrast,
+      reasons: ['MULTI_FRAME_STRIP'],
+    };
+  };
+
+  // Multi-frame strip first if the outer border fails cleanly OR spans multiple frames horizontally/vertically.
   const borderSides = candidateSides.length;
-  if (borderSides < 2) return null;
+  if (borderSides < 2) return buildStripResult();
   const refs: number[][] = [[], [], []];
   for (const s of candidateSides) {
     for (let c = 0; c < 3; c++) refs[c].push(...sideRefs[s][c]);
   }
-  if (refs[0].length < 50) return null;
+  if (refs[0].length < 50) return buildStripResult();
 
   const base: [number, number, number] = [median(refs[0]), median(refs[1]), median(refs[2])];
 
@@ -922,7 +1345,7 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
   const borderMad = percentile(borderDists, 0.5);
   const borderP80 = percentile(borderDists, 0.8);
   const isDarkBed = base[0] + base[1] + base[2] < 90;
-  if (borderP80 > 38 && !(isDarkBed && percentile(borderDists, 0.65) <= 26)) return null;
+  if (borderP80 > 38 && !(isDarkBed && percentile(borderDists, 0.65) <= 26)) return buildStripResult();
 
   // Build adaptive RGB-distance threshold separating foreground from background bed/rebate.
   const allDists = new Float32Array(n);
@@ -949,7 +1372,7 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     }
   }
   // Reject tiny specks or borderless scenes where nearly every pixel differs from border median.
-  if (contentTotal < n * 0.06 || contentTotal > n * 0.965) return null;
+  if (contentTotal < n * 0.06 || contentTotal > n * 0.965) return buildStripResult();
 
   // 3x3 morphological closing heals pinholes / grain specks while preserving separate sprocket gaps.
   const dil = new Uint8Array(n);
@@ -1035,11 +1458,18 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     }
   }
 
-  if (!bestObb || bestArea <= 0) return null;
+  if (!bestObb || bestArea <= 0) return buildStripResult();
 
   // Reject components that merely mirror the entire image canvas without a real border margin.
   // (E.g. borderless tightly cropped photo where 4% edge only happened to be slightly smoother.)
-  if (borderSides < 4 && bestArea > n * 0.90) return null;
+  if (borderSides < 4 && bestArea > n * 0.90) return buildStripResult();
+
+  // If the detected strip OBB spans across adjacent frames divided by inter-frame rebate bars (e.g. _DSF9228, _DSF9229)
+  // AND did not already cleanly isolate a 4-sided single rotated frame on a bed, split on the parallel dividers.
+  if (borderSides < 4 && (bestObb.w > cw * 0.72 || bestObb.h > ch * 0.72)) {
+    const stripRes = buildStripResult();
+    if (stripRes) return stripRes;
+  }
 
   // Level 2: Separate inner exposed frame from uniform film rebate & sprocket holes inside the strip OBB.
   const sep = separateInnerFrame(p, cw, ch, bestObb, base, distThresh);

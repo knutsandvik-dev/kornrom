@@ -6,7 +6,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{ExtendedColorType, ImageEncoder};
+use image::{ExtendedColorType};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::State;
 use tiff::encoder::{colortype, TiffEncoder};
@@ -285,7 +285,7 @@ pub async fn register_negative_copy(
 mod tests {
     use super::*;
     use image::codecs::png::PngEncoder;
-    use image::GenericImageView;
+    use image::{GenericImageView, ImageEncoder};
 
     fn make_test_png() -> Vec<u8> {
         let mut png_bytes = Vec::new();

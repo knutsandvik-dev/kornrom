@@ -1634,6 +1634,17 @@ autoCrop = null;
 cropMode = 'auto';
     showOriginalNegative = false;
     negativeViewButton.textContent = t('neg.viewOrig');
+    if (activeConversionMode === 'physics') {
+      if (Number(rawChannelBalance.value) <= 5) {
+        rawChannelBalance.value = '75';
+        const balOut = rawChannelBalance.parentElement?.querySelector('output');
+        if (balOut) balOut.textContent = rawChannelBalance.value;
+      }
+      if (Number(physZoneSlider.value) === 0) {
+        physZoneSlider.value = '45';
+        physZoneVal.textContent = '45 %';
+      }
+    }
     // Behold filmtypen brukeren valgte (ingen hardkodet UltraMax-overstyring).
     schedule();
     status.textContent = t('neg.status.smartApplied');

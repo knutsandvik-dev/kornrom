@@ -42,4 +42,11 @@ describe('negativeZones (5x4 matrix metering)', () => {
     // Outlier should be trimmed away cleanly
     expect(Math.abs(res.wbGain[0] - 1)).toBeLessThan(0.03);
   });
+
+  it('applies full wider WB recovery when a strong uniform cyan/blue cast pushes all zones past sat > 0.38', () => {
+    const res = analyzeSceneZones(() => [0.16, 0.32, 0.42]);
+    expect(res.castConsensus).toBeGreaterThan(0.9);
+    expect(res.wbGain[0]).toBeGreaterThan(1.30);
+    expect(res.wbGain[2]).toBeLessThan(0.80);
+  });
 });

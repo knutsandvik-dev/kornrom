@@ -269,6 +269,22 @@ describe('[SYNTHETIC] baseClassifier (non-orange-assuming film-base model)', () 
     expect(resObb.baseClass).toBe('orange-mask');
     expect(resObb.borderPresence).toBe('2-side');
   });
+
+  it('rejects dark plastic holder flare (~0.009 linear) next to brighter exposed scene content', () => {
+    const w = 160;
+    const h = 120;
+    const frame = { x: 24, y: 12, w: 112, h: 96 };
+    const darkHolderFlare: [number, number, number] = [0.010, 0.008, 0.009];
+    const scan = makeSyntheticScan(w, h, (x, y) => {
+      if (x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h) {
+        return [0.42, 0.18, 0.09];
+      }
+      return darkHolderFlare;
+    });
+    const res = estimateFilmBaseFromRebate(scan, frame);
+    expect(res.measurable).toBe(false);
+    expect(res.baseClass).toBe('unknown');
+  });
 });
 
 describe('scoped roll film base compatibility', () => {

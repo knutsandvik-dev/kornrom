@@ -599,9 +599,16 @@ pub fn process_physics_rgb16(
             ],
         )
     } else {
-        let hi_bal = bal * 0.50;
+        let raw_hi = [robust_hi(&ds[0]), robust_hi(&ds[1]), robust_hi(&ds[2])];
+        let hi_spread = raw_hi[0].max(raw_hi[1]).max(raw_hi[2]) - raw_hi[0].min(raw_hi[1]).min(raw_hi[2]);
+        let hi_floor = if bal > 0.05 && hi_spread > 0.35 {
+            ((hi_spread - 0.35) / 0.45).clamp(0.0, 1.0) * 0.96
+        } else {
+            0.0
+        };
+        let hi_bal = if neutral_fit.is_some() { 0.0 } else { (bal * 0.92).max(hi_floor) };
         let lo = [0, 1, 2].map(|c| shared_lo + bal * (raw_lo_c[c] - shared_lo));
-        let hi = [0, 1, 2].map(|c| (shared_hi + hi_bal * (robust_hi(&ds[c]) - shared_hi)).max(lo[c] + 0.08));
+        let hi = [0, 1, 2].map(|c| (shared_hi + hi_bal * (raw_hi[c] - shared_hi)).max(lo[c] + 0.08));
         (lo, hi)
     };
     let inv_span = [0, 1, 2].map(|c| 1.0 / (hi_c[c] - lo_c[c]).max(0.08));
@@ -820,12 +827,17 @@ pub fn process_physics_rgb16(
             let avg = [w_rgb[0] / w_sum, w_rgb[1] / w_sum, w_rgb[2] / w_sum];
             let gray = 0.2126 * avg[0] + 0.7152 * avg[1] + 0.0722 * avg[2];
             let trust = ((consensus - 0.35) / 0.55).clamp(0.2, 1.0);
-            let boost = if neutral_count >= 3 { 1.0 } else { 0.55 };
+            let boost = if neutral_count >= 3 || consensus >= 0.68 { 1.0 } else { 0.55 };
             let f = trust * boost * zone_s;
+            let wide = consensus >= 0.70;
+            let c_lo = if wide { 0.58 } else { 0.82 };
+            let c_hi = if wide { 1.72 } else { 1.22 };
+            let g_lo = if wide { 0.65 } else { 0.85 };
+            let g_hi = if wide { 1.55 } else { 1.18 };
             if gray > 1e-4 && avg[0] > 1e-4 && avg[1] > 1e-4 && avg[2] > 1e-4 {
-                zone_wb[0] = 1.0 + ((gray / avg[0]).clamp(0.82, 1.22) - 1.0) * f;
-                zone_wb[1] = 1.0 + ((gray / avg[1]).clamp(0.85, 1.18) - 1.0) * f;
-                zone_wb[2] = 1.0 + ((gray / avg[2]).clamp(0.82, 1.22) - 1.0) * f;
+                zone_wb[0] = 1.0 + ((gray / avg[0]).clamp(c_lo, c_hi) - 1.0) * f;
+                zone_wb[1] = 1.0 + ((gray / avg[1]).clamp(g_lo, g_hi) - 1.0) * f;
+                zone_wb[2] = 1.0 + ((gray / avg[2]).clamp(c_lo, c_hi) - 1.0) * f;
             }
         }
         if locked_valid.is_none() {

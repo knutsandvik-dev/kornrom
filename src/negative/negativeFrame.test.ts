@@ -355,4 +355,43 @@ describe('negativeFrame on [REAL: demo-akerselva-negative.jpg]', () => {
       expect(mod90Diff(res!.angle, -deg), `real demo ${deg}° err`).toBeLessThanOrEqual(1.0);
     }
   });
+
+  it('isolates only the center frame on multi-frame film strips divided by bright inter-frame rebate bars', () => {
+    const W = 400;
+    const H = 268;
+    const data = new Uint8ClampedArray(W * H * 4);
+    const clampByte = (v: number): number => Math.max(0, Math.min(255, v));
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        let r = 18;
+        let g = 16;
+        let b = 15;
+        if (y >= 8 && y < H - 8) {
+          if ((x >= 56 && x <= 68) || (x >= 316 && x <= 328)) {
+            r = 255; g = 175; b = 122;
+          } else if (x > 68 && x < 316) {
+            const wave = Math.round(Math.sin(x * 0.08) * Math.cos(y * 0.07) * 35);
+            r = clampByte(170 + wave);
+            g = clampByte(90 + Math.round(wave * 0.6));
+            b = clampByte(55 + Math.round(wave * 0.4));
+          } else {
+            const nWave = Math.round(Math.sin(x * 0.11 + y * 0.05) * 24);
+            r = clampByte(165 + nWave);
+            g = clampByte(85 + Math.round(nWave * 0.6));
+            b = clampByte(50 + Math.round(nWave * 0.4));
+          }
+        }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.stripFound).toBe(true);
+    expect(res!.x).toBeGreaterThanOrEqual(62);
+    expect(res!.x).toBeLessThanOrEqual(76);
+    expect(res!.x + res!.w).toBeGreaterThanOrEqual(308);
+    expect(res!.x + res!.w).toBeLessThanOrEqual(324);
+  });
 });
