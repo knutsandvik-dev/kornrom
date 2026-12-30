@@ -18,7 +18,22 @@ import { balancePositive, drawGeometry, estimateBalance, estimateStraighten, typ
 import './negativeV2.css';
 import './negativeCrop.css';
 import './negativeCrop31.css';
-import { installNegativeLabLayout } from './negativeLabLayout';
+import { installNegativeLabLayout, type NegativeLabLayoutHandle } from './negativeLabLayout';
+import {
+  countActiveAdvancedOverrides,
+  isLegacyColorMotor,
+  isLegacyConversionMode,
+  shouldShowStockProfileControls,
+  upgradeSettingsToPhysicsV2,
+} from './negativeSettings';
+export {
+  countActiveAdvancedOverrides,
+  isLegacyColorMotor,
+  isLegacyConversionMode,
+  resolveFilmTypeTab,
+  shouldShowStockProfileControls,
+  upgradeSettingsToPhysicsV2,
+} from './negativeSettings';
 import { invoke } from '@tauri-apps/api/core';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural'; // NEGATIVLAB6-NATURAL
@@ -989,6 +1004,20 @@ for (const [value, name] of [['classic', t('neg.mode.classic')], ['natural', t('
   colorMode.append(option);
 }
 colorMode.value = 'rawlinear';
+const syncColorModeOptions = (): void => {
+  const cur = colorMode.value;
+  for (const opt of Array.from(colorMode.options)) {
+    if (isLegacyColorMotor(opt.value)) {
+      const active = cur === opt.value;
+      opt.hidden = !active;
+      opt.disabled = !active;
+    } else {
+      opt.hidden = false;
+      opt.disabled = false;
+    }
+  }
+};
+syncColorModeOptions();
   const advColorDetails = document.createElement('details');
   advColorDetails.className = 'kr-neg-adv-sub';
   const advColorSum = document.createElement('summary');
@@ -1070,7 +1099,7 @@ refInput.addEventListener('change', async () => {
     status.textContent = t('neg.status.refReadErr', { err: String(err) });
   }
 });
-refCheck.addEventListener('change', () => { setReferenceProfileEnabled(refCheck.checked); schedule(); });
+refCheck.addEventListener('change', () => { setReferenceProfileEnabled(refCheck.checked); updateStep5Badge?.(); schedule(); });
 const refReset = document.createElement('button'); refReset.type = 'button';
 refReset.textContent = t('neg.refReset');
 refReset.addEventListener('click', async () => {
@@ -1119,7 +1148,12 @@ rollPreset.hidden = true; // UltraMax 400 velges nå side om side med Portra, Go
 advColorBody.append(rollPreset);
 rawToneStrength.parentElement!.hidden = false;
 colorMode.title = t('neg.tip.colorMode');
+let syncStep3AndLegacyUi: (() => void) | null = null;
+let updateStep5Badge: (() => void) | null = null;
+let setConversionModeFromTab: ((mode: NegativeConversionMode) => void) | null = null;
+let getActiveConversionMode: (() => NegativeConversionMode) | null = null;
 let lastColorMotor: 'classic' | 'natural' | 'density' | 'rawlinear' = 'rawlinear';
+let lastColorConversionMode: NegativeConversionMode = 'physics';
 const negTypeBar = document.createElement('div');
 negTypeBar.className = 'kr-mode-switch kr-neg-mode-switch';
 negTypeBar.setAttribute('role', 'group');
@@ -1137,14 +1171,23 @@ for (const [id, label, tip] of [
   b.addEventListener('click', () => {
     if (id === 'color') {
       colorMode.value = lastColorMotor;
+      const curConv = getActiveConversionMode?.();
+      if (curConv === 'auto' && (lastColorConversionMode === 'physics' || lastColorConversionMode === 'calibrated')) {
+        setConversionModeFromTab?.(lastColorConversionMode);
+      }
     } else {
       if (colorMode.value !== 'bw' && colorMode.value !== 'slide') {
         lastColorMotor = colorMode.value as typeof lastColorMotor;
+        const curConv = getActiveConversionMode?.();
+        if (curConv) lastColorConversionMode = curConv;
       }
       colorMode.value = id;
     }
+    syncColorModeOptions();
     syncNegTypeBar();
     updateDensityControls();
+    syncStep3AndLegacyUi?.();
+    updateStep5Badge?.();
     schedule();
   });
   negTypeButtons.push([id, b]);
@@ -1155,10 +1198,15 @@ const syncNegTypeBar = () => {
   if (v !== 'bw' && v !== 'slide') lastColorMotor = v as typeof lastColorMotor;
   const active = v === 'bw' ? 'bw' : v === 'slide' ? 'slide' : 'color';
   for (const [id, b] of negTypeButtons) b.setAttribute('aria-pressed', String(id === active));
+  syncStep3AndLegacyUi?.();
+  updateStep5Badge?.();
 };
 syncNegTypeBar();
-controls.prepend(negTypeBar);
-colorMode.addEventListener('change', () => { syncNegTypeBar(); schedule(); });
+colorMode.addEventListener('change', () => {
+  syncColorModeOptions();
+  syncNegTypeBar();
+  schedule();
+});
 modeLabel.append(colorMode); advColorBody.append(modeLabel);
 // NEGATIVLAB6C-CONTROLS: only enabled in experimental density mode.
 const densityControls = document.createElement('div');
@@ -1167,7 +1215,11 @@ const densityHighlights = slider(t('neg.densityHighlights'), '0', '100', '5', '1
 const densityColor = slider(t('neg.densityColor'), '0', '100', '5', '0'); // NEGATIVLAB6D-COLOR
 densityControls.append(densityStrength.parentElement!, densityHighlights.parentElement!, densityColor.parentElement!);
 advColorBody.append(densityControls);
-const updateDensityControls = () => { densityControls.hidden = colorMode.value !== 'density'; syncNegTypeBar(); };
+const updateDensityControls = () => {
+  densityControls.hidden = colorMode.value !== 'density';
+  syncColorModeOptions();
+  syncNegTypeBar();
+};
 colorMode.addEventListener('change', updateDensityControls);
 updateDensityControls();
   // Legacy 8-bit kontroll beholdes internt for gamle sidecars, men skjules i UI.
@@ -1203,7 +1255,7 @@ updateDensityControls();
     const output = document.createElement('output'); output.textContent = '0';
     input.addEventListener('input', () => {
       rgbShifts[i] = Number(input.value) / 100;
-      output.textContent = input.value; schedule(true);
+      output.textContent = input.value; updateStep5Badge?.(); schedule(true);
     });
     label.append(input, output); rgbGroup.append(label);
   });
@@ -1288,7 +1340,7 @@ updateDensityControls();
   grayPickBtn.addEventListener('click', () => setGrayPicking(!grayPicking));
   colorPickBtn.addEventListener('click', () => setColorPicking(!colorPicking));
   dropperRow.append(grayPickBtn, pickSwatch);
-  negTypeBar.insertAdjacentElement('afterend', dropperRow);
+  controls.prepend(dropperRow);
   const moreColorDetails = document.createElement('details');
   moreColorDetails.className = 'kr-neg-adv-sub';
   const moreColorSum = document.createElement('summary');
@@ -2007,13 +2059,31 @@ cropMode = 'auto';
 
   const presetBox = document.createElement('div');
   presetBox.className = 'kr-neg-presets';
-  let activeConversionMode: NegativeConversionMode = 'auto';
+  let activeConversionMode: NegativeConversionMode = 'physics';
   let activeFilmProfileId: string | undefined;
+  setConversionModeFromTab = (mode) => {
+    activeConversionMode = mode;
+    syncConvModeUi();
+  };
+  getActiveConversionMode = () => activeConversionMode;
   const convModeBar = document.createElement('div');
   convModeBar.className = 'kr-mode-switch kr-neg-conv-switch';
   convModeBar.setAttribute('role', 'group');
   convModeBar.setAttribute('aria-label', t('neg.convModeAria'));
   const convModeBtns: Array<[NegativeConversionMode, HTMLButtonElement]> = [];
+  const legacyBanner = document.createElement('div');
+  legacyBanner.className = 'kr-neg-film-rec';
+  legacyBanner.setAttribute('role', 'status');
+  legacyBanner.hidden = true;
+  legacyBanner.style.cssText = 'display:none;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+  const legacyBannerText = document.createElement('span');
+  legacyBannerText.textContent = t('neg.legacyNotice');
+  const legacyUpgradeBtn = document.createElement('button');
+  legacyUpgradeBtn.type = 'button';
+  legacyUpgradeBtn.className = 'is-primary';
+  legacyUpgradeBtn.style.cssText = 'font-size:11px;padding:3px 8px;';
+  legacyUpgradeBtn.textContent = t('neg.upgradeToPhysics');
+  legacyBanner.append(legacyBannerText, legacyUpgradeBtn);
   const profileSourceEl = document.createElement('p');
   profileSourceEl.className = 'kr-neg-profile-src';
   profileSourceEl.hidden = true;
@@ -2032,6 +2102,9 @@ cropMode = 'auto';
   const selfCalBox = document.createElement('div');
   selfCalBox.className = 'kr-neg-selfcal';
   selfCalBox.hidden = true;
+  const selfCalTitle = document.createElement('strong');
+  selfCalTitle.style.cssText = 'font-size:11px;color:var(--accent-text,#f0d7ae);';
+  selfCalTitle.textContent = t('neg.selfCal.sectionTitle');
   const selfCalStatus = document.createElement('p');
   selfCalStatus.style.cssText = 'margin:0;color:var(--muted,#b6b2aa);line-height:1.35;';
   const selfCalSug = document.createElement('div');
@@ -2060,7 +2133,7 @@ cropMode = 'auto';
   selfCalBtns.append(selfCalAddCur, selfCalAddFiles, selfCalApply, selfCalClear, selfCalFileInput);
   const selfCalList = document.createElement('div');
   selfCalList.className = 'kr-neg-selfcal-list';
-  selfCalBox.append(selfCalStatus, selfCalSug, selfCalBtns, selfCalList);
+  selfCalBox.append(selfCalTitle, selfCalStatus, selfCalSug, selfCalBtns, selfCalList);
 
   // Fase 2: kompakte Fysikk v2-verktøy (2-punkts nøytral + flattbilde) — kun synlig i Fysikk v2-fanen.
   let activeFlatField: FlatFieldGrid | null = loadSavedFlatField();
@@ -2102,6 +2175,9 @@ cropMode = 'auto';
   const physicsBox = document.createElement('div');
   physicsBox.className = 'kr-neg-selfcal';
   physicsBox.hidden = true;
+  const physTitle = document.createElement('strong');
+  physTitle.style.cssText = 'font-size:11px;color:var(--accent-text,#f0d7ae);';
+  physTitle.textContent = t('neg.phys.sectionTitle');
   const physStatusEl = document.createElement('p');
   physStatusEl.className = 'kr-neg-selfcal-status';
   const physNeutralRow = document.createElement('div');
@@ -2153,6 +2229,7 @@ cropMode = 'auto';
   physSogVal.textContent = '0 %';
   physSogSlider.addEventListener('input', () => {
     physSogVal.textContent = `${physSogSlider.value} %`;
+    updateStep5Badge?.();
     schedule(true);
   });
   physSogRow.append(physSogLbl, physSogSlider, physSogVal);
@@ -2186,6 +2263,7 @@ cropMode = 'auto';
   });
   physZoneSlider.addEventListener('input', () => {
     physZoneVal.textContent = `${physZoneSlider.value} %`;
+    updateStep5Badge?.();
     schedule(true);
   });
   physZoneBtn.addEventListener('click', (ev) => {
@@ -2202,7 +2280,7 @@ cropMode = 'auto';
   physZoneSummary.style.marginTop = '2px';
   physZoneSummary.hidden = true;
 
-  physicsBox.append(physStatusEl, physNeutralRow, physFfRow, physRollRow, physSogRow, physZoneRow, physZoneSummary);
+  physicsBox.append(physTitle, physStatusEl, physNeutralRow, physFfRow, physRollRow, physSogRow, physZoneRow, physZoneSummary);
 
   const renderPhysicsUi = (): void => {
     physDarkBtn.setAttribute('aria-pressed', String(physPickMode === 'dark'));
@@ -2223,6 +2301,7 @@ cropMode = 'auto';
     physStatusEl.textContent = parts.length > 0
       ? t('neg.phys.statusActive', { parts: parts.join(' · ') })
       : t('neg.phys.statusNone');
+    updateStep5Badge?.();
   };
   physDarkBtn.addEventListener('click', () => {
     if (!rawLinear) { status.textContent = t('neg.phys.pickNeedRaw'); return; }
@@ -2438,14 +2517,9 @@ cropMode = 'auto';
   selfCalAddCur.addEventListener('click', addCurrentAsReference);
   quickRefBtn.addEventListener('click', addCurrentAsReference);
   quickRefCount.addEventListener('click', () => {
-    activeConversionMode = 'custom';
-    syncConvModeUi();
-    if (hasReferenceProfile()) {
-      refCheck.disabled = false;
-      refCheck.checked = true;
-      setReferenceProfileEnabled(true);
-    }
-    schedule();
+    labLayout?.openStep?.('advColor');
+    selfCalBox.hidden = false;
+    selfCalBox.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   });
 
   selfCalAddFiles.addEventListener('click', () => selfCalFileInput.click());
@@ -2538,38 +2612,95 @@ cropMode = 'auto';
   });
 
   const syncConvModeUi = (): void => {
+    const showColorControls = shouldShowStockProfileControls(colorMode.value);
+    const isLegacy = showColorControls && isLegacyConversionMode({ colorMode: colorMode.value, conversionMode: activeConversionMode });
+    convModeBar.hidden = !showColorControls;
+    let visibleBtns = 0;
     for (const [m, btn] of convModeBtns) {
+      const isDefaultVisible = m === 'physics' || m === 'calibrated';
+      btn.hidden = !isDefaultVisible && activeConversionMode !== m;
+      if (!btn.hidden) visibleBtns++;
       btn.setAttribute('aria-pressed', String(m === activeConversionMode));
     }
-    quickRefBar.hidden = activeConversionMode === 'custom';
-    selfCalBox.hidden = activeConversionMode !== 'custom';
-    physicsBox.hidden = activeConversionMode !== 'physics';
+    convModeBar.style.gridTemplateColumns = `repeat(${Math.max(1, visibleBtns)}, minmax(0, 1fr))`;
+    legacyBanner.hidden = !isLegacy;
+    legacyBanner.style.display = isLegacy ? 'flex' : 'none';
+    quickRefBar.hidden = !showColorControls || activeConversionMode === 'custom';
+    selfCalBox.hidden = !showColorControls;
+    physicsBox.hidden = !showColorControls || activeConversionMode !== 'physics';
     syncColorCheckerForStock();
     renderSelfCalUi();
     renderPhysicsUi();
     const prof = activeFilmProfileId ? getFilmProfileById(activeFilmProfileId) : null;
-    if (activeConversionMode === 'profile' && prof) {
+    if (!showColorControls) {
+      profileSourceEl.hidden = true;
+    } else if (activeConversionMode === 'physics' && prof) {
+      profileSourceEl.hidden = false;
+      profileSourceEl.textContent = t('neg.physicsProfileHint', { name: `${prof.brand} ${prof.name}`, process: prof.process });
+    } else if (activeConversionMode === 'physics') {
+      profileSourceEl.hidden = false;
+      profileSourceEl.textContent = t('neg.physicsHint');
+    } else if (activeConversionMode === 'profile' && prof) {
       profileSourceEl.hidden = false;
       profileSourceEl.textContent = t('neg.profileSource', { name: `${prof.brand} ${prof.name}`, process: prof.process });
     } else if (activeConversionMode === 'calibrated') {
       profileSourceEl.hidden = false;
       profileSourceEl.textContent = t('neg.calibratedHint');
-    } else if (activeConversionMode === 'physics') {
-      profileSourceEl.hidden = false;
-      profileSourceEl.textContent = t('neg.physicsHint');
     } else {
       profileSourceEl.hidden = true;
     }
+    filmRecEl.hidden = !showColorControls;
+    if (colorMode.value === 'slide') {
+      filmGrid.hidden = true;
+    } else {
+      filmGrid.hidden = false;
+      const wantedMode = colorMode.value === 'bw' ? 'bw' : 'rawlinear';
+      filmGrid.querySelectorAll<HTMLButtonElement>('.kr-neg-film-btn').forEach((btn) => {
+        btn.hidden = btn.dataset.filmColorMode !== wantedMode;
+      });
+    }
+    updateStep5Badge?.();
   };
+  syncStep3AndLegacyUi = syncConvModeUi;
+  legacyUpgradeBtn.addEventListener('click', () => {
+    const upgraded = upgradeSettingsToPhysicsV2(
+      snapshot(),
+      getFilmProfileForPreset(presetSelect.value)?.id,
+    );
+    activeConversionMode = 'physics';
+    activeFilmProfileId = upgraded.filmProfileId;
+    colorMode.value = 'rawlinear';
+    rollCheck.checked = false;
+    setReferenceProfileEnabled(false);
+    refCheck.checked = false;
+    rawRoiCheck.checked = true;
+    useMotifBox.checked = true;
+    balanceStrength.value = '0';
+    rawChannelBalance.value = String(upgraded.rawChannelBalance ?? 75);
+    [controls, advColorBody].forEach((root) => {
+      root.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((inputEl) => {
+        const output = inputEl.parentElement?.querySelector('output');
+        if (output) output.textContent = inputEl.value;
+      });
+    });
+    updateDensityControls();
+    syncColorModeOptions();
+    syncConvModeUi();
+    showOriginalNegative = false;
+    negativeViewButton.textContent = t('neg.viewOrig');
+    status.textContent = t('neg.upgradedToPhysics');
+    schedule();
+  });
   for (const [m, labelKey, tipKey] of [
+    ['physics', 'neg.convPhysicsAuto', 'neg.convPhysicsTip'],
+    ['calibrated', 'neg.convCalibrated', 'neg.convCalibratedTip'],
     ['auto', 'neg.convAuto', 'neg.convAutoTip'],
     ['profile', 'neg.convProfile', 'neg.convProfileTip'],
-    ['calibrated', 'neg.convCalibrated', 'neg.convCalibratedTip'],
     ['custom', 'neg.convCustom', 'neg.convCustomTip'],
-    ['physics', 'neg.convPhysics', 'neg.convPhysicsTip'],
   ] as const) {
     const b = document.createElement('button');
     b.type = 'button';
+    b.dataset.convMode = m;
     b.textContent = t(labelKey);
     b.title = t(tipKey);
     b.addEventListener('click', () => {
@@ -2606,7 +2737,7 @@ cropMode = 'auto';
           setReferenceProfileEnabled(true);
         }
       } else if (m === 'physics') {
-        const chosenProf = getFilmProfileForPreset(presetSelect.value) ?? getFilmProfileById(activeFilmProfileId ?? '');
+        const chosenProf = getFilmProfileById(activeFilmProfileId ?? '') ?? getFilmProfileForPreset(presetSelect.value);
         if (chosenProf) activeFilmProfileId = chosenProf.id;
         rollCheck.checked = false;
         setReferenceProfileEnabled(false);
@@ -2618,6 +2749,8 @@ cropMode = 'auto';
         // Restore sane per-channel density balance when switching from Kalibrert/Auto (which set 0).
         if (Number(rawChannelBalance.value) <= 5) {
           rawChannelBalance.value = '75';
+          const out = rawChannelBalance.parentElement?.querySelector('output');
+          if (out) out.textContent = rawChannelBalance.value;
         }
       } else {
         rollCheck.checked = false;
@@ -2636,7 +2769,6 @@ cropMode = 'auto';
     convModeBtns.push([m, b]);
     convModeBar.append(b);
   }
-  syncConvModeUi();
   const filmRecEl = document.createElement('p');
   filmRecEl.className = 'kr-neg-film-rec is-calibrated';
   filmRecEl.textContent = t('neg.filmRecDefault');
@@ -2741,6 +2873,7 @@ cropMode = 'auto';
         const meta = catalogByPreset.get(p.id);
         const b = document.createElement('button');
         b.type = 'button';
+        b.dataset.filmColorMode = p.values.colorMode;
         b.className = `kr-neg-film-btn${p.id === chosen.id ? ' is-active' : ''}${meta?.calibrated ? ' is-calibrated' : ''}`;
         b.setAttribute('aria-pressed', String(p.id === chosen.id));
         b.title = meta?.calibrated ? `${p.description} (${t('neg.filmCalibratedTip')})` : p.description;
@@ -2779,13 +2912,17 @@ cropMode = 'auto';
             activeFilmProfileId = matchedProf?.id;
             applyUltramaxPreset();
           } else if (matchedProf && p.values.colorMode === 'rawlinear') {
-            activeConversionMode = 'profile';
+            activeConversionMode = 'physics';
             activeFilmProfileId = matchedProf.id;
             applyPresetValues(p.values);
             balanceStrength.value = '0';
             rawRoiCheck.checked = true;
             useMotifBox.checked = true;
             rollCheck.checked = false;
+          } else if (p.values.colorMode === 'rawlinear') {
+            activeConversionMode = 'physics';
+            activeFilmProfileId = undefined;
+            applyPresetValues(p.values);
           } else {
             activeConversionMode = 'auto';
             activeFilmProfileId = undefined;
@@ -2799,6 +2936,7 @@ cropMode = 'auto';
         return b;
       }),
     );
+    syncConvModeUi();
   };
   updatePresetUi();
 
@@ -2827,13 +2965,17 @@ cropMode = 'auto';
       activeFilmProfileId = chosen.values.filmProfileId ?? matchedProf?.id;
       applyPresetValues(chosen.values);
     } else if (matchedProf && chosen.values.colorMode === 'rawlinear') {
-      activeConversionMode = 'profile';
+      activeConversionMode = 'physics';
       activeFilmProfileId = matchedProf.id;
       applyPresetValues(chosen.values);
       balanceStrength.value = '0';
       rawRoiCheck.checked = true;
       useMotifBox.checked = true;
       rollCheck.checked = false;
+    } else if (chosen.values.colorMode === 'rawlinear') {
+      activeConversionMode = 'physics';
+      activeFilmProfileId = undefined;
+      applyPresetValues(chosen.values);
     } else {
       activeConversionMode = 'auto';
       activeFilmProfileId = undefined;
@@ -2972,7 +3114,7 @@ cropMode = 'auto';
       updateDefaultViewLabel();
       schedule();
       const parts: string[] = [
-        activeConversionMode === 'calibrated' ? 'Kalibrert' : activeConversionMode === 'profile' ? 'Filmprofil' : activeConversionMode === 'custom' ? 'Egenkalibrering' : activeConversionMode === 'physics' ? 'Fysikk v2' : 'Auto',
+        activeConversionMode === 'calibrated' ? t('neg.convCalibrated') : activeConversionMode === 'profile' ? t('neg.convProfile') : activeConversionMode === 'custom' ? t('neg.convCustom') : activeConversionMode === 'physics' ? t('neg.convPhysicsAuto') : t('neg.convAuto'),
         colorMode.value,
         `EV ${snap.exposure >= 0 ? '+' : ''}${snap.exposure.toFixed(1)}`,
         `γ ${snap.gamma.toFixed(2)}`,
@@ -3063,13 +3205,17 @@ cropMode = 'auto';
               activeFilmProfileId = matchedProf?.id;
               applyUltramaxPreset();
             } else if (matchedProf && preset.values.colorMode === 'rawlinear') {
-              activeConversionMode = 'profile';
+              activeConversionMode = 'physics';
               activeFilmProfileId = matchedProf.id;
               applyPresetValues(preset.values);
               balanceStrength.value = '0';
               rawRoiCheck.checked = true;
               useMotifBox.checked = true;
               rollCheck.checked = false;
+            } else if (preset.values.colorMode === 'rawlinear') {
+              activeConversionMode = 'physics';
+              activeFilmProfileId = undefined;
+              applyPresetValues(preset.values);
             } else {
               activeConversionMode = 'auto';
               activeFilmProfileId = undefined;
@@ -3104,8 +3250,8 @@ cropMode = 'auto';
   moreFilmBody.className = 'kr-neg-adv-sub-body';
   moreFilmBody.append(edgeBar, presetSelect, presetDesc, presetActions, saveRollCopiesBtn, saveRollHint);
   moreFilmDetails.append(moreFilmSum, moreFilmBody);
-  // Hold essensielle handlinger synlige (konverteringsmodus, filmtype, kopier/lim inn, bruk på rullen).
-  presetBox.append(convModeBar, quickRefBar, selfCalBox, physicsBox, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
+  // Steg 3 holder kun filmtype, konverteringsmodus, filmprofiler og rullhandlinger; avansert kalibrering ligger under Steg 5.
+  presetBox.append(convModeBar, legacyBanner, quickRefBar, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollSummaryEl, moreFilmDetails);
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
@@ -3202,22 +3348,26 @@ cropMode = 'auto';
 
   baseText.classList.add('kr-neg-base-inline');
   dialog.append(heading, info, positiveBanner, readinessEl, input, cropWrap, status, actions);
-  installNegativeLabLayout(dialog, {
+  const labLayout: NegativeLabLayoutHandle | undefined = installNegativeLabLayout(dialog, {
+    filmTypeBar: negTypeBar,
     baseStatus: baseText,
     presets: presetBox,
     controls, rgb: rgbGroup, geometry: geomControls, crop: cropBar,
     advColor: advColorBody,
+    advBoxes: [physicsBox, selfCalBox],
     heal: healPanel.root, history: historyList,
     onStepChange: (stepId) => {
       if (stepId !== 'base' && measuringBase) {
         endMeasure();
         render();
       }
-      if (stepId !== 'color') {
+      if (stepId !== 'color' && stepId !== 'advColor') {
         if (grayPicking) setGrayPicking(false);
+        if (colorPicking) setColorPicking(false);
+      }
+      if (stepId !== 'advColor') {
         if (physPickMode) { physPickMode = null; canvas.style.cursor = ''; renderPhysicsUi(); }
         if (ccPicking) { ccPicking = false; ccCorners = []; canvas.style.cursor = ''; renderPhysicsUi(); }
-        if (colorPicking) setColorPicking(false);
       }
       if (stepId !== 'heal' && healPanel.isActive()) {
         healPanel.setActive(false);
@@ -3226,6 +3376,23 @@ cropMode = 'auto';
     actions, image: cropWrap,
     advanced: [autoBaseV6Button, diagnoseBaseButton, averageButton, negativeResetButton, reset, balanceDiagnostic],
   });
+  updateStep5Badge = (): void => {
+    const count = countActiveAdvancedOverrides({
+      colorMode: colorMode.value,
+      conversionMode: activeConversionMode,
+      hasNeutralPair: Boolean(activeNeutralPair()),
+      hasFlatField: Boolean(activeFlatField),
+      hasColorChecker: Boolean(activeColorChecker),
+      hasLockedAnchors: Boolean(lockedAnchors),
+      shadesOfGrayStrength: Number(physSogSlider.value),
+      zoneStrength: Number(physZoneSlider.value),
+      hasReferenceProfile: refCheck.checked,
+      rgbMidtones: rgbShifts,
+      hasToneOverride: excludeTopBox.checked || (activeConversionMode !== 'physics' && Number(balanceStrength.value) > 0),
+    });
+    labLayout?.setStepBadge?.('advColor', count, count > 0 ? t('neg.advActiveBadge', { n: count }) : undefined);
+  };
+  updateStep5Badge();
   document.body.append(dialog);
   installNegativeRoll(dialog, raw?.fileId, () => flushNegativeSidecarBeforeNavigate(true));
   // KR-NEG-VIEW-AVG-V1: View state is not stored in sidecars.
@@ -3887,6 +4054,7 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
       status.textContent = t('neg.converted', { w: source.width, h: source.height });
 balanceDiagnostic.textContent = diagnosticText + linearInfo;
 updateReadiness();
+updateStep5Badge?.();
 renderHealOverlay();
 {
   let zo = cropWrap.querySelector<HTMLDivElement>('.kr-zone-overlay');
@@ -4079,13 +4247,17 @@ renderHealOverlay();
                     activeFilmProfileId = matchedProf?.id;
                     applyUltramaxPreset();
                   } else if (matchedProf && matchedPreset.values.colorMode === 'rawlinear') {
-                    activeConversionMode = 'profile';
+                    activeConversionMode = 'physics';
                     activeFilmProfileId = matchedProf.id;
                     applyPresetValues(matchedPreset.values);
                     balanceStrength.value = '0';
                     rawRoiCheck.checked = true;
                     useMotifBox.checked = true;
                     rollCheck.checked = false;
+                  } else if (matchedPreset.values.colorMode === 'rawlinear') {
+                    activeConversionMode = 'physics';
+                    activeFilmProfileId = undefined;
+                    applyPresetValues(matchedPreset.values);
                   } else {
                     activeConversionMode = 'auto';
                     activeFilmProfileId = undefined;
@@ -4099,12 +4271,16 @@ renderHealOverlay();
                   );
                 } else if (effectiveInitialMode) {
                   colorMode.value = effectiveInitialMode;
+                  syncColorModeOptions();
+                  syncConvModeUi();
                 }
               } else if (effectiveInitialMode) {
                 colorMode.value = effectiveInitialMode;
+                syncColorModeOptions();
+                syncConvModeUi();
               } else {
-                // Neutral RAW-linear auto start (never silently assume UltraMax 400 for unknown film stocks).
-                activeConversionMode = 'auto';
+                // Neutral Physics v2 auto start (never silently assume UltraMax 400 for unknown film stocks).
+                activeConversionMode = 'physics';
                 activeFilmProfileId = undefined;
                 colorMode.value = 'rawlinear';
                 rawRoiCheck.checked = true;
@@ -4226,11 +4402,12 @@ renderHealOverlay();
     rebuildFastPreviewBuffers();
     applyingStored = true;
     try {
-      if (preferPhysics) {
+      if (preferPhysics || colorMode.value === 'rawlinear') {
         colorMode.value = 'rawlinear';
         rollCheck.checked = false;
         activeConversionMode = 'physics';
         if (Number(rawChannelBalance.value) <= 5) rawChannelBalance.value = '75';
+        syncColorModeOptions();
         syncConvModeUi();
       }
       updateDropHint();
@@ -4621,7 +4798,7 @@ canvas.addEventListener('click', ev => {
     const extraRanges = [rawToneStrength, rawChannelBalance, densityStrength, densityHighlights, densityColor];
     const extraChecks = [rawRoiCheck, rawToneCheck, rollCheck, useMotifBox, excludeTopBox];
     const PRESET_KEY = 'kornrom.negative.ultramaxPreset';
-    const DEFAULT_UI: ExtraUi = { mode: 'classic', ranges: ['50', '0', '100', '100', '0'], checks: [false, false, false, false, false], ref: false, preset: false };
+    const DEFAULT_UI: ExtraUi = { mode: 'rawlinear', ranges: ['50', '35', '100', '100', '0'], checks: [true, false, false, true, false], ref: false, preset: false };
     const readPreset = (): boolean => rollCheck.checked;
     const uiState = (): ExtraUi => ({
       mode: colorMode.value,
@@ -4862,6 +5039,9 @@ negativeViewButton.addEventListener('click', () => {
       mirrorX: false, mirrorY: false, straighten: 0, crop: null });
     excludeTopBox.checked = false;
     restoreUi(DEFAULT_UI); // NEGATIVLAB8G-RESET
+    activeConversionMode = 'physics';
+    activeFilmProfileId = undefined;
+    syncConvModeUi();
       undoReset.disabled = false;
     baseText.textContent = t('neg.baseNeutralOnly');
     cropInfo.textContent = t('neg.cropOff');

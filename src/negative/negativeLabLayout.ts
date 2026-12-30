@@ -75,14 +75,21 @@ export function rankNegativeRightAction(btn: HTMLButtonElement): number {
   return 3;
 }
 
+export interface NegativeLabLayoutHandle {
+  setStepBadge: (stepId: string, count: number, title?: string) => void;
+  openStep: (stepId: string) => void;
+}
+
 export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
+  filmTypeBar?: HTMLElement;
   baseStatus?: HTMLElement;
   presets?: HTMLElement;
   controls: HTMLElement; rgb: HTMLElement; geometry: HTMLElement;
-  crop: HTMLElement; advColor?: HTMLElement; heal?: HTMLElement; history?: HTMLElement; actions: HTMLElement; image: HTMLElement;
+  crop: HTMLElement; advColor?: HTMLElement; advBoxes?: HTMLElement[];
+  heal?: HTMLElement; history?: HTMLElement; actions: HTMLElement; image: HTMLElement;
   advanced?: HTMLElement[];
   onStepChange?: (stepId: string) => void;
-}): void {
+}): NegativeLabLayoutHandle {
   dialog.classList.add('kr-negative-lab');
   const key = 'kornrom.negativeLab.open.v4';
   let saved: Record<string, boolean> = {};
@@ -95,7 +102,12 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
 
   const sidebar = document.createElement('aside'); sidebar.className = 'kr-negative-lab-tools';
   sidebar.setAttribute('aria-label', t('nlab.toolsAria'));
+  if (sections.filmTypeBar) {
+    sidebar.append(sections.filmTypeBar);
+  }
   const groupMap = new Map<string, HTMLDetailsElement>();
+  const groupBadges = new Map<string, { summary: HTMLElement; badge: HTMLSpanElement; title: string }>();
+  const pillBadges = new Map<string, { btn: HTMLButtonElement; badge: HTMLSpanElement; label: string }>();
   const stepBtns: Array<{ id: string; btn: HTMLButtonElement }> = [];
 
   const visited = new Set<string>(['base']);
@@ -123,8 +135,19 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     details.open = typeof saved[id] === 'boolean' ? saved[id] : open;
     details.className = 'kr-negative-lab-group';
     details.dataset.stepGroup = id;
-    const summary = document.createElement('summary'); summary.textContent = title;
+    const summary = document.createElement('summary');
+    const sumTitle = document.createElement('span');
+    sumTitle.className = 'kr-neg-summary-title';
+    sumTitle.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
+    const sumBadge = document.createElement('span');
+    sumBadge.className = 'kr-wf-hidden-badge';
+    sumBadge.dataset.stepBadge = id;
+    sumBadge.setAttribute('aria-hidden', 'true');
+    sumBadge.hidden = true;
+    sumTitle.append(document.createTextNode(title), sumBadge);
+    summary.append(sumTitle);
     details.append(summary, ...nodes);
+    groupBadges.set(id, { summary, badge: sumBadge, title });
     let ready = false;
     queueMicrotask(() => { ready = true; });
     details.addEventListener('toggle', () => {
@@ -168,9 +191,13 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   // 4. Finjuster lys og farge (RGB/balanse/fargepipette ligger nå samlet i nedtrekksmeny inne i controls)
   group('color', `4. ${t('nlab.group.color')}`, false, [sections.controls]);
 
-  // 5. Avanserte fargevalg (ryddet ned til det som faktisk trengs)
-  if (sections.advColor) {
-    group('advColor', `5. ${t('nlab.group.advColor')}`, false, [sections.advColor]);
+  // 5. Avanserte fargevalg + fysikk-/referansekalibrering
+  const advNodes = [
+    ...(sections.advColor ? [sections.advColor] : []),
+    ...(sections.advBoxes ?? []),
+  ];
+  if (advNodes.length > 0) {
+    group('advColor', `5. ${t('nlab.group.advColor')}`, false, advNodes);
   }
 
   // 6. Støv og flekkfjerning
@@ -187,6 +214,15 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     group('advanced', t('nlab.group.advanced'), false, [advBox]);
   }
 
+  const openStep = (stepId: string): void => {
+    const target = groupMap.get(stepId);
+    if (!target) return;
+    target.open = true;
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    setActiveStep(stepId);
+    sections.onStepChange?.(stepId);
+  };
+
   // Bygg klikkbar steglinje øverst (matcher sidepanelet 1:1)
   const stepDefs: Array<{ id: string; label: string }> = [
     { id: 'base', label: t('nlab.step1') },
@@ -194,7 +230,7 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   ];
   if (sections.presets) stepDefs.push({ id: 'film', label: t('nlab.group.film') });
   stepDefs.push({ id: 'color', label: t('nlab.group.color') });
-  if (sections.advColor) stepDefs.push({ id: 'advColor', label: t('nlab.stepAdv') });
+  if (advNodes.length > 0) stepDefs.push({ id: 'advColor', label: t('nlab.stepAdv') });
   if (sections.heal) stepDefs.push({ id: 'heal', label: t('nlab.group.heal') });
   stepDefs.forEach((def, idx) => {
     const btn = document.createElement('button');
@@ -204,16 +240,14 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
     const num = document.createElement('span');
     num.className = 'kr-neg-step-num';
     num.textContent = String(idx + 1);
-    btn.append(num, document.createTextNode(def.label));
-    btn.addEventListener('click', () => {
-      const target = groupMap.get(def.id);
-      if (target) {
-        target.open = true;
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        setActiveStep(def.id);
-        sections.onStepChange?.(def.id);
-      }
-    });
+    const stepBadge = document.createElement('span');
+    stepBadge.className = 'kr-wf-hidden-badge';
+    stepBadge.dataset.stepPillBadge = def.id;
+    stepBadge.setAttribute('aria-hidden', 'true');
+    stepBadge.hidden = true;
+    btn.append(num, document.createTextNode(def.label), stepBadge);
+    pillBadges.set(def.id, { btn, badge: stepBadge, label: def.label });
+    btn.addEventListener('click', () => { openStep(def.id); });
     steps.append(btn);
     stepBtns.push({ id: def.id, btn });
     if (idx < stepDefs.length - 1) {
@@ -370,4 +404,35 @@ export function installNegativeLabLayout(dialog: HTMLDialogElement, sections: {
   });
   mo.observe(sections.actions, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
   dialog.addEventListener('close', () => mo.disconnect(), { once: true });
+
+  const setStepBadge = (stepId: string, count: number, badgeTitle?: string): void => {
+    const show = Number.isFinite(count) && count > 0;
+    const txt = show ? String(Math.round(count)) : '';
+    const gb = groupBadges.get(stepId);
+    if (gb) {
+      gb.badge.hidden = !show;
+      gb.badge.textContent = txt;
+      if (show && badgeTitle) {
+        gb.summary.title = badgeTitle;
+        gb.summary.setAttribute('aria-label', `${gb.title} · ${badgeTitle}`);
+      } else {
+        gb.summary.removeAttribute('title');
+        gb.summary.removeAttribute('aria-label');
+      }
+    }
+    const pb = pillBadges.get(stepId);
+    if (pb) {
+      pb.badge.hidden = !show;
+      pb.badge.textContent = txt;
+      if (show && badgeTitle) {
+        pb.btn.title = badgeTitle;
+        pb.btn.setAttribute('aria-label', `${pb.label} · ${badgeTitle}`);
+      } else {
+        pb.btn.removeAttribute('title');
+        pb.btn.removeAttribute('aria-label');
+      }
+    }
+  };
+
+  return { setStepBadge, openStep };
 }
