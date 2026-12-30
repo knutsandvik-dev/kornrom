@@ -566,9 +566,11 @@ balanceDiagnostic.style.cssText = 'display:block;padding:6px 10px;margin:5px 0;b
 balanceDiagnostic.textContent = t('neg.diagWait');
   const baseText = document.createElement('output'); baseText.textContent = t('neg.baseNeutral');
   const controls = document.createElement('div'); controls.className = 'kr-negative-controls';
-  const slider = (name: string, min: string, max: string, step: string, value: string) => {
+  const slider = (name: string, min: string, max: string, step: string, value: string, tip?: string) => {
     const label = document.createElement('label'); label.textContent = name;
+    if (tip) label.title = tip;
     const range = document.createElement('input'); range.type = 'range'; range.min = min; range.max = max; range.step = step; range.value = value;
+    if (tip) range.title = tip;
     const out = document.createElement('output'); out.textContent = value;
     range.addEventListener('input', () => { out.textContent = range.value; schedule(true); });
     const resetVal = () => {
@@ -581,9 +583,9 @@ balanceDiagnostic.textContent = t('neg.diagWait');
     label.addEventListener('dblclick', (ev) => { if (ev.target === label) resetVal(); });
     label.append(range, out); controls.append(label); return range;
   };
-  const exposure = slider(t('neg.exposure'), '-3', '3', '0.1', '0');
-  const gamma = slider(t('neg.gamma'), '0.4', '2.5', '0.05', '1');
-  const balanceStrength = slider(t('neg.autoBalance'), '0', '100', '5', '0');
+  const exposure = slider(t('neg.exposure'), '-3', '3', '0.1', '0', t('neg.tip.exposure'));
+  const gamma = slider(t('neg.gamma'), '0.4', '2.5', '0.05', '1', t('neg.tip.gamma'));
+  const balanceStrength = slider(t('neg.autoBalance'), '0', '100', '5', '0', t('neg.tip.autoBalance'));
 const modeLabel = document.createElement('label'); modeLabel.textContent = t('neg.colorModeLabel');
 const colorMode = document.createElement('select');
 for (const [value, name] of [['classic', t('neg.mode.classic')], ['natural', t('neg.mode.natural')], ['density', t('neg.mode.density')], ['rawlinear', t('neg.mode.rawlinear')], ['bw', t('neg.mode.bw')], ['slide', t('neg.mode.slide')]]) {
@@ -630,11 +632,11 @@ rawToneLabel.hidden = true;
 rawToneCheck.addEventListener('change', () => schedule());
 advColorBody.append(rawToneLabel);
 // Samlet slider: 0 % = tonekurve av, > 0 % = tonekurve på.
-const rawToneStrength = slider(t('neg.rawToneStrength'), '0', '100', '5', '50');
+const rawToneStrength = slider(t('neg.rawToneStrength'), '0', '100', '5', '50', t('neg.tip.rawToneStrength'));
 rawToneStrength.addEventListener('input', () => {
   rawToneCheck.checked = Number(rawToneStrength.value) > 0;
 });
-const rawChannelBalance = slider(t('neg.rawChannelBalance'), '0', '100', '5', '0'); // NEGATIVLAB7F-CHANNEL
+const rawChannelBalance = slider(t('neg.rawChannelBalance'), '0', '100', '5', '0', t('neg.tip.rawChannelBalance')); // NEGATIVLAB7F-CHANNEL
 if (rawToneStrength.parentElement) advColorBody.append(rawToneStrength.parentElement);
 if (rawChannelBalance.parentElement) advColorBody.append(rawChannelBalance.parentElement);
 // NEGATIVLAB7G-REFERENCE: learn per-channel curves from a reference positive (e.g. an NLP export).
@@ -800,9 +802,9 @@ colorMode.addEventListener('change', () => {
 modeLabel.append(colorMode); advColorBody.append(modeLabel);
 // NEGATIVLAB6C-CONTROLS: only enabled in experimental density mode.
 const densityControls = document.createElement('div');
-const densityStrength = slider(t('neg.densityStrength'), '0', '100', '5', '100');
-const densityHighlights = slider(t('neg.densityHighlights'), '0', '100', '5', '100');
-const densityColor = slider(t('neg.densityColor'), '0', '100', '5', '0'); // NEGATIVLAB6D-COLOR
+const densityStrength = slider(t('neg.densityStrength'), '0', '100', '5', '100', t('neg.tip.densityStrength'));
+const densityHighlights = slider(t('neg.densityHighlights'), '0', '100', '5', '100', t('neg.tip.densityHighlights'));
+const densityColor = slider(t('neg.densityColor'), '0', '100', '5', '0', t('neg.tip.densityColor')); // NEGATIVLAB6D-COLOR
 densityControls.append(densityStrength.parentElement!, densityHighlights.parentElement!, densityColor.parentElement!);
 advColorBody.append(densityControls);
 const updateDensityControls = () => {
@@ -836,10 +838,12 @@ updateDensityControls();
   const rgbShifts: RGBShift = [0, 0, 0];
   const rgbGroup = document.createElement('fieldset');
   rgbGroup.className = 'kr-negative-rgb';
+  rgbGroup.title = t('neg.tip.rgbMidtones');
   const legend = document.createElement('legend'); legend.textContent = t('neg.rgbLegend');
   rgbGroup.append(legend);
   ([t('neg.rgbR'), t('neg.rgbG'), t('neg.rgbB')] as const).forEach((name, i) => {
     const label = document.createElement('label'); label.textContent = name;
+    label.title = t('neg.tip.rgbMidtones');
     const input = document.createElement('input'); input.type = 'range';
     input.min = '-100'; input.max = '100'; input.step = '1'; input.value = '0';
     const output = document.createElement('output'); output.textContent = '0';
@@ -942,8 +946,9 @@ updateDensityControls();
   moreColorDetails.append(moreColorSum, moreColorBody);
   controls.append(moreColorDetails);
   const geomControls = document.createElement('div'); geomControls.className = 'kr-negative-geometry';
-  const geoButton = (text: string, action: () => void) => {
+  const geoButton = (text: string, action: () => void, tip?: string) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+    if (tip) b.title = tip;
     b.addEventListener('click', () => {
       const oldGeometry = { ...geometry };
       action();
@@ -1023,7 +1028,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     geometry.quarterTurns = 0; geometry.mirrorX = geometry.mirrorY = false;
     geometry.straighten = 0; straighten.value = '0'; straightenOut.textContent = '0°';
     schedule();
-  });
+  }, t('neg.tip.resetGeo'));
   // v3: Crop is applied after geometry, before preview/export.
   let cropMode: 'none' | 'auto' | 'manual' | 'visual' = 'none';
   let autoCrop: CropRect | null = null;
@@ -1033,14 +1038,15 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   inset.min = '0'; inset.max = '30'; inset.step = '0.5'; inset.value = '4';
   inset.setAttribute('aria-label', t('neg.insetAria'));
   const insetText = document.createElement('output'); insetText.textContent = '4 %';
-  const cropButton = (name: string, handler: () => void) => {
+  const cropButton = (name: string, handler: () => void, tip?: string) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+    if (tip) b.title = tip;
     b.addEventListener('click', handler); cropBar.append(b);
   };
-  cropButton(t('neg.cropAuto'), () => { cropMode = 'auto'; autoCrop = null; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
+  cropButton(t('neg.cropAuto'), () => { cropMode = 'auto'; autoCrop = null; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); }, t('neg.tip.cropAuto'));
   // KR-FINE-CROP-V2: Fine trim is an explicit one-time action on a valid visual crop.
   // The legacy percentage slider is only for full-frame manual crop.
-  cropButton(t('neg.cropManual'), () => { cropMode = 'manual'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
+  cropButton(t('neg.cropManual'), () => { cropMode = 'manual'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); }, t('neg.tip.cropManual'));
   cropButton(t('neg.cropFine'), async () => {
     if (cropMode !== 'visual' || !visualRect) {
       cropInfo.textContent = t('neg.fineNoFrame');
@@ -1071,8 +1077,8 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     cropMode = 'visual';
     cropInfo.textContent = t('neg.fineDone', { pct });
     schedule();
-  });
-  cropButton(t('neg.cropFull'), () => { cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); });
+  }, t('neg.tip.cropFine'));
+  cropButton(t('neg.cropFull'), () => { cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); }, t('neg.tip.cropFull'));
   // Delte sideforhold med Rediger (inkl. XPan, 4×5, 8×10)
   let cropAspectRatio: number | null = null;
   let cropAspectLocked = true;
@@ -1243,12 +1249,12 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     schedule(); showSelection();
     cropInfo.textContent = t('neg.drawHint');
   };
-  cropButton(t('neg.cropDraw'), startVisual);
+  cropButton(t('neg.cropDraw'), startVisual, t('neg.tip.cropDraw'));
   const confirmVisual = () => {
     if (!cropEditing || !visualRect || visualRect.w < .02 || visualRect.h < .02) return;
     cropEditing = false; dialog.dataset.cropEditing = '0'; cropMode = 'visual'; overlay.hidden = true; schedule();
   };
-  cropButton(t('neg.cropApply'), confirmVisual);
+  cropButton(t('neg.cropApply'), confirmVisual, t('neg.tip.cropApply'));
     // NEGATIVLAB8H-BASE: show the whole negative while measuring the film base, then restore the crop.
     let measuringBase = false;
     let modeBeforeMeasure: 'none' | 'auto' | 'manual' | 'visual' = 'none';
@@ -1415,8 +1421,10 @@ dialog.addEventListener('keydown', ev => {
 });
 const actions = document.createElement('div'); actions.className = 'kr-negative-actions';
   const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = t('neg.resetBase');
+  reset.title = t('neg.tip.resetBase');
   reset.dataset.negAction = 'resetBase';
   const exportButton = document.createElement('button'); exportButton.type = 'button'; exportButton.textContent = t('neg.exportPng'); exportButton.disabled = true;
+  exportButton.title = t('neg.tip.exportPng');
   exportButton.dataset.negSlot = 'right';
   exportButton.dataset.negAction = 'exportPng';
   const exportPairButton = document.createElement('button');
@@ -1456,6 +1464,7 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   const close = document.createElement('button'); close.type = 'button'; close.textContent = t('neg.close'); close.dataset.negSlot = 'right'; close.dataset.negAction = 'close'; close.addEventListener('click', () => { void requestCloseDialog(); });
   const saveCopy = document.createElement('button');
   saveCopy.type = 'button'; saveCopy.textContent = t('neg.saveCopy');
+  saveCopy.title = t('neg.tip.saveCopy');
   saveCopy.dataset.negSlot = 'right';
   saveCopy.dataset.negAction = 'saveCopy';
   saveCopy.disabled = true;
@@ -1495,18 +1504,22 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
   autoBaseV6Button.type = 'button';
   autoBaseV6Button.dataset.negAction = 'autoBase';
   autoBaseV6Button.textContent = t('neg.autoBase');
+  autoBaseV6Button.title = t('neg.tip.autoBase');
   const diagnoseBaseButton = document.createElement('button');
   diagnoseBaseButton.type = 'button';
   diagnoseBaseButton.dataset.negAction = 'diagnoseBase';
   diagnoseBaseButton.textContent = t('neg.diagnoseBase');
+  diagnoseBaseButton.title = t('neg.tip.diagnoseBase');
   const negativeResetButton = document.createElement('button');
   negativeResetButton.type = 'button';
   negativeResetButton.dataset.negAction = 'resetToNeg';
   negativeResetButton.textContent = t('neg.resetToNeg');
+  negativeResetButton.title = t('neg.tip.resetToNeg');
   const averageButton = document.createElement('button');
   averageButton.type = 'button';
   averageButton.dataset.negAction = 'averageBase';
   averageButton.textContent = t('neg.average');
+  averageButton.title = t('neg.tip.averageBase');
   const resetAll = document.createElement('button'); resetAll.type = 'button';
   resetAll.dataset.negSlot = 'more';
   resetAll.dataset.negAction = 'resetAll';
@@ -1806,12 +1819,15 @@ cropMode = 'auto';
   const physDarkBtn = document.createElement('button');
   physDarkBtn.type = 'button';
   physDarkBtn.textContent = t('neg.phys.darkBtn');
+  physDarkBtn.title = t('neg.tip.physDark');
   const physLightBtn = document.createElement('button');
   physLightBtn.type = 'button';
   physLightBtn.textContent = t('neg.phys.lightBtn');
+  physLightBtn.title = t('neg.tip.physLight');
   const physClearNeutralBtn = document.createElement('button');
   physClearNeutralBtn.type = 'button';
   physClearNeutralBtn.textContent = t('neg.phys.clearNeutral');
+  physClearNeutralBtn.title = t('neg.tip.physClearNeutral');
   physNeutralRow.append(physDarkBtn, physLightBtn, physClearNeutralBtn);
 
   const physFfRow = document.createElement('div');
@@ -1819,25 +1835,31 @@ cropMode = 'auto';
   const physFfUseBtn = document.createElement('button');
   physFfUseBtn.type = 'button';
   physFfUseBtn.textContent = t('neg.phys.ffUseBtn');
+  physFfUseBtn.title = t('neg.tip.physFfUse');
   const physFfClearBtn = document.createElement('button');
   physFfClearBtn.type = 'button';
   physFfClearBtn.textContent = t('neg.phys.ffClearBtn');
+  physFfClearBtn.title = t('neg.tip.physFfClear');
   physFfRow.append(physFfUseBtn, physFfClearBtn);
 
   const physRollRow = document.createElement('div');
   physRollRow.className = 'kr-neg-selfcal-btns';
   const physLockBtn = document.createElement('button');
   physLockBtn.type = 'button';
+  physLockBtn.title = t('neg.tip.physLock');
   const physCcBtn = document.createElement('button');
   physCcBtn.type = 'button';
   physCcBtn.textContent = t('neg.phys.ccBtn');
+  physCcBtn.title = t('neg.tip.physCc');
   const physCcClearBtn = document.createElement('button');
   physCcClearBtn.type = 'button';
   physCcClearBtn.textContent = t('neg.phys.ccClearBtn');
+  physCcClearBtn.title = t('neg.tip.physCcClear');
   physRollRow.append(physLockBtn, physCcBtn, physCcClearBtn);
 
   const physSogRow = document.createElement('label');
   physSogRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11px;margin-top:4px;';
+  physSogRow.title = t('neg.tip.physSog');
   const physSogLbl = document.createElement('span');
   physSogLbl.textContent = t('neg.phys.sogLabel');
   const physSogSlider = document.createElement('input');
@@ -1845,6 +1867,7 @@ cropMode = 'auto';
   physSogSlider.min = '0';
   physSogSlider.max = '100';
   physSogSlider.value = '0';
+  physSogSlider.title = t('neg.tip.physSog');
   physSogSlider.style.flex = '1';
   const physSogVal = document.createElement('span');
   physSogVal.textContent = '0 %';
@@ -1857,6 +1880,7 @@ cropMode = 'auto';
 
   const physZoneRow = document.createElement('label');
   physZoneRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11px;margin-top:4px;';
+  physZoneRow.title = t('neg.tip.physZone');
   const physZoneLbl = document.createElement('span');
   physZoneLbl.textContent = t('neg.phys.zoneLabel');
   const physZoneSlider = document.createElement('input');
@@ -1864,12 +1888,14 @@ cropMode = 'auto';
   physZoneSlider.min = '0';
   physZoneSlider.max = '100';
   physZoneSlider.value = '0';
+  physZoneSlider.title = t('neg.tip.physZone');
   physZoneSlider.style.flex = '1';
   const physZoneVal = document.createElement('span');
   physZoneVal.textContent = '0 %';
   const physZoneBtn = document.createElement('button');
   physZoneBtn.type = 'button';
   physZoneBtn.textContent = t('neg.phys.zoneShowBtn');
+  physZoneBtn.title = t('neg.tip.physZoneShow');
   physZoneBtn.style.cssText = 'font-size:10px;padding:2px 6px;';
   const physZoneGridBtn = document.createElement('button');
   physZoneGridBtn.type = 'button';
