@@ -11,6 +11,7 @@ import { inferColorModeFromRoll } from "../negative/negativeRollMode";
 import { FILM_STOCK_CATALOG } from "../negative/filmStocks";
 import { setNegativeRoll } from "../negative/negativeRoll";
 import { showContextMenu } from "./contextMenu";
+import { bindSkimreFileDropTarget } from "./dndHelpers";
 
 export interface FilmRollInfo {
   id: number;
@@ -334,6 +335,7 @@ export class FilmRollsPanel {
         });
 
         row.append(pick, addBtn);
+        bindSkimreFileDropTarget(row, (ids) => void this.addFilesByIds(roll, ids));
         return row;
       }),
     );
@@ -470,8 +472,14 @@ export class FilmRollsPanel {
       this.host.status(t("roll.selectFirst"));
       return;
     }
+    await this.addFilesByIds(roll, sel.map((f) => f.id));
+  }
+
+  private async addFilesByIds(roll: FilmRollInfo, fileIds: readonly number[]): Promise<void> {
+    const uniqueIds = [...new Set(fileIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (uniqueIds.length === 0) return;
     try {
-      const added = await invoke<number>("film_roll_add", { id: roll.id, fileIds: sel.map((f) => f.id) });
+      const added = await invoke<number>("film_roll_add", { id: roll.id, fileIds: uniqueIds });
       await this.refresh();
       if (this._activeId === roll.id) this.host.onContentChanged();
       this.host.status(added > 0 ? t("roll.added", { n: fmt(added), name: roll.name }) : t("roll.alreadyIn", { name: roll.name }));

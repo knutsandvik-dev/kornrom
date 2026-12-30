@@ -11,6 +11,7 @@ import "./grid31c.css";
 import "./grid31d.css"; // TRINN31D
 
 import { thumbUrl, type FileEntry } from "../api";
+import { SKIMRE_FILES_MIME } from "./dndHelpers";
 import { renderCellMarks } from "./marks";
 import { detectRawJpegPairs } from "./rawJpegPairs"; // UI6B-GRID-PAIRING
 
@@ -424,7 +425,23 @@ export class VirtualGrid {
   private createCell(): HTMLDivElement {
     const cell = document.createElement("div");
     cell.className = "cell";
+    cell.draggable = true;
     cell.setAttribute("role", "option");
+    cell.addEventListener("dragstart", (ev) => {
+      const index = cell.dataset.index ? Number(cell.dataset.index) : NaN;
+      const file = Number.isInteger(index) ? this.files[index] : undefined;
+      const fallbackId = Number(cell.dataset.fileId);
+      const rawId = file ? file.id : fallbackId;
+      if (!Number.isInteger(rawId) || rawId <= 0) return;
+      const inSelection = file ? this.selection.has(entryKey(file)) : false;
+      const selected = inSelection ? this.selectedIds() : [rawId];
+      const ids = selected.length > 0 ? selected : [rawId];
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "copy";
+        ev.dataTransfer.setData(SKIMRE_FILES_MIME, JSON.stringify(ids));
+        ev.dataTransfer.setData("text/plain", ids.join(","));
+      }
+    });
     const thumb = document.createElement("div");
     thumb.className = "thumb";
     const img = document.createElement("img");
@@ -467,7 +484,9 @@ export class VirtualGrid {
     cell.style.transform = `translate(${x}px, ${y}px)`;
     cell.style.width = `${this.cellW}px`;
     cell.style.height = `${this.cellH}px`;
+    cell.draggable = true;
     cell.dataset.index = String(index);
+    cell.dataset.fileId = String(file.id);
     const key = entryKey(file);
     const inSelection = this.selection.has(key);
     cell.id = this.cellIdForKey(key);

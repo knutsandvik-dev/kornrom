@@ -83,3 +83,9 @@
 }
 .collection-row:hover .collection-add, .collection-add:focus-visible { opacity: 1; }
 .collection-add:hover { color: var(--accent, #c9a26b); }
+.collection-row.drop-target {
+  background: rgba(201, 162, 107, 0.22);
+  outline: 1px dashed var(--accent, #c9a26b);
+  outline-offset: -1px;
+  border-radius: 4px;
+}

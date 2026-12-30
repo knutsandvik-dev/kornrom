@@ -134,3 +134,10 @@
 .kr-roll-banner-meta { color: var(--text, #e8e6e2); font-variant-numeric: tabular-nums; }
 .kr-roll-banner-notes { color: var(--muted, #9a9a9a); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 68ch; }
 .kr-roll-banner-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+
+.film-roll-row.drop-target {
+  background: rgba(201, 162, 107, 0.22);
+  outline: 1px dashed var(--accent, #c9a26b);
+  outline-offset: -1px;
+  border-radius: 4px;
+}

@@ -11,6 +11,7 @@ import { darkConfirm } from "../ui/darkDialogs";
 import { api, type CollectionInfo, type FileEntry } from "../api";
 import { getLocale, intlLocale, t } from "../i18n";
 import { showContextMenu } from "./contextMenu";
+import { bindSkimreFileDropTarget } from "./dndHelpers";
 import { filmKeywordSuggestions } from "../negative/filmStocks";
 
 function errorText(err: unknown): string {
@@ -324,6 +325,7 @@ export class CollectionsPanel {
         addSel.setAttribute("aria-label", addSel.title);
         addSel.addEventListener("click", () => void this.addSelected(c));
         row.append(pick, addSel);
+        bindSkimreFileDropTarget(row, (ids) => void this.addFilesByIds(c, ids));
         row.addEventListener("contextmenu", (ev) => {
           ev.preventDefault();
           this.menu(c, ev.clientX, ev.clientY);
@@ -391,9 +393,15 @@ export class CollectionsPanel {
       this.host.status(t("col.selectFirst"), true);
       return;
     }
+    await this.addFilesByIds(c, sel.map((f) => f.id));
+  }
+
+  private async addFilesByIds(c: CollectionInfo, fileIds: readonly number[]): Promise<void> {
+    const uniqueIds = [...new Set(fileIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (uniqueIds.length === 0) return;
     try {
-      const added = await api.collectionAdd(c.id, sel.map((f) => f.id));
-      const already = sel.length - added;
+      const added = await api.collectionAdd(c.id, uniqueIds);
+      const already = uniqueIds.length - added;
       const alreadyText = already > 0 ? t("col.alreadySuffix", { n: fmt(already) }) : "";
       this.host.status(added === 1
         ? t("col.addedOne", { name: c.name, already: alreadyText })

@@ -41,6 +41,7 @@ import { openFacesDialog } from "./library/facesView";
 import { initCommandPalette } from "./ui/commandPalette";
 
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -84,6 +85,17 @@ import { FilmRollsPanel, listFilmRollFiles } from "./library/filmRolls";
 import { Marking } from "./library/marks";
 
 import { VirtualGrid } from "./library/grid";
+import {
+  classifyExternalDropPaths,
+  dndStatusExternalReadErr,
+  dndStatusNegativeRequiresSingleScan,
+  dndStatusSelectedFile,
+  dndStatusUnsupportedDrop,
+  findCatalogFileByPath,
+  getDropOverlayText,
+  getParentDir,
+  normalizePathForCompare,
+} from "./library/dndHelpers";
 import type { VirtualCopy } from "./develop/virtualCopiesBar";
 
 import { ScanStatus } from "./library/scanStatus";
@@ -1829,15 +1841,11 @@ async function refreshAll(resetScroll: boolean): Promise<void> {
 
 }
 
-async function addFolders(): Promise<void> {
+async function addRoots(paths: string[]): Promise<void> {
+
+  if (paths.length === 0) return;
 
   try {
-
-    const result = await open({ directory: true, multiple: true, title: t("main.addPickTitle") });
-
-    if (result === null) return;
-
-    const paths = Array.isArray(result) ? result : [result];
 
     const res = await api.addLibraryRoots(paths);
 
@@ -1853,7 +1861,10 @@ async function addFolders(): Promise<void> {
 
     const firstAdded = res.added[0];
 
-    if (firstAdded) state.selection = { rootId: firstAdded.id, folder: "" };
+    if (firstAdded) {
+      forceWelcome = false;
+      state.selection = { rootId: firstAdded.id, folder: "" };
+    }
 
     if (editor.active) editor.close();
 
@@ -1867,6 +1878,187 @@ async function addFolders(): Promise<void> {
 
   }
 
+}
+
+async function addFolders(): Promise<void> {
+
+  try {
+
+    const result = await open({ directory: true, multiple: true, title: t("main.addPickTitle") });
+
+    if (result === null) return;
+
+    const paths = Array.isArray(result) ? result : [result];
+
+    await addRoots(paths);
+
+  } catch (err) {
+
+    setStatus(t("main.addErr", { err: errorText(err) }), true);
+
+  }
+
+}
+
+function initExternalDragDrop(): void {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+
+  let overlay: HTMLDivElement | null = null;
+  let overlayTitle: HTMLDivElement | null = null;
+  let overlaySub: HTMLDivElement | null = null;
+  let externalDragActive = false;
+
+  const ensureOverlay = (): HTMLDivElement => {
+    if (overlay) return overlay;
+    overlay = document.createElement("div");
+    overlay.id = "kr-os-drop-overlay";
+    overlay.hidden = true;
+    const card = document.createElement("div");
+    card.className = "kr-os-drop-card";
+    overlayTitle = document.createElement("div");
+    overlayTitle.className = "kr-os-drop-title";
+    overlaySub = document.createElement("div");
+    overlaySub.className = "kr-os-drop-sub";
+    card.append(overlayTitle, overlaySub);
+    overlay.append(card);
+    document.body.append(overlay);
+    return overlay;
+  };
+
+  const canAcceptExternalDrop = (): { allowed: boolean; negLabDialog: HTMLDialogElement | null } => {
+    const negLabDialog = document.querySelector<HTMLDialogElement>("dialog.kr-negative-lab[open]");
+    if (document.body.classList.contains("kr-layout-mode") || document.querySelector("dialog.kr-layout-dlg[open]")) {
+      return { allowed: false, negLabDialog };
+    }
+    if (state.mode === "develop" && Boolean(document.querySelector(".crop-overlay:not([hidden])"))) {
+      return { allowed: false, negLabDialog };
+    }
+    if (!negLabDialog && isModalOpen()) {
+      return { allowed: false, negLabDialog };
+    }
+    return { allowed: true, negLabDialog };
+  };
+
+  const showOverlay = (): void => {
+    const { allowed, negLabDialog } = canAcceptExternalDrop();
+    if (!allowed) {
+      hideOverlay();
+      return;
+    }
+    const elOverlay = ensureOverlay();
+    const host = negLabDialog ?? document.body;
+    if (elOverlay.parentElement !== host) host.append(elOverlay);
+    const copy = getDropOverlayText(Boolean(negLabDialog), getLocale());
+    if (overlayTitle) overlayTitle.textContent = copy.title;
+    if (overlaySub) overlaySub.textContent = copy.subtitle;
+    elOverlay.hidden = false;
+  };
+
+  const hideOverlay = (): void => {
+    if (overlay) overlay.hidden = true;
+  };
+
+  const handleDrop = async (paths: string[]): Promise<void> => {
+    const { allowed, negLabDialog } = canAcceptExternalDrop();
+    if (!allowed || paths.length === 0) return;
+
+    const classified = classifyExternalDropPaths(paths);
+
+    if (negLabDialog) {
+      if (classified.rasterScans.length === 1 && classified.folders.length === 0 && classified.images.length === 1) {
+        const scanPath = classified.rasterScans[0]!;
+        const lower = scanPath.toLowerCase();
+        const fileName = scanPath.split(/[/\\]/).pop() || "negative.jpg";
+        try {
+          const buf = await invoke<ArrayBuffer>("read_external_negative_file", { path: scanPath });
+          const mime = lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
+          openNegativeConverter(undefined, { initialBlob: { blob: new Blob([buf], { type: mime }), fileName } });
+          return;
+        } catch (err) {
+          const match = findCatalogFileByPath(scanPath, state.allFiles, selectedRoot()?.path);
+          if (match) {
+            openNegativeConverter({ fileId: match.id, fileName: match.fileName });
+            return;
+          }
+          setStatus(dndStatusExternalReadErr(errorText(err)), true);
+          return;
+        }
+      }
+      setStatus(dndStatusNegativeRequiresSingleScan(), true);
+      return;
+    }
+
+    const rootsToAdd = [...classified.folders];
+    const seenRoots = new Set(rootsToAdd.map((p) => normalizePathForCompare(p)));
+    const matchedIds: number[] = [];
+
+    if (classified.images.length > 0) {
+      const rootPath = selectedRoot()?.path;
+      const canMatchCurrentView =
+        !filterBar.scopeAll && collections.activeId === null && filmRolls.activeId === null;
+      for (const imgPath of classified.images) {
+        const match = canMatchCurrentView ? findCatalogFileByPath(imgPath, state.allFiles, rootPath) : undefined;
+        if (match) {
+          matchedIds.push(match.id);
+        } else {
+          const parent = getParentDir(imgPath);
+          if (parent) {
+            const key = normalizePathForCompare(parent);
+            if (!seenRoots.has(key)) {
+              seenRoots.add(key);
+              rootsToAdd.push(parent);
+            }
+          }
+        }
+      }
+    }
+
+    if (rootsToAdd.length > 0) {
+      forceWelcome = false;
+      await addRoots(rootsToAdd);
+      return;
+    }
+
+    if (matchedIds.length > 0) {
+      if (state.mode === "develop") setMode("library");
+      if (matchedIds.length === 1) grid.selectById(matchedIds[0]!);
+      else grid.setSelectionIds(matchedIds);
+      const first = state.files.find((f) => matchedIds.includes(f.id));
+      if (first) {
+        showInfo(first);
+        setStatus(dndStatusSelectedFile(first.fileName));
+      }
+      return;
+    }
+
+    setStatus(dndStatusUnsupportedDrop(), true);
+  };
+
+  try {
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter") {
+          externalDragActive = payload.paths.length > 0;
+          if (externalDragActive) showOverlay();
+          else hideOverlay();
+        } else if (payload.type === "over") {
+          if (externalDragActive) showOverlay();
+        } else if (payload.type === "leave") {
+          externalDragActive = false;
+          hideOverlay();
+        } else if (payload.type === "drop") {
+          externalDragActive = false;
+          hideOverlay();
+          void handleDrop(payload.paths);
+        }
+      })
+      .catch(() => {
+        /* ignore outside Tauri webview */
+      });
+  } catch {
+    /* ignore outside Tauri webview */
+  }
 }
 
 // ---------- Oppstart ----------
@@ -2191,6 +2383,8 @@ void syncCatalogSettings();
   const refreshLater = throttle(() => void refreshAll(false), 1000);
 
   await listen("library-changed", () => refreshLater());
+
+  initExternalDragDrop();
 
   let appVersion = "current";
 
