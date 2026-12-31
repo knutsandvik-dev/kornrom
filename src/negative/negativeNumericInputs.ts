@@ -99,6 +99,9 @@ function attachNumber(slider: HTMLInputElement): void {
     pairs.set(slider, pair);
   }
   // Reinsert if image loading / layout has removed or moved the field.
+  if (!pair.wrapper.contains(pair.field)) {
+    pair.wrapper.replaceChildren(pair.field);
+  }
   if (pair.wrapper.previousElementSibling !== slider || pair.wrapper.parentElement !== slider.parentElement) {
     slider.insertAdjacentElement('afterend', pair.wrapper);
   }

@@ -1,7 +1,8 @@
 import './negativeRoll.css';
 import { invoke } from '@tauri-apps/api/core'; // NEGATIVLAB8J-PREFETCH
 import { t } from '../i18n';
-import { RAW_EXTENSIONS } from '../library/query';
+import { NEGATIVE_ROLL_EXTENSIONS } from '../library/query';
+import { isPositiveFilename } from './negativeSafety';
 import type { NegativeSettings } from './negativeBatch';
 import {
   captureCanvasThumbDataUrl,
@@ -13,7 +14,7 @@ import {
   setNegativeLibraryCopyFormat,
 } from './negativeRollPreview';
 
-const RAW_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
+const ROLL_MEDIA_RE = new RegExp(`\\.(${NEGATIVE_ROLL_EXTENSIONS.join('|')})$`, 'i');
 const STRIP_POSITIVE_KEY = 'kornrom.neg.rollStripPositives.v1';
 
 export interface RollPhoto { id: number; fileName: string; thumb: string; }
@@ -34,8 +35,12 @@ let rollMetaLabel: string | null = null;
 let prefetchTimer = 0;
 let prefetchGeneration = 0;
 
+export function isRollCandidateFileName(fileName: string): boolean {
+  return ROLL_MEDIA_RE.test(fileName) && !isPositiveFilename(fileName);
+}
+
 export function setNegativeRoll(files: RollPhoto[], metaLabel?: string | null): void {
-  roll = files.filter((f) => RAW_RE.test(f.fileName));
+  roll = files.filter((f) => isRollCandidateFileName(f.fileName));
   rollMetaLabel = metaLabel ? metaLabel.trim() : null;
 }
 

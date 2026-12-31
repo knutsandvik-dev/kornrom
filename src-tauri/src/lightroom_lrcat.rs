@@ -23,6 +23,8 @@ const MAX_LRCAT_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB safety limit
 struct LrcatEntry {
     file_name: String,
     folder_hint: String,
+    leaf_folder: String,
+    is_virtual_copy: bool,
     pick: i64,
     rating: Option<i64>,
     label: Option<String>,
@@ -68,10 +70,14 @@ struct TempCatalogGuard(PathBuf);
 impl Drop for TempCatalogGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+        let wal = PathBuf::from(format!("{}-wal", self.0.display()));
+        let shm = PathBuf::from(format!("{}-shm", self.0.display()));
+        let _ = fs::remove_file(wal);
+        let _ = fs::remove_file(shm);
     }
 }
 
-fn copy_to_temp(src: &Path) -> Result<PathBuf, String> {
+fn copy_to_temp(src: &Path) -> Result<(PathBuf, bool), String> {
     let meta = fs::metadata(src).map_err(|e| format!("Fant ikke .lrcat-filen: {e}"))?;
     if !meta.is_file() {
         return Err("Valgt sti er ikke en fil.".into());
@@ -80,6 +86,8 @@ fn copy_to_temp(src: &Path) -> Result<PathBuf, String> {
         return Err("Katalogen er større enn 2 GB (sikkerhetsgrense).".into());
     }
     let mut reader = fs::File::open(src).map_err(|e| format!("Kunne ikke åpne .lrcat-filen: {e}"))?;
+    let wal_src = PathBuf::from(format!("{}-wal", src.display()));
+    let has_wal_src = fs::metadata(&wal_src).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= MAX_LRCAT_BYTES / 2);
     let pid = std::process::id();
     for attempt in 0..8_u32 {
         let nanos = SystemTime::now()
@@ -100,7 +108,27 @@ fn copy_to_temp(src: &Path) -> Result<PathBuf, String> {
                     let _ = fs::remove_file(&tmp);
                     return Err(format!("Kunne ikke lage midlertidig kopi av .lrcat: {e}"));
                 }
-                return Ok(tmp);
+                let mut copied_wal = false;
+                if has_wal_src {
+                    let tmp_wal = PathBuf::from(format!("{}-wal", tmp.display()));
+                    if let Ok(mut wal_r) = fs::File::open(&wal_src) {
+                        let mut wal_opts = fs::OpenOptions::new();
+                        wal_opts.write(true).create_new(true);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            wal_opts.mode(0o600);
+                        }
+                        if let Ok(mut wal_w) = wal_opts.open(&tmp_wal) {
+                            if std::io::copy(&mut wal_r, &mut wal_w).is_ok() {
+                                copied_wal = true;
+                            } else {
+                                let _ = fs::remove_file(&tmp_wal);
+                            }
+                        }
+                    }
+                }
+                return Ok((tmp, copied_wal));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("Kunne ikke opprette midlertidig kopi av .lrcat: {e}")),
@@ -118,6 +146,57 @@ fn table_exists(conn: &Connection, name: &str) -> bool {
     .is_ok()
 }
 
+fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return false;
+    };
+    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) else {
+        return false;
+    };
+    let found = rows.flatten().any(|c| c.eq_ignore_ascii_case(column));
+    found
+}
+
+fn normalize_folder_hint(raw: &str) -> String {
+    let replaced = raw.replace('\\', "/");
+    let parts: Vec<&str> = replaced
+        .split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    parts.join("/").to_ascii_lowercase()
+}
+
+fn combine_root_and_path(root: &str, path_from_root: &str) -> String {
+    let r = normalize_folder_hint(root);
+    let p = normalize_folder_hint(path_from_root);
+    match (r.is_empty(), p.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => r,
+        (true, false) => p,
+        (false, false) => format!("{r}/{p}"),
+    }
+}
+
+fn leaf_segment(path_hint: &str) -> String {
+    path_hint
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+fn common_trailing_segments(a: &str, b: &str) -> usize {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    a.rsplit('/')
+        .zip(b.rsplit('/'))
+        .take_while(|(sa, sb)| sa == sb)
+        .count()
+}
+
 fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
     let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("Kunne ikke åpne Lightroom-katalogen: {e}"))?;
@@ -126,21 +205,49 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
     }
 
     let has_folder = table_exists(&conn, "AgLibraryFolder");
-    let sql = if has_folder {
-        "SELECT ai.id_local, af.idx_filename, COALESCE(fol.pathFromRoot, ''), ai.pick, ai.rating, COALESCE(ai.colorLabels, '') \
-         FROM Adobe_images ai \
-         JOIN AgLibraryFile af ON af.id_local = ai.rootFile \
-         LEFT JOIN AgLibraryFolder fol ON fol.id_local = af.folder"
+    let has_root_folder = has_folder
+        && table_exists(&conn, "AgLibraryRootFolder")
+        && has_column(&conn, "AgLibraryFolder", "rootFolder")
+        && has_column(&conn, "AgLibraryRootFolder", "absolutePath");
+    let has_copy_name = has_column(&conn, "Adobe_images", "copyName");
+
+    let copy_expr = if has_copy_name {
+        "CASE WHEN ai.copyName IS NOT NULL AND TRIM(ai.copyName) != '' THEN 1 ELSE 0 END"
     } else {
-        "SELECT ai.id_local, af.idx_filename, '', ai.pick, ai.rating, COALESCE(ai.colorLabels, '') \
-         FROM Adobe_images ai \
-         JOIN AgLibraryFile af ON af.id_local = ai.rootFile"
+        "0"
+    };
+
+    let sql = if has_root_folder {
+        format!(
+            "SELECT ai.id_local, af.idx_filename, COALESCE(rf.absolutePath, ''), COALESCE(fol.pathFromRoot, ''), ai.pick, ai.rating, COALESCE(ai.colorLabels, ''), {copy_expr} AS is_vc \
+             FROM Adobe_images ai \
+             JOIN AgLibraryFile af ON af.id_local = ai.rootFile \
+             LEFT JOIN AgLibraryFolder fol ON fol.id_local = af.folder \
+             LEFT JOIN AgLibraryRootFolder rf ON rf.id_local = fol.rootFolder \
+             ORDER BY is_vc ASC, ai.id_local ASC"
+        )
+    } else if has_folder {
+        format!(
+            "SELECT ai.id_local, af.idx_filename, '', COALESCE(fol.pathFromRoot, ''), ai.pick, ai.rating, COALESCE(ai.colorLabels, ''), {copy_expr} AS is_vc \
+             FROM Adobe_images ai \
+             JOIN AgLibraryFile af ON af.id_local = ai.rootFile \
+             LEFT JOIN AgLibraryFolder fol ON fol.id_local = af.folder \
+             ORDER BY is_vc ASC, ai.id_local ASC"
+        )
+    } else {
+        format!(
+            "SELECT ai.id_local, af.idx_filename, '', '', ai.pick, ai.rating, COALESCE(ai.colorLabels, ''), {copy_expr} AS is_vc \
+             FROM Adobe_images ai \
+             JOIN AgLibraryFile af ON af.id_local = ai.rootFile \
+             ORDER BY is_vc ASC, ai.id_local ASC"
+        )
     };
 
     // Fallback if idx_filename column doesn't exist in older/custom schemas: use originalFilename.
-    let mut entries_by_id: HashMap<i64, LrcatEntry> = HashMap::new();
+    let mut entries: Vec<LrcatEntry> = Vec::new();
+    let mut idx_by_id: HashMap<i64, usize> = HashMap::new();
     let alt_sql = sql.replace("af.idx_filename", "af.originalFilename");
-    let mut stmt = conn.prepare(sql).or_else(|_| conn.prepare(&alt_sql)).map_err(|e| {
+    let mut stmt = conn.prepare(&sql).or_else(|_| conn.prepare(&alt_sql)).map_err(|e| {
         format!("Kunne ikke lese bildetabellen i .lrcat: {e}")
     })?;
 
@@ -148,16 +255,18 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
         .query_map([], |r| {
             let id: i64 = r.get(0)?;
             let fname: String = r.get(1)?;
-            let folder: String = r.get(2)?;
-            let pick_raw: f64 = r.get::<_, Option<f64>>(3)?.unwrap_or(0.0);
-            let rating_raw: Option<f64> = r.get(4)?;
-            let label_raw: String = r.get(5)?;
-            Ok((id, fname, folder, pick_raw, rating_raw, label_raw))
+            let root_path: String = r.get(2)?;
+            let folder: String = r.get(3)?;
+            let pick_raw: f64 = r.get::<_, Option<f64>>(4)?.unwrap_or(0.0);
+            let rating_raw: Option<f64> = r.get(5)?;
+            let label_raw: String = r.get(6)?;
+            let is_vc: i64 = r.get(7)?;
+            Ok((id, fname, root_path, folder, pick_raw, rating_raw, label_raw, is_vc != 0))
         })
         .map_err(|e| e.to_string())?;
 
     for row in rows.flatten() {
-        let (id, fname, folder, pick_raw, rating_raw, label_raw) = row;
+        let (id, fname, root_path, folder, pick_raw, rating_raw, label_raw, is_virtual_copy) = row;
         if fname.trim().is_empty() {
             continue;
         }
@@ -172,19 +281,21 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
             .map(|v| v.round() as i64)
             .filter(|&v| (1..=5).contains(&v));
         let label = map_lr_label(&label_raw);
-        let folder_hint = folder.replace('\\', "/").trim_matches('/').to_ascii_lowercase();
-        entries_by_id.insert(
-            id,
-            LrcatEntry {
-                file_name: fname.trim().to_string(),
-                folder_hint,
-                pick,
-                rating,
-                label,
-                keywords: Vec::new(),
-                collections: Vec::new(),
-            },
-        );
+        let folder_hint = combine_root_and_path(&root_path, &folder);
+        let leaf_folder = leaf_segment(&folder_hint);
+        let pos = entries.len();
+        entries.push(LrcatEntry {
+            file_name: fname.trim().to_string(),
+            folder_hint,
+            leaf_folder,
+            is_virtual_copy,
+            pick,
+            rating,
+            label,
+            keywords: Vec::new(),
+            collections: Vec::new(),
+        });
+        idx_by_id.insert(id, pos);
     }
 
     // Keywords (AgLibraryKeywordImage + AgLibraryKeyword)
@@ -196,8 +307,8 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
         ) {
             if let Ok(krows) = kstmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
                 for (img_id, kw_raw) in krows.flatten() {
-                    if let (Some(entry), Some(kw)) = (entries_by_id.get_mut(&img_id), normalize_keyword(&kw_raw)) {
-                        entry.keywords.push(kw);
+                    if let (Some(&pos), Some(kw)) = (idx_by_id.get(&img_id), normalize_keyword(&kw_raw)) {
+                        entries[pos].keywords.push(kw);
                     }
                 }
             }
@@ -224,15 +335,15 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
                     if cid.contains("smart") || cid.contains("publish") || cid.contains("temporary") {
                         continue;
                     }
-                    if let (Some(entry), Some(col_name)) = (entries_by_id.get_mut(&img_id), normalize_name(&name_raw)) {
-                        entry.collections.push(col_name);
+                    if let (Some(&pos), Some(col_name)) = (idx_by_id.get(&img_id), normalize_name(&name_raw)) {
+                        entries[pos].collections.push(col_name);
                     }
                 }
             }
         }
     }
 
-    Ok(entries_by_id.into_values().collect())
+    Ok(entries)
 }
 
 fn load_lrcat_safely(path: &Path) -> Result<Vec<LrcatEntry>, String> {
@@ -244,12 +355,18 @@ fn load_lrcat_safely(path: &Path) -> Result<Vec<LrcatEntry>, String> {
     if ext != "lrcat" && ext != "sqlite" {
         return Err("Velg en Lightroom-katalogfil (.lrcat).".into());
     }
-    let tmp = copy_to_temp(path)?;
+    let (tmp, copied_wal) = copy_to_temp(path)?;
     let _guard = TempCatalogGuard(tmp.clone());
+    if copied_wal {
+        // Fold copied WAL frames strictly inside our temporary copy so the original catalog is untouched.
+        if let Ok(rw_conn) = Connection::open(&tmp) {
+            let _ = rw_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
     read_lrcat_entries(&tmp)
 }
 
-type LumoraFileRef = (i64, String, PathBuf);
+type LumoraFileRef = (i64, String, String, PathBuf);
 
 fn build_lumora_index(
     conn: &Connection,
@@ -266,13 +383,14 @@ fn build_lumora_index(
         let Some(fname) = abs.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        let parent_hint = Path::new(&rel)
+        let abs_parent_hint = abs
             .parent()
-            .map(|p| p.to_string_lossy().replace('\\', "/").trim_matches('/').to_ascii_lowercase())
+            .map(|p| normalize_folder_hint(&p.to_string_lossy()))
             .unwrap_or_default();
+        let leaf = leaf_segment(&abs_parent_hint);
         map.entry(fname.to_ascii_lowercase())
             .or_default()
-            .push((id, parent_hint, abs));
+            .push((id, abs_parent_hint, leaf, abs));
     }
     Ok(map)
 }
@@ -282,16 +400,35 @@ fn match_entry<'a>(
     index: &'a HashMap<String, Vec<LumoraFileRef>>,
 ) -> Option<&'a LumoraFileRef> {
     let cands = index.get(&entry.file_name.to_ascii_lowercase())?;
+    if !entry.folder_hint.is_empty() {
+        if cands.len() == 1 {
+            let cand = &cands[0];
+            if cand.1.is_empty() || common_trailing_segments(&entry.folder_hint, &cand.1) >= 1 {
+                return Some(cand);
+            }
+            return None;
+        }
+        // Multiple candidates with identical filename: pick the unique best trailing folder-segment match.
+        let mut best_score = 0usize;
+        let mut best_idx: Option<usize> = None;
+        let mut tied = false;
+        for (i, (_, p, _, _)) in cands.iter().enumerate() {
+            let score = common_trailing_segments(&entry.folder_hint, p);
+            if score > best_score {
+                best_score = score;
+                best_idx = Some(i);
+                tied = false;
+            } else if score == best_score && score > 0 {
+                tied = true;
+            }
+        }
+        if best_score >= 1 && !tied {
+            return best_idx.map(|i| &cands[i]);
+        }
+        return None;
+    }
     if cands.len() == 1 {
         return Some(&cands[0]);
-    }
-    if !entry.folder_hint.is_empty() {
-        if let Some(hit) = cands
-            .iter()
-            .find(|(_, p, _)| !p.is_empty() && (entry.folder_hint.ends_with(p.as_str()) || p.ends_with(entry.folder_hint.as_str())))
-        {
-            return Some(hit);
-        }
     }
     None
 }
@@ -324,8 +461,12 @@ pub async fn scan_lightroom_lrcat(
         collections_count: 0,
     };
     let mut col_names = HashSet::new();
+    let mut matched_ids = HashSet::new();
     for e in &entries {
-        if match_entry(e, &index).is_none() {
+        let Some((file_id, _p, _leaf, _abs)) = match_entry(e, &index) else {
+            continue;
+        };
+        if !matched_ids.insert(*file_id) {
             continue;
         }
         summary.matched_images += 1;
@@ -378,13 +519,16 @@ pub async fn import_lightroom_lrcat(
     let ts = now_unix();
     let mut col_cache: HashMap<String, i64> = HashMap::new();
 
+    let mut matched_ids = HashSet::new();
     for e in entries {
-        let Some((file_id, _hint, abs_path)) = match_entry(&e, &index) else {
+        let Some((file_id, _hint, _leaf, abs_path)) = match_entry(&e, &index) else {
             continue;
         };
-        res.matched_images += 1;
+        if matched_ids.insert(*file_id) {
+            res.matched_images += 1;
+        }
 
-        if import_flags && (e.pick != 0 || e.rating.is_some() || e.label.is_some()) {
+        if import_flags && !e.is_virtual_copy && (e.pick != 0 || e.rating.is_some() || e.label.is_some()) {
             if let Ok(cur) = marks::get_marks(&conn, *file_id) {
                 let mut next = cur.unwrap_or_default();
                 let mut changed = false;
@@ -517,5 +661,54 @@ mod tests {
         assert_eq!(b.pick, -1);
         assert_eq!(b.rating, None);
         assert_eq!(b.label.as_deref(), Some("red"));
+    }
+
+    #[test]
+    fn joins_root_folder_prevents_false_cross_folder_match_and_prefers_master_copy() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let tmp = std::env::temp_dir().join(format!("kr-lrcat-edge-{}-{nanos}.lrcat", std::process::id()));
+        {
+            let conn = Connection::open(&tmp).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, absolutePath TEXT);
+                 CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, rootFolder INTEGER, pathFromRoot TEXT);
+                 CREATE TABLE AgLibraryFile (id_local INTEGER PRIMARY KEY, idx_filename TEXT, folder INTEGER);
+                 CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, rootFile INTEGER, copyName TEXT, pick REAL, rating REAL, colorLabels TEXT);
+                 INSERT INTO AgLibraryRootFolder VALUES (1, '/home/knut/Bilder/2026/Lofoten');
+                 INSERT INTO AgLibraryFolder VALUES (10, 1, '');
+                 INSERT INTO AgLibraryFile VALUES (100, 'IMG_0001.CR2', 10);
+                 INSERT INTO Adobe_images VALUES (200, 100, 'Copy 1', -1.0, 1.0, 'Red');
+                 INSERT INTO Adobe_images VALUES (201, 100, NULL, 1.0, 5.0, 'Green');",
+            )
+            .unwrap();
+        }
+        let entries = load_lrcat_safely(&tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(entries.len(), 2);
+        // Master row (copyName = NULL) must be ordered before virtual copy even with higher id_local.
+        assert!(!entries[0].is_virtual_copy);
+        assert_eq!(entries[0].rating, Some(5));
+        assert!(entries[1].is_virtual_copy);
+        assert_eq!(entries[0].folder_hint, "home/knut/bilder/2026/lofoten");
+        assert_eq!(entries[0].leaf_folder, "lofoten");
+
+        // Verify matching against Skimre index
+        let mut index: HashMap<String, Vec<LumoraFileRef>> = HashMap::new();
+        index.insert(
+            "img_0001.cr2".into(),
+            vec![(1, "other/2025/fest".into(), "fest".into(), PathBuf::from("/other/2025/fest/IMG_0001.CR2"))],
+        );
+        assert!(match_entry(&entries[0], &index).is_none(), "single filename in different folder must not false-match");
+
+        // Segment-boundary check: '12026/lofoten' vs '2026/lofoten'
+        index.insert(
+            "img_0001.cr2".into(),
+            vec![
+                (1, "disk/12026/lofoten".into(), "lofoten".into(), PathBuf::from("/disk/12026/lofoten/IMG_0001.CR2")),
+                (2, "mnt/bilder/2026/lofoten".into(), "lofoten".into(), PathBuf::from("/mnt/bilder/2026/lofoten/IMG_0001.CR2")),
+            ],
+        );
+        let hit = match_entry(&entries[0], &index).expect("exact segment suffix match");
+        assert_eq!(hit.0, 2);
     }
 }

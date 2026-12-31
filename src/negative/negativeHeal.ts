@@ -2,11 +2,12 @@
 // Hvert punkt/strøk lagres normalisert i kildens koordinater (0..1), så det fungerer
 // likt ved rotasjon, beskjæring, forhåndsvisning og full PNG-eksport.
 // Støtter:
-//   - 'heal':  kornvennlig ring-heal (punkt eller vinkelrett langs ripe/hår)
-//   - 'clone': direkte pikselkopi fra valgt kilde (sx, sy)
-//   - 'patch': tekstur fra kilde (sx, sy), lys-/fargetilpasset til målets omgivelser
+//   - 'heal':   kornvennlig ring-heal (punkt eller vinkelrett langs ripe/hår)
+//   - 'clone':  direkte pikselkopi fra valgt kilde (sx, sy)
+//   - 'patch':  tekstur fra kilde (sx, sy), lys-/fargetilpasset til målets omgivelser
+//   - 'redeye': demper blits-rødt i pupill til mørk nøytral pupilltone, skåner gjenskinn/hud
 
-export type HealMode = 'heal' | 'clone' | 'patch';
+export type HealMode = 'heal' | 'clone' | 'patch' | 'redeye';
 
 export interface HealSpot {
   x: number;
@@ -48,7 +49,7 @@ export function sanitizeHealSpots(input: unknown): HealSpot[] {
       spot.x2 = clamp(o.x2, 0, 1);
       spot.y2 = clamp(o.y2, 0, 1);
     }
-    if (o.mode === 'clone' || o.mode === 'patch') spot.mode = o.mode;
+    if (o.mode === 'clone' || o.mode === 'patch' || o.mode === 'redeye') spot.mode = o.mode;
     if (typeof o.sx === 'number' && typeof o.sy === 'number' && Number.isFinite(o.sx) && Number.isFinite(o.sy)) {
       spot.sx = clamp(o.sx, 0, 1);
       spot.sy = clamp(o.sy, 0, 1);
@@ -144,8 +145,13 @@ function sampleRingMedian(
   return [medianChannel(samplesR), medianChannel(samplesG), medianChannel(samplesB)];
 }
 
+const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  const u = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return u * u * (3 - 2 * u);
+};
+
 /**
- * Kornvennlig retusjering for Negativ: heal (auto-ring / ripe), clone og patch (teksturkopi).
+ * Kornvennlig retusjering for Negativ: heal (auto-ring / ripe), clone, patch og fjerning av røde øyne.
  */
 export function applyHealSpots(image: ImageData, spots: readonly HealSpot[]): ImageData {
   if (spots.length === 0) return image;
@@ -185,8 +191,10 @@ export function applyHealSpots(image: ImageData, spots: readonly HealSpot[]): Im
     const y1 = Math.min(h - 1, Math.ceil(Math.max(ay, by) + r));
     const rSq = r * r;
 
-    // For ren punkt-heal eller patch kan vi beregne medianén én gang for høy hastighet.
-    const pointMed = !isLine ? sampleRingMedian(out, w, h, ax, ay, r, false, 1, 0) : null;
+    // For ren punkt-heal eller patch kan vi beregne medianen én gang for høy hastighet.
+    const pointMed = !isLine && (mode === 'heal' || (mode === 'patch' && hasSrc))
+      ? sampleRingMedian(out, w, h, ax, ay, r, false, 1, 0)
+      : null;
     const srcPointMed = !isLine && mode === 'patch' && hasSrc
       ? sampleRingMedian(src, w, h, ax + offX, ay + offY, r, false, 1, 0)
       : null;
@@ -194,10 +202,10 @@ export function applyHealSpots(image: ImageData, spots: readonly HealSpot[]): Im
     if (!isLine && mode === 'heal' && !pointMed) continue;
 
     // For linjestrøk (riper): sample i noen få steg langs linja og interpoler.
-    const lineSamples = isLine ? 5 : 0;
+    const lineSamples = isLine && (mode === 'heal' || (mode === 'patch' && hasSrc)) ? 5 : 0;
     const lineMeds: Array<[number, number, number] | null> = [];
     const lineSrcMeds: Array<[number, number, number] | null> = [];
-    if (isLine && mode !== 'clone') {
+    if (lineSamples > 0) {
       for (let k = 0; k < lineSamples; k++) {
         const u = k / (lineSamples - 1);
         const cx = ax + bax * u;
@@ -229,6 +237,36 @@ export function applyHealSpots(image: ImageData, spots: readonly HealSpot[]): Im
         let fillR: number;
         let fillG: number;
         let fillB: number;
+
+        if (mode === 'redeye') {
+          const pr = out[i]! / 255;
+          const pg = out[i + 1]! / 255;
+          const pb = out[i + 2]! / 255;
+          const bgAvg = 0.5 * (pg + pb);
+          const bgMax = Math.max(pg, pb);
+          const ratio = pr / Math.max(bgAvg, 0.008);
+          const gRatio = pr / Math.max(pg, 0.008);
+          const excess = (pr - bgMax) / Math.max(pr, 0.02);
+          const neutralGb = 1 - smoothstep(0.14, 0.34, Math.max(0, pg - pb) / Math.max(pr - pb, 0.02));
+          const minCh = Math.min(pr, pg, pb);
+          const catchlightGuard = 1 - smoothstep(0.72, 0.92, minCh);
+          const redMask =
+            smoothstep(1.38, 2.05, ratio) *
+            smoothstep(1.28, 1.85, gRatio) *
+            smoothstep(0.16, 0.40, excess) *
+            (0.25 + 0.75 * neutralGb) *
+            catchlightGuard;
+          if (redMask <= 1e-4) continue;
+          const effAlpha = alpha * redMask;
+          const invRed = 1 - effAlpha;
+          const gVal = out[i + 1]!;
+          const bVal = out[i + 2]!;
+          const pupilLum = Math.min(gVal, bVal) * 0.55 + (gVal + bVal) * 0.14;
+          out[i] = Math.round(out[i]! * invRed + pupilLum * 0.94 * effAlpha);
+          out[i + 1] = Math.round(gVal * invRed + Math.min(gVal, pupilLum * 1.06) * effAlpha);
+          out[i + 2] = Math.round(bVal * invRed + Math.min(bVal, pupilLum * 1.06) * effAlpha);
+          continue;
+        }
 
         if (mode === 'clone' && hasSrc) {
           const sx = Math.min(w - 1, Math.max(0, Math.round(x + offX)));

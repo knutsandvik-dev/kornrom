@@ -112,9 +112,10 @@ const isValidPositiveRgb = (
       Number.isFinite(rgb[0]) &&
       Number.isFinite(rgb[1]) &&
       Number.isFinite(rgb[2]) &&
-      rgb[0] > EPS &&
-      rgb[1] > EPS &&
-      rgb[2] > EPS,
+      rgb[0] >= 0 &&
+      rgb[1] >= 0 &&
+      rgb[2] >= 0 &&
+      Math.max(rgb[0], rgb[1], rgb[2]) > EPS,
   );
 
 export function linearToSrgbByte(lin: number): number {
@@ -244,10 +245,10 @@ export function sampleLinearPatch(
       const rv = data[k]!;
       const gv = data[k + 1]!;
       const bv = data[k + 2]!;
-      if (Number.isFinite(rv) && Number.isFinite(gv) && Number.isFinite(bv) && rv > EPS && gv > EPS && bv > EPS) {
-        ch[0].push(rv);
-        ch[1].push(gv);
-        ch[2].push(bv);
+      if (Number.isFinite(rv) && Number.isFinite(gv) && Number.isFinite(bv) && rv >= 0 && gv >= 0 && bv >= 0 && Math.max(rv, gv, bv) > EPS) {
+        ch[0].push(Math.max(EPS, rv));
+        ch[1].push(Math.max(EPS, gv));
+        ch[2].push(Math.max(EPS, bv));
       }
     }
   }
@@ -260,7 +261,8 @@ export function sampleLinearPatch(
     medRgb[c] = percentile(s, 0.5);
     const p10 = Math.max(EPS, percentile(s, 0.1));
     const p90 = Math.max(p10, percentile(s, 0.9));
-    const spread = Math.log(p90 / p10) * INV_LN10;
+    // Floor denominator with 0.002 linear so zero-collapsed Blue (DSCF0134 orange mask) doesn't spike log spread.
+    const spread = Math.log((p90 + 0.002) / (p10 + 0.002)) * INV_LN10;
     if (spread > maxSpreadD) maxSpreadD = spread;
   }
   return { rgb: medRgb, spreadD: maxSpreadD, validCount: ch[0].length };
@@ -339,8 +341,8 @@ export function estimateFilmBaseFromRebate(
   const minDim = Math.min(width, height);
   // Adaptive patch radius keeps 7x7 inside narrow ~18-25 px 35mm rebate windows at ~640 px preview
   // and 9x9 on full-size scans without grazing plastic carrier bevels or sprocket edges.
-  const radius = opts.patchRadius ?? Math.max(2, Math.min(4, Math.round(minDim / 150)));
-  const pad = radius + 1;
+  const radius = opts.patchRadius ?? Math.max(2, Math.min(3, Math.round(minDim / 220)));
+  const pad = Math.max(2, radius);
   const maxPatchSpreadD = opts.maxPatchSpreadD ?? 0.075;
   const maxClusterDeltaD = opts.maxClusterDeltaD ?? 0.07;
   // Estimate interior p85 luma so dark plastic holder flare (~0.008–0.018 linear) is never mistyped as "clear" film base.
@@ -355,7 +357,12 @@ export function estimateFilmBaseFromRebate(
     for (let yy = iy0; yy < iy1; yy += stepI) {
       for (let xx = ix0; xx < ix1; xx += stepI) {
         const k = (yy * width + xx) * 3;
-        const l = luma709(lin.data[k]!, lin.data[k + 1]!, lin.data[k + 2]!);
+        const r = lin.data[k]!, g = lin.data[k + 1]!, b = lin.data[k + 2]!;
+        const minC = Math.min(r, g, b);
+        const maxC = Math.max(r, g, b);
+        const sat = maxC > EPS ? (maxC - minC) / maxC : 0;
+        if ((minC > 0.85 && sat < 0.16) || (r > 0.88 && g > 0.80)) continue;
+        const l = opts.forceMode === 'slide' ? luma709(r, g, b) : maxC;
         if (Number.isFinite(l) && l > EPS) lumSamples.push(l);
       }
     }
@@ -367,7 +374,7 @@ export function estimateFilmBaseFromRebate(
   const hasExplicitMinLuma = typeof opts.minValidLuma === 'number' && Number.isFinite(opts.minValidLuma);
   const minValidLuma = hasExplicitMinLuma
     ? opts.minValidLuma!
-    : Math.max(0.02, interiorLumaHigh * 0.16);
+    : Math.max(0.02, interiorLumaHigh * (opts.forceMode === 'slide' ? 0.16 : 0.45));
   const maxSideAgreementD = opts.maxSideAgreementD ?? 0.08;
   const illRef = isValidPositiveRgb(opts.illuminantRef) ? opts.illuminantRef : null;
   const illLuma = illRef ? luma709(illRef[0], illRef[1], illRef[2]) : null;
@@ -442,7 +449,7 @@ export function estimateFilmBaseFromRebate(
   const sides: PatchSample[][] = [[], [], [], []]; // top, bottom, left, right
   let sprocketRejected = 0;
 
-  const step = Math.max(3, Math.round(minDim * 0.012));
+  const step = Math.max(2, Math.min(5, Math.round(minDim * 0.006)));
   const maxReachTB = Math.max(pad * 2, Math.min(height * 0.44, boxH * 0.48 + height * 0.14));
   const maxReachLR = Math.max(pad * 2, Math.min(width * 0.34, boxW * 0.34));
   const fracs = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80];
@@ -470,9 +477,11 @@ export function estimateFilmBaseFromRebate(
       const p = sampleLinearPatch(lin, px, py, radius);
       if (!p) continue;
       const lum = luma709(p.rgb[0], p.rgb[1], p.rgb[2]);
+      const pMax = Math.max(p.rgb[0], p.rgb[1], p.rgb[2]);
+      const sampleLevel = hasExplicitMinLuma || opts.forceMode === 'slide' ? lum : pMax;
 
-      // Skip pitch-black plastic carrier bars / scanner bed.
-      if (lum < minValidLuma) {
+      // Skip pitch-black plastic carrier bars, scanner bed, and dark opaque paper backgrounds.
+      if (sampleLevel < minValidLuma) {
         if (foundBright) {
           darkAfterBright++;
           // Stop after crossing the outer dark edge past the first rebate window
@@ -485,10 +494,22 @@ export function estimateFilmBaseFromRebate(
       darkAfterBright = 0;
       foundBright = true;
 
-      // Reject pure bare-backlight sprocket holes when empty-light reference is known.
+      // Reject pure bare-backlight sprocket holes when empty-light reference is known, or obvious
+      // neutral/warm-halogen backlight spill (min > 0.85 low-sat, or r > 0.88 & g > 0.80) when scanning color negatives.
       if (illLuma !== null && lum > illLuma * 0.92) {
         sprocketRejected++;
         continue;
+      }
+      if (opts.forceMode !== 'slide' && opts.forceMode !== 'bw') {
+        const minC = Math.min(p.rgb[0], p.rgb[1], p.rgb[2]);
+        const maxC = Math.max(p.rgb[0], p.rgb[1], p.rgb[2]);
+        const sat = maxC > EPS ? (maxC - minC) / maxC : 0;
+        const isNeutralSpill = minC > 0.85 && lum > 0.86 && sat < 0.16;
+        const isWarmBacklightSpill = p.rgb[0] > 0.88 && p.rgb[1] > 0.80 && lum > 0.78;
+        if ((isNeutralSpill || isWarmBacklightSpill) && (interiorLumaHigh <= 0 || lum > interiorLumaHigh * 1.35)) {
+          sprocketRejected++;
+          continue;
+        }
       }
 
       // Reject textured edges (plastic bevels, emulsion text, frame borders, scene detail).
@@ -602,6 +623,15 @@ export function estimateFilmBaseFromRebate(
     : bestGroup.length >= 2
       ? 'rebate-multi-side'
       : 'rebate-single-side';
+
+  const hasExplicitSpread = typeof opts.maxPatchSpreadD === 'number' && Number.isFinite(opts.maxPatchSpreadD);
+  if (
+    opts.forceMode !== 'slide' &&
+    !hasExplicitSpread &&
+    (spreadD > 0.068 || (bestGroup.length >= 2 && spreadD > 0.045 && sideAgreementD > maxSideAgreementD * 0.85))
+  ) {
+    return emptyEvidence(['BASE_SPREAD_HIGH', 'NO_BASE'], opts, sprocketRejected);
+  }
 
   const { baseClass, relativeDensity, illuminantSeparated } = classifyFilmBase(chosenRgb, opts);
   const reasons: BaseReviewReason[] = [];

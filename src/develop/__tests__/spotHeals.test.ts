@@ -4,6 +4,7 @@ import {
   cloneSpotHeals,
   distanceToSpotHeal,
   sanitizeSpotHeals,
+  spotHealMode,
   spotHealsEqual,
 } from "../spotHeals";
 
@@ -46,5 +47,15 @@ describe("spotHeals", () => {
     expect(distanceToSpotHeal(stroke, 0.4, 0.5)).toBeCloseTo(0, 5);
     expect(distanceToSpotHeal(stroke, 0.4, 0.53)).toBeCloseTo(0.03, 5);
     expect(distanceToSpotHeal(stroke, 0.1, 0.5)).toBeCloseTo(0.1, 5);
+  });
+
+  it("preserves redeye mode in sanitize, clone and equality checks", () => {
+    const out = sanitizeSpotHeals([{ x: 0.42, y: 0.31, r: 0.012, mode: "redeye" }]);
+    expect(out).toEqual([{ x: 0.42, y: 0.31, r: 0.012, mode: "redeye" }]);
+    expect(spotHealMode(out[0]!)).toBe("redeye");
+    const cloned = cloneSpotHeals(out);
+    expect(spotHealsEqual(out, cloned)).toBe(true);
+    cloned[0]!.mode = "heal";
+    expect(spotHealsEqual(out, cloned)).toBe(false);
   });
 });

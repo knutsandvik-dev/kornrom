@@ -1,5 +1,7 @@
 .kr-negative-crop { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 0; }
-.kr-negative-crop input { width:120px; accent-color:var(--accent, #c9a26b); }
+.kr-negative-crop input[type="range"] { width:110px; accent-color:var(--accent, #c9a26b); }
+.kr-negative-inset { display:flex; align-items:center; gap:6px; width:100%; font-size:12px; color:var(--muted, #b5b5b5); }
+.kr-negative-inset input[type="number"] { width:56px; padding:2px 6px; font-size:12px; text-align:right; }
 .kr-negative-crop output, .kr-negative-crop span { color:var(--muted, #969696); font-size:12px; }
 .kr-negative-crop-aspect { display:flex; align-items:center; gap:6px; width:100%; margin-top:2px; }
 .kr-negative-crop-aspect select { flex:1 1 auto; min-width:0; font-size:12px; }

@@ -1,9 +1,10 @@
 // Lineært retusjeringspass (WebGL2): støv, flekker, hår og riper.
 // Kjører før detalj/WB/tonekurve slik at reparerte områder automatisk får samme farge, lys og korn.
-// Støtter tre moduser pakket i to vec4[64]-uniformer (128 slots — trygt innenfor WebGL2-grensen):
-//   0 = heal  (auto-ring / vinkelrett langs linjestrøk)
-//   1 = clone (direkte kopi fra valgt kilde (sx, sy))
-//   2 = patch (tekstur fra kilde (sx, sy), farge-/lystilpasset til målets omgivelser)
+// Støtter fire moduser pakket i to vec4[64]-uniformer (128 slots — trygt innenfor WebGL2-grensen):
+//   0 = heal   (auto-ring / vinkelrett langs linjestrøk)
+//   1 = clone  (direkte kopi fra valgt kilde (sx, sy))
+//   2 = patch  (tekstur fra kilde (sx, sy), farge-/lystilpasset til målets omgivelser)
+//   3 = redeye (demper blits-rødt i pupill til mørk nøytral pupilltone, skåner gjenskinn/hud)
 import type { DevelopSettings } from "../../develop/settings";
 import {
   DEFAULT_SPOT_FEATHER,
@@ -109,31 +110,53 @@ vec3 pass_spotHeal(vec3 c) {
       vec2 tang = isLine ? normalize(ba) : vec2(1.0, 0.0);
       vec2 perp = vec2(-tang.y, tang.x);
 
-      vec3 fill;
-      if (modeCode >= 0.5 && srcMeta.x >= 0.0 && srcMeta.y >= 0.0) {
-        vec2 srcAnchorPx = srcMeta.xy * uTexSize;
-        vec2 offsetPx = srcAnchorPx - a;
-        vec2 samplePx = gSrcPx + offsetPx;
-        vec3 srcCol = _spotHealSample(samplePx);
-        if (modeCode >= 1.5) {
-          // Patch / Texture Heal: overfør høyfrekvent tekstur fra kilde, tilpass lavfrekvent farge/lys til mål.
-          vec2 srcCenterPx = centerPx + offsetPx;
-          vec3 dstRing = _spotRingAvg(centerPx, radPx, isLine, tang, perp);
-          vec3 srcRing = _spotRingAvg(srcCenterPx, radPx, isLine, tang, perp);
-          // Lineær eksponering/fargetilpasning (forhold med trygg klemme).
-          vec3 ratio = clamp((dstRing + vec3(0.015)) / (srcRing + vec3(0.015)), vec3(0.35), vec3(2.8));
-          fill = max(vec3(0.0), srcCol * ratio);
-        } else {
-          // Ren Klone.
-          fill = srcCol;
-        }
-      } else {
-        fill = _spotRingAvg(centerPx, radPx, isLine, tang, perp);
-      }
-
       float innerFrac = mix(0.96, 0.05, feather);
       float mask = smoothstep(radPx, radPx * innerFrac, dist) * opacity;
-      c = mix(c, fill, mask);
+
+      if (modeCode >= 2.5) {
+        // Fjerning av røde øyne i lineært RGB-rom: vurderer perseptuelt rødfargeoverskudd
+        // slik at hvite øyegjenskinn (catchlights), brun iris og varm hudtone rundt øyet skånes.
+        vec3 lin = max(c, vec3(0.0));
+        vec3 p = pow(min(lin, vec3(4.0)), vec3(0.4545));
+        float bgAvg = 0.5 * (p.g + p.b);
+        float bgMax = max(p.g, p.b);
+        float ratio = p.r / max(bgAvg, 0.008);
+        float gRatio = p.r / max(p.g, 0.008);
+        float excess = (p.r - bgMax) / max(p.r, 0.02);
+        float neutralGb = 1.0 - smoothstep(0.14, 0.34, max(0.0, p.g - p.b) / max(p.r - p.b, 0.02));
+        float catchlightGuard = 1.0 - smoothstep(0.72, 0.92, min(p.r, min(p.g, p.b)));
+        float redMask = smoothstep(1.38, 2.05, ratio)
+                      * smoothstep(1.28, 1.85, gRatio)
+                      * smoothstep(0.16, 0.40, excess)
+                      * mix(0.25, 1.0, neutralGb)
+                      * catchlightGuard;
+        float pupilLum = min(lin.g, lin.b) * 0.55 + (lin.g + lin.b) * 0.14;
+        vec3 fixedCol = vec3(pupilLum * 0.94, min(lin.g, pupilLum * 1.06), min(lin.b, pupilLum * 1.06));
+        c = mix(c, fixedCol, mask * redMask);
+      } else {
+        vec3 fill;
+        if (modeCode >= 0.5 && srcMeta.x >= 0.0 && srcMeta.y >= 0.0) {
+          vec2 srcAnchorPx = srcMeta.xy * uTexSize;
+          vec2 offsetPx = srcAnchorPx - a;
+          vec2 samplePx = gSrcPx + offsetPx;
+          vec3 srcCol = _spotHealSample(samplePx);
+          if (modeCode >= 1.5) {
+            // Patch / Texture Heal: overfør høyfrekvent tekstur fra kilde, tilpass lavfrekvent farge/lys til mål.
+            vec2 srcCenterPx = centerPx + offsetPx;
+            vec3 dstRing = _spotRingAvg(centerPx, radPx, isLine, tang, perp);
+            vec3 srcRing = _spotRingAvg(srcCenterPx, radPx, isLine, tang, perp);
+            // Lineær eksponering/fargetilpasning (forhold med trygg klemme).
+            vec3 ratio = clamp((dstRing + vec3(0.015)) / (srcRing + vec3(0.015)), vec3(0.35), vec3(2.8));
+            fill = max(vec3(0.0), srcCol * ratio);
+          } else {
+            // Ren Klone.
+            fill = srcCol;
+          }
+        } else {
+          fill = _spotRingAvg(centerPx, radPx, isLine, tang, perp);
+        }
+        c = mix(c, fill, mask);
+      }
     }
   }
   return c;
@@ -146,8 +169,8 @@ vec3 pass_spotHeal(vec3 c) {
     for (let i = 0; i < n; i++) {
       const s = spots[i]!;
       const mode = spotHealMode(s);
-      const modeCode = mode === "clone" ? 1 : mode === "patch" ? 2 : 0;
-      const hasSrc = mode !== "heal" && s.sx !== undefined && s.sy !== undefined;
+      const modeCode = mode === "clone" ? 1 : mode === "patch" ? 2 : mode === "redeye" ? 3 : 0;
+      const hasSrc = (mode === "clone" || mode === "patch") && s.sx !== undefined && s.sy !== undefined;
       segBuf[i * 4] = s.x;
       segBuf[i * 4 + 1] = s.y;
       segBuf[i * 4 + 2] = s.x2 ?? s.x;

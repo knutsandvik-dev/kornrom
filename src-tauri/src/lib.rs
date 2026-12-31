@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 pub mod app_config;
@@ -179,6 +179,89 @@ fn load_demo_negative() -> tauri::ipc::Response {
     tauri::ipc::Response::new(DEMO_NEGATIVE_BYTES.to_vec())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestSampleMeta {
+    pub id: String,
+    pub category: String,
+    pub recommended_mode: String,
+    pub file: String,
+    pub title_nb: String,
+    pub title_en: String,
+    pub process: String,
+    pub author: String,
+    pub license: String,
+    pub source_url: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+fn is_valid_test_sample_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn resolve_test_samples_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let bundled = res_dir.join("assets").join("test-samples");
+        if bundled.join("manifest.json").is_file() {
+            return Ok(bundled);
+        }
+    }
+    let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("test-samples");
+    if dev.join("manifest.json").is_file() {
+        return Ok(dev);
+    }
+    Err("Test samples directory not found.".to_string())
+}
+
+fn load_test_sample_manifest_from_dir(dir: &std::path::Path) -> Result<Vec<TestSampleMeta>, String> {
+    let manifest_path = dir.join("manifest.json");
+    let raw = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Failed to read test samples manifest: {e}"))?;
+    serde_json::from_str::<Vec<TestSampleMeta>>(&raw)
+        .map_err(|e| format!("Invalid test samples manifest: {e}"))
+}
+
+fn read_test_sample_bytes_from_dir(dir: &std::path::Path, id: &str) -> Result<Vec<u8>, String> {
+    if !is_valid_test_sample_id(id) {
+        return Err("Invalid test sample id.".to_string());
+    }
+    let entries = load_test_sample_manifest_from_dir(dir)?;
+    let entry = entries
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| format!("Unknown test sample id: {id}"))?;
+    if entry.file.is_empty()
+        || entry.file.contains('/')
+        || entry.file.contains('\\')
+        || entry.file.contains("..")
+    {
+        return Err("Invalid test sample file entry.".to_string());
+    }
+    std::fs::read(dir.join(&entry.file))
+        .map_err(|e| format!("Could not read test sample file: {e}"))
+}
+
+#[tauri::command]
+fn list_bundled_test_samples(app: tauri::AppHandle) -> Result<Vec<TestSampleMeta>, String> {
+    let dir = resolve_test_samples_dir(&app)?;
+    load_test_sample_manifest_from_dir(&dir)
+}
+
+#[tauri::command]
+fn load_bundled_test_sample(app: tauri::AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
+    let dir = resolve_test_samples_dir(&app)?;
+    let bytes = read_test_sample_bytes_from_dir(&dir, &id)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 fn take_pending_open_negative(state: tauri::State<'_, ExternalNegativeState>) -> Option<String> {
     state.pending.lock().ok().and_then(|mut g| g.take())
@@ -296,6 +379,19 @@ mod launch_tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(format!("{}-wal", path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+
+    #[test]
+    fn bundled_test_samples_manifest_and_reader_validate_ids() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("test-samples");
+        let list = load_test_sample_manifest_from_dir(&dir).unwrap();
+        assert_eq!(list.len(), 24);
+        assert!(read_test_sample_bytes_from_dir(&dir, "../Cargo.toml").is_err());
+        assert!(read_test_sample_bytes_from_dir(&dir, "nonexistent_id").is_err());
+        let first = read_test_sample_bytes_from_dir(&dir, &list[0].id).unwrap();
+        assert!(!first.is_empty());
     }
 
     #[test]
@@ -421,6 +517,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             load_demo_negative,
+            list_bundled_test_samples,
+            load_bundled_test_sample,
             take_pending_open_negative,
             read_external_negative_file,
             print_pdf::export_print_layout_pdf,

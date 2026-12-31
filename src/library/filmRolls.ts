@@ -9,7 +9,7 @@ import { intlLocale, t } from "../i18n";
 import { openNegativeConverter, openNegativeConverterFromArw } from "../negative/negativeConverter";
 import { inferColorModeFromRoll } from "../negative/negativeRollMode";
 import { FILM_STOCK_CATALOG } from "../negative/filmStocks";
-import { setNegativeRoll } from "../negative/negativeRoll";
+import { isRollCandidateFileName, setNegativeRoll } from "../negative/negativeRoll";
 import { showContextMenu } from "./contextMenu";
 import { bindSkimreFileDropTarget } from "./dndHelpers";
 
@@ -458,7 +458,9 @@ export class FilmRollsPanel {
         metaParts.join(" · "),
       );
       const initialMode = inferColorModeFromRoll(roll.devMethod, roll.filmStock) ?? undefined;
-      const firstRaw = files.find((f) => /\.(arw|cr2|cr3|nef|nrw|raf|dng|orf|rw2|pef|srw)$/i.test(f.fileName));
+      const firstRaw = files.find((f) => /\.(arw|cr2|cr3|nef|nrw|raf|dng|orf|rw2|pef|srw)$/i.test(f.fileName))
+        ?? files.find((f) => isRollCandidateFileName(f.fileName))
+        ?? files[0];
       if (firstRaw) openNegativeConverterFromArw(firstRaw.id, firstRaw.fileName, { initialMode });
       else openNegativeConverter(undefined, { initialMode });
     } catch (err) {

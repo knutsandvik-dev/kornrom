@@ -5,7 +5,7 @@
 //   - "patch": kopierer tekstur fra kildepunkt (sx, sy), tilpasset lokalt lys/farge rundt målet
 // Koordinater er normalisert (0–1) i kildebildet, slik at de følger beskjæring, rotasjon og eksport.
 
-export type SpotHealMode = "heal" | "clone" | "patch";
+export type SpotHealMode = "heal" | "clone" | "patch" | "redeye";
 
 export interface SpotHeal {
   x: number;
@@ -34,7 +34,7 @@ const round4 = (v: number): number => Math.round(v * 1e4) / 1e4;
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 export function spotHealMode(s: SpotHeal): SpotHealMode {
-  return s.mode === "clone" || s.mode === "patch" ? s.mode : "heal";
+  return s.mode === "clone" || s.mode === "patch" || s.mode === "redeye" ? s.mode : "heal";
 }
 
 export function cloneSpotHeals(spots: readonly SpotHeal[] | undefined): SpotHeal[] {
@@ -92,7 +92,7 @@ export function sanitizeSpotHeals(input: unknown): SpotHeal[] {
       spot.x2 = round4(clamp(o.x2, 0, 1));
       spot.y2 = round4(clamp(o.y2, 0, 1));
     }
-    if (o.mode === "clone" || o.mode === "patch") {
+    if (o.mode === "clone" || o.mode === "patch" || o.mode === "redeye") {
       spot.mode = o.mode;
     }
     if (typeof o.sx === "number" && typeof o.sy === "number" && Number.isFinite(o.sx) && Number.isFinite(o.sy)) {

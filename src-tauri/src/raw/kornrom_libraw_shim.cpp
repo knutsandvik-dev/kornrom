@@ -201,16 +201,25 @@ int kr_process(void *p, const KrDecodeParams *params, KrImageInfo *out) {
     try {
         libraw_output_params_t &o = ctx->lr.imgdata.params;
         if (params->white_balance == 2) {
-            // Ingen kamera-/auto-WB: låst enhetsvekt hindrer fargehopp mellom negativer på samme rull.
+            // Fast kameraspesifikk D65/dagslysbalanse (pre_mul): ingen bilde-til-bilde AWB-hopp på rullen,
+            // men bevarer sensorbalanse så sRGB rgb_cam ikke nuller ut blå-/rødkanal til 0.0.
             o.use_camera_wb = 0;
             o.use_auto_wb = 0;
-            o.user_mul[0] = 1.0f;
-            o.user_mul[1] = 1.0f;
-            o.user_mul[2] = 1.0f;
-            o.user_mul[3] = 1.0f;
+            const libraw_colordata_t &col = ctx->lr.imgdata.color;
+            if (col.pre_mul[0] > 0.0f && col.pre_mul[1] > 0.0f && col.pre_mul[2] > 0.0f) {
+                o.user_mul[0] = col.pre_mul[0];
+                o.user_mul[1] = col.pre_mul[1];
+                o.user_mul[2] = col.pre_mul[2];
+                o.user_mul[3] = col.pre_mul[3] > 0.0f ? col.pre_mul[3] : col.pre_mul[1];
+            } else {
+                o.user_mul[0] = 0.0f;
+                o.user_mul[1] = 0.0f;
+                o.user_mul[2] = 0.0f;
+                o.user_mul[3] = 0.0f;
+            }
             // Hindre bildespesifikk auto-nedskalering av hvittpunkt på negativer.
             o.adjust_maximum_thr = 0.0f;
-            ctx->lr.imgdata.rawparams.options &= ~LIBRAW_RAWOPTIONS_CAMERAWB_FALLBACK_TO_DAYLIGHT;
+            ctx->lr.imgdata.rawparams.options |= LIBRAW_RAWOPTIONS_CAMERAWB_FALLBACK_TO_DAYLIGHT;
         } else {
             o.use_camera_wb = params->white_balance == 0 ? 1 : 0;
             o.use_auto_wb = params->white_balance == 1 ? 1 : 0;

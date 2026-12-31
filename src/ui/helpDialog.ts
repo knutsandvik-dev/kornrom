@@ -5,6 +5,7 @@ import { t, getLocale, type I18nKey } from "../i18n";
 import { registerHelpDialog, requestOpenOnboardingTour } from "./tourBus";
 import { openShortcutHelp } from "./shortcutHelp";
 import { dismissUpdateTag, getCachedUpdate, getUpdateError, isCheckingUpdates, onUpdateStateChange, runUpdateCheck } from "./updateNotifier";
+import { BUNDLED_TEST_SAMPLES, TEST_SAMPLE_CATEGORIES, type TestSampleCategory } from "../negative/testSamplesCatalog";
 
 interface HelpSection {
   id: string;
@@ -488,10 +489,51 @@ export function openHelpDialog(initialSection = "start"): void {
     backupBtn.addEventListener("click", () => { void openBackupFolder().catch(() => {}); });
     btnRow.append(dataBtn, backupBtn);
 
+    const buildTestSamplesSection = (): HTMLElement => {
+      const sec = document.createElement("section");
+      sec.className = "kr-help-section";
+      const h = document.createElement("h3");
+      h.textContent = t("help.about.samplesTitle");
+      const introP = document.createElement("p");
+      introP.textContent = t("help.about.samplesIntro");
+      sec.append(h, introP);
+      const loc = getLocale();
+      const catKey = (c: TestSampleCategory) => (
+        c === "negatives"
+          ? "neg.samplesCatNeg"
+          : c === "positives"
+            ? "neg.samplesCatPos"
+            : c === "paper_negatives"
+              ? "neg.samplesCatPaper"
+              : "neg.samplesCatCollodion"
+      );
+      for (const cat of TEST_SAMPLE_CATEGORIES) {
+        const sub = document.createElement("h4");
+        sub.style.cssText = "margin:10px 0 4px;font-size:12.5px;color:#e4c694;";
+        sub.textContent = t(catKey(cat));
+        const ul = document.createElement("ul");
+        ul.style.cssText = "margin:0 0 8px;padding-left:18px;font-size:12px;line-height:1.5;";
+        for (const item of BUNDLED_TEST_SAMPLES.filter((x) => x.category === cat)) {
+          const li = document.createElement("li");
+          const titleStr = loc === "en" ? item.titleEn : item.titleNb;
+          li.append(document.createTextNode(`${titleStr} · ${item.process} — ${item.author} (${item.license}) `));
+          const a = document.createElement("a");
+          a.href = item.sourceUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = item.sourceUrl;
+          li.append(a);
+          ul.append(li);
+        }
+        sec.append(sub, ul);
+      }
+      return sec;
+    };
+
     wrap.append(hero, updCard);
     addBlock("help.about.moreTitle", "help.about.moreBody", contactRow);
     addBlock("help.about.techTitle", "help.about.techBody");
-    addBlock("help.about.licenseTitle", "help.about.licenseBody");
+    addBlock("help.about.licenseTitle", "help.about.licenseBody", buildTestSamplesSection());
     addBlock("help.about.whereTitle", "help.about.whereBody", btnRow);
     return wrap;
   };

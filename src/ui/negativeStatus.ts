@@ -1,12 +1,14 @@
 /** Negativstatus v4.6B. Reads existing sidecars, never modifies images. */
 import { invoke } from '@tauri-apps/api/core';
 import { t } from '../i18n';
-import { RAW_EXTENSIONS } from '../library/query';
+import { NEGATIVE_ROLL_EXTENSIONS, RAW_EXTENSIONS } from '../library/query';
+import { isPositiveFilename } from '../negative/negativeSafety';
 import './negativeStatus.css';
 
 export interface NegativeStatusFile { id: number; fileName: string; }
 export type NegativeState = 'untreated' | 'ready' | 'exported' | 'unknown';
 const RAW = new RegExp(`\\.(${RAW_EXTENSIONS.join('|')})$`, 'i');
+const ROLL_EXT = new RegExp(`\\.(${NEGATIVE_ROLL_EXTENSIONS.join('|')})$`, 'i');
 const CACHE_MS = 15000;
 const cache = new Map<number, { at: number; value: NegativeState }>();
 const POSITIVE_RE = /^(.*)-positiv(?:-\d+)?\.(?:png|tiff?|jpg|jpeg)$/i;
@@ -29,6 +31,9 @@ function pruneExpiredCache(now: number): void {
 }
 
 export function isNegativeCandidate(name: string): boolean { return RAW.test(name); }
+export function isNegativeOrScanCandidate(name: string): boolean {
+  return ROLL_EXT.test(name) && !isPositiveFilename(name);
+}
 export function inferPositive(name: string, namesOrStems: readonly string[] | ReadonlySet<string>): boolean {
   const base = name.replace(/\.[^.]+$/, '').toLocaleLowerCase();
   if (Array.isArray(namesOrStems)) {
@@ -38,7 +43,7 @@ export function inferPositive(name: string, namesOrStems: readonly string[] | Re
   return (namesOrStems as ReadonlySet<string>).has(base);
 }
 export async function negativeStatus(file: NegativeStatusFile, allNamesOrStems: readonly string[] | ReadonlySet<string>): Promise<NegativeState> {
-  if (!isNegativeCandidate(file.fileName)) return 'unknown';
+  if (!isNegativeOrScanCandidate(file.fileName)) return 'unknown';
   const now = Date.now();
   const old = cache.get(file.id);
   if (old && now - old.at < CACHE_MS) return old.value;

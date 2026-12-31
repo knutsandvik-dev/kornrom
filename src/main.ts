@@ -2,13 +2,16 @@ import { applyHtmlTranslations, getLocale, intlLocale, setLocale, t } from "./i1
 import { getAppConfig } from "./api";
 import { invoke } from "@tauri-apps/api/core";
 import { syncCatalogSettings } from "./util/catalogSettings";
-import { RAW_EXTENSIONS } from "./library/query";
+import { NEGATIVE_ROLL_EXTENSIONS, RAW_EXTENSIONS } from "./library/query";
+import { isPositiveFilename } from "./negative/negativeSafety";
 const RAW_NAME_RE = new RegExp(`\\.(${RAW_EXTENSIONS.join("|")})$`, "i");
+const ROLL_SCAN_RE = new RegExp(`\\.(${NEGATIVE_ROLL_EXTENSIONS.join("|")})$`, "i");
+const isScanOrRaw = (fileName: string): boolean => ROLL_SCAN_RE.test(fileName) && !isPositiveFilename(fileName);
 import "./ui/toolbarGroups";
 import "./ui/tokens.css";
 import "./ui/helpDialog.css";
 import { getMissingSummary, moveFolder, relinkRootFolder, relinkSubfolder, thumbUrl } from './api';
-import { isNegativeCandidate, negativeStatus } from "./ui/negativeStatus";
+import { isNegativeOrScanCandidate, negativeStatus } from "./ui/negativeStatus";
 import { registerHelpDialog, registerOnboardingTour } from "./ui/tourBus";
 import { registerComparePeer, registerCullOpener, registerPairPeer, registerReviewPeer, type CullHostShape } from "./library/reviewCullHub";
 import type { BackupPanel } from "./ui/backupPanel";
@@ -923,7 +926,7 @@ function initLazySettingsDialog(): { open: (tab?: "paths" | "backup" | "editor" 
 }
 
 async function openSmartFromLibrary(file: FileEntry): Promise<void> {
-  if (!file.virtualCopyId && isNegativeCandidate(file.fileName)) {
+  if (!file.virtualCopyId && isNegativeOrScanCandidate(file.fileName)) {
     const negState = await negativeStatus(file, state.files.map((f) => f.fileName));
     if (negState === "ready" || negState === "exported") {
       void syncNegativeRollAndOpen({ fileId: file.id, fileName: file.fileName });
@@ -3120,7 +3123,7 @@ pasteNegativeButton.addEventListener('click', async () => {
   const selected = selectedFiles();
   const targets = selected.length ? selected : (state.selectedFile ? [state.selectedFile] : []);
   if (!targets.length) { setStatus(t('main.pasteNegSelect'), true); return; }
-  const arw = targets.filter(f => RAW_NAME_RE.test(f.fileName));
+  const arw = targets.filter(f => isScanOrRaw(f.fileName));
   if (!arw.length) { setStatus(t('main.pasteNegNoRaw'), true); return; }
   if (!(await darkConfirm(t('main.pasteNeg'), t('main.pasteNegAsk', { n: arw.length })))) return;
   try {
@@ -3135,7 +3138,7 @@ pasteAllNegativeButton.dataset.tbGroup = 'negative';
 pasteAllNegativeButton.textContent = `${t('main.pasteNegAll')} (${negRawScopeShort()})`;
 pasteAllNegativeButton.title = `${t('main.pasteNegAllTip')} — ${negRawScopeShort()}`;
 pasteAllNegativeButton.addEventListener('click', async () => {
-  const files = state.allFiles.filter(f => RAW_NAME_RE.test(f.fileName));
+  const files = state.allFiles.filter(f => isScanOrRaw(f.fileName));
   if (!files.length) { setStatus(t('main.pasteNegAllNoRaw'), true); return; }
   if (!(await darkConfirm(t('main.pasteNegAll'), t('main.pasteNegAllAsk', { n: files.length })))) return;
   try {
@@ -3152,7 +3155,7 @@ pasteBaseButton.dataset.tbGroup = 'negative';
 pasteBaseButton.textContent = `${t('main.pasteBase')} (${negRawScopeShort()})`;
 pasteBaseButton.title = negRawScopeShort();
 pasteBaseButton.addEventListener('click', async () => {
-  const selected = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
+  const selected = selectedFiles().filter(f => isScanOrRaw(f.fileName));
   const { getRollFilmBase, pasteRollFilmBase } = await import('./negative/negativeRollFilmBase');
   const base = getRollFilmBase();
   if (!base) { setStatus(t('main.pasteBaseNeed'), true); return; }
@@ -3174,7 +3177,7 @@ inspectBatchButton.dataset.tbGroup = 'negative';
 inspectBatchButton.textContent = `${t('main.inspectBtn')} (${negRawScopeShort()})`;
 inspectBatchButton.title = negRawScopeShort();
 inspectBatchButton.addEventListener('click', async () => {
-  const files = selectedFiles().filter(f => RAW_NAME_RE.test(f.fileName));
+  const files = selectedFiles().filter(f => isScanOrRaw(f.fileName));
   if (!files.length) { setStatus(t('main.inspectNeedRaw'), true); return; }
   if (files.length > 10) { setStatus(t('main.inspectMax'), true); return; }
   inspectBatchButton.disabled = true;

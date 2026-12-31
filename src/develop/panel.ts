@@ -6,7 +6,7 @@ import type { PassStages } from "../gl/pass";
 import type { PreviewImage } from "./previewData";
 // Høyre panel i redigeringsvisningen: presets, glidere, kurvevisning og LUT-velger.
 import type { Preset } from "../presets/store";
-import { applyWorkflowLayout, devGroupIdFor, DEV_GROUP_TO_WORKFLOW, type DevGroupId, type WorkflowLayoutHandle } from "./workflowLayout";
+import { applyWorkflowLayout, devGroupIdFor, DEV_GROUP_TO_WORKFLOW, type DevGroupId, type WorkflowGroupId, type WorkflowLayoutHandle } from "./workflowLayout";
 import { openShortcutHelp } from "../ui/shortcutHelp";
 import { LeftLibrary } from "./leftLibrary";
 import { isIdentityCurve, sampleCurve, type CurvePoint } from "./curve";
@@ -546,6 +546,11 @@ export class DevelopPanel {
    */
   syncHiddenEdits(settings: DevelopSettings): number {
     return this.workflow?.syncHiddenEdits(settings) ?? 0;
+  }
+
+  /** Switches active category tab inside the right Develop inspector. */
+  selectTab(tab: WorkflowGroupId): void {
+    this.workflow?.selectTab?.(tab);
   }
 
   setPreview(preview: PreviewImage | null, stages: PassStages): void {

@@ -14,6 +14,7 @@
 }
 .kr-neg-heal-cursor.mode-patch { border-color: #5cb89d; }
 .kr-neg-heal-cursor.mode-clone { border-color: #6aa2e8; }
+.kr-neg-heal-cursor.mode-redeye { border-color: #e06c75; }
 .kr-neg-heal-cursor.mode-erase { border-color: #e07a6a; background: rgba(224, 122, 106, 0.16); }
 .kr-negative-controls { display:flex; flex-wrap:wrap; gap:18px; margin:12px 0; }
 .kr-negative-controls label { display:flex; align-items:center; gap:8px; font-size:12px; }

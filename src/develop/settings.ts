@@ -188,7 +188,49 @@ export const LOOK_KEYS = [
 ] as const satisfies readonly SettingKey[];
 
 export type LookKey = (typeof LOOK_KEYS)[number];
-export type Look = Partial<Pick<DevelopSettings, LookKey>>;
+/** Ekstra justeringsfelt som kan følge med importerte Lightroom-presets uten å nullstilles på innebygde presets. */
+export const EXTRA_PRESET_KEYS = [
+  "exposure",
+  "contrast",
+  "highlights",
+  "shadows",
+  "whites",
+  "blacks",
+  "vibrance",
+  "hslRedHue",
+  "hslRedSat",
+  "hslRedLum",
+  "hslOrangeHue",
+  "hslOrangeSat",
+  "hslOrangeLum",
+  "hslYellowHue",
+  "hslYellowSat",
+  "hslYellowLum",
+  "hslGreenHue",
+  "hslGreenSat",
+  "hslGreenLum",
+  "hslAquaHue",
+  "hslAquaSat",
+  "hslAquaLum",
+  "hslBlueHue",
+  "hslBlueSat",
+  "hslBlueLum",
+  "hslPurpleHue",
+  "hslPurpleSat",
+  "hslPurpleLum",
+  "hslMagentaHue",
+  "hslMagentaSat",
+  "hslMagentaLum",
+  "sharpAmount",
+  "sharpRadius",
+  "sharpMasking",
+  "noiseLuma",
+  "noiseColor",
+  "noiseDetail",
+] as const satisfies readonly NumericKey[];
+
+export type ExtraPresetKey = (typeof EXTRA_PRESET_KEYS)[number];
+export type Look = Partial<Pick<DevelopSettings, LookKey | ExtraPresetKey>>;
 
 export type SliderDef<K extends string = NumericKey> = BaseSliderDef<K>;
 
@@ -371,33 +413,52 @@ export function sanitizeLook(input: unknown): Look {
     else if (key === "lut") look.lut = sanitizeLutId(v);
     else if (typeof v === "number") look[key] = clampSetting(key, v);
   }
+  for (const key of EXTRA_PRESET_KEYS) {
+    const v = src[key];
+    if (typeof v === "number") look[key] = clampSetting(key, v);
+  }
   return look;
 }
 
-/** Komplett look: manglende felt får standardverdi (en preset definerer hele looken). */
-export function fullLook(look: Look): Required<Look> {
-  const out = {} as Record<LookKey, unknown>;
+/** Komplett look: manglende felt i `LOOK_KEYS` får standardverdi; ekstra Lightroom-felt tas med hvis satt. */
+export function fullLook(look: Look): Required<Pick<DevelopSettings, LookKey>> & Partial<Pick<DevelopSettings, ExtraPresetKey>> {
+  const out = {} as Record<LookKey | ExtraPresetKey, unknown>;
   for (const key of LOOK_KEYS) {
     const v = look[key];
     out[key] = v === undefined ? DEFAULT_SETTINGS[key] : v;
   }
-  const full = out as Required<Look>;
+  for (const key of EXTRA_PRESET_KEYS) {
+    const v = look[key];
+    if (v !== undefined) out[key] = v;
+  }
+  const full = out as Required<Pick<DevelopSettings, LookKey>> & Partial<Pick<DevelopSettings, ExtraPresetKey>>;
   full.curve = full.curve.map((p): CurvePoint => [p[0], p[1]]);
   return full;
 }
 
-/** Bruker en preset: setter alle look-felt, beholder resten (eksponering, WB …). */
+/** Bruker en preset: setter alle look-felt (og ev. ekstra LR-presetfelt), beholder resten. */
 export function applyLook(current: DevelopSettings, look: Look): DevelopSettings {
   return { ...cloneSettings(current), ...fullLook(look) };
 }
 
-export function extractLook(s: DevelopSettings): Required<Look> {
-  return fullLook(s);
+export function extractLook(s: DevelopSettings): Required<Pick<DevelopSettings, LookKey>> {
+  const out = {} as Record<LookKey, unknown>;
+  for (const key of LOOK_KEYS) out[key] = s[key];
+  const full = out as Required<Pick<DevelopSettings, LookKey>>;
+  full.curve = full.curve.map((p): CurvePoint => [p[0], p[1]]);
+  return full;
 }
 
 export function lookMatches(s: DevelopSettings, look: Look): boolean {
   const full = fullLook(look);
-  return LOOK_KEYS.every((k) => (k === "curve" ? curvesEqual(s.curve, full.curve) : s[k] === full[k]));
+  if (!LOOK_KEYS.every((k) => (k === "curve" ? curvesEqual(s.curve, full.curve) : s[k] === full[k]))) {
+    return false;
+  }
+  for (const key of EXTRA_PRESET_KEYS) {
+    const v = look[key];
+    if (v !== undefined && s[key] !== v) return false;
+  }
+  return true;
 }
 
 // ---------- Sidecar ----------

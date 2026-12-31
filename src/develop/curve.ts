@@ -16,9 +16,20 @@ export function normalizeCurve(input: unknown): CurvePoint[] {
   if (!Array.isArray(input)) return IDENTITY_CURVE.map((p) => [p[0], p[1]]);
   const pts: CurvePoint[] = [];
   for (const p of input.slice(0, MAX_CURVE_POINTS * 2)) {
-    if (!Array.isArray(p) || p.length < 2) continue;
-    const x = Number(p[0]);
-    const y = Number(p[1]);
+    let rawX: unknown;
+    let rawY: unknown;
+    if (Array.isArray(p) && p.length >= 2) {
+      rawX = p[0];
+      rawY = p[1];
+    } else if (p && typeof p === "object") {
+      const obj = p as { x?: unknown; y?: unknown };
+      rawX = obj.x;
+      rawY = obj.y;
+    } else {
+      continue;
+    }
+    const x = Number(rawX);
+    const y = Number(rawY);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     pts.push([clamp01(x), clamp01(y)]);
   }

@@ -54,6 +54,9 @@ export const RAW_EXTENSIONS = [
   "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "rwl", "dng",
   "pef", "srw", "3fr", "fff", "iiq", "erf", "mef", "mos", "kdc", "dcr", "x3f",
 ];
+/** Raster scan formats supported by SKIMRE's Rust linear decoder and Negative Lab. */
+export const NEGATIVE_RASTER_EXTENSIONS = ["jpg", "jpeg", "png", "tif", "tiff", "webp"];
+export const NEGATIVE_ROLL_EXTENSIONS = [...RAW_EXTENSIONS, ...NEGATIVE_RASTER_EXTENSIONS];
 const TYPE_GROUPS: Record<string, string[]> = {
   raw: RAW_EXTENSIONS,
   jpeg: ["jpg", "jpeg"],

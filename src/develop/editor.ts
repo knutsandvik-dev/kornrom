@@ -765,6 +765,7 @@ export class Editor {
       case "M":
         ev.preventDefault();
         this.local.toggleShow();
+        this.panel.selectTab("local");
         return;
       case "Delete":
         if (this.local.deleteSelected()) ev.preventDefault();
@@ -779,6 +780,7 @@ export class Editor {
         ev.preventDefault();
         if (!this.crop.active && this.spotHeal?.active) this.spotHeal.setActive(false);
         this.crop.toggle();
+        if (this.crop.active) this.panel.selectTab("geometry");
         return;
       case "Enter":
         if (this.crop.active) {

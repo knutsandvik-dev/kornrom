@@ -259,11 +259,102 @@ fn map_curve_points(nums: &[f64]) -> Option<Value> {
     if is_identity {
         return None;
     }
+    // Tuple format `[x, y]` matches `CurvePoint` in `src/develop/curve.ts`.
     let arr: Vec<Value> = pts
         .into_iter()
-        .map(|(x, y)| json!({ "x": (x * 1000.0).round() / 1000.0, "y": (y * 1000.0).round() / 1000.0 }))
+        .map(|(x, y)| json!([(x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0]))
         .collect();
     Some(Value::Array(arr))
+}
+
+fn strip_xml_block(text: &str, tag_name: &str) -> String {
+    let open_pat = format!("<{tag_name}");
+    let close_pat = format!("</{tag_name}>");
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0usize;
+    while let Some(rel) = text[pos..].find(&open_pat) {
+        let start = pos + rel;
+        let after_open = start + open_pat.len();
+        let next_ch = text[after_open..].chars().next();
+        if !next_ch.is_some_and(|c| c.is_whitespace() || c == '>' || c == '/') {
+            out.push_str(&text[pos..after_open]);
+            pos = after_open;
+            continue;
+        }
+        out.push_str(&text[pos..start]);
+        // Find end of opening tag respecting quotes.
+        let mut quote: Option<char> = None;
+        let mut self_closing = false;
+        let mut tag_end = None;
+        for (off, ch) in text[after_open..].char_indices() {
+            if let Some(q) = quote {
+                if ch == q {
+                    quote = None;
+                }
+            } else if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+            } else if ch == '>' {
+                let prev = text[after_open..after_open + off].trim_end();
+                self_closing = prev.ends_with('/');
+                tag_end = Some(after_open + off + 1);
+                break;
+            }
+        }
+        let Some(end_open) = tag_end else {
+            pos = after_open;
+            break;
+        };
+        if self_closing {
+            pos = end_open;
+            continue;
+        }
+        // Scan until matching closing tag (supports nesting of identical tag names).
+        let mut depth = 1usize;
+        let mut cur = end_open;
+        while depth > 0 && cur < text.len() {
+            let next_o = text[cur..].find(&open_pat).map(|o| cur + o);
+            let next_c = text[cur..].find(&close_pat).map(|c| cur + c);
+            match (next_o, next_c) {
+                (Some(no), Some(nc)) if no < nc => {
+                    let after_sub = no + open_pat.len();
+                    if text[after_sub..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
+                    {
+                        depth += 1;
+                    }
+                    cur = after_sub;
+                }
+                (_, Some(nc)) => {
+                    depth -= 1;
+                    cur = nc + close_pat.len();
+                }
+                (_, None) => {
+                    cur = text.len();
+                    break;
+                }
+            }
+        }
+        pos = cur;
+    }
+    out.push_str(&text[pos..]);
+    out
+}
+
+fn strip_xmp_nested_blocks(text: &str) -> String {
+    let mut cleaned = text.to_string();
+    for tag in [
+        "crs:MaskGroupBasedCorrections",
+        "crs:GradientBasedCorrections",
+        "crs:CircularGradientBasedCorrections",
+        "crs:RetouchAreas",
+        "crs:Look",
+        "xmpMM:History",
+    ] {
+        cleaned = strip_xml_block(&cleaned, tag);
+    }
+    cleaned
 }
 
 fn apply_kv_settings(kv: &BTreeMap<String, String>, curve_nums: Option<&[f64]>, out: &mut ParsedXmp) {
@@ -388,9 +479,23 @@ fn apply_kv_settings(kv: &BTreeMap<String, String>, curve_nums: Option<&[f64]>, 
         }
     }
 
-    // Honest notes for proprietary Lightroom features we don't translate 1:1.
-    if kv.contains_key("Temperature") || kv.contains_key("IncrementalTemperature") {
+    // White balance:
+    // - Kelvin `Temperature` (> 1000 K on RAW) has no 1:1 relative mapping in Skimre; report honestly.
+    // - Relative `IncrementalTemperature` / `IncrementalTint` (JPEG/TIFF `-100..100`) map directly.
+    let has_abs_kelvin = get("Temperature").is_some_and(|t| t > 1000.0);
+    if has_abs_kelvin {
         out.unsupported.insert("Hvitbalanse (Kelvin/absolutt WB)".into());
+    } else {
+        if let Some(v) = get("IncrementalTemperature") {
+            if v.abs() > 0.001 {
+                set_clamped(look, "temperature", v, -100.0, 100.0);
+            }
+        }
+        if let Some(v) = get("IncrementalTint") {
+            if v.abs() > 0.001 {
+                set_clamped(look, "tint", v, -100.0, 100.0);
+            }
+        }
     }
     if kv.get("LensProfileEnable").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
         out.unsupported.insert("Objektivprofiler (DCP/LCP)".into());
@@ -438,6 +543,7 @@ const CRS_NUMERIC_KEYS: &[&str] = &[
     "CropAngle",
     "Temperature",
     "IncrementalTemperature",
+    "IncrementalTint",
     "LensProfileEnable",
     "CameraProfile",
 ];
@@ -448,17 +554,30 @@ pub fn parse_xmp(text: &str) -> ParsedXmp {
         ..Default::default()
     };
 
+    if text.contains("crs:MaskGroupBasedCorrections")
+        || text.contains("crs:GradientBasedCorrections")
+        || text.contains("crs:CircularGradientBasedCorrections")
+    {
+        out.unsupported.insert("Lokale masker / AI-masker".into());
+    }
+    if text.contains("crs:RetouchAreas") {
+        out.unsupported.insert("Heal/Clone-penselstrøk".into());
+    }
+
+    // Strip nested mask/look/history XML blocks before reading top-level photo attributes/elements.
+    let top = strip_xmp_nested_blocks(text);
+
     // Metadata
-    if let Some(r) = extract_value(text, "xmp:Rating").and_then(|s| s.parse::<i64>().ok()) {
+    if let Some(r) = extract_value(&top, "xmp:Rating").and_then(|s| s.parse::<i64>().ok()) {
         if (1..=5).contains(&r) {
             out.rating = Some(r);
         }
     }
-    if let Some(lbl) = extract_value(text, "xmp:Label").and_then(|s| map_label(&s)) {
+    if let Some(lbl) = extract_value(&top, "xmp:Label").and_then(|s| map_label(&s)) {
         out.label = Some(lbl);
     }
     let mut kw_set = BTreeSet::new();
-    for raw in extract_list(text, "dc:subject") {
+    for raw in extract_list(&top, "dc:subject") {
         if let Some(norm) = normalize_keyword(&raw) {
             let key = norm.to_lowercase();
             if kw_set.insert(key) {
@@ -466,29 +585,29 @@ pub fn parse_xmp(text: &str) -> ParsedXmp {
             }
         }
     }
-    out.title = extract_first_text(text, "dc:title");
-    out.description = extract_first_text(text, "dc:description");
-    out.photographer = extract_first_text(text, "dc:creator");
-    out.copyright = extract_first_text(text, "dc:rights");
+    out.title = extract_first_text(&top, "dc:title");
+    out.description = extract_first_text(&top, "dc:description");
+    out.photographer = extract_first_text(&top, "dc:creator");
+    out.copyright = extract_first_text(&top, "dc:rights");
 
-    // Collect crs:* settings
+    // Collect crs:* settings from top-level document only
     let mut kv = BTreeMap::new();
     for key in CRS_NUMERIC_KEYS {
-        if let Some(v) = extract_value(text, &format!("crs:{key}")) {
+        if let Some(v) = extract_value(&top, &format!("crs:{key}")) {
             kv.insert((*key).to_string(), v);
         }
     }
     for color in ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"] {
         for ch in ["HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment"] {
             let key = format!("{ch}{color}");
-            if let Some(v) = extract_value(text, &format!("crs:{key}")) {
+            if let Some(v) = extract_value(&top, &format!("crs:{key}")) {
                 kv.insert(key, v);
             }
         }
     }
 
     // Tone curve (PV2012)
-    let curve_nums: Vec<f64> = extract_list(text, "crs:ToneCurvePV2012")
+    let curve_nums: Vec<f64> = extract_list(&top, "crs:ToneCurvePV2012")
         .into_iter()
         .flat_map(|item| {
             item.split(',')
@@ -496,13 +615,6 @@ pub fn parse_xmp(text: &str) -> ParsedXmp {
                 .collect::<Vec<_>>()
         })
         .collect();
-
-    if text.contains("crs:MaskGroupBasedCorrections") || text.contains("crs:GradientBasedCorrections") || text.contains("crs:CircularGradientBasedCorrections") {
-        out.unsupported.insert("Lokale masker / AI-masker".into());
-    }
-    if text.contains("crs:RetouchAreas") {
-        out.unsupported.insert("Heal/Clone-penselstrøk".into());
-    }
 
     apply_kv_settings(&kv, (!curve_nums.is_empty()).then_some(curve_nums.as_slice()), &mut out);
     out
@@ -535,17 +647,35 @@ pub fn parse_lrtemplate(text: &str) -> ParsedXmp {
     };
 
     let mut kv = BTreeMap::new();
+    let mut table_stack: Vec<String> = Vec::new();
+    let is_nested_unsupported = |stack: &[String]| -> bool {
+        stack.iter().any(|name| {
+            matches!(
+                name.as_str(),
+                "RetouchAreas"
+                    | "GradientBasedCorrections"
+                    | "CircularGradientBasedCorrections"
+                    | "MaskGroupBasedCorrections"
+                    | "Look"
+            )
+        })
+    };
     for raw_line in text.lines() {
         let line = raw_line.trim().trim_end_matches(',');
-        let Some((lhs, rhs)) = line.split_once('=') else {
-            continue;
-        };
-        let key = lhs.trim();
-        let val = rhs.trim().trim_matches('"');
-        if key.is_empty() || val.is_empty() || val.starts_with('{') {
-            continue;
+        if let Some((lhs, rhs)) = line.split_once('=') {
+            let key = lhs.trim();
+            let val = rhs.trim().trim_matches('"');
+            if val.starts_with('{') && !val.ends_with('}') {
+                table_stack.push(key.to_string());
+                continue;
+            }
+            if key.is_empty() || val.is_empty() || val.starts_with('{') || is_nested_unsupported(&table_stack) {
+                continue;
+            }
+            kv.entry(key.to_string()).or_insert_with(|| val.to_string());
+        } else if line.starts_with('}') && !table_stack.is_empty() {
+            table_stack.pop();
         }
-        kv.insert(key.to_string(), val.to_string());
     }
 
     let mut curve_nums = Vec::new();
@@ -603,7 +733,7 @@ fn clean_preset_name(raw: Option<String>, path: &Path) -> String {
 }
 
 fn find_sibling_xmp(image: &Path) -> Option<PathBuf> {
-    // Prefer standard `IMG_1234.xmp`, then `IMG_1234.RAW.xmp`.
+    // Prefer standard `IMG_1234.xmp` / `.XMP`, then `IMG_1234.RAW.xmp` / `.XMP`.
     let with_stem = image.with_extension("xmp");
     if with_stem.is_file() {
         return Some(with_stem);
@@ -612,11 +742,13 @@ fn find_sibling_xmp(image: &Path) -> Option<PathBuf> {
     if with_upper.is_file() {
         return Some(with_upper);
     }
-    let mut appended = image.as_os_str().to_os_string();
-    appended.push(".xmp");
-    let appended_path = PathBuf::from(appended);
-    if appended_path.is_file() {
-        return Some(appended_path);
+    for suffix in [".xmp", ".XMP"] {
+        let mut appended = image.as_os_str().to_os_string();
+        appended.push(suffix);
+        let appended_path = PathBuf::from(appended);
+        if appended_path.is_file() {
+            return Some(appended_path);
+        }
     }
     None
 }
@@ -852,21 +984,32 @@ pub async fn import_lightroom_xmp(
         let conn = library.lock_db();
         collect_catalog_files(&conn, root_id)?
     };
-    let mut parsed_items: Vec<(i64, PathBuf, ParsedXmp)> = Vec::new();
-    let mut errors = Vec::new();
-
-    for (id, img_path) in files {
-        let Some(xmp_path) = find_sibling_xmp(&img_path) else {
-            continue;
-        };
-        match read_text_limited(&xmp_path) {
-            Ok(text) => parsed_items.push((id, img_path, parse_xmp(&text))),
-            Err(e) => {
-                if errors.len() < MAX_ERRORS {
-                    errors.push(format!("{}: {e}", xmp_path.display()));
+    let (parsed_items, errors) = tauri::async_runtime::spawn_blocking(move || {
+        let mut parsed_items: Vec<(i64, PathBuf, ParsedXmp)> = Vec::new();
+        let mut errors = Vec::new();
+        for (id, img_path) in files {
+            let Some(xmp_path) = find_sibling_xmp(&img_path) else {
+                continue;
+            };
+            match read_text_limited(&xmp_path) {
+                Ok(text) => parsed_items.push((id, img_path, parse_xmp(&text))),
+                Err(e) => {
+                    if errors.len() < MAX_ERRORS {
+                        errors.push(format!("{}: {e}", xmp_path.display()));
+                    }
                 }
             }
         }
+        (parsed_items, errors)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    struct PendingSidecarWrite {
+        file_id: i64,
+        img_path: PathBuf,
+        settings: Map<String, Value>,
+        marks: Option<Marks>,
     }
 
     let mut result = XmpImportResult {
@@ -877,126 +1020,165 @@ pub async fn import_lightroom_xmp(
         edits_skipped_existing: 0,
         errors,
     };
+    let mut sidecar_writes: Vec<PendingSidecarWrite> = Vec::new();
 
-    let conn = library.lock_db();
-    let tx = conn.unchecked_transaction().map_err(|e| format!("Kunne ikke starte transaksjon: {e}"))?;
-    for (file_id, img_path, parsed) in parsed_items {
-        if import_metadata && parsed.has_metadata() {
-            let mut touched = false;
-            // Keywords (case-insensitive union)
-            for kw in &parsed.keywords {
-                if let Ok(n) = conn.execute(
-                    "INSERT OR IGNORE INTO file_keywords (file_id, keyword) VALUES (?1, ?2)",
-                    params![file_id, kw],
-                ) {
-                    if n > 0 {
-                        result.keywords_added += 1;
-                        touched = true;
+    {
+        let conn = library.lock_db();
+        let tx = conn.unchecked_transaction().map_err(|e| format!("Kunne ikke starte transaksjon: {e}"))?;
+        for (file_id, img_path, parsed) in parsed_items {
+            if import_metadata && parsed.has_metadata() {
+                let mut touched = false;
+                for kw in &parsed.keywords {
+                    if let Ok(n) = conn.execute(
+                        "INSERT OR IGNORE INTO file_keywords (file_id, keyword) VALUES (?1, ?2)",
+                        params![file_id, kw],
+                    ) {
+                        if n > 0 {
+                            result.keywords_added += 1;
+                            touched = true;
+                        }
                     }
                 }
-            }
-            // Rating & color label (only overwrite when XMP actually specifies them)
-            if parsed.rating.is_some() || parsed.label.is_some() {
-                if let Ok(cur) = marks::get_marks(&conn, file_id) {
-                    let mut next = cur.unwrap_or_default();
-                    if let Some(r) = parsed.rating {
-                        next.rating = r;
-                    }
-                    if let Some(ref lbl) = parsed.label {
-                        next.label = lbl.clone();
-                    }
-                    let next = next.sanitized();
-                    if marks::set_marks(&conn, file_id, &next).is_ok() {
-                        let _ = marks::write_marks(&img_path, &next);
-                        touched = true;
+                if parsed.rating.is_some() || parsed.label.is_some() {
+                    if let Ok(cur) = marks::get_marks(&conn, file_id) {
+                        let mut next = cur.unwrap_or_default();
+                        if let Some(r) = parsed.rating {
+                            next.rating = r;
+                        }
+                        if let Some(ref lbl) = parsed.label {
+                            next.label = lbl.clone();
+                        }
+                        let next = next.sanitized();
+                        if marks::set_marks(&conn, file_id, &next).is_ok() {
+                            let _ = marks::write_marks(&img_path, &next);
+                            touched = true;
+                        }
                     }
                 }
-            }
-            // Text metadata (preserve existing LUMORA values where XMP is empty)
-            if parsed.title.is_some()
-                || parsed.description.is_some()
-                || parsed.photographer.is_some()
-                || parsed.copyright.is_some()
-            {
-                let cur: (String, String, String, String) = conn
-                    .query_row(
-                        "SELECT title, description, photographer, copyright FROM ui23_metadata WHERE file_id = ?1",
-                        [file_id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                    )
-                    .optional()
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-                let title = if cur.0.is_empty() { parsed.title.as_deref().unwrap_or("") } else { &cur.0 };
-                let desc = if cur.1.is_empty() { parsed.description.as_deref().unwrap_or("") } else { &cur.1 };
-                let photo = if cur.2.is_empty() { parsed.photographer.as_deref().unwrap_or("") } else { &cur.2 };
-                let copy = if cur.3.is_empty() { parsed.copyright.as_deref().unwrap_or("") } else { &cur.3 };
-                if conn
-                    .execute(
-                        "INSERT INTO ui23_metadata (file_id,title,description,photographer,copyright) VALUES (?1,?2,?3,?4,?5) \
-                         ON CONFLICT(file_id) DO UPDATE SET title=excluded.title,description=excluded.description,photographer=excluded.photographer,copyright=excluded.copyright",
-                        params![file_id, title, desc, photo, copy],
-                    )
-                    .is_ok()
+                if parsed.title.is_some()
+                    || parsed.description.is_some()
+                    || parsed.photographer.is_some()
+                    || parsed.copyright.is_some()
                 {
-                    touched = true;
+                    let cur: (String, String, String, String) = conn
+                        .query_row(
+                            "SELECT title, description, photographer, copyright FROM ui23_metadata WHERE file_id = ?1",
+                            [file_id],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    let title = if cur.0.is_empty() { parsed.title.as_deref().unwrap_or("") } else { &cur.0 };
+                    let desc = if cur.1.is_empty() { parsed.description.as_deref().unwrap_or("") } else { &cur.1 };
+                    let photo = if cur.2.is_empty() { parsed.photographer.as_deref().unwrap_or("") } else { &cur.2 };
+                    let copy = if cur.3.is_empty() { parsed.copyright.as_deref().unwrap_or("") } else { &cur.3 };
+                    if conn
+                        .execute(
+                            "INSERT INTO ui23_metadata (file_id,title,description,photographer,copyright) VALUES (?1,?2,?3,?4,?5) \
+                             ON CONFLICT(file_id) DO UPDATE SET title=excluded.title,description=excluded.description,photographer=excluded.photographer,copyright=excluded.copyright",
+                            params![file_id, title, desc, photo, copy],
+                        )
+                        .is_ok()
+                    {
+                        touched = true;
+                    }
+                }
+                if touched {
+                    result.metadata_updated += 1;
                 }
             }
-            if touched {
-                result.metadata_updated += 1;
+
+            if import_edits && parsed.has_edits() {
+                let mut settings = parsed.look;
+                for (k, v) in parsed.crop {
+                    settings.insert(k, v);
+                }
+                let db_marks = marks::get_marks(&conn, file_id).ok().flatten().filter(|m| !m.is_empty());
+                sidecar_writes.push(PendingSidecarWrite {
+                    file_id,
+                    img_path,
+                    settings,
+                    marks: db_marks,
+                });
             }
         }
+        tx.commit().map_err(|e| format!("Kunne ikke lagre XMP-import: {e}"))?;
+    }
 
-        if import_edits && parsed.has_edits() {
-            let sc_path = crate::formats::sidecar_path(&img_path);
+    let (written_ids, skipped_existing, write_errors) = tauri::async_runtime::spawn_blocking(move || {
+        let mut written_ids = Vec::new();
+        let mut skipped_existing = 0usize;
+        let mut write_errors = Vec::new();
+        for item in sidecar_writes {
+            let sc_path = crate::formats::sidecar_path(&item.img_path);
+            let _guard = marks::sidecar_lock();
             if skip_existing_edits && marks::sidecar_has_settings(&sc_path) {
-                result.edits_skipped_existing += 1;
+                skipped_existing += 1;
                 continue;
             }
-            let mut settings = parsed.look;
-            for (k, v) in parsed.crop {
-                settings.insert(k, v);
-            }
-            let mut doc = json!({
-                "format": "kornrom-edit",
-                "version": 1,
-                "settings": Value::Object(settings),
-            });
-            if let Ok(Some(m)) = marks::get_marks(&conn, file_id) {
-                if !m.is_empty() {
-                    if let Some(obj) = doc.as_object_mut() {
-                        obj.insert("marks".into(), json!(m));
-                    }
+            // Merge into existing valid `.kornrom.json` so non-develop sections like `"negative"` survive.
+            let mut obj = fs::read_to_string(&sc_path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(m),
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    let mut m = Map::new();
+                    m.insert("format".into(), json!("kornrom-edit"));
+                    m.insert("version".into(), json!(1));
+                    m
+                });
+            obj.entry("format".to_string()).or_insert_with(|| json!("kornrom-edit"));
+            obj.entry("version".to_string()).or_insert_with(|| json!(1));
+            obj.insert("settings".into(), Value::Object(item.settings));
+            if !obj.contains_key("marks") {
+                if let Some(m) = item.marks {
+                    obj.insert("marks".into(), json!(m));
                 }
             }
-            let serialized = match serde_json::to_string_pretty(&doc) {
+            let serialized = match serde_json::to_string_pretty(&Value::Object(obj)) {
                 Ok(s) => s,
                 Err(e) => {
-                    if result.errors.len() < MAX_ERRORS {
-                        result.errors.push(format!("{}: {e}", img_path.display()));
+                    if write_errors.len() < MAX_ERRORS {
+                        write_errors.push(format!("{}: {e}", item.img_path.display()));
                     }
                     continue;
                 }
             };
-            match sidecar::save(&img_path, &serialized) {
-                Ok(_) => {
-                    let _ = conn.execute("UPDATE files SET has_edit = 1 WHERE id = ?1", [file_id]);
-                    result.edits_written += 1;
-                }
+            match sidecar::save_raw(&item.img_path, &serialized) {
+                Ok(_) => written_ids.push(item.file_id),
                 Err(e) => {
-                    if result.errors.len() < MAX_ERRORS {
-                        result.errors.push(format!("{}: {e}", img_path.display()));
+                    if write_errors.len() < MAX_ERRORS {
+                        write_errors.push(format!("{}: {e}", item.img_path.display()));
                     }
                 }
             }
         }
+        (written_ids, skipped_existing, write_errors)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    result.edits_skipped_existing = skipped_existing;
+    result.edits_written = written_ids.len();
+    for err in write_errors {
+        if result.errors.len() < MAX_ERRORS {
+            result.errors.push(err);
+        }
     }
-
-    tx.commit().map_err(|e| format!("Kunne ikke lagre XMP-import: {e}"))?;
-
-    // Touch Marks type import usage check cleanly
-    let _: fn() -> Marks = Marks::default;
+    if !written_ids.is_empty() {
+        let conn = library.lock_db();
+        if let Ok(tx) = conn.unchecked_transaction() {
+            for id in written_ids {
+                let _ = tx.execute("UPDATE files SET has_edit = 1 WHERE id = ?1", [id]);
+            }
+            let _ = tx.commit();
+        };
+    }
 
     Ok(result)
 }
@@ -1048,10 +1230,48 @@ mod tests {
         assert_eq!(p.look.get("hslOrangeHue").and_then(Value::as_f64), Some(-10.0));
         assert_eq!(p.look.get("hslBlueSat").and_then(Value::as_f64), Some(22.0));
         assert_eq!(p.look.get("grainAmount").and_then(Value::as_f64), Some(25.0));
-        assert!(p.look.contains_key("curve"));
+        let curve = p.look.get("curve").and_then(Value::as_array).expect("curve array");
+        assert!(curve[0].is_array(), "curve points must be [x, y] tuples");
         assert_eq!(p.crop.get("cropLeft").and_then(Value::as_f64), Some(0.1));
         assert_eq!(p.crop.get("cropWidth").and_then(Value::as_f64), Some(0.8));
         assert_eq!(p.crop.get("angle").and_then(Value::as_f64), Some(-1.25));
+    }
+
+    #[test]
+    fn isolates_top_level_xmp_from_nested_mask_blocks_and_reads_incremental_wb() {
+        let sample = r#"
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description
+    crs:Exposure2012="0.25"
+    crs:IncrementalTemperature="-12"
+    crs:IncrementalTint="+6">
+   <crs:MaskGroupBasedCorrections>
+    <rdf:Seq><rdf:li crs:Exposure2012="+3.50" crs:Contrast2012="90"/></rdf:Seq>
+   </crs:MaskGroupBasedCorrections>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        let p = parse_xmp(sample);
+        assert_eq!(p.look.get("exposure").and_then(Value::as_f64), Some(0.25));
+        assert!(!p.look.contains_key("contrast"));
+        assert_eq!(p.look.get("temperature").and_then(Value::as_f64), Some(-12.0));
+        assert_eq!(p.look.get("tint").and_then(Value::as_f64), Some(6.0));
+        assert!(!p.unsupported.contains("Hvitbalanse (Kelvin/absolutt WB)"));
+        assert!(p.unsupported.contains("Lokale masker / AI-masker"));
+    }
+
+    #[test]
+    fn find_sibling_xmp_supports_appended_uppercase_xmp() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("kr-xmp-case-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let img = dir.join("IMG_0001.CR2");
+        let side = dir.join("IMG_0001.CR2.XMP");
+        fs::write(&img, b"raw").unwrap();
+        fs::write(&side, b"<x:xmpmeta/>").unwrap();
+        assert_eq!(find_sibling_xmp(&img).as_deref(), Some(side.as_path()));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

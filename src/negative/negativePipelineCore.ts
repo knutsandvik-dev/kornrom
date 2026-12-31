@@ -1,5 +1,6 @@
-import { balancePositive, drawGeometry, type Geometry } from './negativeV2';
-import { type CropRect, insetRect } from './negativeCrop';
+import { balancePositive, computeInscribedRect, drawGeometry, type Geometry } from './negativeV2';
+import { type CropRect, detectFrame, insetRect } from './negativeCrop';
+import { analyzeFilmFrame } from './negativeFrame';
 import { adjustRgbMidtones, type RGBShift } from './negativeCurves';
 import { naturalPositive } from './negativeNatural';
 import { convertDensityNegative } from './negativeDensity';
@@ -616,6 +617,94 @@ export interface RenderPositivePipelineInput {
  * Shared positive-conversion pipeline used identically by full-res exports,
  * batch Library PNG saves, and converted roll-strip thumbnails.
  */
+export function computeToneAnalysisRegion(
+  width: number,
+  height: number,
+  geometry: Geometry,
+  visualRect: CropRect | null,
+  cropMode: 'auto' | 'manual' | 'visual' | 'none',
+  insetPct: number,
+): LinearAnalysisRegion | undefined {
+  let rect: { x: number; y: number; w: number; h: number } | null = null;
+  if (visualRect && visualRect.w > 0.02 && visualRect.h > 0.02) {
+    rect = { ...visualRect };
+  } else if (cropMode === 'manual' && insetPct > 0) {
+    const f = Math.min(0.25, Math.max(0, insetPct / 100));
+    rect = { x: f, y: f, w: Math.max(0.1, 1 - 2 * f), h: Math.max(0.1, 1 - 2 * f) };
+  }
+  if (!rect) return undefined;
+  const geo = computeGeometryOutputMatrix(width, height, geometry);
+  return { rect, matrix: geo.matrix, outputWidth: geo.width, outputHeight: geo.height };
+}
+
+/**
+ * Conservatively trims uniform near-black bevel strips (<= 4.5% per side, e.g. cardboard slide mounts)
+ * without encroaching on dark photographic scenes whose interior is also dark or textured along edges.
+ */
+function trimDarkBevelEdges(
+  source: ImageData,
+  full: { w: number; h: number; a: number; b: number; c: number; d: number; e: number; f: number },
+  rect: CropRect,
+): CropRect {
+  const { width: srcW, height: srcH, data } = source;
+  const sampleMaxRgb = (ox: number, oy: number): number | null => {
+    const pt = mapTransformedPointToSource(ox, oy, srcW, srcH, full);
+    const sx = Math.round(pt.sx);
+    const sy = Math.round(pt.sy);
+    if (sx < 0 || sy < 0 || sx >= srcW || sy >= srcH) return null;
+    const k = (sy * srcW + sx) * 4;
+    if (data[k + 3]! < 128) return null;
+    return Math.max(data[k]!, data[k + 1]!, data[k + 2]!);
+  };
+  const interiorVals: number[] = [];
+  for (let gy = 0; gy < 5; gy++) {
+    for (let gx = 0; gx < 5; gx++) {
+      const v = sampleMaxRgb(
+        rect.x + rect.w * (0.2 + gx * 0.15),
+        rect.y + rect.h * (0.2 + gy * 0.15),
+      );
+      if (v !== null) interiorVals.push(v);
+    }
+  }
+  if (interiorVals.length < 10) return rect;
+  interiorVals.sort((a, b) => a - b);
+  const interiorMed = interiorVals[Math.floor(interiorVals.length * 0.5)]!;
+  if (interiorMed < 50) return rect;
+
+  const isUniformDarkLine = (horiz: boolean, pos: number, start: number, span: number): boolean => {
+    const vals: number[] = [];
+    for (let i = 0; i < 25; i++) {
+      const t = 0.15 + (i / 24) * 0.7;
+      const ox = horiz ? start + span * t : pos;
+      const oy = horiz ? pos : start + span * t;
+      const v = sampleMaxRgb(ox, oy);
+      if (v !== null) vals.push(v);
+    }
+    if (vals.length < 15) return false;
+    vals.sort((a, b) => a - b);
+    const p20 = vals[Math.floor((vals.length - 1) * 0.2)]!;
+    const p80 = vals[Math.floor((vals.length - 1) * 0.8)]!;
+    return p80 <= 32 && p80 - p20 <= 18 && interiorMed - p80 >= 32;
+  };
+
+  let x0 = rect.x;
+  let y0 = rect.y;
+  let x1 = rect.x + rect.w;
+  let y1 = rect.y + rect.h;
+  const stepX = Math.max(1, Math.round(rect.w * 0.005));
+  const stepY = Math.max(1, Math.round(rect.h * 0.005));
+  const maxTrimX = Math.floor(rect.w * 0.045);
+  const maxTrimY = Math.floor(rect.h * 0.045);
+
+  while (y0 - rect.y < maxTrimY && isUniformDarkLine(true, y0, rect.x, rect.w)) y0 += stepY;
+  while (rect.y + rect.h - y1 < maxTrimY && isUniformDarkLine(true, y1 - 1, rect.x, rect.w)) y1 -= stepY;
+  while (x0 - rect.x < maxTrimX && isUniformDarkLine(false, x0, rect.y, rect.h)) x0 += stepX;
+  while (rect.x + rect.w - x1 < maxTrimX && isUniformDarkLine(false, x1 - 1, rect.y, rect.h)) x1 -= stepX;
+
+  if (x1 - x0 < full.w * 0.2 || y1 - y0 < full.h * 0.2) return rect;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
 export function renderPositiveImageData(input: RenderPositivePipelineInput): ImageData {
   const { src, lin, surface, geometry, visualRect } = input;
   const isBw = input.colorMode === 'bw';
@@ -681,10 +770,20 @@ export function renderPositiveImageData(input: RenderPositivePipelineInput): Ima
     }
   }
 
+  const toneRegion = (isBw || isSlide)
+    ? computeToneAnalysisRegion(src.width, src.height, geometry, visualRect, input.cropMode, input.insetPct)
+    : undefined;
   const basePos = isBw
-    ? convertBwNegative(src, lin, input.exposure, input.gamma)
+    ? convertBwNegative(src, lin, input.exposure, input.gamma, {
+        region: toneRegion,
+        filmBaseLinear: input.filmBaseLinear,
+        filmBaseSrgb: input.filmBase,
+      })
     : isSlide
-      ? convertSlidePositive(src, lin, input.exposure, input.gamma)
+      ? convertSlidePositive(src, lin, input.exposure, input.gamma, {
+          region: toneRegion,
+          autoBalance: input.autoBalance / 100,
+        })
       : linearRes
         ? linearRes.image
         : convertNegative(src, input.filmBase, input.exposure, input.gamma);
@@ -728,7 +827,70 @@ export function renderPositiveImageData(input: RenderPositivePipelineInput): Ima
   return input.spots && input.spots.length > 0 ? applyHealSpots(bal, [...input.spots]) : bal;
 }
 
-/** Applies saved geometry + manual/visual crop to an ImageData on `surface` and returns the cropped canvas. */
+/**
+ * Computes an upright auto-crop rectangle in rendered `drawGeometry()` output space using exact OBB corners
+ * (`frame.corners`) when available, or `computeInscribedRect` when straightening a borderless negative.
+ */
+export function computeAutoCropRect(
+  source: ImageData,
+  geometry: Geometry,
+  insetMargin = 0.015,
+): CropRect | null {
+  const full = computeFullGeometryTransform(source.width, source.height, geometry);
+  const fullW = full.w;
+  const fullH = full.h;
+  const margin = Math.max(0.015, Math.min(0.25, Number.isFinite(insetMargin) ? insetMargin : 0.015));
+  const frame = analyzeFilmFrame(source);
+  if (frame && frame.confidence >= 0.35) {
+    const srcPts: Array<[number, number]> = frame.corners
+      ? frame.corners.map((pt) => [pt.x, pt.y])
+      : [
+          [frame.x, frame.y],
+          [frame.x + frame.w, frame.y],
+          [frame.x, frame.y + frame.h],
+          [frame.x + frame.w, frame.y + frame.h],
+        ];
+    const tPts = srcPts.map(([sx, sy]) => {
+      const dx = sx - source.width / 2;
+      const dy = sy - source.height / 2;
+      return {
+        x: full.a * dx + full.c * dy + full.e,
+        y: full.b * dx + full.d * dy + full.f,
+      };
+    });
+    const xs = tPts.map((pt) => pt.x);
+    const ys = tPts.map((pt) => pt.y);
+    const minX = Math.max(0, Math.min(...xs));
+    const maxX = Math.min(fullW, Math.max(...xs));
+    const minY = Math.max(0, Math.min(...ys));
+    const maxY = Math.min(fullH, Math.max(...ys));
+    const marginX = (maxX - minX) * margin;
+    const marginY = (maxY - minY) * margin;
+    const x = Math.ceil(minX + marginX);
+    const y = Math.ceil(minY + marginY);
+    const right = Math.floor(maxX - marginX);
+    const bottom = Math.floor(maxY - marginY);
+    if (
+      [x, y, right, bottom].every(Number.isFinite) &&
+      right > x &&
+      bottom > y &&
+      right - x >= fullW * 0.2 &&
+      bottom - y >= fullH * 0.2
+    ) {
+      return trimDarkBevelEdges(source, full, { x, y, w: right - x, h: bottom - y });
+    }
+  }
+  if (Math.abs(geometry.straighten ?? 0) >= 0.1) {
+    const turns = ((geometry.quarterTurns % 4) + 4) % 4;
+    const rotated = turns % 2 !== 0;
+    const rw = rotated ? source.height : source.width;
+    const rh = rotated ? source.width : source.height;
+    return computeInscribedRect(rw, rh, geometry.straighten);
+  }
+  return null;
+}
+
+/** Applies saved geometry + auto/manual/visual crop to an ImageData on `surface` and returns the cropped canvas. */
 export function renderGeometryAndCropToCanvas(
   surface: GeometryWorkSurface,
   imgData: ImageData,
@@ -743,7 +905,13 @@ export function renderGeometryAndCropToCanvas(
   const fW = outC.width, fH = outC.height;
   let cropRect: CropRect | null = null;
   if (cropMode === 'manual') cropRect = insetRect(fW, fH, insetPct / 100);
-  else if (cropMode === 'visual' && visualRect) {
+  else if (cropMode === 'auto') {
+    cropRect = computeAutoCropRect(imgData, geometry, Math.max(0.015, insetPct / 100));
+    if (!cropRect) {
+      const fallback = detectFrame(geoEntry.ctx.getImageData(0, 0, fW, fH));
+      if (fallback && fallback.w >= fW * 0.2 && fallback.h >= fH * 0.2) cropRect = fallback;
+    }
+  } else if (cropMode === 'visual' && visualRect) {
     const x = Math.floor(visualRect.x * fW);
     const y = Math.floor(visualRect.y * fH);
     cropRect = {

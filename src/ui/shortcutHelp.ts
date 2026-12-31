@@ -111,11 +111,13 @@ export function openShortcutHelp(): void {
   if (!dialog.open) dialog.showModal();
 }
 
-document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "F1" || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  const other = document.querySelector("dialog[open]");
-  if (other && other !== dialog) return;
-  ev.preventDefault();
-  if (dialog?.open) dialog.close();
-  else openShortcutHelp();
-});
+if (typeof document !== "undefined") {
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "F1" || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const other = document.querySelector("dialog[open]");
+    if (other && other !== dialog) return;
+    ev.preventDefault();
+    if (dialog?.open) dialog.close();
+    else openShortcutHelp();
+  });
+}

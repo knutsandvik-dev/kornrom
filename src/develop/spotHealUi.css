@@ -15,7 +15,7 @@
 }
 .kr-spot-heal-modes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
   gap: 4px;
 }
 .kr-spot-heal-mode {
@@ -41,6 +41,7 @@
 .kr-spot-heal-mode[data-mode="heal"][aria-pressed="true"] { background: #c9a26b; }
 .kr-spot-heal-mode[data-mode="patch"][aria-pressed="true"] { background: #5cb89d; }
 .kr-spot-heal-mode[data-mode="clone"][aria-pressed="true"] { background: #6aa2e8; }
+.kr-spot-heal-mode[data-mode="redeye"][aria-pressed="true"] { background: #e06c75; }
 .kr-spot-heal-mode[data-mode="erase"][aria-pressed="true"] { background: #e07a6a; }
 
 .kr-spot-heal-toggle[aria-pressed="true"] {
@@ -111,6 +112,7 @@
 }
 .kr-spot-heal-marker.mode-patch { border-color: rgba(92, 184, 157, 0.95); }
 .kr-spot-heal-marker.mode-clone { border-color: rgba(106, 162, 232, 0.95); }
+.kr-spot-heal-marker.mode-redeye { border-color: rgba(224, 108, 117, 0.95); }
 .kr-spot-heal-marker.is-source {
   border-style: dotted;
   border-width: 1.5px;
@@ -141,6 +143,7 @@
 }
 .kr-spot-heal-cursor.mode-patch { border-color: #5cb89d; }
 .kr-spot-heal-cursor.mode-clone { border-color: #6aa2e8; }
+.kr-spot-heal-cursor.mode-redeye { border-color: #e06c75; }
 .kr-spot-heal-cursor.mode-erase {
   border-color: #e07a6a;
   background: rgba(224, 122, 106, 0.14);

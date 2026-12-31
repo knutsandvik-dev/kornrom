@@ -394,4 +394,205 @@ describe('negativeFrame on [REAL: demo-akerselva-negative.jpg]', () => {
     expect(res!.x + res!.w).toBeGreaterThanOrEqual(308);
     expect(res!.x + res!.w).toBeLessThanOrEqual(324);
   });
+
+  it('detects layered thin dark holder + bright orange rebate border (no null bailout)', () => {
+    const W = 400;
+    const H = 268;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const onHolder = y < 8 || y >= H - 8 || x < 10 || x >= W - 10;
+        const onRebate = !onHolder && (y < 20 || y >= H - 20 || x < 24 || x >= W - 24);
+        let r = 90 + Math.round(Math.sin(x * 0.09) * 35);
+        let g = 45 + Math.round(Math.cos(y * 0.08) * 20);
+        let b = 22 + Math.round(Math.sin((x + y) * 0.05) * 10);
+        if (onHolder) { r = 8; g = 5; b = 3; }
+        else if (onRebate) { r = 212; g = 112; b = 54; }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.reasons).not.toContain('MULTI_FRAME_STRIP');
+    expect(res!.w).toBeGreaterThan(320);
+    expect(res!.h).toBeGreaterThan(210);
+  });
+
+  it('returns null on borderless overcast-sky + dark-water B&W positive (no false MULTI_FRAME_STRIP)', () => {
+    const W = 250;
+    const H = 400;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const v = y < 140 ? 228 : y < 220 ? 110 + ((x * 7 + y * 3) % 45) : 14;
+        data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+      }
+    }
+    expect(analyzeFilmFrame(makeImageData(W, H, data))).toBeNull();
+  });
+
+  it('preserves full top sky on 3-sided mounted slide with thin top mount margin', () => {
+    const W = 400;
+    const H = 268;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const inMount = y >= H - 10 || x < 12 || x >= W - 12 || y < 3;
+        let r = 180, g = 215, b = 250;
+        if (inMount) { r = 5; g = 5; b = 7; }
+        else if (y > 95) { r = 55 + ((x * 3) % 40); g = 60; b = 50; }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.reasons).not.toContain('MULTI_FRAME_STRIP');
+    expect(res!.y).toBeLessThanOrEqual(16);
+  });
+
+  it('excludes warm halogen backlit sprocket holes inside dark scanner holder (14388-like)', () => {
+    const W = 440;
+    const H = 300;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        let r = 30, g = 24, b = 18;
+        if (x >= 95 && x < 345 && y >= 48 && y < 252) {
+          r = 240; g = 108; b = 46;
+          const inSprocket = (y >= 54 && y < 74) || (y >= 226 && y < 246);
+          if (inSprocket && (x % 32) >= 8 && (x % 32) < 22) {
+            r = 255; g = 254; b = 154;
+          } else if (x >= 104 && x < 336 && y >= 82 && y < 218) {
+            r = 128 + ((x * 5 + y * 3) % 35); g = 52 + ((x * 2) % 24); b = 20;
+          }
+        }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.y).toBeGreaterThanOrEqual(72);
+    expect(res!.y + res!.h).toBeLessThanOrEqual(226);
+    expect(res!.reasons).toContain('SPROCKETS_EXCLUDED');
+  });
+
+  it('isolates single-divider clear film frame with dimmed top/bottom backlit sprockets (30028-like)', () => {
+    const W = 420;
+    const H = 310;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        let r = 134, g = 116, b = 111; // clear/tinted base & divider
+        const inSp = y < 32 || y >= H - 24;
+        if (inSp && (x % 42) >= 10 && (x % 42) < 28) {
+          r = 170; g = 173; b = 174; // dimmed neutral backlight cutout
+        } else if (y >= 38 && y < H - 30 && (x < 372 || x >= 390)) {
+          r = 95 + ((x * 7 + y * 5) % 40); g = 58 + ((y * 3) % 28); b = 60;
+        }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.reasons).toContain('MULTI_FRAME_STRIP');
+    expect(res!.x + res!.w).toBeLessThanOrEqual(378);
+    expect(res!.y).toBeGreaterThanOrEqual(30);
+    expect(res!.y + res!.h).toBeLessThanOrEqual(H - 20);
+  });
+
+  it('detects tan cardboard slide mount with slight corner vignetting and excludes bottom sprockets (bumba_2-like)', () => {
+    const W = 420;
+    const H = 280;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const vig = (x / W) * 28;
+        let r = Math.min(255, Math.round(212 + vig));
+        let g = Math.min(255, Math.round(156 + vig * 0.8));
+        let b = Math.min(255, Math.round(98 + vig * 0.7));
+        const inWin = x >= 38 && x < 376 && y >= 40 && y < 254;
+        const onBevel = inWin && (x < 43 || x >= 371 || y < 45 || y >= 249);
+        if (onBevel) {
+          r = 28; g = 20; b = 14;
+        } else if (inWin) {
+          if (y >= 232 && (x % 40) >= 10 && (x % 40) < 26) {
+            r = 252; g = 250; b = 245;
+          } else if (y >= 226) {
+            r = 225; g = 175; b = 135;
+          } else {
+            r = 145 + ((x * 5 + y * 3) % 45);
+            g = 108 + ((y * 7) % 35);
+            b = 82 + ((x * 3) % 30);
+          }
+        }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.x).toBeLessThanOrEqual(48);
+    expect(res!.w).toBeGreaterThanOrEqual(315);
+    expect(res!.y).toBeLessThanOrEqual(52);
+    expect(res!.y + res!.h).toBeLessThanOrEqual(242);
+  });
+
+  it('detects dark inter-frame divider strip on slide/B&W strips', () => {
+    const W = 450;
+    const H = 200;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        // Dark outer strip bars top/bottom (y < 20 or y >= 180) and dark inter-frame bars at x=[82..100], [350..368]
+        const isDarkBorder = y < 20 || y >= 180 || (x >= 82 && x <= 100) || (x >= 350 && x <= 368);
+        if (isDarkBorder) {
+          data[i] = 16; data[i + 1] = 16; data[i + 2] = 16; data[i + 3] = 255;
+        } else {
+          // Bright textured photo content across left neighbor, center frame [101..349], and right neighbor
+          const val = 110 + Math.round(55 * Math.sin(x * 0.08) * Math.cos(y * 0.09));
+          data[i] = val; data[i + 1] = val - 10; data[i + 2] = val - 20; data[i + 3] = 255;
+        }
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.x).toBeGreaterThanOrEqual(94);
+    expect(res!.x + res!.w).toBeLessThanOrEqual(358);
+    expect(res!.w).toBeGreaterThan(220);
+  });
+
+  it('handles uneven backlight illumination gradient across film borders', () => {
+    const W = 380;
+    const H = 280;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        // Smooth +65 backlight brightness falloff left-to-right across the border
+        const gx = 1 - (x / W) * 0.35;
+        let r = Math.round(215 * gx);
+        let g = Math.round(132 * gx);
+        let b = Math.round(90 * gx);
+        if (x >= 55 && x < 325 && y >= 45 && y < 235) {
+          const wave = Math.sin(x * 0.12) * 35 + Math.cos(y * 0.11) * 25;
+          r = Math.max(0, Math.min(255, Math.round(95 + wave)));
+          g = Math.max(0, Math.min(255, Math.round(62 + wave * 0.8)));
+          b = Math.max(0, Math.min(255, Math.round(40 + wave * 0.6)));
+        }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const res = analyzeFilmFrame(makeImageData(W, H, data));
+    expect(res).not.toBeNull();
+    expect(res!.w).toBeGreaterThan(230);
+    expect(res!.w).toBeLessThan(300);
+    expect(res!.h).toBeGreaterThan(165);
+    expect(res!.h).toBeLessThan(215);
+  });
 });

@@ -367,7 +367,7 @@ import { DevelopPanel, decimalSeparator, formatDecimalForLocale, parseLocaleDeci
 import { initCommandPalette } from "../../ui/commandPalette";
 import { Filmstrip, type FilmstripHost } from "../../ui/filmstrip";
 import { classifyNegativeActionButton, NEG_ACTION_SLOTS, rankNegativeRightAction } from "../../negative/negativeLabLayout";
-import { bindNegativeDialogNumericInputs } from "../../negative/negativeNumericInputs";
+import { bindNegativeDialogNumericInputs, syncNegativeNumericInputs } from "../../negative/negativeNumericInputs";
 import { VirtualGrid } from "../../library/grid";
 
 afterEach(() => {
@@ -603,6 +603,50 @@ describe("UX-12: hidden-edits badge on the Enkel / Avansert toggle", () => {
     expect(badge.textContent).toBe("1");
     panel.setValues(cloneDefaults());
     expect(badge.hidden).toBe(true);
+  });
+
+  it("shows only ONE active category tab pane at a time, tracks edited dots, and collapses secondary sub-cards", () => {
+    const handlers = new Proxy({}, { get: () => vi.fn(async () => {}) }) as unknown as PanelHandlers;
+    const container = document.createElement("div");
+    const panel = new DevelopPanel(container, handlers);
+
+    const visibleTabPanels = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("details.kr31-accordion")).filter((d) => !d.hidden);
+    expect(visibleTabPanels()).toHaveLength(1);
+    expect(visibleTabPanels()[0]!.dataset.group).toBe("basic");
+
+    // In simple mode, only 3 tabs are shown; switching to film hides basic and shows film.
+    const visibleTabs = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".kr31-tab-btn")).filter((b) => !b.hidden);
+    expect(visibleTabs().map((b) => b.dataset.tab)).toEqual(["basic", "film", "geometry"]);
+
+    visibleTabs().find((b) => b.dataset.tab === "film")!.click();
+    expect(visibleTabPanels()).toHaveLength(1);
+    expect(visibleTabPanels()[0]!.dataset.group).toBe("film");
+
+    // Inside multi-module tabs (e.g. basic), tone/wb start open while curve starts collapsed and toggles on h3 click.
+    visibleTabs().find((b) => b.dataset.tab === "basic")!.click();
+    const curve = Array.from(container.querySelectorAll<HTMLElement>(".develop-group")).find(
+      (g) => g.dataset.devGroup === "curve",
+    )!;
+    expect(curve.classList.contains("kr31-sub-collapsed")).toBe(true);
+    curve.querySelector<HTMLElement>("h3")!.click();
+    expect(curve.classList.contains("kr31-sub-collapsed")).toBe(false);
+
+    // Selecting an advanced tab via selectTab promotes to Advanced mode and tracks edited dots per tab.
+    panel.selectTab("detail");
+    expect(visibleTabs().map((b) => b.dataset.tab)).toEqual(["basic", "film", "geometry", "detail", "local", "raw"]);
+    expect(visibleTabPanels()[0]!.dataset.group).toBe("detail");
+
+    panel.setValues(edited({ exposure: 0.8, sharpAmount: 45, grainAmount: 20 }));
+    const tabById = (id: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".kr31-tab-btn")).find((b) => b.dataset.tab === id)!;
+    expect(tabById("basic").querySelector<HTMLElement>(".kr31-tab-dot")?.hidden).toBe(false);
+    expect(tabById("film").querySelector<HTMLElement>(".kr31-tab-dot")?.hidden).toBe(false);
+    expect(tabById("detail").querySelector<HTMLElement>(".kr31-tab-dot")?.hidden).toBe(false);
+    expect(tabById("geometry").querySelector<HTMLElement>(".kr31-tab-dot")?.hidden).toBe(true);
+    expect(tabById("basic").classList.contains("is-edited")).toBe(true);
+    expect(tabById("geometry").classList.contains("is-edited")).toBe(false);
   });
 });
 
@@ -938,6 +982,18 @@ describe("PERF-09: negativeNumericInputs targeted observer", () => {
     shim.triggerObservers(dialog);
     expect(shim.moRegistry.some((r) => r.target === dialog && r.options?.subtree)).toBe(false);
     expect(intervalSpy).not.toHaveBeenCalled();
+
+    // Numeric field remains intact & synced if wrapper was cleared before syncNegativeNumericInputs.
+    (dialog as HTMLDialogElement).show();
+    shim.triggerObservers(dialog);
+    const wrapper = dialog.querySelector<HTMLSpanElement>(".kr-num-control")!;
+    wrapper.textContent = "0";
+    range.value = "2.2";
+    syncNegativeNumericInputs(dialog as HTMLDialogElement);
+    const recovered = dialog.querySelector<HTMLInputElement>(".kr-numeric-value")!;
+    expect(recovered).not.toBeNull();
+    expect(recovered.value).toBe("2,2");
+
     intervalSpy.mockRestore();
     dialog.remove();
     bindNegativeDialogNumericInputs(null);

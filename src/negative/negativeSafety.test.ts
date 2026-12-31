@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  drawRectWithAspect,
   isLikelyAlreadyPositive,
   isPositiveFilename,
   isUnmeasuredFilmBase,
   safeAutoBalanceMargin,
   resizeRectWithAspect,
+  trimRectByEdgePercent,
   unrotateNormRect,
 } from './negativeSafety';
 
@@ -106,5 +108,34 @@ describe('negativeSafety', () => {
     const free = resizeRectWithAspect(start, 'se', 0.15, 0.0, 3000, 2000, null);
     expect(free.w).toBeCloseTo(0.6, 6);
     expect(free.h).toBeCloseTo(0.45, 6);
+  });
+
+  it('draws new rectangles with locked aspect ratio and trims outer edges by percent without altering aspect', () => {
+    const drawn = drawRectWithAspect({ x: 0.2, y: 0.2 }, { x: 0.7, y: 0.35 }, 3000, 2000, 1.5);
+    expect((drawn.w * 3000) / (drawn.h * 2000)).toBeCloseTo(1.5, 5);
+    expect(drawn.x + drawn.w).toBeLessThanOrEqual(1.00001);
+    expect(drawn.y + drawn.h).toBeLessThanOrEqual(1.00001);
+
+    const trimmed = trimRectByEdgePercent(drawn, 3);
+    expect(trimmed.x).toBeCloseTo(drawn.x + drawn.w * 0.03, 6);
+    expect(trimmed.w).toBeCloseTo(drawn.w * 0.94, 6);
+    expect((trimmed.w * 3000) / (trimmed.h * 2000)).toBeCloseTo(1.5, 5);
+    expect(trimRectByEdgePercent(drawn, 0)).toEqual(drawn);
+  });
+
+  it('unmaps rotated, mirrored, and straightened crops back into unrotated source coordinates', async () => {
+    const { unmapCropToSourceRegion } = await import('./negativeSafety');
+    const c = { x: 0.1, y: 0.2, w: 0.4, h: 0.5 };
+    const mOnly = unmapCropToSourceRegion(c, { quarterTurns: 0, mirrorX: true, mirrorY: false, straighten: 0 });
+    expect(mOnly.x).toBeCloseTo(0.5, 6);
+    expect(mOnly.y).toBeCloseTo(0.2, 6);
+    const qAndM = unmapCropToSourceRegion(c, { quarterTurns: 1, mirrorX: true, mirrorY: true, straighten: 0 });
+    expect(qAndM.x).toBeGreaterThanOrEqual(0);
+    expect(qAndM.y).toBeGreaterThanOrEqual(0);
+    expect(qAndM.w).toBeCloseTo(0.5, 6);
+    expect(qAndM.h).toBeCloseTo(0.4, 6);
+    const str = unmapCropToSourceRegion(c, { quarterTurns: 0, mirrorX: false, mirrorY: false, straighten: 6 });
+    expect(str.x).toBeGreaterThan(c.x);
+    expect(str.w).toBeLessThan(c.w);
   });
 });

@@ -116,6 +116,7 @@ export class SpotHealTool {
       { id: "heal", label: t("heal.mode.heal"), tip: t("heal.mode.healTip") },
       { id: "patch", label: t("heal.mode.patch"), tip: t("heal.mode.patchTip") },
       { id: "clone", label: t("heal.mode.clone"), tip: t("heal.mode.cloneTip") },
+      { id: "redeye", label: t("heal.mode.redeye"), tip: t("heal.mode.redeyeTip") },
       { id: "erase", label: t("heal.mode.erase"), tip: t("heal.mode.eraseTip") },
     ];
     for (const def of modeDefs) {
@@ -240,6 +241,7 @@ export class SpotHealTool {
   private updateStatusHint(): void {
     if (!this._active) return;
     if (this.mode === "erase") this.host.status(t("heal.status.erase"));
+    else if (this.mode === "redeye") this.host.status(t("heal.status.redeye"));
     else if (this.mode === "clone") this.host.status(t("heal.status.clone"));
     else if (this.mode === "patch") this.host.status(t("heal.status.patch"));
     else this.host.status(t("heal.activeStatus"));
@@ -340,6 +342,7 @@ export class SpotHealTool {
       if (lower === "h") { this.setMode("heal"); return true; }
       if (lower === "p") { this.setMode("patch"); return true; }
       if (lower === "k") { this.setMode("clone"); return true; }
+      if (lower === "r") { this.setMode("redeye"); return true; }
       if (lower === "e") { this.setMode("erase"); return true; }
       if (lower === "v") {
         this.showMarkers = !this.showMarkers;
@@ -415,7 +418,7 @@ export class SpotHealTool {
     if (!pt || this.host.locked()) return;
     if (ev.altKey) {
       this.sourcePt = pt;
-      if (this.mode === "heal" || this.mode === "erase") this.setMode("clone");
+      if (this.mode === "heal" || this.mode === "erase" || this.mode === "redeye") this.setMode("clone");
       this.host.status(t("heal.sourceSet"));
       this.layout();
       return;
@@ -472,10 +475,12 @@ export class SpotHealTool {
     const end = this.clientToNormalized(ev.clientX, ev.clientY) ?? start;
     const nr = Math.round(this.brushRadius * 1e4) / 1e4;
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
-    const spot: SpotHeal = dist > 0.004
+    const spot: SpotHeal = this.mode !== "redeye" && dist > 0.004
       ? { x: start.x, y: start.y, x2: end.x, y2: end.y, r: nr }
       : { x: start.x, y: start.y, r: nr };
-    if (this.mode === "clone" || this.mode === "patch") {
+    if (this.mode === "redeye") {
+      spot.mode = "redeye";
+    } else if (this.mode === "clone" || this.mode === "patch") {
       spot.mode = this.mode;
       const srcPt = this.sourcePt ?? {
         x: Math.min(0.98, Math.max(0.02, start.x + nr * 2.8 > 0.96 ? start.x - nr * 2.8 : start.x + nr * 2.8)),

@@ -301,6 +301,7 @@ function separateInnerFrame(
   obb: Obb,
   bedBase: [number, number, number],
   bedDistThresh: number,
+  mountOnlySprockets = false,
 ): {
   innerBounds: { u0: number; u1: number; v0: number; v1: number } | null;
   sprocketsDetected: boolean;
@@ -315,11 +316,14 @@ function separateInnerFrame(
   // Resample OBB interior into upright canonical patch [pw × ph] RGB.
   const patch = new Float32Array(pw * ph * 3);
   const isBed = new Uint8Array(pw * ph);
+  const isHole = new Uint8Array(pw * ph);
   const hw = obb.w * 0.5;
   const hh = obb.h * 0.5;
   const du = obb.w / pw;
   const dv = obb.h / ph;
+  const bedLumaAvg = (bedBase[0] + bedBase[1] + bedBase[2]) / 3;
 
+  const holeBedThresh = Math.min(22, bedDistThresh * 0.85);
   for (let py = 0; py < ph; py++) {
     const v = -hh + (py + 0.5) * dv;
     for (let px = 0; px < pw; px++) {
@@ -332,34 +336,66 @@ function separateInnerFrame(
       patch[pi + 1] = g;
       patch[pi + 2] = b;
       const distBed = Math.hypot(r - bedBase[0], g - bedBase[1], b - bedBase[2]);
-      if (distBed < bedDistThresh * 0.85) isBed[py * pw + px] = 1;
+      if (distBed < holeBedThresh) {
+        isBed[py * pw + px] = 1;
+        isHole[py * pw + px] = 1;
+      } else if (
+        bedLumaAvg < 185 &&
+        (r + g + b) / 3 >= Math.max(198, bedLumaAvg + 58) &&
+        Math.max(r, g, b) >= 235 &&
+        Math.min(r, g, b) >= 145 &&
+        (r + g) * 0.5 >= 210 &&
+        Math.max(r, g, b) - Math.min(r, g, b) <= 125
+      ) {
+        // Pure or warm backlit sprocket cutouts (e.g. [255,255,154] warm halogen backlights).
+        isHole[py * pw + px] = 1;
+      }
     }
   }
 
-  // Count bed-colored sprocket hole transitions in the outer 22% bands along each axis.
+  // Count bed-colored or backlit sprocket hole transitions in the outer 24% bands along each axis.
   const countHoleTransitions = (horizontal: boolean, fromEnd: boolean): { depth: number; holeRatio: number } => {
     const span = horizontal ? ph : pw;
     const along = horizontal ? pw : ph;
     const maxDepth = Math.floor(span * 0.24);
     let maxRatio = 0;
-    let maxRow = 0;
+    let lastRow = 0;
+    let inTrack = false;
     for (let d = 1; d < maxDepth; d++) {
       const idx = fromEnd ? span - 1 - d : d;
       let transitions = 0;
       let bedCount = 0;
       let prev = 0;
+      let hr = 0, hg = 0, hb = 0, fr = 0, fg = 0, fb = 0, fc = 0;
       for (let t = Math.floor(along * 0.06); t < Math.floor(along * 0.94); t++) {
-        const cur = horizontal ? isBed[idx * pw + t] : isBed[t * pw + idx];
-        if (cur) bedCount++;
+        const off = horizontal ? idx * pw + t : t * pw + idx;
+        const cur = isHole[off];
+        if (cur) {
+          bedCount++;
+          hr += patch[off * 3]; hg += patch[off * 3 + 1]; hb += patch[off * 3 + 2];
+        } else {
+          fc++;
+          fr += patch[off * 3]; fg += patch[off * 3 + 1]; fb += patch[off * 3 + 2];
+        }
         if (t > Math.floor(along * 0.06) && cur !== prev) transitions++;
         prev = cur;
       }
       const ratio = bedCount / Math.max(1, along * 0.88);
-      if (transitions >= 4 && ratio > 0.08 && ratio < 0.72) {
-        if (ratio > maxRatio) { maxRatio = ratio; maxRow = d; }
+      const holeContrast = bedCount > 0 && fc > 0
+        ? Math.hypot(hr / bedCount - fr / fc, hg / bedCount - fg / fc, hb / bedCount - fb / fc)
+        : 0;
+      if (transitions >= 4 && ratio > 0.12 && ratio < 0.72 && holeContrast >= 36) {
+        if (ratio > maxRatio) maxRatio = ratio;
+        if (ratio >= maxRatio * 0.55) {
+          lastRow = d;
+          inTrack = true;
+        }
+      } else if (inTrack && d - lastRow >= 3) {
+        // Stop at the first solid 3-row film band after the sprocket track so dark scene content never advances depth.
+        break;
       }
     }
-    return { depth: maxRow, holeRatio: maxRatio };
+    return { depth: lastRow, holeRatio: maxRatio };
   };
 
   const spTop = countHoleTransitions(true, false);
@@ -378,7 +414,7 @@ function separateInnerFrame(
     const t1 = Math.floor(along * 0.92);
     for (let t = t0; t < t1; t++) {
       const off = horizontal ? idx * pw + t : t * pw + idx;
-      if (isBed[off]) continue;
+      if (isHole[off]) continue;
       rs.push(patch[off * 3]);
       gs.push(patch[off * 3 + 1]);
       bs.push(patch[off * 3 + 2]);
@@ -398,10 +434,11 @@ function separateInnerFrame(
   const quietSamples: [number, number, number][] = [];
   const probeBand = (horizontal: boolean, fromEnd: boolean): void => {
     const span = horizontal ? ph : pw;
-    for (let d = 2; d < Math.floor(span * 0.22); d += 2) {
+    const maxSpread = !mountOnlySprockets && sprocketsDetected ? 24 : 16;
+    for (let d = 1; d < Math.floor(span * 0.22); d++) {
       const idx = fromEnd ? span - 1 - d : d;
       const st = lineStats(horizontal, idx);
-      if (st.valid > 0.35 && st.spread < 18) quietSamples.push(st.med);
+      if (st.valid > 0.32 && st.spread < maxSpread) quietSamples.push(st.med);
     }
   };
   probeBand(true, false);
@@ -432,80 +469,160 @@ function separateInnerFrame(
   // Compute the fraction of non-bed pixels differing significantly from rebateRgb along each row/col.
   // Skip rows that are predominantly bed-colored sprocket holes (do NOT blend-mask photo tones
   // because darkened C-41 negative content can lie near the [bed, rebate] RGB line!).
-  const findInnerEdge = (horizontal: boolean, fromEnd: boolean): { pos: number; bandRgb: [number, number, number] } | null => {
+  const findInnerEdge = (
+    horizontal: boolean,
+    fromEnd: boolean,
+    spInfo: { depth: number; holeRatio: number },
+  ): { pos: number; bandRgb: [number, number, number]; sharpEdge: boolean } | null => {
     const span = horizontal ? ph : pw;
     const along = horizontal ? pw : ph;
-    const maxScan = Math.floor(span * 0.30);
+    const rawMaxScan = Math.floor(span * 0.30);
+    // When sprockets are verified on this side, cap inward travel after the sprocket track
+    // so dark negative shadows / foliage near D-min density don't get sliced off.
+    const maxScan = spInfo.holeRatio > 0.08 && spInfo.depth > 0
+      ? Math.min(rawMaxScan, spInfo.depth + Math.max(8, Math.round(span * 0.14)))
+      : rawMaxScan;
     const t0 = Math.floor(along * 0.12);
     const t1 = Math.floor(along * 0.88);
     const diffFrac = new Float32Array(maxScan);
     const hasQuietOuter = new Uint8Array(maxScan);
     const isSprocketRow = new Uint8Array(maxScan);
     const bandRs: number[] = [], bandGs: number[] = [], bandBs: number[] = [];
+    const bandCollectLimit = Math.max(20, Math.round(span * 0.16));
 
     for (let d = 0; d < maxScan; d++) {
       const idx = fromEnd ? span - 1 - d : d;
-      let diff = 0, valid = 0, bed = 0;
+      let diff = 0, valid = 0, hole = 0;
       for (let t = t0; t < t1; t++) {
         const off = horizontal ? idx * pw + t : t * pw + idx;
         const pi = off * 3;
         const r = patch[pi], g = patch[pi + 1], b = patch[pi + 2];
-        if (isBed[off]) { bed++; continue; }
+        if (isHole[off]) { hole++; continue; }
         const dist = Math.hypot(r - rebateRgb[0], g - rebateRgb[1], b - rebateRgb[2]);
         if (dist > 28) diff++;
-        else if (d < 10) { bandRs.push(r); bandGs.push(g); bandBs.push(b); }
+        else if (d < bandCollectLimit) { bandRs.push(r); bandGs.push(g); bandBs.push(b); }
         valid++;
       }
       const total = Math.max(1, t1 - t0);
-      if (d >= 3 && bed > total * 0.12 && bed < total * 0.72) {
+      if (d >= 2 && hole > total * 0.12 && hole < total * 0.72) {
         // Sprocket-hole band inside the outer strip edge (never triggers on solid edge wedges).
         isSprocketRow[d] = 1;
         diffFrac[d] = 0;
         hasQuietOuter[d] = 1;
-      } else if (valid >= total * 0.60) {
+      } else if (valid >= total * 0.55) {
         diffFrac[d] = diff / valid;
-        hasQuietOuter[d] = diffFrac[d] < 0.22 ? 1 : 0;
+        hasQuietOuter[d] = diffFrac[d] < 0.24 ? 1 : 0;
       } else {
         diffFrac[d] = 1;
       }
     }
 
-    // Require a genuine uniform rebate margin before entering photo content.
+    // Require a genuine uniform rebate margin or verified sprocket track before entering photo content.
     let quietCount = 0;
     let firstQuiet = -1;
-    for (let d = 1; d < Math.min(maxScan - 2, 10); d++) {
+    const quietLimit = Math.min(maxScan - 2, Math.max(14, Math.round(span * 0.18)));
+    for (let d = 1; d < quietLimit; d++) {
       if (hasQuietOuter[d]) { quietCount++; if (firstQuiet < 0) firstQuiet = d; }
     }
-    if (quietCount < 2 || bandRs.length < 12) return null;
+    const bandRgb: [number, number, number] = bandRs.length >= 10
+      ? [median(bandRs), median(bandGs), median(bandBs)]
+      : rebateRgb;
+    const hasSpTrack = spInfo.holeRatio > 0.08 && spInfo.depth > 0;
+    if ((quietCount < 2 || bandRs.length < 10) && !hasSpTrack) return null;
 
-    // Require sustained non-sprocket transition into photo content (4 consecutive rows).
-    for (let d = firstQuiet + 1; d < maxScan - 3; d++) {
+    // Require sustained non-sprocket transition AFTER any sprocket track (`>= spInfo.depth`).
+    const minContentD = hasSpTrack
+      ? Math.max(firstQuiet >= 0 ? firstQuiet + 1 : 1, spInfo.depth)
+      : firstQuiet + 1;
+    for (let d = minContentD; d < maxScan - 3; d++) {
       if (isSprocketRow[d] || isSprocketRow[d + 1] || isSprocketRow[d + 2] || isSprocketRow[d + 3]) continue;
       if (diffFrac[d] > 0.55 && diffFrac[d + 1] > 0.55 && diffFrac[d + 2] > 0.55 && diffFrac[d + 3] > 0.50) {
-        const bandRgb: [number, number, number] = [median(bandRs), median(bandGs), median(bandBs)];
-        return { pos: fromEnd ? span - 1 - d : d, bandRgb };
+        const sustained = d + 5 < maxScan && diffFrac[d + 4] > 0.52 && diffFrac[d + 5] > 0.52;
+        return { pos: fromEnd ? span - 1 - d : d, bandRgb, sharpEdge: sustained };
       }
+      // If a non-sprocket margin on a non-dark-bed mount/paper leaves a very clean uniform margin,
+      // stop at the exit boundary instead of marching deep into medium-contrast photo texture.
+      if (
+        !hasSpTrack &&
+        (bedBase[0] + bedBase[1] + bedBase[2]) >= 120 &&
+        diffFrac[firstQuiet] < 0.16 &&
+        diffFrac[d] > 0.38 &&
+        diffFrac[d + 1] > 0.38 &&
+        diffFrac[d + 2] > 0.38 &&
+        diffFrac[d + 3] > 0.38
+      ) {
+        const edgeStrong = diffFrac[d + 2] > 0.45 && diffFrac[d + 3] > 0.45;
+        return { pos: fromEnd ? span - 1 - d : d, bandRgb, sharpEdge: edgeStrong };
+      }
+    }
+    if (hasSpTrack) {
+      const cutD = Math.min(maxScan - 1, spInfo.depth + Math.max(3, Math.round(span * 0.03)));
+      return { pos: fromEnd ? span - 1 - cutD : cutD, bandRgb, sharpEdge: false };
     }
     return null;
   };
 
-  let tRes = findInnerEdge(true, false);
-  let bRes = findInnerEdge(true, true);
-  let lRes = findInnerEdge(false, false);
-  let rRes = findInnerEdge(false, true);
+  let tRes: { pos: number; bandRgb: [number, number, number]; sharpEdge?: boolean } | null =
+    !mountOnlySprockets || spTop.holeRatio > 0.08 ? findInnerEdge(true, false, spTop) : null;
+  let bRes: { pos: number; bandRgb: [number, number, number]; sharpEdge?: boolean } | null =
+    !mountOnlySprockets || spBot.holeRatio > 0.08 ? findInnerEdge(true, true, spBot) : null;
+  let lRes: { pos: number; bandRgb: [number, number, number]; sharpEdge?: boolean } | null =
+    !mountOnlySprockets || spLeft.holeRatio > 0.08 ? findInnerEdge(false, false, spLeft) : null;
+  let rRes: { pos: number; bandRgb: [number, number, number]; sharpEdge?: boolean } | null =
+    !mountOnlySprockets || spRight.holeRatio > 0.08 ? findInnerEdge(false, true, spRight) : null;
 
-  // Opposite-side color consistency check prevents misclassifying a sky/foreground band as a rebate.
+  // Opposite-side consistency check when both exist; allow strong single-side rebate trim or sprocket-verified tracks.
   if (tRes && bRes) {
     const opp = Math.hypot(tRes.bandRgb[0] - bRes.bandRgb[0], tRes.bandRgb[1] - bRes.bandRgb[1], tRes.bandRgb[2] - bRes.bandRgb[2]);
-    if (opp > 32) { tRes = null; bRes = null; }
+    const hasSpT = spTop.holeRatio > 0.08 && spTop.depth > 0;
+    const hasSpB = spBot.holeRatio > 0.08 && spBot.depth > 0;
+    if (opp > 36 && !hasSpT && !hasSpB) {
+      tRes = null; bRes = null;
+    } else if (opp > 36 && hasSpT && !hasSpB) {
+      if (!bRes.sharpEdge) bRes = null;
+    } else if (opp > 36 && hasSpB && !hasSpT) {
+      if (!tRes.sharpEdge) tRes = null;
+    } else if (opp <= 36) {
+      // Rebate margins on opposite sides of a framed scan are roughly symmetric; prevent dark foliage/sky
+      // matching D-min on one side from cutting >2x deeper into the photo than the opposite rebate.
+      const td = tRes.pos;
+      const bd = ph - 1 - bRes.pos;
+      const hasSp = spTop.holeRatio > 0.08 && spBot.holeRatio > 0.08;
+      const tCap = hasSp
+        ? Math.max(bd * 1.6 + Math.round(ph * 0.03), spTop.depth + Math.round(ph * 0.04))
+        : Math.max(bd * 1.6 + Math.round(ph * 0.025), Math.round(ph * 0.06));
+      const bCap = hasSp
+        ? Math.max(td * 1.6 + Math.round(ph * 0.03), spBot.depth + Math.round(ph * 0.04))
+        : Math.max(td * 1.6 + Math.round(ph * 0.025), Math.round(ph * 0.06));
+      if (td > tCap) tRes = { ...tRes, pos: Math.round(tCap) };
+      if (bd > bCap) bRes = { ...bRes, pos: ph - 1 - Math.round(bCap) };
+    }
   } else {
-    tRes = null; bRes = null;
+    const singleTB = tRes ?? bRes;
+    const isTop = singleTB === tRes;
+    const depthTB = singleTB ? (isTop ? singleTB.pos : ph - 1 - singleTB.pos) : 9999;
+    const spSingleTB = isTop ? spTop : spBot;
+    const maxSingleTB = spSingleTB.holeRatio > 0.08 ? ph * 0.22 : ph * 0.10;
+    const validSingleTB = Boolean(
+      singleTB && (singleTB.sharpEdge || spSingleTB.holeRatio > 0.08) && depthTB <= maxSingleTB &&
+      Math.hypot(singleTB.bandRgb[0] - rebateRgb[0], singleTB.bandRgb[1] - rebateRgb[1], singleTB.bandRgb[2] - rebateRgb[2]) <= 32,
+    );
+    if (!validSingleTB) { tRes = null; bRes = null; }
   }
   if (lRes && rRes) {
     const opp = Math.hypot(lRes.bandRgb[0] - rRes.bandRgb[0], lRes.bandRgb[1] - rRes.bandRgb[1], lRes.bandRgb[2] - rRes.bandRgb[2]);
-    if (opp > 32) { lRes = null; rRes = null; }
+    if (opp > 36) { lRes = null; rRes = null; }
   } else {
-    lRes = null; rRes = null;
+    const singleLR = lRes ?? rRes;
+    const isLeft = singleLR === lRes;
+    const depthLR = singleLR ? (isLeft ? singleLR.pos : pw - 1 - singleLR.pos) : 9999;
+    const spSingleLR = isLeft ? spLeft : spRight;
+    const maxSingleLR = spSingleLR.holeRatio > 0.08 ? pw * 0.22 : pw * 0.10;
+    const validSingleLR = Boolean(
+      singleLR && (singleLR.sharpEdge || spSingleLR.holeRatio > 0.08) && depthLR <= maxSingleLR &&
+      Math.hypot(singleLR.bandRgb[0] - rebateRgb[0], singleLR.bandRgb[1] - rebateRgb[1], singleLR.bandRgb[2] - rebateRgb[2]) <= 32,
+    );
+    if (!validSingleLR) { lRes = null; rRes = null; }
   }
 
   const trimSingleOuterDivider = (horizontal: boolean, fromEnd: boolean): { pos: number; bandRgb: [number, number, number] } | null => {
@@ -559,11 +676,11 @@ function separateInnerFrame(
     return { pos: fromEnd ? span - 1 - (uniformEnd + 1) : uniformEnd + 1, bandRgb };
   };
 
-  if (!tRes && !bRes) {
+  if (!mountOnlySprockets && !tRes && !bRes) {
     tRes = trimSingleOuterDivider(true, false);
     bRes = trimSingleOuterDivider(true, true);
   }
-  if (!lRes && !rRes) {
+  if (!mountOnlySprockets && !lRes && !rRes) {
     lRes = trimSingleOuterDivider(false, false);
     rRes = trimSingleOuterDivider(false, true);
   }
@@ -605,7 +722,10 @@ function detectStripCenterCorners(
   cw: number,
   ch: number,
 ): { corners: [Point2D, Point2D, Point2D, Point2D]; dividerRgb: [number, number, number]; axis: 'x' | 'y' } | null {
-  const tryAxis = (horizontal: boolean): { corners: [Point2D, Point2D, Point2D, Point2D]; dividerRgb: [number, number, number]; axis: 'x' | 'y' } | null => {
+  const tryAxis = (
+    horizontal: boolean,
+    darkMode = false,
+  ): { corners: [Point2D, Point2D, Point2D, Point2D]; dividerRgb: [number, number, number]; axis: 'x' | 'y' } | null => {
     const axisLen = horizontal ? cw : ch;
     const orthoLen = horizontal ? ch : cw;
     const v0 = Math.floor(orthoLen * 0.22);
@@ -647,23 +767,28 @@ function detectStripCenterCorners(
       colMedG[u] = mg;
       colMedB[u] = mb;
       colSpr[u] = spr;
-      if (spr <= 16 && Math.max(mr, mg, mb) >= 120) {
+      if (darkMode) {
+        if (spr <= 18 && Math.max(mr, mg, mb) <= 48) isDiv[u] = 1;
+      } else if (spr <= 16 && Math.max(mr, mg, mb) >= 120) {
         isDiv[u] = 1;
       }
     }
 
-    // Require divider to be among the brightest uniform bands (D-min film rebate transmits more light than exposed film).
-    let maxUniformSum = 0;
-    for (let u = 0; u < axisLen; u++) {
-      if (isDiv[u]) {
-        const sum = colMedR[u] + colMedG[u] + colMedB[u];
-        if (sum > maxUniformSum) maxUniformSum = sum;
+    if (!darkMode) {
+      // Require divider to be among the brightest uniform interior bands (ignore outer canvas edge leaks).
+      let maxUniformSum = 0;
+      const uMargin = Math.max(4, Math.round(axisLen * 0.04));
+      for (let u = uMargin; u < axisLen - uMargin; u++) {
+        if (isDiv[u]) {
+          const sum = colMedR[u] + colMedG[u] + colMedB[u];
+          if (sum > maxUniformSum) maxUniformSum = sum;
+        }
       }
-    }
-    if (maxUniformSum < 260) return null;
-    for (let u = 0; u < axisLen; u++) {
-      if (isDiv[u] && colMedR[u] + colMedG[u] + colMedB[u] < maxUniformSum * 0.78) {
-        isDiv[u] = 0;
+      if (maxUniformSum < 260) return null;
+      for (let u = 0; u < axisLen; u++) {
+        if (isDiv[u] && colMedR[u] + colMedG[u] + colMedB[u] < maxUniformSum * 0.65) {
+          isDiv[u] = 0;
+        }
       }
     }
 
@@ -709,22 +834,25 @@ function detectStripCenterCorners(
     flushRun(axisLen);
 
     const leftCands = runs.filter(r => r.u0 >= axisLen * 0.05 && r.u1 <= axisLen * 0.40);
-    const rightCands = runs.filter(r => r.u0 >= axisLen * 0.60 && r.u1 <= axisLen * 0.95);
+    const rightCands = runs.filter(r => r.u0 >= axisLen * 0.60 && r.u1 <= axisLen * 0.96);
     if (leftCands.length === 0 && rightCands.length === 0) return null;
 
-    const hasOuterContent = (uFrom: number, uTo: number): boolean => {
+    const hasOuterContent = (uFrom: number, uTo: number, divRgb: readonly [number, number, number]): boolean => {
       if (uTo < uFrom) return false;
-      let nonBed = 0, tot = 0;
-      for (let u = uFrom; u <= uTo; u += 2) {
+      let nonBedContrast = 0, tot = 0;
+      for (let u = uFrom; u <= uTo; u += Math.max(1, uTo - uFrom < 10 ? 1 : 2)) {
         for (let v = v0; v < v1; v += 4) {
           const px = horizontal ? u : v;
           const py = horizontal ? v : u;
           const i = (py * cw + px) * 4;
-          if (Math.max(p[i], p[i + 1], p[i + 2]) >= 45) nonBed++;
+          const r = p[i], g = p[i + 1], b = p[i + 2];
+          if (Math.max(r, g, b) >= 45 && Math.hypot(r - divRgb[0], g - divRgb[1], b - divRgb[2]) > 22) {
+            nonBedContrast++;
+          }
           tot++;
         }
       }
-      return tot >= 8 && nonBed / tot >= 0.40;
+      return tot >= 8 && nonBedContrast / tot >= 0.36;
     };
 
     const hasInnerContent = (uFrom: number, uTo: number, divRgb: readonly [number, number, number]): boolean => {
@@ -744,7 +872,7 @@ function detectStripCenterCorners(
 
     let bestChoice: { in0: number; in1: number; span: number; divRgb: [number, number, number]; pairScore: number } | null = null;
     for (const L of leftCands) {
-      if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2))) continue;
+      if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2), L.med)) continue;
       for (const R of rightCands) {
         const span = R.u0 - L.u1 - 1;
         if (span < axisLen * 0.32 || span > axisLen * 0.80) continue;
@@ -755,7 +883,7 @@ function detectStripCenterCorners(
           (L.med[1] + R.med[1]) * 0.5,
           (L.med[2] + R.med[2]) * 0.5,
         ];
-        if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), Math.min(axisLen - 1, R.u1 + 16))) continue;
+        if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), Math.min(axisLen - 1, R.u1 + 16), R.med)) continue;
         if (!hasInnerContent(L.u1 + 2, R.u0 - 2, divRgb)) continue;
         const pairScore = span - pairDist * 2 - (L.avgSpr + R.avgSpr) * 3 + 50;
         if (!bestChoice || pairScore > bestChoice.pairScore) {
@@ -784,11 +912,11 @@ function detectStripCenterCorners(
       return null;
     };
 
-    if (!bestChoice) {
+    if (!bestChoice && !darkMode) {
       const rightDarkEdge = findDarkCarrierBoundary(true);
       if (rightDarkEdge !== null) {
         for (const L of leftCands) {
-          if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2))) continue;
+          if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2), L.med)) continue;
           let in1 = rightDarkEdge;
           // Trim any thin outer film rebate strip adjacent to the dark carrier edge.
           while (
@@ -810,7 +938,7 @@ function detectStripCenterCorners(
       const leftDarkEdge = findDarkCarrierBoundary(false);
       if (!bestChoice && leftDarkEdge !== null) {
         for (const R of rightCands) {
-          if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), Math.min(axisLen - 1, R.u1 + 16))) continue;
+          if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), Math.min(axisLen - 1, R.u1 + 16), R.med)) continue;
           let in0 = leftDarkEdge;
           while (
             in0 < R.u0 - 16 &&
@@ -828,18 +956,96 @@ function detectStripCenterCorners(
           }
         }
       }
+      // Single divider along a film strip's long axis where the opposite end sits against an unexposed rebate edge (e.g. 30028_pushed_c41).
+      // Skip on short-axis single bars so horizontal concrete steps/horizons in 3:2 landscape photos never get chopped off.
+      const allowSingleDivider = axisLen >= orthoLen * 0.90;
+      if (allowSingleDivider && !bestChoice && rightCands.length > 0 && leftCands.length === 0) {
+        for (const R of rightCands) {
+          if (R.u0 < axisLen * 0.72) continue;
+          const outerEnd = Math.min(axisLen - 1, R.u1 + 16);
+          if (!hasOuterContent(Math.min(axisLen - 2, R.u1 + 2), outerEnd, R.med)) continue;
+          let in0 = 0;
+          while (
+            in0 < Math.floor(axisLen * 0.14) &&
+            (Math.max(colMedR[in0], colMedG[in0], colMedB[in0]) < 48 ||
+              (colSpr[in0] <= 22 && Math.hypot(colMedR[in0] - R.med[0], colMedG[in0] - R.med[1], colMedB[in0] - R.med[2]) <= 34))
+          ) {
+            in0++;
+          }
+          const span = R.u0 - 1 - in0;
+          if ((in0 >= 1 || R.u0 >= axisLen * 0.78) && span >= axisLen * 0.62 && hasInnerContent(in0 + 2, R.u0 - 2, R.med)) {
+            const score = span - R.avgSpr * 3 - 20;
+            if (!bestChoice || score > bestChoice.pairScore) {
+              bestChoice = { in0, in1: R.u0 - 1, span, divRgb: R.med, pairScore: score };
+            }
+          }
+        }
+      }
+      if (allowSingleDivider && !bestChoice && leftCands.length > 0 && rightCands.length === 0) {
+        for (const L of leftCands) {
+          if (L.u1 > axisLen * 0.28) continue;
+          if (!hasOuterContent(Math.max(0, L.u0 - 16), Math.max(1, L.u0 - 2), L.med)) continue;
+          let in1 = axisLen - 1;
+          while (
+            in1 > Math.ceil(axisLen * 0.86) &&
+            (Math.max(colMedR[in1], colMedG[in1], colMedB[in1]) < 48 ||
+              (colSpr[in1] <= 22 && Math.hypot(colMedR[in1] - L.med[0], colMedG[in1] - L.med[1], colMedB[in1] - L.med[2]) <= 34))
+          ) {
+            in1--;
+          }
+          const span = in1 - (L.u1 + 1);
+          if ((in1 <= axisLen - 2 || L.u1 <= axisLen * 0.22) && span >= axisLen * 0.62 && hasInnerContent(L.u1 + 2, in1 - 2, L.med)) {
+            const score = span - L.avgSpr * 3 - 20;
+            if (!bestChoice || score > bestChoice.pairScore) {
+              bestChoice = { in0: L.u1 + 1, in1, span, divRgb: L.med, pairScore: score };
+            }
+          }
+        }
+      }
     }
     if (!bestChoice) return null;
 
     const { in0, in1, span, divRgb } = bestChoice;
     const bestPair = { span, divRgb };
-    // Trim dark carrier bars and uniform top/bottom rebate bands along orthogonal axis.
+    // Trim dark carrier bars, sprocket tracks, and uniform top/bottom rebate bands along orthogonal axis.
     const findOrthoEdge = (fromEnd: boolean): number => {
       const limit = Math.floor(orthoLen * 0.24);
       const uStart = Math.min(in1, in0 + Math.max(4, Math.round(bestPair!.span * 0.08)));
       const uEnd = Math.max(uStart + 4, in1 - Math.max(4, Math.round(bestPair!.span * 0.08)));
+      const divAvg = (bestPair!.divRgb[0] + bestPair!.divRgb[1] + bestPair!.divRgb[2]) / 3;
+      const isOrthoHolePx = (r: number, g: number, b: number): boolean => {
+        const curAvg = (r + g + b) / 3;
+        return (
+          (curAvg >= Math.max(158, divAvg + 24) && Math.max(r, g, b) - Math.min(r, g, b) <= 48) ||
+          (Math.max(r, g, b) >= 225 && (r + g) * 0.5 >= 205 && Math.max(r, g, b) - Math.min(r, g, b) <= 125)
+        );
+      };
+      // Detect any periodic sprocket track first so colored code stripes/dark holder bars never stop trim early.
+      let spOrthoDepth = -1;
+      for (let d = 1; d < Math.floor(orthoLen * 0.17); d++) {
+        const v = fromEnd ? orthoLen - 1 - d : d;
+        let transitions = 0;
+        let whiteCnt = 0;
+        let prev = 0;
+        let tot = 0;
+        for (let u = uStart; u <= uEnd; u += 2) {
+          const px = horizontal ? u : v;
+          const py = horizontal ? v : u;
+          const i = (py * cw + px) * 4;
+          const cur = isOrthoHolePx(p[i], p[i + 1], p[i + 2]) ? 1 : 0;
+          if (cur) whiteCnt++;
+          if (tot > 0 && cur !== prev) transitions++;
+          prev = cur;
+          tot++;
+        }
+        const ratio = tot > 0 ? whiteCnt / tot : 0;
+        if (transitions >= 4 && ratio > 0.10 && ratio < 0.70) {
+          spOrthoDepth = d;
+        }
+      }
       let contentRun = 0;
-      for (let d = 0; d < limit; d++) {
+      const startD = spOrthoDepth >= 0 ? Math.min(limit - 4, spOrthoDepth + 2) : 0;
+      for (let d = startD; d < limit; d++) {
         const v = fromEnd ? orthoLen - 1 - d : d;
         const rs: number[] = [];
         const gs: number[] = [];
@@ -854,7 +1060,8 @@ function detectStripCenterCorners(
           rs.push(r); gs.push(g); bs.push(b);
           const isDark = Math.max(r, g, b) < 42;
           const isReb = Math.hypot(r - bestPair!.divRgb[0], g - bestPair!.divRgb[1], b - bestPair!.divRgb[2]) <= 34;
-          if (!isDark && !isReb) contentPx++;
+          const isWhiteHole = isOrthoHolePx(r, g, b);
+          if (!isDark && !isReb && !isWhiteHole) contentPx++;
           totalPx++;
         }
         rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
@@ -874,6 +1081,10 @@ function detectStripCenterCorners(
           contentRun = 0;
         }
       }
+      if (spOrthoDepth >= 0) {
+        const cutD = Math.min(orthoLen - 1, spOrthoDepth + 4);
+        return fromEnd ? orthoLen - 1 - cutD : cutD;
+      }
       return fromEnd ? orthoLen - 1 : 0;
     };
 
@@ -887,7 +1098,7 @@ function detectStripCenterCorners(
     return { corners, dividerRgb: bestPair.divRgb, axis: horizontal ? 'x' : 'y' };
   };
 
-  return tryAxis(true) ?? tryAxis(false);
+  return tryAxis(true, false) ?? tryAxis(false, false) ?? tryAxis(true, true) ?? tryAxis(false, true);
 }
 
 /** Deterministic PRNG (Mulberry32) for repeatable RANSAC line fitting. */
@@ -1106,6 +1317,15 @@ function refineQuadEdges(
     const dy = b.y - a.y;
     const len = Math.hypot(dx, dy);
     if (len < 16) return null;
+    // Pin edges sitting flush on the canvas boundary so interior photo content never pulls them diagonally.
+    const onTop = a.y <= 3.5 && b.y <= 3.5;
+    const onBot = a.y >= ch - 4.5 && b.y >= ch - 4.5;
+    const onLeft = a.x <= 3.5 && b.x <= 3.5;
+    const onRight = a.x >= cw - 4.5 && b.x >= cw - 4.5;
+    if (onTop) return { nx: 0, ny: -1, d: -(a.y + b.y) * 0.5, inlierFrac: 0.75, contrast: 18 };
+    if (onBot) return { nx: 0, ny: 1, d: (a.y + b.y) * 0.5, inlierFrac: 0.75, contrast: 18 };
+    if (onLeft) return { nx: -1, ny: 0, d: -(a.x + b.x) * 0.5, inlierFrac: 0.75, contrast: 18 };
+    if (onRight) return { nx: 1, ny: 0, d: (a.x + b.x) * 0.5, inlierFrac: 0.75, contrast: 18 };
     const tx = dx / len, ty = dy / len;
     // Outward normal for CW rectangle in screen coords (+x right, +y down)
     const nx = ty, ny = -tx;
@@ -1147,11 +1367,29 @@ function refineQuadEdges(
   const lBot = sampleEdge(corners[2], corners[3], 303);
   const lLeft = sampleEdge(corners[3], corners[0], 404);
 
+  const lineAngle = (l: Line2D): number => Math.atan2(l.nx, -l.ny) * (180 / Math.PI);
+  const pairDiff = (a: number, b: number): number => {
+    let d = Math.abs(a - b) % 180;
+    if (d > 90) d = 180 - d;
+    return d;
+  };
+  const validLines = [lLeft, lRight, lTop, lBot].filter((l): l is Line2D => l !== null);
+  const partialInlierFrac: [number, number, number, number] = [
+    lLeft?.inlierFrac ?? 0,
+    lRight?.inlierFrac ?? 0,
+    lTop?.inlierFrac ?? 0,
+    lBot?.inlierFrac ?? 0,
+  ];
+  const partialContrast = validLines.length > 0 ? median(validLines.map((l) => l.contrast)) : 0;
+  const partialSkew = Math.max(
+    lTop && lBot ? pairDiff(lineAngle(lTop), lineAngle(lBot)) : 0,
+    lLeft && lRight ? pairDiff(lineAngle(lLeft), lineAngle(lRight)) : 0,
+  );
   const fallback = {
     refined: corners,
-    inlierFrac: [0, 0, 0, 0] as [number, number, number, number],
-    edgeContrast: 0,
-    perspectiveSkewDeg: 0,
+    inlierFrac: partialInlierFrac,
+    edgeContrast: partialContrast,
+    perspectiveSkewDeg: partialSkew,
   };
   if (!lTop || !lRight || !lBot || !lLeft) return fallback;
 
@@ -1170,24 +1408,7 @@ function refineQuadEdges(
     }
   }
 
-  const lineAngle = (l: Line2D): number => Math.atan2(l.nx, -l.ny) * (180 / Math.PI);
-  const pairDiff = (a: number, b: number): number => {
-    let d = Math.abs(a - b) % 180;
-    if (d > 90) d = 180 - d;
-    return d;
-  };
-  const perspectiveSkewDeg = Math.max(
-    pairDiff(lineAngle(lTop), lineAngle(lBot)),
-    pairDiff(lineAngle(lLeft), lineAngle(lRight)),
-  );
-  const inlierFrac: [number, number, number, number] = [
-    lLeft.inlierFrac,
-    lRight.inlierFrac,
-    lTop.inlierFrac,
-    lBot.inlierFrac,
-  ];
-  const edgeContrast = median([lLeft.contrast, lRight.contrast, lTop.contrast, lBot.contrast]);
-  return { refined, inlierFrac, edgeContrast, perspectiveSkewDeg };
+  return { refined, inlierFrac: partialInlierFrac, edgeContrast: partialContrast, perspectiveSkewDeg: partialSkew };
 }
 
 /**
@@ -1215,9 +1436,13 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
   const p = smoothRgb3x3(rawP, cw, ch);
   const n = cw * ch;
   const border = Math.max(2, Math.round(Math.min(cw, ch) * 0.04));
+  const outerBorder = Math.max(1, Math.min(3, Math.round(Math.min(cw, ch) * 0.015)));
 
-  // Sample quiet border pixels per side to detect genuine uniform bed/rebate borders vs full-bleed photo content.
+  // Sample quiet border pixels per side to detect genuine uniform bed/rebate borders vs full-bleed photo content,
+  // plus outer-strip dark-bed fallback when a thin dark holder meets an inner bright film rebate inside `border`.
   const sideRefs: number[][][] = [[[],[],[]], [[],[],[]], [[],[],[]], [[],[],[]]];
+  const sideDarkOuter: number[][][] = [[[],[],[]], [[],[],[]], [[],[],[]], [[],[],[]]];
+  const sideOuterTotal = [0, 0, 0, 0];
   const sideQuiet = [0, 0, 0, 0]; // top, bottom, left, right
   const sideTotal = [0, 0, 0, 0];
   for (let y = 1; y < ch - 1; y++) {
@@ -1233,6 +1458,8 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
       const k = i + cw * 4;
       const edge = Math.abs(p[i] - p[j]) + Math.abs(p[i + 1] - p[j + 1]) + Math.abs(p[i + 2] - p[j + 2])
         + Math.abs(p[i] - p[k]) + Math.abs(p[i + 1] - p[k + 1]) + Math.abs(p[i + 2] - p[k + 2]);
+      const outerFlags = [y <= outerBorder, y >= ch - 1 - outerBorder, x <= outerBorder, x >= cw - 1 - outerBorder];
+      const isDarkPx = p[i] + p[i + 1] + p[i + 2] < 105 && edge < 36;
       const flags = [onTop, onBot, onLeft, onRight];
       for (let s = 0; s < 4; s++) {
         if (!flags[s]) continue;
@@ -1243,20 +1470,37 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
           sideRefs[s][1].push(p[i + 1]);
           sideRefs[s][2].push(p[i + 2]);
         }
+        if (outerFlags[s]) {
+          sideOuterTotal[s]++;
+          if (isDarkPx) {
+            sideDarkOuter[s][0].push(p[i]);
+            sideDarkOuter[s][1].push(p[i + 1]);
+            sideDarkOuter[s][2].push(p[i + 2]);
+          }
+        }
       }
     }
   }
 
-  // Keep only sides that are genuinely uniform (quiet >= 45% and low own spread), preferring the cleanest sides
-  // so edge-clipped frames (e.g. top/bottom rebate intact, left/right cropped into photo) still detect!
+  // Keep only sides that are genuinely uniform, preferring the cleanest sides or thin outer dark holder strips.
   const candidateSides = [0, 1, 2, 3].filter(s => {
-    if (sideTotal[s] === 0 || sideQuiet[s] / sideTotal[s] < 0.45) return false;
-    const sr = sideRefs[s][0], sg = sideRefs[s][1], sb = sideRefs[s][2];
-    if (sr.length < 16) return false;
-    const mr = median(sr), mg = median(sg), mb = median(sb);
-    const ds = sr.map((_, k) => Math.hypot(sr[k] - mr, sg[k] - mg, sb[k] - mb)).sort((a, b) => a - b);
-    const isDarkBedSide = mr + mg + mb < 90;
-    return percentile(ds, 0.8) <= 32 || (isDarkBedSide && percentile(ds, 0.60) <= 22);
+    if (sideTotal[s] > 0 && sideQuiet[s] / sideTotal[s] >= 0.45 && sideRefs[s][0].length >= 16) {
+      const sr = sideRefs[s][0], sg = sideRefs[s][1], sb = sideRefs[s][2];
+      const mr = median(sr), mg = median(sg), mb = median(sb);
+      const ds = sr.map((_, idx) => Math.hypot(sr[idx] - mr, sg[idx] - mg, sb[idx] - mb)).sort((a, b) => a - b);
+      const isDarkBedSide = mr + mg + mb < 96;
+      if (percentile(ds, 0.8) <= 32 || (isDarkBedSide && percentile(ds, 0.60) <= 22)) return true;
+    }
+    const od = sideDarkOuter[s];
+    if (sideOuterTotal[s] >= 12 && od[0].length >= Math.max(12, Math.floor(sideOuterTotal[s] * 0.55))) {
+      const mr = median(od[0]), mg = median(od[1]), mb = median(od[2]);
+      const ds = od[0].map((_, idx) => Math.hypot(od[0][idx] - mr, od[1][idx] - mg, od[2][idx] - mb)).sort((a, b) => a - b);
+      if (percentile(ds, 0.70) <= 24) {
+        sideRefs[s] = od;
+        return true;
+      }
+    }
+    return false;
   });
   const buildStripResult = (): FrameResult | null => {
     const strip = detectStripCenterCorners(p, cw, ch);
@@ -1336,26 +1580,85 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
 
   const base: [number, number, number] = [median(refs[0]), median(refs[1]), median(refs[2])];
 
+  // Track per-side border statistics so smooth uneven-backlight gradients aren't mistaken for full-bleed photos.
+  const sideStats = candidateSides.map((s) => {
+    const sr = sideRefs[s][0];
+    const sg = sideRefs[s][1];
+    const sb = sideRefs[s][2];
+    const mr = median(sr);
+    const mg = median(sg);
+    const mb = median(sb);
+    const ds = sr.map((_, idx) => Math.hypot(sr[idx] - mr, sg[idx] - mg, sb[idx] - mb)).sort((a, b) => a - b);
+    return {
+      s,
+      med: [mr, mg, mb] as [number, number, number],
+      mad: percentile(ds, 0.5),
+      p80: percentile(ds, 0.8),
+    };
+  });
+  let maxSidePairDist = 0;
+  for (let a = 0; a < sideStats.length; a++) {
+    for (let b = a + 1; b < sideStats.length; b++) {
+      const sa = sideStats[a]!.med;
+      const sb = sideStats[b]!.med;
+      const d = Math.hypot(sa[0] - sb[0], sa[1] - sb[1], sa[2] - sb[2]);
+      if (d > maxSidePairDist) maxSidePairDist = d;
+    }
+  }
+  const uniformSideModel = sideStats.length >= 2 && maxSidePairDist <= 115 && sideStats.every((st) => st.p80 <= 26);
+
   // Check pooled border spread — reject textured full-bleed photos (e.g. borderless demo scan).
   const borderDists: number[] = [];
   for (let i = 0; i < refs[0].length; i++) {
     borderDists.push(Math.hypot(refs[0][i] - base[0], refs[1][i] - base[1], refs[2][i] - base[2]));
   }
   borderDists.sort((a, b) => a - b);
-  const borderMad = percentile(borderDists, 0.5);
+  const borderMad = uniformSideModel && percentile(borderDists, 0.8) > 38
+    ? median(sideStats.map((st) => st.mad))
+    : percentile(borderDists, 0.5);
   const borderP80 = percentile(borderDists, 0.8);
+  const useGradientBg = borderP80 > 38 && uniformSideModel;
   const isDarkBed = base[0] + base[1] + base[2] < 90;
-  if (borderP80 > 38 && !(isDarkBed && percentile(borderDists, 0.65) <= 26)) return buildStripResult();
+  const mayTryMountRidge = borderSides >= 3 && (isDarkBed || borderP80 <= 75);
+  if (!useGradientBg && borderP80 > 38 && !(isDarkBed && percentile(borderDists, 0.65) <= 26) && !mayTryMountRidge) {
+    return buildStripResult();
+  }
 
   // Build adaptive RGB-distance threshold separating foreground from background bed/rebate.
   const allDists = new Float32Array(n);
   const distSample: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const j = i * 4;
-    if (p[j + 3] < 128) continue;
-    const d = rgbDist(p, j, base[0], base[1], base[2]);
-    allDists[i] = d;
-    if ((i & 15) === 0) distSample.push(d);
+  if (useGradientBg) {
+    const denomW = Math.max(1, cw - 1);
+    const denomH = Math.max(1, ch - 1);
+    for (let y = 0; y < ch; y++) {
+      const v = y / denomH;
+      for (let x = 0; x < cw; x++) {
+        const i = y * cw + x;
+        const j = i * 4;
+        if (p[j + 3] < 128) continue;
+        const u = x / denomW;
+        let wr = 0, wg = 0, wb = 0, ws = 0;
+        for (const st of sideStats) {
+          const distEdge = st.s === 0 ? v : st.s === 1 ? 1 - v : st.s === 2 ? u : 1 - u;
+          const wgt = 1 / (distEdge + 0.08);
+          wr += st.med[0] * wgt;
+          wg += st.med[1] * wgt;
+          wb += st.med[2] * wgt;
+          ws += wgt;
+        }
+        const d = rgbDist(p, j, wr / ws, wg / ws, wb / ws);
+        allDists[i] = d;
+        if ((i & 15) === 0) distSample.push(d);
+      }
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const j = i * 4;
+      if (p[j + 3] < 128) continue;
+      const d = rgbDist(p, j, base[0], base[1], base[2]);
+      allDists[i] = d;
+      if ((i & 15) === 0) distSample.push(d);
+    }
   }
   distSample.sort((a, b) => a - b);
   const fgP90 = percentile(distSample, 0.90);
@@ -1371,8 +1674,9 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
       contentTotal++;
     }
   }
+  const cleanDarkRim = isDarkBed && borderP80 <= 22 && borderSides >= 2;
   // Reject tiny specks or borderless scenes where nearly every pixel differs from border median.
-  if (contentTotal < n * 0.06 || contentTotal > n * 0.965) return buildStripResult();
+  if (contentTotal < n * 0.06 || contentTotal > n * (cleanDarkRim ? 0.990 : 0.965)) return buildStripResult();
 
   // 3x3 morphological closing heals pinholes / grain specks while preserving separate sprocket gaps.
   const dil = new Uint8Array(n);
@@ -1436,10 +1740,25 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     count++;
     if (tail < n * 0.06 || boundary.length < 16) continue;
 
-    // Subsample boundary if huge to keep convex hull O(1ms).
-    const hullInput = boundary.length > 600
-      ? boundary.filter((_, idx) => idx % Math.ceil(boundary.length / 600) === 0)
-      : boundary;
+    // Reduce huge boundary point sets via 64-angle directional extrema so no convex-hull corner is ever skipped.
+    let hullInput = boundary;
+    if (boundary.length > 256) {
+      const extrema = new Set<number>();
+      for (let a = 0; a < 64; a++) {
+        const theta = (a * Math.PI) / 64;
+        const ca = Math.cos(theta);
+        const sa = Math.sin(theta);
+        let minP = Infinity, maxP = -Infinity, minIdx = 0, maxIdx = 0;
+        for (let bi = 0; bi < boundary.length; bi++) {
+          const pVal = boundary[bi].x * ca + boundary[bi].y * sa;
+          if (pVal < minP) { minP = pVal; minIdx = bi; }
+          if (pVal > maxP) { maxP = pVal; maxIdx = bi; }
+        }
+        extrema.add(minIdx);
+        extrema.add(maxIdx);
+      }
+      hullInput = Array.from(extrema, (idx) => boundary[idx]);
+    }
     const hull = convexHull(hullInput);
     const obb = minAreaObb(hull);
     const aspect = Math.max(obb.w, obb.h) / Math.max(1, Math.min(obb.w, obb.h));
@@ -1458,21 +1777,104 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     }
   }
 
+  // Fallback for low-RGB-contrast cardboard/paper slide mounts OR dark mounts with bevel apertures
+  // (where corners vignette or flood-fill leaves low fill), leaving a gradient boundary on 4 sides.
+  let usedMountRidge = false;
+  if (
+    ((!bestObb || bestArea <= 0) || borderP80 > 38 || bestFill < (isDarkBed ? 0.72 : 0.75)) &&
+    borderSides >= 3 &&
+    (isDarkBed || borderP80 <= 75)
+  ) {
+    const baseLum = base[0] * 0.2126 + base[1] * 0.7152 + base[2] * 0.0722;
+    const findMountRidge = (horizontal: boolean, fromEnd: boolean): number | null => {
+      const span = horizontal ? ch : cw;
+      const along = horizontal ? cw : ch;
+      const dMin = Math.max(4, Math.floor(span * 0.03));
+      const dMax = Math.floor(span * 0.25);
+      const t0 = Math.floor(along * 0.22);
+      const t1 = Math.floor(along * 0.78);
+      let bestScore = 0;
+      let bestD = -1;
+      for (let d = dMin; d <= dMax; d++) {
+        const idx = fromEnd ? span - 1 - d : d;
+        let gradSum = 0;
+        let darkCount = 0;
+        let brightInCount = 0;
+        let cnt = 0;
+        for (let t = t0; t < t1; t += 2) {
+          const idxOut = fromEnd ? Math.min(span - 1, idx + 2) : Math.max(0, idx - 2);
+          const idxIn = fromEnd ? Math.max(0, idx - 2) : Math.min(span - 1, idx + 2);
+          const pCur = ((horizontal ? idx * cw + t : t * cw + idx)) * 4;
+          const pOut = ((horizontal ? idxOut * cw + t : t * cw + idxOut)) * 4;
+          const pIn = ((horizontal ? idxIn * cw + t : t * cw + idxIn)) * 4;
+          const dOut = Math.hypot(p[pCur] - p[pOut], p[pCur + 1] - p[pOut + 1], p[pCur + 2] - p[pOut + 2]);
+          const dStep = Math.hypot(p[pIn] - p[pOut], p[pIn + 1] - p[pOut + 1], p[pIn + 2] - p[pOut + 2]);
+          const lumCur = 0.2126 * p[pCur] + 0.7152 * p[pCur + 1] + 0.0722 * p[pCur + 2];
+          const lumIn = 0.2126 * p[pIn] + 0.7152 * p[pIn + 1] + 0.0722 * p[pIn + 2];
+          if (lumCur < baseLum * 0.78) darkCount++;
+          if (Math.max(lumCur, lumIn) > baseLum + 24) brightInCount++;
+          gradSum += Math.max(dOut, dStep);
+          cnt++;
+        }
+        if (cnt < 10) continue;
+        const meanG = gradSum / cnt;
+        const darkFrac = darkCount / cnt;
+        const brightInFrac = brightInCount / cnt;
+        const condOk = isDarkBed ? brightInFrac >= 0.35 : darkFrac >= 0.04;
+        const score = meanG * (1 + (isDarkBed ? brightInFrac * 0.8 : darkFrac * 1.4));
+        if (meanG >= 18 && condOk && score > bestScore) {
+          bestScore = score;
+          bestD = fromEnd ? span - 1 - d : d;
+        }
+      }
+      return bestD >= 0 ? bestD : null;
+    };
+    const mTop = findMountRidge(true, false);
+    const mBot = findMountRidge(true, true);
+    const mLeft = findMountRidge(false, false);
+    const mRight = findMountRidge(false, true);
+    if (mTop !== null && mBot !== null && mLeft !== null && mRight !== null) {
+      const mw = mRight - mLeft;
+      const mh = mBot - mTop;
+      if (mw >= cw * 0.40 && mw <= cw * 0.94 && mh >= ch * 0.40 && mh <= ch * 0.94 && mw * mh > bestArea * 1.05) {
+        bestObb = {
+          cx: (mLeft + mRight) * 0.5,
+          cy: (mTop + mBot) * 0.5,
+          w: mw,
+          h: mh,
+          angleDeg: 0,
+          area: mw * mh,
+          corners: [
+            { x: mLeft, y: mTop },
+            { x: mRight, y: mTop },
+            { x: mRight, y: mBot },
+            { x: mLeft, y: mBot },
+          ],
+        };
+        bestArea = mw * mh;
+        bestFill = 0.95;
+        usedMountRidge = true;
+      }
+    }
+  }
+
   if (!bestObb || bestArea <= 0) return buildStripResult();
 
   // Reject components that merely mirror the entire image canvas without a real border margin.
-  // (E.g. borderless tightly cropped photo where 4% edge only happened to be slightly smoother.)
-  if (borderSides < 4 && bestArea > n * 0.90) return buildStripResult();
+  // Allow 3-sided mounted slides/holders or clean thin-dark-rim scanner frames.
+  if (!cleanDarkRim && ((borderSides < 3 && bestArea > n * 0.90) || (borderSides === 3 && bestArea > n * 0.955))) {
+    return buildStripResult();
+  }
 
   // If the detected strip OBB spans across adjacent frames divided by inter-frame rebate bars (e.g. _DSF9228, _DSF9229)
-  // AND did not already cleanly isolate a 4-sided single rotated frame on a bed, split on the parallel dividers.
-  if (borderSides < 4 && (bestObb.w > cw * 0.72 || bestObb.h > ch * 0.72)) {
+  // AND did not already isolate 3+ sides on a holder/mount, split on the parallel dividers.
+  if (borderSides < 3 && (bestObb.w > cw * 0.72 || bestObb.h > ch * 0.72)) {
     const stripRes = buildStripResult();
     if (stripRes) return stripRes;
   }
 
   // Level 2: Separate inner exposed frame from uniform film rebate & sprocket holes inside the strip OBB.
-  const sep = separateInnerFrame(p, cw, ch, bestObb, base, distThresh);
+  const sep = separateInnerFrame(p, cw, ch, bestObb, base, distThresh, usedMountRidge);
   let targetCorners = bestObb.corners;
   let targetObb = bestObb;
   let stripCornersSmall: [Point2D, Point2D, Point2D, Point2D] | undefined;
@@ -1503,6 +1905,102 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
     };
   }
 
+  // Trim pitch-black carrier bars OR asymmetric neighbor-frame slivers separated by an inter-frame divider
+  // inside targetObb (e.g. 16778_old_2 / IMG_7286 where ruled paper bordered all 4 outer sides).
+  const trimAsymmetricNeighborSliver = (): void => {
+    if (sep.innerBounds && targetObb.w <= 40) return;
+    const rad = (targetObb.angleDeg * Math.PI) / 180;
+    const ux = Math.cos(rad), uy = Math.sin(rad);
+    const vx = -uy, vy = ux;
+    const pw = Math.max(24, Math.round(targetObb.w));
+    const ph = Math.max(24, Math.round(targetObb.h));
+    if (pw < ph * 1.15) return;
+    const hw = targetObb.w * 0.5;
+    const hh = targetObb.h * 0.5;
+    const du = targetObb.w / pw;
+    const dv = targetObb.h / ph;
+    const y0 = Math.floor(ph * 0.16);
+    const y1 = Math.floor(ph * 0.84);
+    const isDivCol = new Uint8Array(pw);
+    const colMeds: Array<[number, number, number]> = [];
+    for (let px = 0; px < pw; px++) {
+      const u = -hw + (px + 0.5) * du;
+      const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+      for (let py = y0; py < y1; py += 2) {
+        const v = -hh + (py + 0.5) * dv;
+        const sx = targetObb.cx + u * ux + v * vx;
+        const sy = targetObb.cy + u * uy + v * vy;
+        const [r, g, bVal] = sampleRgbBilinear(p, cw, ch, sx, sy);
+        rs.push(r); gs.push(g); bs.push(bVal);
+      }
+      rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
+      const mr = percentile(rs, 0.5), mg = percentile(gs, 0.5), mb = percentile(bs, 0.5);
+      const spr = Math.max(
+        percentile(rs, 0.85) - percentile(rs, 0.15),
+        percentile(gs, 0.85) - percentile(gs, 0.15),
+        percentile(bs, 0.85) - percentile(bs, 0.15),
+      );
+      colMeds.push([mr, mg, mb]);
+      if (spr <= 16 && Math.max(mr, mg, mb) >= 120) isDivCol[px] = 1;
+    }
+    const maxL = Math.max(...colMeds.map((c, idx) => (isDivCol[idx] ? c[0] + c[1] + c[2] : 0)));
+    if (maxL < 260) return;
+    // Check for a bright divider leaving > 64% main frame and < 26% neighbor sliver on left or right.
+    let bestSplit: { nextU0: number; nextU1: number } | null = null;
+    for (let px = Math.floor(pw * 0.70); px < Math.floor(pw * 0.96); px++) {
+      if (!isDivCol[px]) continue;
+      if (colMeds[px][0] + colMeds[px][1] + colMeds[px][2] < maxL * 0.82) continue;
+      const divRgb = colMeds[px];
+      let divStart = px;
+      while (divStart > 0 && isDivCol[divStart - 1] && Math.hypot(colMeds[divStart - 1][0] - divRgb[0], colMeds[divStart - 1][1] - divRgb[1], colMeds[divStart - 1][2] - divRgb[2]) <= 18) divStart--;
+      let divEnd = px;
+      while (divEnd < pw - 1 && isDivCol[divEnd + 1] && Math.hypot(colMeds[divEnd + 1][0] - divRgb[0], colMeds[divEnd + 1][1] - divRgb[1], colMeds[divEnd + 1][2] - divRgb[2]) <= 18) divEnd++;
+      const divW = divEnd - divStart + 1;
+      if (divW >= 2 && divW <= Math.max(8, Math.round(pw * 0.12)) && divStart >= pw * 0.68 && pw - 1 - divEnd >= 4) {
+        bestSplit = { nextU0: -hw, nextU1: -hw + divStart * du };
+        break;
+      }
+      px = divEnd;
+    }
+    if (!bestSplit) {
+      for (let px = Math.floor(pw * 0.30); px > Math.floor(pw * 0.04); px--) {
+        if (!isDivCol[px]) continue;
+        if (colMeds[px][0] + colMeds[px][1] + colMeds[px][2] < maxL * 0.82) continue;
+        const divRgb = colMeds[px];
+        let divStart = px;
+        while (divStart > 0 && isDivCol[divStart - 1] && Math.hypot(colMeds[divStart - 1][0] - divRgb[0], colMeds[divStart - 1][1] - divRgb[1], colMeds[divStart - 1][2] - divRgb[2]) <= 18) divStart--;
+        let divEnd = px;
+        while (divEnd < pw - 1 && isDivCol[divEnd + 1] && Math.hypot(colMeds[divEnd + 1][0] - divRgb[0], colMeds[divEnd + 1][1] - divRgb[1], colMeds[divEnd + 1][2] - divRgb[2]) <= 18) divEnd++;
+        const divW = divEnd - divStart + 1;
+        if (divW >= 2 && divW <= Math.max(8, Math.round(pw * 0.12)) && pw - 1 - divEnd >= pw * 0.68 && divStart >= 4) {
+          bestSplit = { nextU0: -hw + (divEnd + 1) * du, nextU1: hw };
+          break;
+        }
+        px = divStart;
+      }
+    }
+    if (bestSplit) {
+      const toW = (u: number, v: number): Point2D => ({
+        x: targetObb.cx + u * ux + v * vx,
+        y: targetObb.cy + u * uy + v * vy,
+      });
+      if (!stripCornersSmall) stripCornersSmall = targetCorners;
+      targetCorners = [toW(bestSplit.nextU0, -hh), toW(bestSplit.nextU1, -hh), toW(bestSplit.nextU1, hh), toW(bestSplit.nextU0, hh)];
+      const nw = bestSplit.nextU1 - bestSplit.nextU0;
+      const ncu = (bestSplit.nextU0 + bestSplit.nextU1) * 0.5;
+      targetObb = {
+        cx: targetObb.cx + ncu * ux,
+        cy: targetObb.cy + ncu * uy,
+        w: nw,
+        h: targetObb.h,
+        angleDeg: targetObb.angleDeg,
+        area: nw * targetObb.h,
+        corners: targetCorners,
+      };
+    }
+  };
+  trimAsymmetricNeighborSliver();
+
   // Trim any pitch-black film-carrier bars BEFORE edge refinement so gradient snapping cannot jump
   // outward across a dark bar onto brighter sprocket windows.
   const trimmedTargetCorners = trimDarkCarrierBars(p, cw, ch, targetCorners, base, distThresh);
@@ -1510,7 +2008,7 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
 
   // Stage C: Deterministic 4-edge RANSAC line fit for sub-pixel quad + perspective skew measurement.
   // Use a tighter band after carrier-bar trim so strong sprocket edges outside the bar never steal the fit.
-  const searchBand = trimShifted
+  const searchBand = trimShifted || Boolean(sep.innerBounds)
     ? Math.max(4, Math.min(8, Math.round(Math.min(targetObb.w, targetObb.h) * 0.03)))
     : Math.max(8, Math.round(Math.min(targetObb.w, targetObb.h) * 0.12));
   const quad = refineQuadEdges(p, cw, ch, trimmedTargetCorners, searchBand);
@@ -1590,6 +2088,18 @@ function analyzeFilmFrameUncached(srcData: Uint8ClampedArray, w: number, h: numb
   if (quad.perspectiveSkewDeg > 1.5) reasons.push('PERSPECTIVE_SKEW');
   if (sep.sprocketsDetected) reasons.push('SPROCKETS_EXCLUDED');
   if (borderSides < 4) reasons.push('PARTIAL_BORDER');
+
+  // Guard against borderless open-sky photos (e.g. 19960812D-11) where uniform bright sky touches outer
+  // canvas margins without dark carrier bed, leaving a jagged low-contrast mast/building silhouette.
+  if (
+    !isDarkBed &&
+    borderSides < 4 &&
+    bestFill < 0.72 &&
+    Math.min(...quad.inlierFrac) < 0.55 &&
+    quad.edgeContrast < 32
+  ) {
+    return null;
+  }
 
   const quality: FrameQuality =
     obbAspect <= 4.0 &&

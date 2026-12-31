@@ -102,6 +102,60 @@ export function resizeRectWithAspect(
 }
 
 /**
+ * Draws a normalized crop rectangle from `start` to `current` while optionally locking pixel aspect ratio.
+ */
+export function drawRectWithAspect(
+  start: { x: number; y: number },
+  current: { x: number; y: number },
+  frameW: number,
+  frameH: number,
+  lockedRatio: number | null,
+): NormRect {
+  const sx = Math.max(0, Math.min(1, start.x));
+  const sy = Math.max(0, Math.min(1, start.y));
+  const cx = Math.max(0, Math.min(1, current.x));
+  const cy = Math.max(0, Math.min(1, current.y));
+  if (!lockedRatio || !Number.isFinite(lockedRatio) || lockedRatio <= 0 || frameW <= 0 || frameH <= 0) {
+    return {
+      x: Math.min(sx, cx),
+      y: Math.min(sy, cy),
+      w: Math.max(0.001, Math.abs(cx - sx)),
+      h: Math.max(0.001, Math.abs(cy - sy)),
+    };
+  }
+  const normRatio = lockedRatio * (frameH / frameW);
+  const goRight = cx >= sx;
+  const goDown = cy >= sy;
+  const maxW = goRight ? 1 - sx : sx;
+  const maxH = goDown ? 1 - sy : sy;
+  const limitW = Math.min(maxW, maxH * normRatio);
+  const dx = Math.abs(cx - sx);
+  const dy = Math.abs(cy - sy);
+  let w = Math.max(dx, dy * normRatio);
+  w = Math.min(limitW, Math.max(0.001, w));
+  const h = w / normRatio;
+  return {
+    x: goRight ? sx : sx - w,
+    y: goDown ? sy : sy - h,
+    w,
+    h,
+  };
+}
+
+/**
+ * Trims `pct` percent (0..25%) uniformly inward from all four outer edges of `base`,
+ * preserving aspect ratio and clamping safely inside [0..1].
+ */
+export function trimRectByEdgePercent(base: NormRect, pct: number): NormRect {
+  const f = Math.max(0, Math.min(25, Number.isFinite(pct) ? pct : 0)) / 100;
+  const x = Math.max(0, Math.min(1, base.x + base.w * f));
+  const y = Math.max(0, Math.min(1, base.y + base.h * f));
+  const w = Math.max(0.02, Math.min(1 - x, base.w * (1 - 2 * f)));
+  const h = Math.max(0.02, Math.min(1 - y, base.h * (1 - 2 * f)));
+  return { x, y, w, h };
+}
+
+/**
  * Inverse mapping of a normalized rectangle from a canvas rotated by `quarterTurns` * 90° CW
  * back to the unrotated source coordinate space (0..1).
  */
@@ -117,6 +171,34 @@ export function unrotateNormRect(rect: NormRect, quarterTurns: number): NormRect
   if (q === 1) return { x: y0, y: 1 - x1, w: h, h: w };
   if (q === 2) return { x: 1 - x1, y: 1 - y1, w, h };
   return { x: 1 - y1, y: x0, w: h, h: w };
+}
+
+/**
+ * Inverse mapping of a normalized crop rectangle from full output geometry space
+ * (`quarterTurns -> mirrorX/Y -> straighten`) back into unrotated source coordinates `[0..1]`.
+ */
+export function unmapCropToSourceRegion(
+  rect: NormRect,
+  geometry: { quarterTurns: number; mirrorX: boolean; mirrorY: boolean; straighten: number },
+): NormRect {
+  let x = Math.max(0, Math.min(1, rect.x));
+  let y = Math.max(0, Math.min(1, rect.y));
+  let w = Math.max(0.02, Math.min(1 - x, rect.w));
+  let h = Math.max(0.02, Math.min(1 - y, rect.h));
+  const str = Math.abs(geometry.straighten ?? 0);
+  if (str > 0.05) {
+    // Contract slightly toward crop center to keep ROI clear of rotated frame wedges in unrotated source axes.
+    const pad = Math.min(0.12, Math.sin((Math.min(45, str) * Math.PI) / 180) * 0.45);
+    const dx = w * pad;
+    const dy = h * pad;
+    x = Math.min(0.98, x + dx);
+    y = Math.min(0.98, y + dy);
+    w = Math.max(0.02, w - 2 * dx);
+    h = Math.max(0.02, h - 2 * dy);
+  }
+  if (geometry.mirrorX) x = Math.max(0, 1 - (x + w));
+  if (geometry.mirrorY) y = Math.max(0, 1 - (y + h));
+  return unrotateNormRect({ x, y, w, h }, geometry.quarterTurns);
 }
 
 function pct(sorted: readonly number[], p: number): number {

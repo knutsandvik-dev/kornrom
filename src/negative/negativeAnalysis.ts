@@ -8,8 +8,8 @@
  * - Shares ONE analysis contract across Automatic, Assisted, and Advanced UI modes.
  */
 
-import { inferColorModeFromRoll, inferFilmStockFromMeta } from './negativeRollMode';
-import { isPositiveFilename } from './negativeSafety';
+import { inferColorModeFromFileName, inferColorModeFromRoll, inferFilmStockFromMeta } from './negativeRollMode';
+import { isLikelyAlreadyPositive, isPositiveFilename } from './negativeSafety';
 import {
   classifyFilmBase,
   computeRelativeDensity,
@@ -175,7 +175,6 @@ export interface AutomationTierBehavior {
 }
 
 const EPS = 1e-5;
-const LN10_INV = 1 / Math.LN10;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
@@ -407,51 +406,100 @@ export function resolveAutomationTier(tier: AnalysisMode): AutomationTierBehavio
   };
 }
 
+const linToSrgbByte = (x: number): number => {
+  const c = clamp(x, 0, 1);
+  return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
+};
+
+/**
+ * Luminance-binned 1D monochrome residual (90th percentile of stabilized chromatic deviation
+ * from per-luminance median tint). Handles silver B&W, chromogenic C-41 (BW400CN/XP2),
+ * and toned collodion/paper negatives without getting fooled by dark shadow noise.
+ */
+export function measureMonochromeResidual90(
+  source: SrgbImageLike,
+  rawLinear?: LinearImageLike | null,
+  frame?: FrameEvidenceLike | null,
+): number | null {
+  const useLin = Boolean(rawLinear && rawLinear.width === source.width && rawLinear.height === source.height);
+  const x0 = frame ? clamp(Math.floor(frame.x + frame.w * 0.08), 0, source.width - 1) : Math.floor(source.width * 0.14);
+  const x1 = frame ? clamp(Math.ceil(frame.x + frame.w * 0.92), x0 + 1, source.width) : Math.ceil(source.width * 0.86);
+  const y0 = frame ? clamp(Math.floor(frame.y + frame.h * 0.08), 0, source.height - 1) : Math.floor(source.height * 0.14);
+  const y1 = frame ? clamp(Math.ceil(frame.y + frame.h * 0.92), y0 + 1, source.height) : Math.ceil(source.height * 0.86);
+  const step = Math.max(1, Math.floor(Math.sqrt(((x1 - x0) * (y1 - y0)) / 3000)));
+
+  const BINS = 8;
+  const binRG: number[][] = Array.from({ length: BINS }, () => []);
+  const binBG: number[][] = Array.from({ length: BINS }, () => []);
+  const pts: Array<[number, number, number]> = [];
+  const srcData = source.data;
+
+  for (let y = y0; y < y1; y += step) {
+    for (let x = x0; x < x1; x += step) {
+      let sr: number;
+      let sg: number;
+      let sb: number;
+      if (srcData.length >= (y * source.width + x) * 4 + 4) {
+        const k = (y * source.width + x) * 4;
+        if (srcData[k + 3]! < 128) continue;
+        sr = srcData[k]!;
+        sg = srcData[k + 1]!;
+        sb = srcData[k + 2]!;
+      } else if (useLin && rawLinear) {
+        const k = (y * source.width + x) * 3;
+        sr = linToSrgbByte(rawLinear.data[k]!);
+        sg = linToSrgbByte(rawLinear.data[k + 1]!);
+        sb = linToSrgbByte(rawLinear.data[k + 2]!);
+      } else {
+        continue;
+      }
+      const yL = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+      if (yL < 18 || yL > 248) continue;
+      const denom = yL + 14;
+      const rg = (sr - sg) / denom;
+      const bg = (sb - sg) / denom;
+      const bi = Math.min(BINS - 1, Math.floor((yL / 256) * BINS));
+      binRG[bi]!.push(rg);
+      binBG[bi]!.push(bg);
+      pts.push([bi, rg, bg]);
+    }
+  }
+  if (pts.length < 24) return null;
+
+  const globalRG = pts.map((p) => p[1]).sort((a, b) => a - b);
+  const globalBG = pts.map((p) => p[2]).sort((a, b) => a - b);
+  const fallbackRG = percentile(globalRG, 0.5);
+  const fallbackBG = percentile(globalBG, 0.5);
+
+  const medRG = binRG.map((arr) => {
+    if (arr.length < 3) return fallbackRG;
+    arr.sort((a, b) => a - b);
+    return percentile(arr, 0.5);
+  });
+  const medBG = binBG.map((arr) => {
+    if (arr.length < 3) return fallbackBG;
+    arr.sort((a, b) => a - b);
+    return percentile(arr, 0.5);
+  });
+
+  const residuals: number[] = [];
+  for (const [bi, rg, bg] of pts) {
+    residuals.push(Math.hypot(rg - medRG[bi]!, bg - medBG[bi]!));
+  }
+  residuals.sort((a, b) => a - b);
+  return percentile(residuals, 0.9);
+}
+
 function estimateChromaticity(
   source: SrgbImageLike,
   rawLinear?: LinearImageLike | null,
   frame?: FrameEvidenceLike | null,
 ): 'color' | 'bw' | 'uncertain' {
-  const useLin = Boolean(rawLinear && rawLinear.width === source.width && rawLinear.height === source.height);
-  const x0 = frame ? clamp(Math.floor(frame.x + frame.w * 0.15), 0, source.width - 1) : Math.floor(source.width * 0.15);
-  const x1 = frame ? clamp(Math.ceil(frame.x + frame.w * 0.85), x0 + 1, source.width) : Math.ceil(source.width * 0.85);
-  const y0 = frame ? clamp(Math.floor(frame.y + frame.h * 0.15), 0, source.height - 1) : Math.floor(source.height * 0.15);
-  const y1 = frame ? clamp(Math.ceil(frame.y + frame.h * 0.85), y0 + 1, source.height) : Math.ceil(source.height * 0.85);
-  const step = Math.max(1, Math.floor(Math.sqrt(((x1 - x0) * (y1 - y0)) / 1800)));
-
-  const rgDiffs: number[] = [];
-  const gbDiffs: number[] = [];
-  for (let y = y0; y < y1; y += step) {
-    for (let x = x0; x < x1; x += step) {
-      let r: number;
-      let g: number;
-      let b: number;
-      if (useLin && rawLinear) {
-        const k = (y * source.width + x) * 3;
-        r = Math.max(EPS, rawLinear.data[k]!);
-        g = Math.max(EPS, rawLinear.data[k + 1]!);
-        b = Math.max(EPS, rawLinear.data[k + 2]!);
-      } else {
-        const k = (y * source.width + x) * 4;
-        if (source.data[k + 3]! < 128) continue;
-        r = Math.max(EPS, srgbByteToLinear(source.data[k]!));
-        g = Math.max(EPS, srgbByteToLinear(source.data[k + 1]!));
-        b = Math.max(EPS, srgbByteToLinear(source.data[k + 2]!));
-      }
-      if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) continue;
-      rgDiffs.push(Math.log(r / g) * LN10_INV);
-      gbDiffs.push(Math.log(g / b) * LN10_INV);
-    }
-  }
-  if (rgDiffs.length < 30) return 'uncertain';
-  rgDiffs.sort((a, b) => a - b);
-  gbDiffs.sort((a, b) => a - b);
-  const spread = Math.max(
-    percentile(rgDiffs, 0.9) - percentile(rgDiffs, 0.1),
-    percentile(gbDiffs, 0.9) - percentile(gbDiffs, 0.1),
-  );
-  // B&W silver emulsions exhibit negligible inter-channel log-density spread.
-  return spread < 0.055 ? 'bw' : 'color';
+  const monoRes90 = measureMonochromeResidual90(source, rawLinear, frame);
+  if (monoRes90 === null) return 'uncertain';
+  if (monoRes90 < 0.062) return 'bw';
+  if (monoRes90 <= 0.078) return 'uncertain';
+  return 'color';
 }
 
 function estimateExposureExtreme(
@@ -496,16 +544,17 @@ export function analyzeNegativeInput(input: NegativeAnalysisInput): NegativeAnal
   const { source, rawLinear, meta, frame, manualBaseLinear, rollContext, flatFieldRefRgb } = input;
   const reasons: ReviewReason[] = [];
 
-  // 1) Stock & roll-mode metadata (fallback to inferColorModeFromRoll so generic B&W/E-6 rolls are honored).
+  // 1) Stock & roll-mode metadata (fallback to inferColorModeFromRoll / filename stock tokens).
   const rollModeHint = inferColorModeFromRoll(meta?.rollDevMethod, meta?.rollStock);
+  const fileModeHint = rollModeHint ? null : inferColorModeFromFileName(meta?.fileName);
   const stockMeta = inferFilmStockFromMeta({
     rollStock: meta?.rollStock,
     rollDevMethod: meta?.rollDevMethod,
     keywords: meta?.keywords,
   });
 
-  const isSlideMeta = rollModeHint === 'slide' || stockMeta?.match.stock.colorMode === 'slide';
-  const isBwMeta = rollModeHint === 'bw' || stockMeta?.match.stock.colorMode === 'bw';
+  const isSlideMeta = rollModeHint === 'slide' || fileModeHint === 'slide' || stockMeta?.match.stock.colorMode === 'slide';
+  const isBwMeta = rollModeHint === 'bw' || fileModeHint === 'bw' || stockMeta?.match.stock.colorMode === 'bw';
 
   // 2) Frame evidence (do NOT rerun CV here — caller passes memoized frame).
   const frameQuality: 'good' | 'weak' | 'none' = !frame
@@ -583,20 +632,24 @@ export function analyzeNegativeInput(input: NegativeAnalysisInput): NegativeAnal
     reasons.push('BASE_SPREAD_HIGH');
   }
 
-  // 4) Chromaticity (meta wins; otherwise measure inter-channel log-density spread).
+  // 4) Chromaticity (meta wins; otherwise luminance-binned 1D monochrome residual).
   const chromaticity: 'color' | 'bw' | 'uncertain' = isBwMeta
     ? 'bw'
-    : filmBase.baseClass === 'orange-mask'
-      ? 'color'
-      : estimateChromaticity(source, rawLinear, frame);
+    : estimateChromaticity(source, rawLinear, frame);
 
-  // 5) Polarity (explicit metadata / filename / measured orange rebate; never false-positive clear-base!).
+  // 5) Polarity (explicit metadata / filename / measured orange rebate / strong positive slide signature).
+  const posCheck = !isBwMeta && !isSlideMeta && source.data.length >= source.width * source.height * 4
+    ? isLikelyAlreadyPositive(meta?.fileName ?? '', { width: source.width, height: source.height, data: source.data }, { baseClass: filmBase.baseClass })
+    : { likely: false, reason: null };
   let polarity: 'negative' | 'positive' | 'uncertain' = 'negative';
   if (isSlideMeta || (meta?.fileName && isPositiveFilename(meta.fileName))) {
     polarity = 'positive';
     if (!isSlideMeta) reasons.push('POSSIBLE_POSITIVE');
   } else if (filmBase.baseClass === 'orange-mask' || filmBase.baseClass === 'bw-neutral') {
     polarity = 'negative';
+  } else if (posCheck.likely) {
+    polarity = 'positive';
+    reasons.push('POSSIBLE_POSITIVE');
   } else if (borderPresence === 'none' && !filmBase.measurable) {
     polarity = 'uncertain';
   }
@@ -641,11 +694,21 @@ export function analyzeNegativeInput(input: NegativeAnalysisInput): NegativeAnal
 
   const uniqueReasons = [...new Set(reasons)];
   const wbCap = effectiveWbStrength(1, lightingGuard);
+  const strongOrangeRebate = Boolean(
+    filmBase.measurable &&
+    filmBase.baseClass === 'orange-mask' &&
+    filmBase.relativeDeltaD &&
+    filmBase.relativeDeltaD[2]! - filmBase.relativeDeltaD[0]! >= 0.24,
+  );
   const colorMode: 'rawlinear' | 'bw' | 'slide' = isSlideMeta
     ? 'slide'
-    : (chromaticity === 'bw' || isBwMeta)
+    : isBwMeta
       ? 'bw'
-      : 'rawlinear';
+      : chromaticity === 'bw' && !strongOrangeRebate
+        ? 'bw'
+        : polarity === 'positive'
+          ? 'slide'
+          : 'rawlinear';
 
   return {
     polarity,

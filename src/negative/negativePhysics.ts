@@ -522,10 +522,15 @@ function estimateAutoLinearBase(
       const rv = data[k]!;
       const gv = data[k + 1]!;
       const bv = data[k + 2]!;
-      if (rv > 1e-4 && gv > 1e-4 && bv > 1e-4 && Number.isFinite(rv) && Number.isFinite(gv) && Number.isFinite(bv)) {
-        rs.push(rv);
-        gs.push(gv);
-        bs.push(bv);
+      if (Number.isFinite(rv) && Number.isFinite(gv) && Number.isFinite(bv) && rv >= 0 && gv >= 0 && bv >= 0) {
+        const maxC = Math.max(rv, gv, bv);
+        const minC = Math.min(rv, gv, bv);
+        // Skip dead black holder borders and neutral bare-backlight white sprocket leaks.
+        if (maxC <= 0.008) continue;
+        if (minC > 0.90 && maxC - minC < 0.10) continue;
+        rs.push(Math.max(1e-4, rv));
+        gs.push(Math.max(1e-4, gv));
+        bs.push(Math.max(1e-4, bv));
       }
     }
   }
@@ -619,6 +624,9 @@ export function convertNegativePhysics(
   const ffScratch = new Float64Array(3);
   const aScratch = new Float64Array(3);
 
+  const tFloor: [number, number, number] = [0, 0, 0];
+  let hasTFloor = false;
+
   const readAnalyticalInto = (x: number, y: number, idx3: number, dst: Float64Array): void => {
     const v0 = data[idx3]!;
     const v1 = data[idx3 + 1]!;
@@ -626,19 +634,23 @@ export function convertNegativePhysics(
     const s0 = v0 > 0 && v0 < Infinity ? v0 : 0;
     const s1 = v1 > 0 && v1 < Infinity ? v1 : 0;
     const s2 = v2 > 0 && v2 < Infinity ? v2 : 0;
-    let rawR: number;
-    let rawG: number;
-    let rawB: number;
+    let t0 = s0 * ib0;
+    let t1 = s1 * ib1;
+    let t2 = s2 * ib2;
     if (flatField) {
       sampleFlatFieldInto(flatField, x / wDenom, y / hDenom, ffScratch);
-      rawR = fastDensityNegLog10((s0 / ffScratch[0]!) * ib0);
-      rawG = fastDensityNegLog10((s1 / ffScratch[1]!) * ib1);
-      rawB = fastDensityNegLog10((s2 / ffScratch[2]!) * ib2);
-    } else {
-      rawR = fastDensityNegLog10(s0 * ib0);
-      rawG = fastDensityNegLog10(s1 * ib1);
-      rawB = fastDensityNegLog10(s2 * ib2);
+      t0 = (s0 / ffScratch[0]!) * ib0;
+      t1 = (s1 / ffScratch[1]!) * ib1;
+      t2 = (s2 / ffScratch[2]!) * ib2;
     }
+    if (hasTFloor) {
+      if (t0 < tFloor[0]) t0 = tFloor[0];
+      if (t1 < tFloor[1]) t1 = tFloor[1];
+      if (t2 < tFloor[2]) t2 = tFloor[2];
+    }
+    const rawR = fastDensityNegLog10(t0);
+    const rawG = fastDensityNegLog10(t1);
+    const rawB = fastDensityNegLog10(t2);
 
     // Keep signed analytical density through unmix & neutralFit to preserve saturated hues near Dmin.
     let aR = u00 * rawR + u01 * rawG + u02 * rawB;
@@ -657,38 +669,89 @@ export function convertNegativePhysics(
 
   // Steg 1: sample ren, avblandet analytisk tetthet (C, M, Y) strengt inne i aktiv filmrute.
   const step = Math.max(1, Math.floor(Math.sqrt(nPx / 18000)));
-  const dSamples: [number[], number[], number[]] = [[], [], []];
-  const dLuma: number[] = [];
+  const roiCoords: number[] = [];
+  const posT: [number[], number[], number[]] = [[], [], []];
+  const zeroCnt: [number, number, number] = [0, 0, 0];
+  let roiSampleTotal = 0;
 
-  for (let y = 0; y < height; y += step) {
-    for (let x = 0; x < width; x += step) {
-      if (!inRegion(x, y)) continue;
-      readAnalyticalInto(x, y, (y * width + x) * 3, aScratch);
-      const aR = aScratch[0]!;
-      const aG = aScratch[1]!;
-      const aB = aScratch[2]!;
-      dSamples[0].push(aR);
-      dSamples[1].push(aG);
-      dSamples[2].push(aB);
-      // Equal-weight mean in optical density space (Rec.709 weights are for linear radiance).
-      dLuma.push((aR + aG + aB) / 3);
+  const collectRoi = (ignoreRegion: boolean): void => {
+    for (let y = 0; y < height; y += step) {
+      for (let x = 0; x < width; x += step) {
+        if (!ignoreRegion && !inRegion(x, y)) continue;
+        const idx3 = (y * width + x) * 3;
+        roiCoords.push(x, y, idx3);
+        roiSampleTotal++;
+        const v0 = data[idx3]!;
+        const v1 = data[idx3 + 1]!;
+        const v2 = data[idx3 + 2]!;
+        const s0 = v0 > 0 && v0 < Infinity ? v0 : 0;
+        const s1 = v1 > 0 && v1 < Infinity ? v1 : 0;
+        const s2 = v2 > 0 && v2 < Infinity ? v2 : 0;
+        let t0 = s0 * ib0, t1 = s1 * ib1, t2 = s2 * ib2;
+        if (flatField) {
+          sampleFlatFieldInto(flatField, x / wDenom, y / hDenom, ffScratch);
+          t0 = (s0 / ffScratch[0]!) * ib0;
+          t1 = (s1 / ffScratch[1]!) * ib1;
+          t2 = (s2 / ffScratch[2]!) * ib2;
+        }
+        if (t0 <= 5e-4) zeroCnt[0]++; else posT[0].push(t0);
+        if (t1 <= 5e-4) zeroCnt[1]++; else posT[1].push(t1);
+        if (t2 <= 5e-4) zeroCnt[2]++; else posT[2].push(t2);
+      }
+    }
+  };
+  collectRoi(false);
+  if (roiSampleTotal < 16) {
+    roiCoords.length = 0;
+    roiSampleTotal = 0;
+    zeroCnt[0] = zeroCnt[1] = zeroCnt[2] = 0;
+    posT[0].length = posT[1].length = posT[2].length = 0;
+    collectRoi(true);
+  }
+
+  // Per-channel sensor black-floor clipping recovery (prevents 0.0 -> D_MAX spikes causing neon electric blue shadows).
+  const collapsedCh: [boolean, boolean, boolean] = [false, false, false];
+  const severeCollapsed: [boolean, boolean, boolean] = [false, false, false];
+  if (roiSampleTotal >= 32) {
+    for (let c = 0; c < 3; c++) {
+      const zeroFrac = zeroCnt[c]! / roiSampleTotal;
+      if (zeroFrac >= 0.40) {
+        // Severely starved channel (e.g. DSCF0134.RAF where >=40..100% of Blue clips <= 5e-4):
+        // cap tFloor tightly and prevent cyan/blue haze even if <16 positive samples exist.
+        if (posT[c]!.length >= 16) {
+          posT[c]!.sort((a, b) => a - b);
+          tFloor[c] = clamp(percentile(posT[c]!, 0.02) * 0.72, 1e-4, 0.008);
+        } else {
+          tFloor[c] = 0.003;
+        }
+        hasTFloor = true;
+        collapsedCh[c] = true;
+        severeCollapsed[c] = true;
+      } else if (zeroFrac >= 0.015 && posT[c]!.length >= 16) {
+        posT[c]!.sort((a, b) => a - b);
+        const p02 = percentile(posT[c]!, 0.02);
+        const tf = clamp(p02 * 0.72, 1e-4, 0.04);
+        if (tf > 1.2e-4) {
+          tFloor[c] = tf;
+          hasTFloor = true;
+        }
+        collapsedCh[c] = true;
+      }
     }
   }
 
-  // Fallback hvis ROI var for liten (f.eks. ekstremt lite testutsnitt)
-  if (dLuma.length < 16) {
-    for (let y = 0; y < height; y += step) {
-      for (let x = 0; x < width; x += step) {
-        readAnalyticalInto(x, y, (y * width + x) * 3, aScratch);
-        const aR = aScratch[0]!;
-        const aG = aScratch[1]!;
-        const aB = aScratch[2]!;
-        dSamples[0].push(aR);
-        dSamples[1].push(aG);
-        dSamples[2].push(aB);
-        dLuma.push((aR + aG + aB) / 3);
-      }
-    }
+  const dSamples: [number[], number[], number[]] = [[], [], []];
+  const dLuma: number[] = [];
+  for (let i = 0; i < roiCoords.length; i += 3) {
+    readAnalyticalInto(roiCoords[i]!, roiCoords[i + 1]!, roiCoords[i + 2]!, aScratch);
+    const aR = aScratch[0]!;
+    const aG = aScratch[1]!;
+    const aB = aScratch[2]!;
+    dSamples[0].push(aR);
+    dSamples[1].push(aG);
+    dSamples[2].push(aB);
+    // Equal-weight mean in optical density space (Rec.709 weights are for linear radiance).
+    dLuma.push((aR + aG + aB) / 3);
   }
 
   dSamples[0].sort((a, b) => a - b);
@@ -714,7 +777,7 @@ export function convertNegativePhysics(
   ];
   // Sikkerhetsnett mot kollaps av én kanal (neonturkis/grønn) hvis filmbase mangler eller bommer på masken.
   const floorSpread = Math.max(...rawLoC) - Math.min(...rawLoC);
-  const safeBal = neutralFit
+  let safeBal = neutralFit
     ? 0.0
     : floorSpread > 0.25
       ? Math.max(requestedBal, clamp((floorSpread - 0.25) / 0.30, 0, 1) * 0.92)
@@ -726,18 +789,48 @@ export function convertNegativePhysics(
     : null;
   const locked = lockedValid;
   // Proportional per-channel highlight balance matching shadow balance, plus highlight-spread safety floor
-  // so strong per-channel dye/sensor contrast asymmetry (e.g. R highlight starvation on raw camera scans)
-  // does not trap red below white while clipping blue highlights at 255.
+  // and black-floor-starvation span clamp so collapsed Blue/Red does not blow up into neon spikes.
   const rawHiArr: [number, number, number] = [
     robustHi(dSamples[0]!),
     robustHi(dSamples[1]!),
     robustHi(dSamples[2]!),
   ];
+  if (hasTFloor) {
+    const healthySpans: number[] = [];
+    for (let c = 0; c < 3; c++) {
+      if (!collapsedCh[c]) healthySpans.push(Math.max(0.08, rawHiArr[c]! - rawLoC[c]!));
+    }
+    if (healthySpans.length >= 1) {
+      healthySpans.sort((a, b) => a - b);
+      const medSpan = healthySpans[healthySpans.length >> 1]!;
+      for (let c = 0; c < 3; c++) {
+        if (collapsedCh[c]) {
+          rawHiArr[c] = Math.min(rawHiArr[c]!, rawLoC[c]! + medSpan * (severeCollapsed[c] ? 1.12 : 1.25));
+        }
+      }
+    }
+  }
   const hiSpread = Math.max(...rawHiArr) - Math.min(...rawHiArr);
   const hiFloor = safeBal > 0.05 && hiSpread > 0.35
     ? clamp((hiSpread - 0.35) / 0.45, 0, 1) * 0.96
     : 0;
-  const hiBal = neutralFit ? 0.0 : Math.max(safeBal * 0.92, hiFloor);
+  // When film base is unmeasured (`baseSource === 'none'`) and auto balance is active, align channels only
+  // proportionally above spread > 0.35 so well-balanced borderless negatives aren't forced to 0.85..0.98.
+  const maxSpread = Math.max(floorSpread, hiSpread);
+  const unmeasuredBoost = !neutralFit && opts.baseSource === 'none' && requestedBal >= 0.45 && maxSpread > 0.35
+    ? Math.max(requestedBal, clamp((maxSpread - 0.35) / 0.45, 0, 1) * 0.92)
+    : 0;
+  // Detect severely compressed/faded dye layers (e.g. aged BlueNeg 0.20 dex vs 0.63 dex, spanRatio >= 1.50)
+  // so neutral white clouds don't stay stuck 1+ stop too yellow/green when D-min base is neutral.
+  const span0 = Math.max(0.08, rawHiArr[0]! - rawLoC[0]!);
+  const span1 = Math.max(0.08, rawHiArr[1]! - rawLoC[1]!);
+  const span2 = Math.max(0.08, rawHiArr[2]! - rawLoC[2]!);
+  const spanRatio = Math.max(span0, span1, span2) / Math.min(span0, span1, span2);
+  const spanBoost = !neutralFit && requestedBal > 0.05 && spanRatio > 1.50
+    ? clamp((spanRatio - 1.50) / 0.55, 0, 1) * 0.94
+    : 0;
+  safeBal = neutralFit ? 0.0 : Math.max(safeBal, unmeasuredBoost, spanBoost);
+  const hiBal = neutralFit ? 0.0 : Math.max(safeBal * 0.92, hiFloor, unmeasuredBoost, spanBoost);
   const loC: [number, number, number] = locked
     ? [locked.loC[0], locked.loC[1], locked.loC[2]]
     : ([0, 1, 2].map((c) => sharedLo + safeBal * (rawLoC[c]! - sharedLo)) as [number, number, number]);
@@ -1064,19 +1157,23 @@ export function convertNegativePhysics(
       const s1 = v1 > 0 && v1 < Infinity ? v1 : 0;
       const s2 = v2 > 0 && v2 < Infinity ? v2 : 0;
 
-      let rawR: number;
-      let rawG: number;
-      let rawB: number;
+      let t0 = s0 * ib0;
+      let t1 = s1 * ib1;
+      let t2 = s2 * ib2;
       if (flatField) {
         sampleFlatFieldInto(flatField, x * invWDenom, vNorm, ffScratch);
-        rawR = fastDensityNegLog10((s0 / ffScratch[0]!) * ib0);
-        rawG = fastDensityNegLog10((s1 / ffScratch[1]!) * ib1);
-        rawB = fastDensityNegLog10((s2 / ffScratch[2]!) * ib2);
-      } else {
-        rawR = fastDensityNegLog10(s0 * ib0);
-        rawG = fastDensityNegLog10(s1 * ib1);
-        rawB = fastDensityNegLog10(s2 * ib2);
+        t0 = (s0 / ffScratch[0]!) * ib0;
+        t1 = (s1 / ffScratch[1]!) * ib1;
+        t2 = (s2 / ffScratch[2]!) * ib2;
       }
+      if (hasTFloor) {
+        if (t0 < tFloor[0]) t0 = tFloor[0];
+        if (t1 < tFloor[1]) t1 = tFloor[1];
+        if (t2 < tFloor[2]) t2 = tFloor[2];
+      }
+      const rawR = fastDensityNegLog10(t0);
+      const rawG = fastDensityNegLog10(t1);
+      const rawB = fastDensityNegLog10(t2);
 
       let aR = u00 * rawR + u01 * rawG + u02 * rawB;
       let aG = u10 * rawR + u11 * rawG + u12 * rawB;
@@ -1138,6 +1235,24 @@ export function convertNegativePhysics(
         else {
           if (nd2 > 1.35) nd2 = 1.35;
           linB = evalToneAnchoredFromU(nd2 * LOG_SPAN) * linGain;
+        }
+      }
+
+      if (hasTFloor) {
+        if (collapsedCh[0] && (severeCollapsed[0] || t0 <= tFloor[0] * 1.05) && (!collapsedCh[1] || !collapsedCh[2])) {
+          const maxH = Math.max(collapsedCh[1] ? 0 : linG, collapsedCh[2] ? 0 : linB);
+          const cap = severeCollapsed[0] ? maxH * 1.15 + 0.015 : maxH * 1.45 + 0.04;
+          if (linR > cap) linR = cap;
+        }
+        if (collapsedCh[1] && (severeCollapsed[1] || t1 <= tFloor[1] * 1.05) && (!collapsedCh[0] || !collapsedCh[2])) {
+          const maxH = Math.max(collapsedCh[0] ? 0 : linR, collapsedCh[2] ? 0 : linB);
+          const cap = severeCollapsed[1] ? maxH * 1.15 + 0.015 : maxH * 1.45 + 0.04;
+          if (linG > cap) linG = cap;
+        }
+        if (collapsedCh[2] && (severeCollapsed[2] || t2 <= tFloor[2] * 1.05) && (!collapsedCh[0] || !collapsedCh[1])) {
+          const maxH = Math.max(collapsedCh[0] ? 0 : linR, collapsedCh[1] ? 0 : linG);
+          const cap = severeCollapsed[2] ? maxH * 1.15 + 0.015 : maxH * 1.45 + 0.04;
+          if (linB > cap) linB = cap;
         }
       }
 

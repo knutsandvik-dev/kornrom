@@ -1,0 +1,170 @@
+SKIMRE Curated Analog Test Pack (24 samples)
+==========================================
+
+[negatives] neg_01_akerselva_c41.jpg (1500x987)
+  Title:   Akerselva 35mm color negative (C-41) / Akerselva 35 mm fargenegativ (C-41)
+  Process: C-41 35 mm
+  Credit:  Knut Sandvik
+  License: CC0 1.0
+  Source:  https://skimre.photo
+
+[negatives] neg_02_bumba_c41.jpg (1400x932)
+  Title:   Bumba Meu Boi 35mm color negative (C-41) / Bumba Meu Boi 35 mm fargenegativ (C-41)
+  Process: C-41 35 mm (kamera-skann)
+  Credit:  Gustavo Adolfo (@gadolf)
+  License: CC BY-SA 4.0
+  Source:  https://discuss.pixls.us/t/16916
+
+[negatives] neg_03_sw_delta400.jpg (1500x617)
+  Title:   Ilford Delta 400 B&W negative strip / Ilford Delta 400 sorthvitt-stripe
+  Process: B&W 35 mm
+  Credit:  Florian Schott
+  License: CC BY-SA 3.0
+  Source:  https://commons.wikimedia.org/wiki/File:SWNegativ.jpg
+
+[negatives] neg_04_hp5_butterfly.jpg (1400x931)
+  Title:   Ilford HP5 Plus 400 B&W negative (butterfly) / Ilford HP5 Plus 400 sorthvittnegativ (sommerfugl)
+  Process: B&W 35 mm
+  Credit:  Steve (@123sg)
+  License: CC BY-SA 4.0
+  Source:  https://discuss.pixls.us/t/58792
+
+[negatives] neg_05_wilson_wedding.jpg (1168x1500)
+  Title:   Wedding banquet historical B&W film negative (H.M. Wilson) / Bryllupsbord, historisk S/H-filmnegativ (H.M. Wilson)
+  Process: B&W storformat-film
+  Credit:  H.M. Wilson Archives (ukjent fotograf)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Wedding_table_negative.png
+
+[negatives] neg_06_telegraph_23a.jpg (1500x1272)
+  Title:   Kodak BW400CN backlit negative (frame 23A) / Kodak BW400CN bakbelyst negativ (rute 23A)
+  Process: C-41 B&W DSLR scan
+  Credit:  Sergio Fabris
+  License: CC BY-SA 3.0
+  Source:  https://commons.wikimedia.org/wiki/File:Kodak_Telegraph_negativ23a.jpg
+
+[positives] pos_01_kodachrome_hovercraft.jpg (1500x994)
+  Title:   Seaspeed SRN4 hovercraft (Kodachrome slide) / Seaspeed SRN4 luftputebåt (Kodachrome dias)
+  Process: Kodachrome 35 mm
+  Credit:  Murgatroyd49
+  License: CC BY-SA 4.0
+  Source:  https://commons.wikimedia.org/wiki/File:Seaspeed_Hovercraft.jpg
+
+[positives] pos_02_elitechrome_100.jpg (1500x614)
+  Title:   Kodak Elite Chrome 100 (E-6 sprocketed strip) / Kodak Elite Chrome 100 (E-6 stripe m/ perforering)
+  Process: E-6 35 mm strip
+  Credit:  Florian Schott
+  License: CC BY-SA 3.0
+  Source:  https://commons.wikimedia.org/wiki/File:FarbDia.jpg
+
+[positives] pos_03_kodachrome_mount.jpg (1500x1450)
+  Title:   Kodachrome slide in cardboard mount / Kodachrome diapositiv i pappramme (Diarahmen)
+  Process: Kodachrome K-14
+  Credit:  Harke
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Kodachrome_Diarahmen.jpg
+
+[positives] pos_04_kodachrome_murdock.jpg (1500x1033)
+  Title:   Kodachrome street slide in black mount / Kodachrome gatebilde i svart diaramme
+  Process: Kodachrome 35 mm
+  Credit:  Paul M Walsh
+  License: CC BY 2.0
+  Source:  https://commons.wikimedia.org/wiki/File:Kodachrome_Murdock_Martin_Downtown.jpg
+
+[positives] pos_05_kodachrome25_1980.jpg (1500x1059)
+  Title:   Kodachrome 25 (May 1980, door latch) / Kodachrome 25 (mai 1980, treslå / hengelås)
+  Process: Kodachrome 25
+  Credit:  Franz van Duns
+  License: CC BY-SA 4.0
+  Source:  https://commons.wikimedia.org/wiki/File:Age-worn_door_latch_and_lock_on_well-weathered_planks_-_original_image_Kodachrome_25_colour_reversal_film,_May_1980_(_DSC1340).jpg
+
+[positives] pos_06_provia_deer.jpg (1500x1125)
+  Title:   Fujichrome Provia 100F slide (fawn) / Fujichrome Provia 100F dias (rådyrkalv)
+  Process: E-6 Fujichrome Provia
+  Credit:  Anthony DeLorenzo
+  License: CC BY 2.0
+  Source:  https://commons.wikimedia.org/wiki/File:Baby_deer_(7978153535).jpg
+
+[paper_negatives] pap_01_beaucorps_algiers_1859.jpg (1500x1136)
+  Title:   Palace of the Dey of Algiers (1859) / Palace of the Dey of Algiers (1859)
+  Process: Vokset papirnegativ
+  Credit:  Gustave de Beaucorps (The Metropolitan Museum of Art)
+  License: CC0 1.0
+  Source:  https://commons.wikimedia.org/wiki/File:-Palace_of_the_Dey_of_Algiers,_Algeria-_MET_DP310801.jpg
+
+[paper_negatives] pap_02_keith_edinburgh_1855.jpg (1322x1500)
+  Title:   Edinburgh Castle (c. 1855) / Edinburgh Castle (ca. 1855)
+  Process: Vokset papirnegativ
+  Credit:  Thomas Keith
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Edinburgh_Castle_by_Thomas_Keith.jpg
+
+[paper_negatives] pap_03_robert_selfportrait.jpg (1206x1500)
+  Title:   Self-portrait (c. 1850, RP-F-1996-123) / Selvportrett (ca. 1850, RP-F-1996-123)
+  Process: Vokset papirnegativ
+  Credit:  Louis-Rémy Robert (Rijksmuseum)
+  License: CC0 1.0
+  Source:  https://commons.wikimedia.org/wiki/File:Selfportrait,_by_Louis-R%C3%A9my_Robert,_wax_paper_negative,_RP-F-1996-123.jpg
+
+[paper_negatives] pap_04_strasbourg_dragon_1850.jpg (1000x740)
+  Title:   Strasbourg, l'Hôtel du Dragon (c. 1850) / Strasbourg, l'Hôtel du Dragon (ca. 1850)
+  Process: Papirnegativ
+  Credit:  Ukjent fotograf (MAMCS Strasbourg)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Strasbourg,_l%27H%C3%B4tel_du_Dragon_(negative).jpg
+
+[paper_negatives] pap_05_strasbourg_quai_1850.jpg (1000x788)
+  Title:   Strasbourg, quai Saint-Jean (c. 1850) / Strasbourg, quai Saint-Jean (ca. 1850)
+  Process: Papirnegativ
+  Credit:  Ukjent fotograf (MAMCS Strasbourg)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Strasbourg,_quai_Saint-Jean_vers_1850_(negative).jpg
+
+[paper_negatives] pap_06_strasbourg_cathedral_1850.jpg (1000x800)
+  Title:   Strasbourg Cathedral overview (c. 1850) / Strasbourg og katedralen (ca. 1850)
+  Process: Papirnegativ
+  Credit:  Ukjent fotograf (MAMCS Strasbourg)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Strasbourg,_vue_d%27ensemble_avec_la_cath%C3%A9drale,_vers_1850_(negative).jpg
+
+[collodion] col_01_laurent_valladolid_1865.jpg (1500x1125)
+  Title:   Valladolid, Casa Consistorial stereo (c. 1865) / Valladolid, Casa Consistorial stereo (ca. 1865)
+  Process: Våtcollodion glassplate
+  Credit:  J. Laurent / IPCE (foto: Carlos Teixidor Cadenas)
+  License: CC BY-SA 4.0
+  Source:  https://commons.wikimedia.org/wiki/File:Antigua_Casa_consistorial_de_Valladolid,_negativo_de_J._Laurent_hacia_el_a%C3%B1o_1865,_IPCE,_Espa%C3%B1a,_Spain.jpg
+
+[collodion] col_02_laurent_gerona_1867.jpg (1500x1125)
+  Title:   Gerona, Puente de Isabel II (1867) / Gerona, Puente de Isabel II (1867)
+  Process: Våtcollodion glassplate
+  Credit:  J. Laurent / IPCE (foto: Carlos Teixidor Cadenas)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:A%C3%B1o_1867,_negativo_de_vidrio_al_colodi%C3%B3n,_vista_de_Gerona_o_Girona,_Fototeca_del_IPCE,_Spain.JPG
+
+[collodion] col_03_laurent_darkroom_1868.jpg (1500x1125)
+  Title:   J. Laurent's railway darkroom van (1868) / J. Laurents jernbane-mørkerom (1868)
+  Process: Våtcollodion glassplate
+  Credit:  J. Laurent / IPCE (foto: Carlos Teixidor Cadenas)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Detalle_de_un_negativo_de_vidrio_al_colodi%C3%B3n,_del_a%C3%B1o_1868,_con_el_laboratorio_fotogr%C3%A1fico_de_J._Laurent_dentro_del_furg%C3%B3n_ferroviario,_Espa%C3%B1a,_Spain.jpg
+
+[collodion] col_04_laurent_vilches_1874.jpg (1500x1125)
+  Title:   Puente de Vilches No. 39, Jaén (1874) / Puente de Vilches nr. 39, Jaén (1874)
+  Process: Våtcollodion glassplate
+  Credit:  J. Laurent y Cª / IPCE (foto: Carlos Teixidor Cadenas)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Negativo_de_vidrio_al_colodi%C3%B3n,_de_J._Laurent_y_C%C2%AA,_en_diciembre_de_1874,_puente_de_Vilches_n%C2%BA_39,_Ja%C3%A9n,_Fototeca_del_IPCE,_Espa%C3%B1a.jpg
+
+[collodion] col_05_wellcome_china_glass.jpg (1500x1220)
+  Title:   China, archival glass plate negative (L0056874) / Kina, historisk glassplate-negativ (L0056874)
+  Process: Glassplate-negativ
+  Credit:  Wellcome Collection
+  License: CC BY 4.0
+  Source:  https://commons.wikimedia.org/wiki/File:China_Wellcome_L0056874.jpg
+
+[collodion] col_06_salles_cholon_pagoda.jpg (1500x1093)
+  Title:   Cholon, Pagode de Bay-Phu (glass negative) / Cholon, Pagode de Bay-Phu (glassplate)
+  Process: Glassplate-negativ
+  Credit:  André Salles (Bibliothèque nationale de France)
+  License: Public Domain
+  Source:  https://commons.wikimedia.org/wiki/File:Cochinchine._Cholon._Pagode_de_Bay-Phu_-_(photogr.)_A._S(alles)_-_btv1b53013253q_(2_of_2).jpg

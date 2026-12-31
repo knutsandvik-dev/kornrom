@@ -49,4 +49,12 @@ describe('negativeZones (5x4 matrix metering)', () => {
     expect(res.wbGain[0]).toBeGreaterThan(1.30);
     expect(res.wbGain[2]).toBeLessThan(0.80);
   });
+
+  it('preserves Red recovery when Red is uniformly deficient even if Blue flips highlight vs shadow (crossover)', () => {
+    const res = analyzeSceneZones((_u, v) => {
+      if (v < 0.45) return [0.32, 0.56, 0.30]; // yellow-green sky (R < G, B < Y)
+      return [0.10, 0.24, 0.30]; // cyan shadows (R < G, B > Y)
+    });
+    expect(res.wbGain[0]).toBeGreaterThan(1.20);
+  });
 });

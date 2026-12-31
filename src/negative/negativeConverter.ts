@@ -12,9 +12,11 @@ import {
 import {
   buildDownsampledPreviewBuffers,
   canvasToPngBlob as sharedCanvasToPngBlob,
+  computeAutoCropRect,
   computeFullGeometryTransform,
   computeGeometryOutputMatrix,
   computeNegativeReadiness,
+  computeToneAnalysisRegion,
   convertNegative,
   createGeometryWorkSurface,
   decodeHalfFloatPreview,
@@ -47,16 +49,18 @@ import { applyLookToRollSidecars } from './negativeSidecarBatch';
 import { getAppConfig, thumbUrlById } from '../api';
 import { openNegativeBatchExport } from './negativeBatchExport';
 import { getLocale, t } from '../i18n';
+import { analyzeNegativeInput } from './negativeAnalysis';
 import { applyHealSpots } from './negativeHeal';
 import { createHealPanel } from './negativeHealUi';
 import { renderNegativeHistoryList } from './negativeHistoryUi';
 import { convertBwNegative, convertSlidePositive } from './negativeToneModes';
+import { openTestSamplesDialog } from './testSamplesDialog';
 // Kornrom: experimental color negative conversion MVP.
 // Standalone dialog for scanned JPEG/PNG/WebP negatives. Non-destructive.
 import './negativeConverter.css';
 import '../develop/spotHealUi.css';
-import './negativeNumericInputs'; // NEGATIVLAB8M-NUMERIC
-import { balancePositive, estimateBalance, estimateStraighten, type Geometry } from './negativeV2';
+import { syncNegativeNumericInputs } from './negativeNumericInputs'; // NEGATIVLAB8M-NUMERIC
+import { balancePositive, computeInscribedRect, estimateBalance, estimateStraighten, type Geometry } from './negativeV2';
 import './negativeV2.css';
 import './negativeCrop.css';
 import './negativeCrop31.css';
@@ -109,7 +113,7 @@ import {
   getFilmProfileById,
   getFilmProfileForPreset,
 } from './filmProfileEngine';
-import { isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin } from './negativeSafety';
+import { drawRectWithAspect, isLikelyAlreadyPositive, isUnmeasuredFilmBase, resizeRectWithAspect, safeAutoBalanceMargin, trimRectByEdgePercent } from './negativeSafety';
 import { buildFlatFieldGrid, convertNegativePhysics, type FlatFieldGrid, type LockedDensityAnchors, type Matrix3x3, type NeutralPointPair, type PhysicsBaseSource } from './negativePhysics';
 import type { ZoneAnalysisResult } from './negativeZones';
 import { loadSavedColorCheckerMatrix, sampleColorCheckerPatches, sampleColorCheckerPatchesLinear, saveColorCheckerMatrix, solveColorCheckerMatrix, type Point2D } from './colorCheckerCalibrate';
@@ -840,6 +844,8 @@ updateDensityControls();
   useMotif.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;';
   advColorBody.classList.add('kr-neg-adv-clean');
   const rgbShifts: RGBShift = [0, 0, 0];
+  const rgbInputs: HTMLInputElement[] = [];
+  const rgbOutputs: HTMLOutputElement[] = [];
   const rgbGroup = document.createElement('fieldset');
   rgbGroup.className = 'kr-negative-rgb';
   rgbGroup.title = t('neg.tip.rgbMidtones');
@@ -850,15 +856,24 @@ updateDensityControls();
     label.title = t('neg.tip.rgbMidtones');
     const input = document.createElement('input'); input.type = 'range';
     input.min = '-100'; input.max = '100'; input.step = '1'; input.value = '0';
+    input.setAttribute('aria-label', name);
     const output = document.createElement('output'); output.textContent = '0';
     input.addEventListener('input', () => {
       rgbShifts[i] = Number(input.value) / 100;
       output.textContent = input.value; updateStep5Badge?.(); schedule(true);
     });
+    rgbInputs.push(input);
+    rgbOutputs.push(output);
     label.append(input, output); rgbGroup.append(label);
   });
+  const syncRgbMidtoneControl = (i: number, shift: number): void => {
+    const clamped = Math.max(-1, Math.min(1, Number.isFinite(shift) ? shift : 0));
+    rgbShifts[i] = clamped;
+    const valStr = String(Math.round(clamped * 100));
+    if (rgbInputs[i]) rgbInputs[i]!.value = valStr;
+    if (rgbOutputs[i]) rgbOutputs[i]!.textContent = valStr;
+  };
   const geometry: Geometry = { quarterTurns: 0, mirrorX: false, mirrorY: false, straighten: 0 };
-  const rgbInputs = [...rgbGroup.querySelectorAll<HTMLInputElement>('input[type=range]')];
   let grayPicking = false;
   let colorPicking = false;
   const dropperRow = document.createElement('div');
@@ -963,9 +978,18 @@ updateDensityControls();
         straighten.value = String(geometry.straighten);
         straightenOut.textContent = `${geometry.straighten.toFixed(1)}°`;
       }
+      if (oldGeometry.quarterTurns % 2 !== geometry.quarterTurns % 2 && cropAspectRatio) {
+        cropAspectRatio = 1 / cropAspectRatio;
+      }
       if (source && visualRect && cropMode === 'visual') {
         const moved = remapCropAfterGeometry(visualRect, oldGeometry, geometry, source.width, source.height);
-        if (moved) visualRect = moved;
+        if (moved) {
+          visualRect = moved;
+          if (cropTrimBaseRect) {
+            cropTrimBaseRect = remapCropAfterGeometry(cropTrimBaseRect, oldGeometry, geometry, source.width, source.height) ?? { ...moved };
+          }
+          cropBaseRect = { ...moved };
+        }
         else status.textContent = t('neg.cropRemapErr');
       }
       schedule();
@@ -1024,6 +1048,13 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       const moved = remapCropAfterGeometry(visualRect, oldGeometry, geometry, source.width, source.height);
       if (moved) visualRect = moved;
       else status.textContent = t('neg.cropRemapErr');
+    } else if (!visualRect && cropMode === 'manual' && Number(inset.value) === 0 && (!frame || frame.confidence < 0.35) && Math.abs(cleanAngle) >= 0.1) {
+      const turns = ((geometry.quarterTurns % 4) + 4) % 4;
+      const rotated = turns % 2 !== 0;
+      const ins = computeInscribedRect(rotated ? source.height : source.width, rotated ? source.width : source.height, cleanAngle);
+      const full = computeFullGeometryTransform(source.width, source.height, geometry);
+      visualRect = { x: ins.x / full.w, y: ins.y / full.h, w: ins.w / full.w, h: ins.h / full.h };
+      cropMode = 'visual';
     }
     schedule();
   });
@@ -1036,53 +1067,71 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   // v3: Crop is applied after geometry, before preview/export.
   let cropMode: 'none' | 'auto' | 'manual' | 'visual' = 'none';
   let autoCrop: CropRect | null = null;
+  let cropTrimBaseRect: CropRect | null = null;
+  let edgeTrimActive = false;
   const cropBar = document.createElement('div'); cropBar.className = 'kr-negative-crop';
   const cropInfo = document.createElement('span'); cropInfo.textContent = t('neg.cropOff');
+  const insetGroup = document.createElement('label');
+  insetGroup.className = 'kr-negative-inset';
+  const insetLabelText = document.createTextNode(`${t('neg.insetLabel')}: `);
   const inset = document.createElement('input'); inset.type = 'range';
-  inset.min = '0'; inset.max = '30'; inset.step = '0.5'; inset.value = '4';
+  inset.min = '0'; inset.max = '25'; inset.step = '0.5'; inset.value = '4';
   inset.setAttribute('aria-label', t('neg.insetAria'));
-  const insetText = document.createElement('output'); insetText.textContent = '4 %';
+  const insetNum = document.createElement('input'); insetNum.type = 'number';
+  insetNum.min = '0'; insetNum.max = '25'; insetNum.step = '0.5'; insetNum.value = '4';
+  insetNum.setAttribute('aria-label', t('neg.insetNumAria'));
+  const insetText = document.createElement('output'); insetText.textContent = t('neg.insetPct', { pct: '4' });
+  insetGroup.append(insetLabelText, inset, insetNum, document.createTextNode('%'), insetText);
   const cropButton = (name: string, handler: () => void, tip?: string) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
     if (tip) b.title = tip;
     b.addEventListener('click', handler); cropBar.append(b);
   };
-  cropButton(t('neg.cropAuto'), () => { cropMode = 'auto'; autoCrop = null; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); }, t('neg.tip.cropAuto'));
-  // KR-FINE-CROP-V2: Fine trim is an explicit one-time action on a valid visual crop.
-  // The legacy percentage slider is only for full-frame manual crop.
-  cropButton(t('neg.cropManual'), () => { cropMode = 'manual'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); }, t('neg.tip.cropManual'));
+  cropButton(t('neg.cropAuto'), () => {
+    cropMode = 'auto'; autoCrop = null; cropBaseRect = null; cropTrimBaseRect = null;
+    if (!edgeTrimActive) { inset.value = '0'; insetNum.value = '0'; insetText.textContent = t('neg.insetPct', { pct: '0' }); }
+    cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule();
+  }, t('neg.tip.cropAuto'));
+  // KR-FINE-CROP-V2: Outer-edge trim works both as manual edge trim and live edge inset on active/aspect crops.
+  cropButton(t('neg.cropManual'), () => {
+    const pct = Number(inset.value) > 0 ? Number(inset.value) : 4;
+    edgeTrimActive = true;
+    applyOuterEdgeTrimPct(pct, false, true);
+  }, t('neg.tip.cropManual'));
   cropButton(t('neg.cropFine'), async () => {
     if (cropMode !== 'visual' || !visualRect) {
       cropInfo.textContent = t('neg.fineNoFrame');
       return;
     }
-    const input = await darkPrompt(t('neg.cropFine'), t('neg.finePrompt'), '1', { maxLength: 10 });
+    const input = await darkPrompt(t('neg.cropFine'), t('neg.finePrompt'), insetNum.value || '1', { maxLength: 10 });
     if (input === null) return;
     const pct = Number(input.replace(',', '.'));
     if (!Number.isFinite(pct) || pct < 0 || pct > 10) {
       cropInfo.textContent = t('neg.crop.range010');
       return;
     }
-    const before = { ...visualRect };
-    const f = pct / 100;
-    const next = {
-      x: before.x + before.w * f,
-      y: before.y + before.h * f,
-      w: before.w * (1 - 2 * f),
-      h: before.h * (1 - 2 * f),
-    };
+    if (!cropTrimBaseRect) cropTrimBaseRect = { ...visualRect };
+    const next = trimRectByEdgePercent(cropTrimBaseRect, pct);
     if (next.w <= 0 || next.h <= 0 || next.x < 0 || next.y < 0 ||
         next.x + next.w > 1.00001 || next.y + next.h > 1.00001) {
       cropInfo.textContent = t('neg.crop.invalidNoChange');
       return;
     }
+    edgeTrimActive = pct > 0;
+    inset.value = String(pct);
+    insetNum.value = String(pct);
+    insetText.textContent = t('neg.insetPct', { pct });
     visualRect = next;
-    cropBaseRect = null;
+    cropBaseRect = { ...next };
     cropMode = 'visual';
     cropInfo.textContent = t('neg.fineDone', { pct });
     schedule();
   }, t('neg.tip.cropFine'));
-  cropButton(t('neg.cropFull'), () => { cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free'; schedule(); }, t('neg.tip.cropFull'));
+  cropButton(t('neg.cropFull'), () => {
+    cropMode = 'none'; cropBaseRect = null; cropTrimBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
+    edgeTrimActive = false; inset.value = '0'; insetNum.value = '0'; insetText.textContent = t('neg.insetPct', { pct: '0' });
+    schedule();
+  }, t('neg.tip.cropFull'));
   // Delte sideforhold med Rediger (inkl. XPan, 4×5, 8×10)
   let cropAspectRatio: number | null = null;
   let cropAspectLocked = true;
@@ -1122,13 +1171,34 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     const odd = geometry.quarterTurns % 2 === 1;
     return { w: odd ? source.height : source.width, h: odd ? source.width : source.height };
   };
+  const syncLockedAspectFromSelect = (): void => {
+    const f = getRotatedFrameSize();
+    const def = CROP_ASPECTS.find(a => a.id === cropAspectSelect.value);
+    if (!def || def.ratio === null) return;
+    if (cropAspectRatio === null && f) {
+      const base = cropBaseRect ?? visualRect ?? { x: 0, y: 0, w: 1, h: 1 };
+      let ratio = def.ratio === 'original' ? f.w / Math.max(1, f.h) : def.ratio;
+      const portrait = base.h * f.h > base.w * f.w;
+      if ((portrait && ratio > 1) || (!portrait && ratio < 1)) ratio = 1 / ratio;
+      cropAspectRatio = ratio;
+    }
+    cropAspectLocked = true;
+    syncCropLockUi();
+  };
   const applyCropAspect = (ratio: number, label?: string): void => {
     const f = getRotatedFrameSize();
     if (!f) return;
     if (!cropBaseRect) {
-      cropBaseRect = (cropMode === 'visual' && visualRect) ? { ...visualRect } : { x: 0, y: 0, w: 1, h: 1 };
+      if (cropMode === 'visual' && visualRect) {
+        cropBaseRect = { ...visualRect };
+      } else if (cropMode === 'manual') {
+        cropBaseRect = trimRectByEdgePercent({ x: 0, y: 0, w: 1, h: 1 }, Number(inset.value));
+      } else {
+        cropBaseRect = { x: 0, y: 0, w: 1, h: 1 };
+      }
     }
     visualRect = fitAspectInRect(cropBaseRect, f.w, f.h, ratio);
+    cropTrimBaseRect = { ...visualRect };
     cropAspectRatio = ratio;
     if (!cropEditing) cropMode = 'visual';
     if (cropEditing) showSelection();
@@ -1146,7 +1216,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
       syncCropLockUi();
       return;
     }
-    const base = cropBaseRect ?? ((cropMode === 'visual' && visualRect) ? visualRect : { x: 0, y: 0, w: 1, h: 1 });
+    const base = cropBaseRect ?? ((cropMode === 'visual' && visualRect) ? visualRect : cropMode === 'manual' ? trimRectByEdgePercent({ x: 0, y: 0, w: 1, h: 1 }, Number(inset.value)) : { x: 0, y: 0, w: 1, h: 1 });
     const bw = base.w * f.w;
     const bh = base.h * f.h;
     let ratio = def.ratio === 'original' ? f.w / Math.max(1, f.h) : def.ratio;
@@ -1164,6 +1234,7 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     const nextRatio = cropAspectRatio ? 1 / cropAspectRatio : (curRect.h * f.h) / Math.max(1, curRect.w * f.w);
     cropBaseRect = base;
     visualRect = fitAspectInRect(base, f.w, f.h, nextRatio);
+    cropTrimBaseRect = { ...visualRect };
     cropAspectRatio = nextRatio;
     cropAspectLocked = true;
     syncCropLockUi();
@@ -1172,14 +1243,53 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     cropInfo.textContent = t('neg.crop.swapped', { w: Math.round(visualRect.w * f.w), h: Math.round(visualRect.h * f.h) });
     schedule();
   });
+  const applyOuterEdgeTrimPct = (rawPct: number, fast: boolean, forceManual = false): void => {
+    const pct = Math.max(0, Math.min(25, Number.isFinite(rawPct) ? rawPct : 0));
+    const rounded = Math.round(pct * 10) / 10;
+    edgeTrimActive = rounded > 0;
+    inset.value = String(rounded);
+    insetNum.value = String(rounded);
+    insetText.textContent = t('neg.insetPct', { pct: String(rounded) });
+    syncLockedAspectFromSelect();
+
+    if (!forceManual && (cropMode === 'visual' || (cropMode === 'auto' && visualRect))) {
+      if (!cropTrimBaseRect && visualRect) cropTrimBaseRect = { ...visualRect };
+      if (cropTrimBaseRect) {
+        visualRect = trimRectByEdgePercent(cropTrimBaseRect, rounded);
+        cropBaseRect = { ...visualRect };
+        cropMode = 'visual';
+      }
+      if (cropEditing) showSelection();
+      schedule(fast);
+      return;
+    }
+
+    const f = getRotatedFrameSize();
+    if (cropAspectRatio && f) {
+      cropTrimBaseRect = { x: 0, y: 0, w: 1, h: 1 };
+      const trimmed = trimRectByEdgePercent(cropTrimBaseRect, rounded);
+      visualRect = fitAspectInRect(trimmed, f.w, f.h, cropAspectRatio);
+      cropBaseRect = { ...visualRect };
+      cropMode = 'visual';
+    } else {
+      cropMode = forceManual || rounded > 0 ? 'manual' : 'none';
+    }
+    if (cropEditing) showSelection();
+    schedule(fast);
+  };
   cropAspectRow.append(cropAspectSelect, cropSwapBtn, cropLockBtn);
   cropBar.append(cropAspectRow, useMotif);
   inset.addEventListener('input', () => {
-    cropMode = 'manual';
-    insetText.textContent = t('neg.insetPct', { pct: inset.value });
-    schedule(true);
+    applyOuterEdgeTrimPct(Number(inset.value), true);
   });
-  cropBar.append(inset, insetText, cropInfo);
+  insetNum.addEventListener('input', () => {
+    if (insetNum.value === '') return;
+    applyOuterEdgeTrimPct(Number(insetNum.value), true);
+  });
+  insetNum.addEventListener('change', () => {
+    applyOuterEdgeTrimPct(Number(insetNum.value), false);
+  });
+  cropBar.append(insetGroup, cropInfo);
   // Interactive crop is drawn over the FULL image. Export only changes on confirmation.
   const cropWrap = document.createElement('div'); cropWrap.className = 'kr-visual-crop-wrap';
   const healOverlay = document.createElement('div');
@@ -1247,16 +1357,48 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     selection.style.width = `${visualRect.w * 100}%`;
     selection.style.height = `${visualRect.h * 100}%`;
   };
+  let preEditSnapshot: {
+    visualRect: CropRect | null;
+    cropTrimBaseRect: CropRect | null;
+    cropBaseRect: CropRect | null;
+    cropMode: 'none' | 'auto' | 'manual' | 'visual';
+    cropAspectRatio: number | null;
+    aspectId: string;
+    cropAspectLocked: boolean;
+  } | null = null;
   const startVisual = () => {
-    cropEditing = true; dialog.dataset.cropEditing = '1'; cropMode = 'none'; cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
-    visualRect = visualRect ?? { x: .08, y: .08, w: .84, h: .84 };
+    preEditSnapshot = {
+      visualRect: visualRect ? { ...visualRect } : null,
+      cropTrimBaseRect: cropTrimBaseRect ? { ...cropTrimBaseRect } : null,
+      cropBaseRect: cropBaseRect ? { ...cropBaseRect } : null,
+      cropMode,
+      cropAspectRatio,
+      aspectId: cropAspectSelect.value,
+      cropAspectLocked,
+    };
+    if (cropMode === 'manual' && !visualRect) {
+      visualRect = trimRectByEdgePercent({ x: 0, y: 0, w: 1, h: 1 }, Number(inset.value));
+    }
+    syncLockedAspectFromSelect();
+    cropEditing = true; dialog.dataset.cropEditing = '1'; cropMode = 'none';
+    if (!visualRect) {
+      const f = getRotatedFrameSize();
+      visualRect = cropAspectRatio && f
+        ? fitAspectInRect({ x: 0.06, y: 0.06, w: 0.88, h: 0.88 }, f.w, f.h, cropAspectRatio)
+        : { x: .08, y: .08, w: .84, h: .84 };
+    }
+    cropBaseRect = { ...visualRect };
     schedule(); showSelection();
     cropInfo.textContent = t('neg.drawHint');
   };
   cropButton(t('neg.cropDraw'), startVisual, t('neg.tip.cropDraw'));
   const confirmVisual = () => {
     if (!cropEditing || !visualRect || visualRect.w < .02 || visualRect.h < .02) return;
-    cropEditing = false; dialog.dataset.cropEditing = '0'; cropMode = 'visual'; overlay.hidden = true; schedule();
+    cropEditing = false; dialog.dataset.cropEditing = '0'; cropMode = 'visual'; overlay.hidden = true;
+    cropTrimBaseRect = { ...visualRect };
+    cropBaseRect = { ...visualRect };
+    preEditSnapshot = null;
+    schedule();
   };
   cropButton(t('neg.cropApply'), confirmVisual, t('neg.tip.cropApply'));
     // NEGATIVLAB8H-BASE: show the whole negative while measuring the film base, then restore the crop.
@@ -1297,9 +1439,26 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     });
   const cancelVisual = () => {
     if (!cropEditing) return;
-    cropEditing = false; dialog.dataset.cropEditing = '0'; overlay.hidden = true; visualRect = null;
-    cropBaseRect = null; cropAspectRatio = null; cropAspectSelect.value = 'free';
-    cropMode = 'none'; schedule();
+    cropEditing = false; dialog.dataset.cropEditing = '0'; overlay.hidden = true;
+    if (preEditSnapshot) {
+      visualRect = preEditSnapshot.visualRect;
+      cropTrimBaseRect = preEditSnapshot.cropTrimBaseRect;
+      cropBaseRect = preEditSnapshot.cropBaseRect;
+      cropMode = preEditSnapshot.cropMode;
+      cropAspectRatio = preEditSnapshot.cropAspectRatio;
+      cropAspectSelect.value = preEditSnapshot.aspectId;
+      cropAspectLocked = preEditSnapshot.cropAspectLocked;
+      syncCropLockUi();
+      preEditSnapshot = null;
+    } else {
+      visualRect = null;
+      cropTrimBaseRect = null;
+      cropBaseRect = null;
+      cropAspectRatio = null;
+      cropAspectSelect.value = 'free';
+      cropMode = 'none';
+    }
+    schedule();
   };
   overlay.addEventListener('pointerdown', ev => {
     if (ev.button !== 0) return;
@@ -1315,16 +1474,18 @@ const straighten = document.createElement('input'); straighten.type = 'range';
   overlay.addEventListener('pointermove', ev => {
     if (!drawing || !visualRect) return;
     const p = pointer(ev);
+    const f = getRotatedFrameSize();
+    const lockedRatio = cropAspectLocked && cropAspectRatio ? cropAspectRatio : null;
     if (dragMode === 'draw') {
-      visualRect = { x: Math.min(p.x, dragStart.x), y: Math.min(p.y, dragStart.y),
-        w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+      visualRect = drawRectWithAspect(dragStart, p, f?.w ?? 1, f?.h ?? 1, lockedRatio);
+      if (f) {
+        cropInfo.textContent = `${Math.round(visualRect.w * f.w)} × ${Math.round(visualRect.h * f.h)}${lockedRatio ? ` (${lockedRatio.toFixed(2)})` : ''}`;
+      }
     } else if (dragMode === 'move') {
       visualRect.x = Math.max(0, Math.min(1 - dragRect.w, dragRect.x + p.x - dragStart.x));
       visualRect.y = Math.max(0, Math.min(1 - dragRect.h, dragRect.y + p.y - dragStart.y));
     } else {
       // NEGATIVLAB8H-CROP: resizer med låst sideforhold når et forhold (f.eks. 3:2) er valgt og låst.
-      const f = getRotatedFrameSize();
-      const lockedRatio = cropAspectLocked && cropAspectRatio ? cropAspectRatio : null;
       visualRect = resizeRectWithAspect(
         dragRect,
         dragHandle,
@@ -1338,6 +1499,8 @@ const straighten = document.createElement('input'); straighten.type = 'range';
         cropInfo.textContent = `${Math.round(visualRect.w * f.w)} × ${Math.round(visualRect.h * f.h)}${lockedRatio ? ` (${lockedRatio.toFixed(2)})` : ''}`;
       }
     }
+    cropTrimBaseRect = { ...visualRect };
+    cropBaseRect = { ...visualRect };
     showSelection();
   });
   const endDraw = () => { drawing = false; };
@@ -1450,6 +1613,29 @@ const actions = document.createElement('div'); actions.className = 'kr-negative-
       openNegativeConverter(undefined, { initialBlob: { blob, fileName: 'akerselva-35mm-demo.jpg' } });
     }).catch((err) => { status.textContent = t('welcome.demoErr', { err: String(err) }); });
   });
+  const handleOpenTestSamples = async (): Promise<void> => {
+    if (!(await flushNegativeSidecarBeforeNavigate(false))) return;
+    openTestSamplesDialog((blob, fileName, recommendedMode) => {
+      openNegativeConverter(undefined, {
+        initialBlob: { blob, fileName },
+        initialMode: recommendedMode,
+      });
+    });
+  };
+  const openTestSamplesButton = document.createElement('button');
+  openTestSamplesButton.type = 'button';
+  openTestSamplesButton.textContent = t('neg.samplesBtn');
+  openTestSamplesButton.title = t('neg.samplesBtnTip');
+  openTestSamplesButton.dataset.negSlot = 'left';
+  openTestSamplesButton.dataset.negAction = 'openTestSamples';
+  openTestSamplesButton.addEventListener('click', () => { void handleOpenTestSamples(); });
+  const openTestSamplesMenuButton = document.createElement('button');
+  openTestSamplesMenuButton.type = 'button';
+  openTestSamplesMenuButton.textContent = t('neg.samplesMenu');
+  openTestSamplesMenuButton.title = t('neg.samplesBtnTip');
+  openTestSamplesMenuButton.dataset.negSlot = 'more';
+  openTestSamplesMenuButton.dataset.negAction = 'openTestSamplesMenu';
+  openTestSamplesMenuButton.addEventListener('click', () => { void handleOpenTestSamples(); });
   let closingDialog = false;
   const requestCloseDialog = async (): Promise<void> => {
     if (closingDialog || !dialog.open) return;
@@ -1556,7 +1742,7 @@ smartConvertButton.addEventListener('click', async () => {
       if (rawLinear && frame && hasGoodFrame) {
         const ev = estimateFilmBaseFromRebate(
           rawLinear,
-          { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle },
+          { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle, obb: frame.obb },
           {
             illuminantRef: activeFlatField?.refRgb ?? null,
             forceMode: colorMode.value === 'bw' ? 'bw' : colorMode.value === 'slide' ? 'slide' : 'color',
@@ -1649,7 +1835,7 @@ cropMode = 'auto';
     schedule();
     status.textContent = t('neg.status.smartApplied');
   });
-  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, exportPairButton, openDemoButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
+  actions.append(negativeViewButton, smartConvertButton, convertPositiveButton, measureBaseButton, resetAdjustments, resetAll, undoReset, exportButton, exportPairButton, openDemoButton, openTestSamplesButton, openTestSamplesMenuButton, saveCopy, openInEditorBtn, copyAll, sidecarStatus, close);
 
   // Filmtype-presets + enkel kopier/lim inn for det åpne negativet (bevarer alltid filmbase, utsnitt og geometri).
   const applyPresetValues = (v: FilmPresetValues): void => {
@@ -1680,13 +1866,9 @@ cropMode = 'auto';
       if (output) output.textContent = inputEl.value;
     });
     for (let i = 0; i < 3; i++) {
-      rgbShifts[i] = v.rgbMidtones[i];
-      if (rgbInputs[i]) {
-        rgbInputs[i].value = String(Math.round(v.rgbMidtones[i] * 100));
-        const out = rgbInputs[i].nextElementSibling;
-        if (out) out.textContent = rgbInputs[i].value;
-      }
+      syncRgbMidtoneControl(i, v.rgbMidtones[i]!);
     }
+    syncNegativeNumericInputs(dialog);
     schedule();
   };
 
@@ -2309,13 +2491,9 @@ cropMode = 'auto';
       if (out) out.textContent = inputEl.value;
     });
     for (let i = 0; i < 3; i++) {
-      rgbShifts[i] = sum.suggestedRgbMidtones[i]!;
-      if (rgbInputs[i]) {
-        rgbInputs[i]!.value = String(Math.round(rgbShifts[i]! * 100));
-        const out = rgbInputs[i]!.nextElementSibling;
-        if (out) out.textContent = rgbInputs[i]!.value;
-      }
+      syncRgbMidtoneControl(i, sum.suggestedRgbMidtones[i]!);
     }
+    syncNegativeNumericInputs(dialog);
     if (hasReferenceProfile()) {
       refCheck.disabled = false;
       refCheck.checked = true;
@@ -3157,7 +3335,7 @@ cropMode = 'auto';
       const d = Math.max(6, s.r * long * 2);
       const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const marker = document.createElement('span');
-      const mCls = s.mode === 'clone' ? ' mode-clone' : s.mode === 'patch' ? ' mode-patch' : '';
+      const mCls = s.mode === 'clone' ? ' mode-clone' : s.mode === 'patch' ? ' mode-patch' : s.mode === 'redeye' ? ' mode-redeye' : '';
       marker.className = `kr-neg-heal-marker${mCls}`;
       marker.style.left = `${(((p1.x + p2.x) * 0.5) / canvas.width) * 100}%`;
       marker.style.top = `${(((p1.y + p2.y) * 0.5) / canvas.height) * 100}%`;
@@ -3173,6 +3351,7 @@ cropMode = 'auto';
       }
       if (s.mode === 'clone') marker.style.borderColor = '#6aa2e8';
       else if (s.mode === 'patch') marker.style.borderColor = '#5cb89d';
+      else if (s.mode === 'redeye') marker.style.borderColor = '#e06c75';
       marker.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (ev.altKey || healPanel.getMode() === 'erase') {
@@ -3439,15 +3618,76 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
    })();
  });
  smartAnalyse.title = t('neg.smartAnalyseTip');
+  const setBalanceSliderValue = (val: number): void => {
+    balanceStrength.value = String(val);
+    const balOut = balanceStrength.parentElement?.querySelector('output');
+    if (balOut) balOut.textContent = balanceStrength.value;
+  };
+  /**
+   * Selects film type (`rawlinear`, `bw`, or `slide`) automatically for images without saved settings,
+   * combining explicit metadata/roll hints with pixel-level chromaticity, orange-mask, and positive checks.
+   */
+  const applyAutoFilmType = (
+    img: ImageData,
+    lin: LinearRgb | null,
+    fileName: string,
+    meta?: { rollStock?: string | null; rollDevMethod?: string | null; keywords?: string[] },
+    explicitMode?: NegativeColorMode,
+  ): { mode: 'rawlinear' | 'bw' | 'slide'; fromPixels: boolean } => {
+    if (explicitMode === 'bw' || explicitMode === 'slide') {
+      colorMode.value = explicitMode;
+      if (explicitMode === 'slide' && Number(balanceStrength.value) === 0) setBalanceSliderValue(25);
+      syncColorModeOptions();
+      syncConvModeUi();
+      return { mode: explicitMode, fromPixels: false };
+    }
+    const detectedFrame = analyzeFilmFrame(img);
+    const analysis = analyzeNegativeInput({
+      source: img,
+      rawLinear: lin,
+      frame: detectedFrame,
+      flatFieldRefRgb: activeFlatField?.refRgb ?? null,
+      meta: {
+        fileName,
+        rollStock: meta?.rollStock,
+        rollDevMethod: meta?.rollDevMethod,
+        keywords: meta?.keywords,
+      },
+    });
+    const pixelMode = analysis.recommendedPipeline.colorMode;
+    if (pixelMode === 'bw' || pixelMode === 'slide') {
+      colorMode.value = pixelMode;
+      if (pixelMode === 'slide' && Number(balanceStrength.value) === 0) setBalanceSliderValue(25);
+      syncColorModeOptions();
+      syncConvModeUi();
+      return { mode: pixelMode, fromPixels: true };
+    }
+    if (analysis.chromaticity === 'uncertain' || analysis.polarity === 'uncertain') {
+      const rollPeerMode = getNegativeRoll().reduce<'bw' | 'slide' | null>((found, item) => {
+        if (found || item.id === raw?.fileId) return found;
+        const peer = getNegativeSettings(item.id);
+        if (peer?.colorMode === 'bw' || peer?.colorMode === 'slide') return peer.colorMode;
+        return null;
+      }, null);
+      if (rollPeerMode) {
+        colorMode.value = rollPeerMode;
+        if (rollPeerMode === 'slide' && Number(balanceStrength.value) === 0) setBalanceSliderValue(25);
+        syncColorModeOptions();
+        syncConvModeUi();
+        return { mode: rollPeerMode, fromPixels: false };
+      }
+    }
+    return { mode: 'rawlinear', fromPixels: false };
+  };
   // KORNROM-AUTO-OPEN-V1: Conservative film-base measurement before first positive render.
   // Uses the same 9x9 sampleBase() as manual measurement. No guessing from scene colors.
   const measureInitialBase = (img: ImageData): { srgb: RGB; linear: [number, number, number] | null; baseClass: FilmBaseClass } | null => {
     const frame = analyzeFilmFrame(img);
-    if (!frame || (frame.quality !== 'good' && frame.confidence < 0.65)) return null;
+    if (!frame || (frame.quality !== 'good' && frame.confidence < 0.42)) return null;
     if (rawLinear) {
       const ev = estimateFilmBaseFromRebate(
         rawLinear,
-        { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle },
+        { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle, obb: frame.obb },
         { illuminantRef: activeFlatField?.refRgb ?? null },
       );
       if (ev.measurable && ev.sampleSrgb && ev.sampleLinear) {
@@ -3613,13 +3853,9 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
       if (output) output.textContent = input.value;
     });
     for (let i = 0; i < 3; i++) {
-      rgbShifts[i] = v.rgbMidtones[i];
-      if (rgbInputs[i]) {
-        rgbInputs[i].value = String(Math.round(v.rgbMidtones[i] * 100));
-        const out = rgbInputs[i].nextElementSibling;
-        if (out) out.textContent = rgbInputs[i].value;
-      }
+      syncRgbMidtoneControl(i, v.rgbMidtones[i]!);
     }
+    syncNegativeNumericInputs(dialog);
     geometry.quarterTurns = v.quarterTurns; geometry.mirrorX = v.mirrorX;
     geometry.mirrorY = v.mirrorY; geometry.straighten = v.straighten;
     straighten.value = String(v.straighten);
@@ -3679,30 +3915,22 @@ negativeViewButton.textContent = showOriginalNegative ? t('neg.viewPos') : t('ne
       const fullW = negEntry.canvas.width, fullH = negEntry.canvas.height;
       activeCrop = null;
       if (cropMode === 'auto') {
-        const frame = analyzeFilmFrame(source);
-        if (frame && frame.confidence >= 0.35) {
-          const corners = [
-            [frame.x, frame.y], [frame.x + frame.w, frame.y],
-            [frame.x, frame.y + frame.h], [frame.x + frame.w, frame.y + frame.h],
-          ].map(([x, y]) => new DOMPoint(x - source!.width / 2, y - source!.height / 2)
-            .matrixTransform(imageTransform));
-          const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
-          const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(fullW, Math.max(...xs));
-          const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(fullH, Math.max(...ys));
-          const marginX = (maxX - minX) * 0.015, marginY = (maxY - minY) * 0.015;
-          const x = Math.ceil(minX + marginX), y = Math.ceil(minY + marginY);
-          const right = Math.floor(maxX - marginX), bottom = Math.floor(maxY - marginY);
-          if ([x, y, right, bottom].every(Number.isFinite) && right > x && bottom > y &&
-              right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
-            visualRect = { x: x / fullW, y: y / fullH, w: (right - x) / fullW, h: (bottom - y) / fullH };
-            cropMode = 'visual';
-          }
+        const autoRect = computeAutoCropRect(source, geometry, 0.015);
+        if (autoRect) {
+          const rawRect = { x: autoRect.x / fullW, y: autoRect.y / fullH, w: autoRect.w / fullW, h: autoRect.h / fullH };
+          cropTrimBaseRect = rawRect;
+          visualRect = edgeTrimActive ? trimRectByEdgePercent(rawRect, Number(inset.value)) : rawRect;
+          cropBaseRect = { ...visualRect };
+          cropMode = 'visual';
         }
         if (cropMode === 'auto') {
           const found = detectFrame(negEntry.ctx.getImageData(0, 0, fullW, fullH));
           if (found) {
-            visualRect = { x: found.x / fullW, y: found.y / fullH,
+            const rawRect = { x: found.x / fullW, y: found.y / fullH,
               w: found.w / fullW, h: found.h / fullH };
+            cropTrimBaseRect = rawRect;
+            visualRect = edgeTrimActive ? trimRectByEdgePercent(rawRect, Number(inset.value)) : rawRect;
+            cropBaseRect = { ...visualRect };
             cropMode = 'visual';
           } else cropInfo.textContent = t('neg.crop.noSafeFrame');
         }
@@ -3808,10 +4036,20 @@ if (colorMode.value === 'rawlinear') {
   }
   linearInfo = linearResult ? linearResult.info : t('neg.rawLinearFallback');
 } else linearInfo = isBwMode ? t('neg.linearInfoBw') : isSlideMode ? t('neg.linearInfoSlide') : '';
+const toneRegion = (isBwMode || isSlideMode)
+  ? computeToneAnalysisRegion(workSource.width, workSource.height, geometry, visualRect, cropMode, Number(inset.value))
+  : undefined;
 const classicConverted = isBwMode
-  ? convertBwNegative(workSource, workLinear, Number(exposure.value), Number(gamma.value))
+  ? convertBwNegative(workSource, workLinear, Number(exposure.value), Number(gamma.value), {
+      region: toneRegion,
+      filmBaseLinear: activeFilmBaseLinear,
+      filmBaseSrgb: base,
+    })
   : isSlideMode
-    ? convertSlidePositive(workSource, workLinear, Number(exposure.value), Number(gamma.value))
+    ? convertSlidePositive(workSource, workLinear, Number(exposure.value), Number(gamma.value), {
+        region: toneRegion,
+        autoBalance: Number(balanceStrength.value) / 100,
+      })
     : linearResult
       ? linearResult.image
       : convertNegative(workSource, base, Number(exposure.value), Number(gamma.value));
@@ -3917,27 +4155,8 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
         activeCrop = null;
         if (cropMode === 'auto') {
           // KR-AUTOCROP-ORIGINAL-V3-FIX: Detect frame in original negative, not color-converted positive.
-          // Map its corners through the same transform used for the rendered positive.
-          const frame = analyzeFilmFrame(source);
-          autoCrop = null;
-          if (frame && frame.confidence >= 0.35) {
-            const corners = [
-              [frame.x, frame.y], [frame.x + frame.w, frame.y],
-              [frame.x, frame.y + frame.h], [frame.x + frame.w, frame.y + frame.h],
-            ].map(([x, y]) => new DOMPoint(x - source!.width / 2, y - source!.height / 2)
-              .matrixTransform(imageTransform));
-            const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
-            const minX = Math.max(0, Math.min(...xs)), maxX = Math.min(fullW, Math.max(...xs));
-            const minY = Math.max(0, Math.min(...ys)), maxY = Math.min(fullH, Math.max(...ys));
-            // Conservative inset, no assumptions about color after conversion.
-            const marginX = (maxX - minX) * 0.015, marginY = (maxY - minY) * 0.015;
-            const x = Math.ceil(minX + marginX), y = Math.ceil(minY + marginY);
-            const right = Math.floor(maxX - marginX), bottom = Math.floor(maxY - marginY);
-            if ([x, y, right, bottom].every(Number.isFinite) && right > x && bottom > y &&
-                right - x >= fullW * 0.2 && bottom - y >= fullH * 0.2) {
-              autoCrop = { x, y, w: right - x, h: bottom - y };
-            }
-          }
+          // Map exact OBB corners through the same geometry transform (with inscribed rect fallback on borderless straighten).
+          autoCrop = computeAutoCropRect(source, geometry, 0.015);
           if (!autoCrop) {
             const fallback = detectFrame(geoEntry.ctx.getImageData(0, 0, fullW, fullH));
             if (fallback && fallback.w >= fullW * 0.2 && fallback.h >= fullH * 0.2) {
@@ -3948,8 +4167,17 @@ const diagnosticText = t('neg.diagText', { bal: Math.round(usedBalance * 100), a
             cropInfo.textContent = t('neg.crop.noSafeFrameManual');
           } else {
             activeCrop = autoCrop;
-            visualRect = { x: autoCrop.x / fullW, y: autoCrop.y / fullH,
+            const rawRect = { x: autoCrop.x / fullW, y: autoCrop.y / fullH,
               w: autoCrop.w / fullW, h: autoCrop.h / fullH };
+            cropTrimBaseRect = rawRect;
+            if (edgeTrimActive && Number(inset.value) > 0) {
+              visualRect = trimRectByEdgePercent(rawRect, Number(inset.value));
+              const tx = Math.floor(visualRect.x * fullW), ty = Math.floor(visualRect.y * fullH);
+              activeCrop = { x: tx, y: ty, w: Math.max(1, Math.min(fullW - tx, Math.round(visualRect.w * fullW))), h: Math.max(1, Math.min(fullH - ty, Math.round(visualRect.h * fullH))) };
+            } else {
+              visualRect = rawRect;
+            }
+            cropBaseRect = { ...visualRect };
             cropMode = 'visual'; // NEGATIVLAB8L-V4: editable crop
             // KR-ULTRAMAX-AFTER-CROP-FIX-V1: Only re-render when ROI/roll/motif analysis actually depends on visualRect.
             if (rawRoiCheck.checked || rollCheck.checked || useMotifBox.checked) {
@@ -4228,16 +4456,16 @@ renderHealOverlay();
                     { stock: hit.label },
                   );
                 } else if (effectiveInitialMode) {
-                  colorMode.value = effectiveInitialMode;
-                  syncColorModeOptions();
-                  syncConvModeUi();
+                  applyAutoFilmType(
+                    source,
+                    rawLinear,
+                    raw.fileName,
+                    { rollStock: fm?.rollStock, rollDevMethod: fm?.rollDevMethod, keywords: fm?.keywords },
+                    effectiveInitialMode,
+                  );
                 }
-              } else if (effectiveInitialMode) {
-                colorMode.value = effectiveInitialMode;
-                syncColorModeOptions();
-                syncConvModeUi();
               } else {
-                // Neutral Physics v2 auto start (never silently assume UltraMax 400 for unknown film stocks).
+                // Neutral Physics v2 baseline + automatic film-type detection (color negative / B&W / slide).
                 activeConversionMode = 'physics';
                 activeFilmProfileId = undefined;
                 colorMode.value = 'rawlinear';
@@ -4246,12 +4474,20 @@ renderHealOverlay();
                 rawToneStrength.value = '50';
                 rawChannelBalance.value = '35';
                 useMotifBox.checked = true;
-                balanceStrength.value = '0';
+                setBalanceSliderValue(0);
                 updatePresetUi('builtin:classic');
                 syncConvModeUi();
+                const detected = applyAutoFilmType(
+                  source,
+                  rawLinear,
+                  raw.fileName,
+                  { rollStock: fm?.rollStock, rollDevMethod: fm?.rollDevMethod, keywords: fm?.keywords },
+                  effectiveInitialMode,
+                );
+                effectiveInitialMode = detected.mode;
               }
               updateDensityControls();
-              const autoBase = measureInitialBase(source);
+              const autoBase = effectiveInitialMode === 'slide' ? null : measureInitialBase(source);
               if (autoBase && effectiveInitialMode !== 'slide') {
                 base = autoBase.srgb;
                 activeFilmBaseLinear = autoBase.linear;
@@ -4267,9 +4503,12 @@ renderHealOverlay();
                 baseText.textContent = t('neg.baseUnusedSlide');
                 status.textContent = t(opts?.initialMode === 'slide' ? 'neg.slideFromRoll' : 'neg.slideFromSettings');
               } else {
-                activeBaseSource = 'none';
-                activeBaseClass = 'unknown';
-                baseText.textContent = t('neg.baseNoAuto');
+                activeBaseSource = effectiveInitialMode === 'bw' ? 'none' : 'auto';
+                activeBaseClass = effectiveInitialMode === 'bw' ? 'bw-neutral' : 'unknown';
+                baseText.textContent = effectiveInitialMode === 'bw' ? t('neg.baseNoAuto') : t('neg.baseNoAuto');
+                if (effectiveInitialMode === 'bw') {
+                  status.textContent = t(opts?.initialMode === 'bw' ? 'neg.bwFromRoll' : 'neg.bwFromSettings');
+                }
               }
             }
             sidecarStatus.textContent = sidecar ? t('neg.sidecarLoaded') : t('neg.sidecarReady');
@@ -4347,7 +4586,7 @@ renderHealOverlay();
     }
     return { width: img.width, height: img.height, data: out };
   }
-  async function loadBlobSource(file: Blob, fileName: string, preferPhysics = false): Promise<void> {
+  async function loadBlobSource(file: Blob, fileName: string, preferPhysics = false, forcedMode?: NegativeColorMode): Promise<void> {
     const bitmap = await createImageBitmap(file);
     const max = 3000; const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
     canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
@@ -4364,16 +4603,38 @@ renderHealOverlay();
         colorMode.value = 'rawlinear';
         rollCheck.checked = false;
         activeConversionMode = 'physics';
+        rawRoiCheck.checked = true;
+        rawToneCheck.checked = true;
+        rawToneStrength.value = '50';
+        useMotifBox.checked = true;
+        setBalanceSliderValue(0);
         if (Number(rawChannelBalance.value) <= 5) rawChannelBalance.value = '75';
         syncColorModeOptions();
         syncConvModeUi();
       }
+      const detected = applyAutoFilmType(source, rawLinear, fileName, undefined, forcedMode);
+      updateDensityControls();
       updateDropHint();
-      base = [255, 255, 255];
-      activeFilmBaseLinear = null;
-      activeBaseSource = 'none';
-      activeBaseClass = 'unknown';
-      baseText.textContent = t('neg.baseNeutralClick');
+      const autoBase = detected.mode === 'slide' ? null : measureInitialBase(source);
+      if (autoBase && detected.mode !== 'slide') {
+        base = autoBase.srgb;
+        activeFilmBaseLinear = autoBase.linear;
+        activeBaseClass = autoBase.baseClass;
+        activeBaseSource = 'auto';
+        baseText.textContent = t('neg.baseAutoOpen', { base: base.join(' / ') });
+      } else if (detected.mode === 'slide') {
+        base = [255, 255, 255];
+        activeFilmBaseLinear = null;
+        activeBaseSource = 'none';
+        activeBaseClass = 'slide-positive';
+        baseText.textContent = t('neg.baseUnusedSlide');
+      } else {
+        base = [255, 255, 255];
+        activeFilmBaseLinear = null;
+        activeBaseSource = 'none';
+        activeBaseClass = detected.mode === 'bw' ? 'bw-neutral' : 'unknown';
+        baseText.textContent = t('neg.baseNeutralClick');
+      }
       updatePositiveBanner(fileName);
     } finally {
       applyingStored = false;
@@ -4383,7 +4644,7 @@ renderHealOverlay();
     exportButton.disabled = false; exportPairButton.disabled = false; negHistory.reset(snapshot()); render(false);
   }
   if (!raw && opts?.initialBlob) {
-    void loadBlobSource(opts.initialBlob.blob, opts.initialBlob.fileName, true).catch((err) => {
+    void loadBlobSource(opts.initialBlob.blob, opts.initialBlob.fileName, true, opts.initialMode).catch((err) => {
       status.textContent = t('neg.status.readImgErr', { err: String(err) });
     });
   }
@@ -4658,13 +4919,10 @@ canvas.addEventListener('click', ev => {
       const sampled = [sample.r, sample.g, sample.b];
       for (let i = 0; i < 3; i++) {
         const delta = ((avg - sampled[i]!) / 255) * 1.4;
-        rgbShifts[i] = Math.max(-1, Math.min(1, rgbShifts[i]! + delta));
-        if (rgbInputs[i]) {
-          rgbInputs[i]!.value = String(Math.round(rgbShifts[i]! * 100));
-          const out = rgbInputs[i]!.nextElementSibling;
-          if (out) out.textContent = rgbInputs[i]!.value;
-        }
+        syncRgbMidtoneControl(i, rgbShifts[i]! + delta);
       }
+      syncNegativeNumericInputs(dialog);
+      updateStep5Badge?.();
       pickSwatch.hidden = false;
       pickDot.style.background = sample.hex;
       pickText.textContent = `${sample.hex} (${sample.r}, ${sample.g}, ${sample.b})`;
@@ -4718,7 +4976,7 @@ canvas.addEventListener('click', ev => {
       if (ev.altKey || healPanel.getMode() === 'erase') {
         if (ev.altKey) {
           healPanel.setSource({ x: nx, y: ny });
-          if (healPanel.getMode() === 'heal' || healPanel.getMode() === 'erase') healPanel.setMode('clone');
+          if (healPanel.getMode() === 'heal' || healPanel.getMode() === 'erase' || healPanel.getMode() === 'redeye') healPanel.setMode('clone');
           status.textContent = t('heal.sourceSet');
         } else {
           const long = Math.max(source.width, source.height);
@@ -4806,7 +5064,7 @@ canvas.addEventListener('click', ev => {
     if (rawLinear) {
       const ev = estimateFilmBaseFromRebate(
         rawLinear,
-        { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle },
+        { x: frame.x, y: frame.y, w: frame.w, h: frame.h, angle: frame.angle, obb: frame.obb },
         {
           illuminantRef: activeFlatField?.refRgb ?? null,
           forceMode: colorMode.value === 'bw' ? 'bw' : colorMode.value === 'slide' ? 'slide' : 'color',

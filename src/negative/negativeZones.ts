@@ -143,14 +143,22 @@ export function analyzeSceneZones(
   const medBLog = median(bLogRatios);
 
   let agreeCount = 0;
+  let agreeRCount = 0;
+  let agreeBCount = 0;
   for (const c of validForConsensus) {
     const lr = Math.log(Math.max(1e-4, c.meanR) / Math.max(1e-4, c.luma));
     const lb = Math.log(Math.max(1e-4, c.meanB) / Math.max(1e-4, c.luma));
     const sameR = Math.abs(medRLog) < 0.04 || lr * medRLog > 0;
     const sameB = Math.abs(medBLog) < 0.04 || lb * medBLog > 0;
+    if (sameR) agreeRCount += 1;
+    if (sameB) agreeBCount += 1;
     if (sameR && sameB) agreeCount += 1;
   }
-  const castConsensus = validForConsensus.length > 0 ? agreeCount / validForConsensus.length : 0;
+  const nValid = validForConsensus.length;
+  const castConsensus = nValid > 0 ? agreeCount / nValid : 0;
+  const singleAxisAgree = nValid > 0 ? Math.max(agreeRCount, agreeBCount) / nValid : 0;
+  const singleAxisBias = Math.max(Math.abs(medRLog), Math.abs(medBLog));
+  const effConsensus = Math.max(castConsensus, singleAxisAgree >= 0.78 && singleAxisBias >= 0.06 ? 0.72 : 0);
 
   // Weighted RGB mean favoring neutral midtone zones; fallback to all non-dark cells
   let wSum = 0;
@@ -171,12 +179,12 @@ export function analyzeSceneZones(
     const avgB = wB / wSum;
     const gray = 0.2126 * avgR + 0.7152 * avgG + 0.0722 * avgB;
     // Scale down correction when zones disagree (preserve intentional blue sky / green grass / warm sunset).
-    // When global castConsensus is strong (>= 0.68), low neutralCount is itself caused by the uniform cast
-    // pushing gray zones past sat > 0.38 — keep full boost and allow wider gain to clear strong casts.
-    const trust = clamp((castConsensus - 0.35) / 0.55, 0.2, 1);
-    const neutralBoost = neutralCount >= 3 || castConsensus >= 0.68 ? 1.0 : 0.55;
+    // When global castConsensus (or uniform single-axis cast like red-deficient green/cyan crossover) is strong,
+    // allow boost so uniform casts don't get canceled by secondary shadow/highlight crossover.
+    const trust = clamp((effConsensus - 0.35) / 0.55, 0.2, 1);
+    const neutralBoost = neutralCount >= 3 || effConsensus >= 0.68 ? 1.0 : 0.55;
     const factor = trust * neutralBoost;
-    const wide = castConsensus >= 0.70;
+    const wide = effConsensus >= 0.70;
     const cLo = wide ? 0.58 : 0.82;
     const cHi = wide ? 1.72 : 1.22;
     const gLo = wide ? 0.65 : 0.85;

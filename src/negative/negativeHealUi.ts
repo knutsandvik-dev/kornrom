@@ -58,6 +58,7 @@ export function createHealPanel(opts: {
     { id: 'heal', label: t('heal.mode.heal'), tip: t('heal.mode.healTip') },
     { id: 'patch', label: t('heal.mode.patch'), tip: t('heal.mode.patchTip') },
     { id: 'clone', label: t('heal.mode.clone'), tip: t('heal.mode.cloneTip') },
+    { id: 'redeye', label: t('heal.mode.redeye'), tip: t('heal.mode.redeyeTip') },
     { id: 'erase', label: t('heal.mode.erase'), tip: t('heal.mode.eraseTip') },
   ];
   for (const def of modeDefs) {
@@ -151,6 +152,7 @@ export function createHealPanel(opts: {
 
   const statusForMode = (): string => {
     if (mode === 'erase') return t('heal.status.erase');
+    if (mode === 'redeye') return t('heal.status.redeye');
     if (mode === 'clone') return t('heal.status.clone');
     if (mode === 'patch') return t('heal.status.patch');
     return t('nh.activeStatus');
@@ -211,11 +213,13 @@ export function createHealPanel(opts: {
       if (mode === 'erase') return spots.length;
       const r = Number(radius.value);
       const next: HealSpot = { x: xNorm, y: yNorm, r };
-      if (x2Norm !== undefined && y2Norm !== undefined && Math.hypot(x2Norm - xNorm, y2Norm - yNorm) > 0.004) {
+      if (mode !== 'redeye' && x2Norm !== undefined && y2Norm !== undefined && Math.hypot(x2Norm - xNorm, y2Norm - yNorm) > 0.004) {
         next.x2 = x2Norm;
         next.y2 = y2Norm;
       }
-      if (mode === 'clone' || mode === 'patch') {
+      if (mode === 'redeye') {
+        next.mode = 'redeye';
+      } else if (mode === 'clone' || mode === 'patch') {
         next.mode = mode;
         const src = sourcePt ?? {
           x: Math.min(0.98, Math.max(0.02, xNorm + r * 2.8 > 0.96 ? xNorm - r * 2.8 : xNorm + r * 2.8)),

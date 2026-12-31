@@ -6,6 +6,7 @@ export type NegativeConversionMode = 'auto' | 'profile' | 'calibrated' | 'custom
 import { sanitizeHealSpots, type HealSpot } from './negativeHeal';
 import type { FlatFieldGrid, LockedDensityAnchors, Matrix3x3, NeutralPointPair } from './negativePhysics';
 import type { FilmProfileData } from './filmProfileEngine';
+import { unmapCropToSourceRegion } from './negativeSafety';
 import { t } from '../i18n';
 
 export interface NegativeSettings {
@@ -215,7 +216,14 @@ export function buildNegativeBatchItem(opts: NegativeBatchOptions): NegativeBatc
   const s = opts.settings;
   const isPhysics = s.conversionMode === 'physics';
   const filmBaseLinear = s.filmBaseLinear ?? (s.filmBase.map(srgbByteToLinear) as [number, number, number]);
-  const isIdentityGeo = !s.quarterTurns && !s.mirrorX && !s.mirrorY && Math.abs(s.straighten ?? 0) <= 0.05;
+  const mappedRegion = s.crop
+    ? unmapCropToSourceRegion(s.crop, {
+        quarterTurns: s.quarterTurns ?? 0,
+        mirrorX: Boolean(s.mirrorX),
+        mirrorY: Boolean(s.mirrorY),
+        straighten: s.straighten ?? 0,
+      })
+    : null;
   const requestedOutputColor = opts.outputColor ?? s.outputColor;
   const allowRec2020 = s.colorMode === undefined || s.colorMode === 'rawlinear';
   const outputColor = allowRec2020 && requestedOutputColor === 'rec2020' ? 'rec2020' : undefined;
@@ -248,7 +256,7 @@ export function buildNegativeBatchItem(opts: NegativeBatchOptions): NegativeBatc
       zoneStrength: typeof s.zoneStrength === 'number' ? Math.max(0, Math.min(1, s.zoneStrength / 100)) : 0,
       zoneGrid: s.zoneGrid ?? '5x4',
       baseSource: s.baseSource ?? (s.filmBase.every((v) => v >= 254) ? 'none' : 'sampled'),
-      region: s.crop && isIdentityGeo ? [s.crop.x, s.crop.y, s.crop.w, s.crop.h] : null,
+      region: mappedRegion ? [mappedRegion.x, mappedRegion.y, mappedRegion.w, mappedRegion.h] : null,
       colorCheckerMatrix: opts.colorCheckerMatrix ?? null,
     } : {}),
   };

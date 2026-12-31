@@ -454,4 +454,85 @@ describe('negativePhysics (Fysikk v2 float32 hybrid engine — Fase 2)', () => {
       }
     }
   });
+
+  it('prevents zero-starved RAW channels from erupting into saturated neon [0,0,255] spikes', () => {
+    const w = 32;
+    const h = 16;
+    const data = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const k = (y * w + x) * 3;
+        const t = x / (w - 1);
+        // Dark-R/G pixels at x=0 (positive shadows ~0.26 / 0.22) where sensor Blue clipped to 0.
+        data[k] = 0.26 - 0.12 * t;
+        data[k + 1] = 0.22 - 0.16 * t;
+        data[k + 2] = t < 0.30 ? 0 : 0.001 + 0.012 * ((t - 0.30) / 0.70);
+      }
+    }
+    const { image } = convertNegativePhysics({ width: w, height: h, data }, {
+      baseSource: 'none',
+      channelBalance: 0.75,
+      zoneStrength: 0.45,
+      zoneGrid: '8x6',
+    });
+    expect(image.data[2]!).toBeLessThan(120);
+    expect(image.data[2]! - image.data[0]!).toBeLessThan(80);
+  });
+
+  it('keeps severely Blue-starved RAW scans (>=90% zero Blue, DSCF0134-like) free of cyan haze and ignores sprocket white leaks in auto base', () => {
+    const w = 32;
+    const h = 16;
+    const data = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const k = (y * w + x) * 3;
+        if (y === 0 && x % 4 === 0) {
+          // Neutral bright white sprocket cutout leak that must not hijack auto-base p99.5
+          data[k] = 0.98; data[k + 1] = 0.98; data[k + 2] = 0.98;
+        } else {
+          const t = x / (w - 1);
+          data[k] = 0.12 + 0.50 * (1 - t);
+          data[k + 1] = 0.04 + 0.16 * (1 - t);
+          data[k + 2] = 0; // 100% clipped zero Blue in raw matrix space
+        }
+      }
+    }
+    const { image } = convertNegativePhysics({ width: w, height: h, data }, {
+      baseSource: 'auto',
+      channelBalance: 0.35,
+      zoneStrength: 0.50,
+    });
+    // Midtones/shadows should not lift into saturated cyan [B >> R/G]
+    for (let y = 2; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        expect(image.data[i + 2]!).toBeLessThanOrEqual(Math.max(image.data[i]!, image.data[i + 1]!) * 1.25 + 24);
+      }
+    }
+  });
+
+  it('reconstructs neutral highlights when one faded emulsion layer has compressed density span (BlueNeg spanRatio > 2.5)', () => {
+    const w = 32;
+    const h = 16;
+    const data = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const k = (y * w + x) * 3;
+        const t = x / (w - 1); // t=0 sky/highlight (low density on positive -> high T on neg? Wait: bright sky on neg has low T!)
+        // Neutral ramp in log space with Blue compressed to ~0.20 dex (1.58x) vs Red/Green ~0.63 dex (4.25x), like kamakura
+        data[k] = 0.092 * Math.pow(4.25, t);
+        data[k + 1] = 0.038 * Math.pow(4.30, t);
+        data[k + 2] = 0.110 * Math.pow(1.59, t);
+      }
+    }
+    const { image } = convertNegativePhysics({ width: w, height: h, data }, {
+      baseSource: 'auto',
+      channelBalance: 0.35,
+    });
+    // Sky highlight pixel (x=0 -> brightest output) must be nearly neutral white, not yellow [255,255,187]
+    const skyR = image.data[0]!;
+    const skyG = image.data[1]!;
+    const skyB = image.data[2]!;
+    expect(Math.max(skyR, skyG) - skyB).toBeLessThan(36);
+  });
 });

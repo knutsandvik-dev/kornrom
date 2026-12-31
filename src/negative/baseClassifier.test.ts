@@ -321,4 +321,58 @@ describe('scoped roll film base compatibility', () => {
     clearScopedRollFilmBase('roll-2026-01');
     expect(getScopedRollFilmBase('roll-2026-01')).toBeNull();
   });
+
+  it('rejects neutral bare-backlight white flare (> 0.85 linear) without illuminantRef while keeping 0.78 clear base', () => {
+    const frame = { x: 40, y: 40, w: 120, h: 100 };
+    const flareScan = makeSyntheticScan(200, 180, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      return inFrame ? [0.16, 0.14, 0.12] : [0.94, 0.94, 0.94];
+    });
+    const flareRes = estimateFilmBaseFromRebate(flareScan, frame);
+    expect(flareRes.measurable).toBe(false);
+    expect(flareRes.sprocketRejected).toBeGreaterThan(0);
+  });
+
+  it('rejects opaque ruled notebook paper darker than translucent negative interior (16778_old-like)', () => {
+    const frame = { x: 40, y: 32, w: 120, h: 96 };
+    const scan = makeSyntheticScan(200, 160, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      if (inFrame) return [0.55, 0.36, 0.48]; // bright translucent negative highlights
+      // Opaque tan lined notebook paper outside frame (~0.14 linear luma with dark ruled lines)
+      const isLine = y % 12 === 0;
+      return isLine ? [0.06, 0.07, 0.09] : [0.16, 0.14, 0.11];
+    });
+    const res = estimateFilmBaseFromRebate(scan, frame, { forceMode: 'color' });
+    expect(res.measurable).toBe(false);
+    expect(res.baseClass).toBe('unknown');
+  });
+
+  it('rejects textured/vignetted cardboard slide mounts with high spatial spread (bumba-like)', () => {
+    const frame = { x: 36, y: 36, w: 128, h: 88 };
+    const scan = makeSyntheticScan(200, 160, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      if (inFrame) return [0.30, 0.18, 0.12];
+      // Kraft cardboard fiber texture + side vignette gradient
+      const tex = ((x * 13 + y * 29) % 11) * 0.02;
+      const vig = (x / 200) * 0.22;
+      return [0.42 + vig + tex, 0.26 + vig * 0.7 + tex, 0.14 + vig * 0.5 + tex];
+    });
+    const res = estimateFilmBaseFromRebate(scan, frame, { forceMode: 'color' });
+    expect(res.measurable).toBe(false);
+    expect(res.baseClass).toBe('unknown');
+    expect(res.reasons.includes('BASE_SPREAD_HIGH') || res.reasons.includes('NO_BASE')).toBe(true);
+  });
+
+  it('classifies zero-blue-clipped orange mask (DSCF0134.RAF linear matrix clipping) as orange-mask instead of unknown', () => {
+    const cls = classifyFilmBase([0.674, 0.203, 0]);
+    expect(cls.baseClass).toBe('orange-mask');
+    const frame = { x: 40, y: 20, w: 120, h: 120 };
+    const scan = makeSyntheticScan(200, 160, (x, y) => {
+      const inFrame = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+      return inFrame ? [0.18, 0.05, 0] : [0.674, 0.203, 0];
+    });
+    const ev = estimateFilmBaseFromRebate(scan, frame, { forceMode: 'color' });
+    expect(ev.measurable).toBe(true);
+    expect(ev.baseClass).toBe('orange-mask');
+  });
 });
