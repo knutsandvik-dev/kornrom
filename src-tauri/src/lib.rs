@@ -21,9 +21,13 @@ pub mod search;
 pub mod marks;
 pub mod photo_import;
 pub mod ui23_metadata;
+pub mod xmp_sync;
+pub mod dam;
 pub mod presets;
 pub mod raw;
 pub mod print_pdf;
+pub mod print_photo;
+pub mod qr_code;
 pub mod second_screen;
 pub mod thumbs;
 pub mod timeutil;
@@ -488,10 +492,11 @@ pub fn run() {
             let state = library::LibraryState::init(app.handle())?;
             app.manage(state);
             // Backup runs after the catalog is initialized, without blocking startup.
-            let source = app.path().app_data_dir()?.join("katalog.sqlite");
+            let source = crate::dam::active_catalog_path(&app.path().app_data_dir()?);
             app.manage(library::auto_backup::spawn_with_keep(source, backups, backup_keep)?);
             app.manage(develop::loader::PreviewLoader::default());
             app.manage(second_screen::SecondScreenState::default());
+            app.manage(dam::HotFolderState::default());
             app.manage(library::watch::spawn_monitor(app.handle().clone())?);
             #[cfg(target_os = "linux")]
             install_linux_pinch_guard(app.handle());
@@ -522,6 +527,29 @@ pub fn run() {
             take_pending_open_negative,
             read_external_negative_file,
             print_pdf::export_print_layout_pdf,
+            print_pdf::print_layout_direct,
+            print_pdf::layout_pdf_with_pixels,
+            xmp_sync::export_xmp_sidecars,
+            xmp_sync::import_xmp_sidecars,
+            xmp_sync::batch_save_metadata,
+            dam::batch_rename_files,
+            dam::find_duplicates,
+            dam::export_as_catalog,
+            dam::list_catalogs,
+            dam::create_catalog,
+            dam::switch_catalog,
+            dam::start_hot_folder,
+            dam::stop_hot_folder,
+            dam::hot_folder_status,
+            dam::sync_offline_sidecars,
+            dam::scan_videos,
+            dam::list_videos,
+            dam::set_video_meta,
+            dam::read_video_bytes,
+            dam::open_video_external,
+            dam::write_web_gallery,
+            print_photo::list_printers,
+            print_photo::print_photo_direct,
             print_pdf::save_layout_project,
             print_pdf::load_layout_project,
             library::commands::open_feedback_mailto,

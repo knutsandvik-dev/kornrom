@@ -662,11 +662,58 @@ export interface PrintLayoutRequest {
   skipCoverNumbers?: boolean;
   runningHeader?: string;
   runningFooter?: string;
+  qrEnabled?: boolean;
+  qrUrl?: string;
+  qrPosition?: "br" | "bl" | "tr" | "tl";
+  qrSizeMm?: number;
+  qrWhiteBg?: boolean;
+  qrOnTop?: boolean;
   pages: PrintPageInput[];
 }
 
 export function exportPrintLayoutPdf(req: PrintLayoutRequest): Promise<string> {
   return invoke<string>("export_print_layout_pdf", { req });
+}
+
+export function printLayoutDirect(req: PrintLayoutRequest, printer: string | null, borderless: boolean, copies: number): Promise<string> {
+  return invoke<string>("print_layout_direct", { req, printer, borderless, copies });
+}
+
+export function layoutPdfWithPixels(body: Uint8Array): Promise<string> {
+  return invoke<string>("layout_pdf_with_pixels", body);
+}
+
+export interface PrinterInfo {
+  name: string;
+  isDefault: boolean;
+  isSelphy: boolean;
+  status: string;
+}
+
+export interface PrinterListInfo {
+  printers: PrinterInfo[];
+  defaultPrinter: string | null;
+  schedulerRunning: boolean;
+  platform: string;
+}
+
+export interface PrintPhotoResult {
+  mode: string;
+  printer: string | null;
+  pdfPath: string;
+  sheetWidthPx: number;
+  sheetHeightPx: number;
+  sheetWMm: number;
+  sheetHMm: number;
+  message: string;
+}
+
+export function listPrinters(): Promise<PrinterListInfo> {
+  return invoke<PrinterListInfo>("list_printers");
+}
+
+export function printPhotoDirect(body: Uint8Array): Promise<PrintPhotoResult> {
+  return invoke<PrintPhotoResult>("print_photo_direct", body);
 }
 
 export function saveLayoutProject(path: string, json: string): Promise<string> {

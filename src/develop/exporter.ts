@@ -51,6 +51,8 @@ export interface ExportOptions {
   quality: number;
   /** Lengste side i piksler. 0 = full oppløsning. */
   maxSize: number;
+  /** Fjern EXIF/GPS-metadata ved eksport (personvern). */
+  stripMetadata?: boolean;
 }
 
 export class ExportCancelled extends Error {

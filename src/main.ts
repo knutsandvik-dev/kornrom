@@ -16,6 +16,7 @@ import { registerHelpDialog, registerOnboardingTour } from "./ui/tourBus";
 import { registerComparePeer, registerCullOpener, registerPairPeer, registerReviewPeer, type CullHostShape } from "./library/reviewCullHub";
 import type { BackupPanel } from "./ui/backupPanel";
 import type { ExportDialog } from "./develop/exportDialog";
+import type { PrintDialog } from "./develop/printDialog";
 import type { LayoutModule } from "./layout/layoutModule";
 import type { CompareView } from "./library/compareView";
 import type { ReviewMode } from "./library/reviewMode";
@@ -1034,11 +1035,21 @@ batchExportButton.disabled = true;
 
 el("library-view").querySelector(".toolbar")?.append(batchExportButton);
 
+const batchPrintButton = document.createElement("button");
+batchPrintButton.type = "button";
+batchPrintButton.className = "small";
+batchPrintButton.dataset.tbGroup = "primary";
+batchPrintButton.textContent = t("editor.print");
+batchPrintButton.title = t("editor.printTip");
+batchPrintButton.disabled = true;
+el("library-view").querySelector(".toolbar")?.append(batchPrintButton);
+
 function updateSelectionInfo(count: number): void {
 
   keywordEditor.show();
 
   batchExportButton.disabled = count === 0;
+  batchPrintButton.disabled = count === 0;
 
   batchExportButton.textContent = count > 1 ? t("main.exportMany", { n: count.toLocaleString(intlLocale()) }) : t("main.export");
 
@@ -1433,6 +1444,8 @@ async function applyMetadataToFiles(
   else setStatus(ok === 1 ? t("main.meta.bulkOkOne") : t("main.meta.bulkOkMany", { ok }));
 }
 
+let openPrintForFile: (file: FileEntry) => Promise<void> = async () => {};
+
 el("grid").addEventListener("contextmenu", (ev) => {
   const cell = (ev.target as HTMLElement).closest<HTMLElement>(".cell");
   if (!cell?.dataset.index) return;
@@ -1500,6 +1513,7 @@ el("grid").addEventListener("contextmenu", (ev) => {
     });
   } else if (selEntries.length <= 1) {
     items.push({ label: t("main.ctx.openEdit"), action: () => openEditor(target) });
+    items.push({ label: t("editor.print"), action: () => { void openPrintForFile(target); } });
     items.push({
       label: t("main.ctx.openNeg"),
       action: () => {
@@ -2322,11 +2336,28 @@ async function init(): Promise<void> {
   });
   const isExportDialogOpen = (): boolean => Boolean(exportDialogInstance?.isOpen);
 
+  let printDialogInstance: PrintDialog | null = null;
+  const getPrintDialog = createLazy(async () => {
+    const { PrintDialog } = await import("./develop/printDialog");
+    printDialogInstance = new PrintDialog(editor, setStatus);
+    return printDialogInstance;
+  });
+  const isPrintDialogOpen = (): boolean => Boolean(printDialogInstance?.isOpen);
+  openPrintForFile = async (file: FileEntry): Promise<void> => {
+    const d = await getPrintDialog();
+    await d.openForFile(file);
+  };
+
   el("editor-export").addEventListener("click", () => { void getExportDialog().then((d) => d.open()); });
+  el("editor-print").addEventListener("click", () => { void getPrintDialog().then((d) => d.openFromEditor()); });
 
   const openBatchExport = (): void => { void getExportDialog().then((d) => d.openBatch(selectedFiles())); };
 
   batchExportButton.addEventListener("click", openBatchExport);
+  batchPrintButton.addEventListener("click", () => {
+    const first = selectedFiles()[0];
+    if (first) void openPrintForFile(first);
+  });
 
   el("add-root").addEventListener("click", () => void addFolders());
 
@@ -2537,7 +2568,23 @@ void syncCatalogSettings();
 
   document.addEventListener("keydown", (ev) => {
 
-    if (isExportDialogOpen() || isModalOpen()) return;
+    if (isExportDialogOpen() || isPrintDialogOpen() || isModalOpen()) return;
+
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "p") {
+      if (state.mode === "develop") {
+        ev.preventDefault();
+        void getPrintDialog().then((d) => d.openFromEditor());
+        return;
+      }
+      if (state.mode === "library") {
+        const first = selectedFiles()[0];
+        if (first) {
+          ev.preventDefault();
+          void openPrintForFile(first);
+          return;
+        }
+      }
+    }
 
     if (state.mode === "library" && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e") {
 

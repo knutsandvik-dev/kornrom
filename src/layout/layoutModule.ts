@@ -5,8 +5,9 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import {
   api,
   deleteLayoutProjectDb,
-  exportPrintLayoutPdf,
+  layoutPdfWithPixels,
   listLayoutProjects,
+  listPrinters,
   loadLayoutProject,
   loadLayoutProjectDb,
   saveLayoutProject,
@@ -17,6 +18,7 @@ import {
   type LayoutProjectSummary,
   type PrintFontFamily,
   type PrintImposition,
+  type PrintLayoutRequest,
   type PrintPageInput,
   type PrintPageNumPos,
   type PrintSlotInput,
@@ -24,8 +26,18 @@ import {
   type PrintTextBlockInput,
 } from "../api";
 import { getLocale, t } from "../i18n";
+import { STAGES, PREVIEW_SIZE } from "../gl/stages";
+import type { RenderInput } from "../gl/pass";
+import { grainSeedFor } from "../gl/passes/grain";
+import { gpuMaxTextureSize } from "../develop/batchExport";
+import { MAX_EXPORT_SIZE, renderToBody } from "../develop/exporter";
+import { geometryFor } from "../develop/geometry";
+import { LutStore } from "../develop/lut";
+import { parsePreview } from "../develop/previewData";
+import { cloneDefaults, fromSidecar } from "../develop/settings";
 import { createHelpBadge } from "../ui/helpDialog";
 import { darkConfirm } from "../ui/darkDialogs";
+import { encodeQrMatrix } from "../util/qrCode";
 import { PUBLICATION_PRESETS, type PageTemplateId, type PublicationPreset } from "./layoutPresets";
 import "./layoutModule.css";
 
@@ -52,6 +64,10 @@ const PAPERS: readonly PaperSize[] = [
   { id: "b5", label: "B5 (176×250 mm)", wMm: 176, hMm: 250 },
   { id: "letter", label: "Letter (216×279 mm)", wMm: 216, hMm: 279 },
   { id: "10x15", label: "10×15 cm", wMm: 100, hMm: 150 },
+  { id: "selphy_postcard", label: "Canon SELPHY · Postkort (100×148 mm)", wMm: 100, hMm: 148 },
+  { id: "selphy_l", label: "Canon SELPHY · L-format (89×119 mm)", wMm: 89, hMm: 119 },
+  { id: "selphy_card", label: "Canon SELPHY · Kort (54×86 mm)", wMm: 54, hMm: 86 },
+  { id: "selphy_square", label: "Canon SELPHY · Firkantet (54×54 mm)", wMm: 54, hMm: 54 },
   { id: "13x18", label: "13×18 cm", wMm: 130, hMm: 180 },
   { id: "15x15", label: "15×15 cm (kvadrat)", wMm: 150, hMm: 150 },
   { id: "20x30", label: "20×30 cm", wMm: 200, hMm: 300 },
@@ -193,6 +209,12 @@ interface LayoutProjectFile {
   bgPatternOpacity?: number;
   bgPatternScale?: number;
   bgPatternHex?: string;
+  qrEnabled?: boolean;
+  qrUrl?: string;
+  qrPosition?: "br" | "bl" | "tr" | "tl";
+  qrSizeMm?: number;
+  qrWhiteBg?: boolean;
+  qrOnTop?: boolean;
   pages: PageState[];
 }
 
@@ -285,6 +307,29 @@ function templateSpec(id: TemplateId): { slots: SlotDef[]; text: TextDef | null 
           { x: 0.06, y: 0.45, w: 0.42, h: 0.36 }, { x: 0.52, y: 0.45, w: 0.42, h: 0.36 },
         ],
         text: { x: 0.06, y: 0.84, w: 0.88 },
+      };
+    case "polaroid":
+      return { slots: [{ x: 0.07, y: 0.06, w: 0.86, h: 0.72 }], text: { x: 0.07, y: 0.81, w: 0.86 } };
+    case "postcard_msg":
+      return { slots: [{ x: 0.05, y: 0.06, w: 0.56, h: 0.88 }], text: { x: 0.65, y: 0.10, w: 0.30 } };
+    case "filmstrip_3":
+      return {
+        slots: [
+          { x: 0.04, y: 0.10, w: 0.29, h: 0.80 },
+          { x: 0.355, y: 0.10, w: 0.29, h: 0.80 },
+          { x: 0.67, y: 0.10, w: 0.29, h: 0.80 },
+        ],
+        text: null,
+      };
+    case "gallery_4":
+      return {
+        slots: [
+          { x: 0.04, y: 0.06, w: 0.58, h: 0.88 },
+          { x: 0.65, y: 0.06, w: 0.31, h: 0.27 },
+          { x: 0.65, y: 0.365, w: 0.31, h: 0.27 },
+          { x: 0.65, y: 0.67, w: 0.31, h: 0.27 },
+        ],
+        text: null,
       };
     case "text":
       return { slots: [], text: { x: 0.1, y: 0.14, w: 0.8 } };
@@ -423,6 +468,7 @@ export class LayoutModule {
   private readonly redoBtn = document.createElement("button");
   private readonly zoomValEl = document.createElement("span");
   private readonly exportBtn = document.createElement("button");
+  private readonly printBtn = document.createElement("button");
   private readonly toolBtns = new Map<ToolId, HTMLButtonElement>();
   private readonly gridToolBtn = document.createElement("button");
   private readonly snapToolBtn = document.createElement("button");
@@ -506,6 +552,13 @@ export class LayoutModule {
   private readonly bgScaleIn = document.createElement("input");
   private readonly bgScaleVal = document.createElement("span");
   private readonly bgPatternColIn = document.createElement("input");
+  private readonly qrCb = document.createElement("input");
+  private readonly qrUrlIn = document.createElement("input");
+  private readonly qrPosSel = document.createElement("select");
+  private readonly qrSizeIn = document.createElement("input");
+  private readonly qrSizeVal = document.createElement("span");
+  private readonly qrBgCb = document.createElement("input");
+  private readonly qrTopCb = document.createElement("input");
 
   private readonly textInspector = document.createElement("div");
   private readonly extTextIn = document.createElement("textarea");
@@ -533,6 +586,12 @@ export class LayoutModule {
   private grayscale = false;
   private bleedMm = 3;
   private marginMm = 10;
+  private qrEnabled = false;
+  private qrUrl = "https://skimre.photo";
+  private qrPosition: "br" | "bl" | "tr" | "tl" = "br";
+  private qrSizeMm = 16;
+  private qrWhiteBg = true;
+  private qrOnTop = true;
   private gutterMm = 4;
   private targetDpi = 200;
   private jpegQuality = 90;
@@ -715,6 +774,7 @@ export class LayoutModule {
 
     const gExport = mkGroup(
       this.pfPillBtn,
+      mkRBtn([], t("lay.printDirect"), () => { void this.printDirect(); }, "", this.printBtn),
       mkRBtn(ICONS.pdf, t("lay.exportPdf"), () => { void this.exportPdf(); }, "is-primary", this.exportBtn),
     );
     ribbon.append(gProj, gInsert, gArrange, gZoom, gExport);
@@ -1212,7 +1272,12 @@ export class LayoutModule {
     for (const [id, name] of [
       ["cover", t("lay.tpl.cover")], ["back", t("lay.tpl.back")], ["blog", t("lay.tpl.blog")],
       ["art", t("lay.tpl.art")], ["full", t("lay.tpl.full")], ["diptych", t("lay.tpl.diptych")],
-      ["triptych", t("lay.tpl.triptych")], ["grid2x2", t("lay.tpl.grid2x2")], ["text", t("lay.tpl.text")],
+      ["triptych", t("lay.tpl.triptych")], ["grid2x2", t("lay.tpl.grid2x2")],
+      ["polaroid", getLocale() === "en" ? "Polaroid frame" : "Polaroid-ramme"],
+      ["postcard_msg", getLocale() === "en" ? "Postcard + message" : "Postkort + hilsen"],
+      ["filmstrip_3", getLocale() === "en" ? "Filmstrip (3 frames)" : "Filmstripe (3 ruter)"],
+      ["gallery_4", getLocale() === "en" ? "Gallery collage (1+3)" : "Gallerikollasj (1+3)"],
+      ["text", t("lay.tpl.text")],
     ] as Array<[TemplateId, string]>) this.tplSel.append(new Option(name, id));
     this.tplSel.addEventListener("change", () => {
       const page = this.currentPage(); if (!page) return;
@@ -1408,9 +1473,66 @@ export class LayoutModule {
     );
     advDetails.append(advSum, advBody);
 
+    // QR Code Website Overlay section
+    const qrDetails = document.createElement("details"); qrDetails.className = "kr-lay-adv";
+    const qrSum = document.createElement("summary"); qrSum.textContent = t("lay.qr.title");
+    const qrBody = document.createElement("div"); qrBody.className = "kr-lay-adv-body";
+    const qrEnLbl = document.createElement("label"); qrEnLbl.className = "kr-lay-check";
+    this.qrCb.type = "checkbox";
+    this.qrCb.checked = this.qrEnabled;
+    this.qrCb.addEventListener("change", () => {
+      this.qrEnabled = this.qrCb.checked;
+      this.renderPreview();
+    });
+    qrEnLbl.append(this.qrCb, document.createTextNode(t("lay.qr.enable")));
+    const qrUrlLbl = document.createElement("label"); qrUrlLbl.textContent = t("lay.qr.url");
+    this.qrUrlIn.type = "url"; this.qrUrlIn.maxLength = 150; this.qrUrlIn.value = this.qrUrl;
+    this.qrUrlIn.placeholder = "https://skimre.photo";
+    this.qrUrlIn.addEventListener("input", () => {
+      this.qrUrl = this.qrUrlIn.value.slice(0, 150);
+      if (this.qrEnabled) this.renderPreview();
+    });
+    qrUrlLbl.append(this.qrUrlIn);
+    const qrPosLbl = document.createElement("label"); qrPosLbl.textContent = t("lay.qr.pos");
+    this.qrPosSel.append(
+      new Option(getLocale() === "en" ? "Bottom right" : "Nede til høyre", "br"),
+      new Option(getLocale() === "en" ? "Bottom left" : "Nede til venstre", "bl"),
+      new Option(getLocale() === "en" ? "Top right" : "Oppe til høyre", "tr"),
+      new Option(getLocale() === "en" ? "Top left" : "Oppe til venstre", "tl"),
+    );
+    this.qrPosSel.value = this.qrPosition;
+    this.qrPosSel.addEventListener("change", () => {
+      this.qrPosition = this.qrPosSel.value as "br" | "bl" | "tr" | "tl";
+      if (this.qrEnabled) this.renderPreview();
+    });
+    qrPosLbl.append(this.qrPosSel);
+    const qrSzRow = mkSlider(t("lay.qr.size"), this.qrSizeIn, this.qrSizeVal, 8, 40, 1, () => {
+      this.qrSizeMm = Number(this.qrSizeIn.value) || 16;
+      this.qrSizeVal.textContent = `${this.qrSizeMm} mm`;
+      if (this.qrEnabled) this.renderPreview();
+    });
+    this.qrSizeIn.value = String(this.qrSizeMm);
+    this.qrSizeVal.textContent = `${this.qrSizeMm} mm`;
+    const qrBgLbl = document.createElement("label"); qrBgLbl.className = "kr-lay-check";
+    this.qrBgCb.type = "checkbox"; this.qrBgCb.checked = this.qrWhiteBg;
+    this.qrBgCb.addEventListener("change", () => {
+      this.qrWhiteBg = this.qrBgCb.checked;
+      if (this.qrEnabled) this.renderPreview();
+    });
+    qrBgLbl.append(this.qrBgCb, document.createTextNode(t("lay.qr.bg")));
+    const qrTopLbl = document.createElement("label"); qrTopLbl.className = "kr-lay-check";
+    this.qrTopCb.type = "checkbox"; this.qrTopCb.checked = this.qrOnTop;
+    this.qrTopCb.addEventListener("change", () => {
+      this.qrOnTop = this.qrTopCb.checked;
+      if (this.qrEnabled) this.renderPreview();
+    });
+    qrTopLbl.append(this.qrTopCb, document.createTextNode(t("lay.qr.onTop")));
+    qrBody.append(qrEnLbl, qrUrlLbl, qrPosLbl, qrSzRow, qrBgLbl, qrTopLbl);
+    qrDetails.append(qrSum, qrBody);
+
     this.foldNote.className = "kr-layout-fold-note";
     this.preflight.className = "kr-layout-preflight";
-    pane.append(this.slotInspector, this.textInspector, txtDetails, fmtDetails, bgDetails, pagDetails, advDetails, this.foldNote, this.preflight);
+    pane.append(this.slotInspector, this.textInspector, txtDetails, fmtDetails, bgDetails, pagDetails, qrDetails, advDetails, this.foldNote, this.preflight);
     return pane;
   }
 
@@ -2091,6 +2213,8 @@ export class LayoutModule {
       runningFooter: this.runningFooter, bgPattern: this.bgPattern,
       bgPatternOpacity: this.bgPatternOpacity, bgPatternScale: this.bgPatternScale,
       bgPatternHex: this.bgPatternHex,
+      qrEnabled: this.qrEnabled, qrUrl: this.qrUrl, qrPosition: this.qrPosition,
+      qrSizeMm: this.qrSizeMm, qrWhiteBg: this.qrWhiteBg, qrOnTop: this.qrOnTop,
       pages: this.pages.map((p) => ({
         template: p.template, title: p.title, subtitle: p.subtitle, body: p.body,
         slotFiles: [...p.slotFiles], slotMeta: p.slotMeta.map((m) => ({ ...m })),
@@ -2135,6 +2259,19 @@ export class LayoutModule {
     if (typeof data.bgPatternOpacity === "number") this.bgPatternOpacity = clamp(data.bgPatternOpacity, 5, 100);
     if (typeof data.bgPatternScale === "number") this.bgPatternScale = clamp(data.bgPatternScale, 0.5, 2.5);
     if (typeof data.bgPatternHex === "string") this.bgPatternHex = data.bgPatternHex;
+    if (typeof data.qrEnabled === "boolean") this.qrEnabled = data.qrEnabled;
+    if (typeof data.qrUrl === "string") this.qrUrl = data.qrUrl.slice(0, 150);
+    if (data.qrPosition === "br" || data.qrPosition === "bl" || data.qrPosition === "tr" || data.qrPosition === "tl") this.qrPosition = data.qrPosition;
+    if (typeof data.qrSizeMm === "number") this.qrSizeMm = clamp(data.qrSizeMm, 8, 40);
+    if (typeof data.qrWhiteBg === "boolean") this.qrWhiteBg = data.qrWhiteBg;
+    if (typeof data.qrOnTop === "boolean") this.qrOnTop = data.qrOnTop;
+    this.qrCb.checked = this.qrEnabled;
+    this.qrUrlIn.value = this.qrUrl;
+    this.qrPosSel.value = this.qrPosition;
+    this.qrSizeIn.value = String(this.qrSizeMm);
+    this.qrSizeVal.textContent = `${this.qrSizeMm} mm`;
+    this.qrBgCb.checked = this.qrWhiteBg;
+    this.qrTopCb.checked = this.qrOnTop;
     if (Array.isArray(data.pages) && data.pages.length > 0) {
       this.pages = data.pages.map((p) => {
         const count = p.customSlots?.length ?? templateSpec(p.template).slots.length;
@@ -3328,6 +3465,50 @@ export class LayoutModule {
         pn.textContent = String(pageIdx + 1); wrap.append(pn);
       }
     }
+    if (this.qrEnabled && this.qrUrl.trim()) {
+      try {
+        const qr = encodeQrMatrix(this.qrUrl.trim());
+        const sz = this.pageSizeMm();
+        const wPct = Math.min(45, (this.qrSizeMm / Math.max(1, sz.w)) * 100);
+        const padX = (4 / Math.max(1, sz.w)) * 100;
+        const padY = (4 / Math.max(1, sz.h)) * 100;
+        const qSvg = document.createElementNS(SVG_NS, "svg");
+        const quiet = this.qrWhiteBg ? 2 : 0;
+        const total = qr.size + quiet * 2;
+        qSvg.setAttribute("viewBox", `0 0 ${total} ${total}`);
+        qSvg.style.position = "absolute";
+        qSvg.style.width = `${wPct.toFixed(2)}%`;
+        qSvg.style.aspectRatio = "1 / 1";
+        qSvg.style.pointerEvents = "none";
+        qSvg.style.zIndex = this.qrOnTop ? "60" : "1";
+        if (this.qrPosition === "bl" || this.qrPosition === "tl") qSvg.style.left = `${padX.toFixed(2)}%`;
+        else qSvg.style.right = `${padX.toFixed(2)}%`;
+        if (this.qrPosition === "tl" || this.qrPosition === "tr") qSvg.style.top = `${padY.toFixed(2)}%`;
+        else qSvg.style.bottom = `${padY.toFixed(2)}%`;
+        if (this.qrWhiteBg) {
+          const bg = document.createElementNS(SVG_NS, "rect");
+          bg.setAttribute("x", "0"); bg.setAttribute("y", "0"); bg.setAttribute("width", String(total)); bg.setAttribute("height", String(total));
+          bg.setAttribute("fill", "#ffffff");
+          qSvg.append(bg);
+        }
+        for (let r = 0; r < qr.size; r++) {
+          for (let c = 0; c < qr.size; c++) {
+            if (qr.modules[r * qr.size + c]) {
+              const rect = document.createElementNS(SVG_NS, "rect");
+              rect.setAttribute("x", String(c + quiet));
+              rect.setAttribute("y", String(r + quiet));
+              rect.setAttribute("width", "1");
+              rect.setAttribute("height", "1");
+              rect.setAttribute("fill", "#111113");
+              qSvg.append(rect);
+            }
+          }
+        }
+        wrap.append(qSvg);
+      } catch {
+        // ignore URL too long
+      }
+    }
     return wrap;
   }
 
@@ -3556,13 +3737,7 @@ export class LayoutModule {
     requestAnimationFrame(() => this.renderRulers());
   }
 
-  private async exportPdf(): Promise<void> {
-    const out = await saveDialog({
-      title: t("lay.exportPdf"),
-      defaultPath: `skimre-${this.imposition}-${this.paper.id}-${this.colorMode}-${this.targetDpi}dpi.pdf`,
-      filters: [{ name: "PDF", extensions: ["pdf"] }],
-    });
-    if (!out) return;
+  private buildPrintRequest(outputPath: string) {
     const { w: pageW, h: pageH } = this.pageSizeMm();
     const pages: PrintPageInput[] = this.pages.map((p, i) => {
       const slotDefs = this.effectiveSlots(p);
@@ -3588,6 +3763,250 @@ export class LayoutModule {
         extraTexts, slots,
       };
     });
+    return {
+      outputPath, pageWMm: pageW, pageHMm: pageH, bleedMm: this.bleedMm,
+      cropMarks: this.cropMarks, colorBar: this.colorBar, foldGuides: this.foldGuides,
+      colorMode: this.colorMode, imposition: this.imposition, paperHex: this.paperHex,
+      fontFamily: this.fontFamily, styleKind: this.styleKind, grayscale: this.grayscale,
+      textColorHex: this.textColorHex, accentHex: this.accentHex, targetDpi: this.targetDpi,
+      jpegQuality: this.jpegQuality, marginMm: this.marginMm, gutterMm: this.gutterMm,
+      pageNumbers: this.pageNumbers, pageNumberPos: this.pageNumberPos,
+      skipCoverNumbers: this.skipCoverNumbers, runningHeader: this.runningHeader,
+      runningFooter: this.runningFooter,
+      qrEnabled: this.qrEnabled, qrUrl: this.qrUrl, qrPosition: this.qrPosition,
+      qrSizeMm: this.qrSizeMm, qrWhiteBg: this.qrWhiteBg, qrOnTop: this.qrOnTop,
+      pages,
+    };
+  }
+
+  private async buildRenderedLayoutPayload(
+    req: PrintLayoutRequest,
+    mode: "export_pdf" | "open_pdf" | "print",
+    printer: string | null,
+    borderless: boolean,
+    copies: number,
+  ): Promise<Uint8Array> {
+    const uniqueIds = new Set<number>();
+    for (const pg of req.pages) {
+      for (const sl of pg.slots) uniqueIds.add(sl.fileId);
+    }
+
+    const luts = new LutStore(api);
+    const limit = Math.min(MAX_EXPORT_SIZE, gpuMaxTextureSize());
+    const renderMax = Math.min(2400, limit);
+    const imagesMeta: Array<{ fileId: number; width: number; height: number; byteLen: number }> = [];
+    const rgbChunks: Uint8Array[] = [];
+
+    for (const fid of uniqueIds) {
+      const file = this.poolMap.get(fid);
+      if (!file) continue;
+      try {
+        const json = await api.loadEdits(fid);
+        const settings = json ? fromSidecar(json) : cloneDefaults();
+        const img = parsePreview(
+          await api.loadExportSource(fid, renderMax, settings.rawHighlight, settings.rawWhiteBalance),
+        );
+        let lut: { id: string; data: Awaited<ReturnType<LutStore["get"]>> } | null = null;
+        if (settings.lut) {
+          lut = { id: settings.lut, data: await luts.get(settings.lut) };
+        }
+        const imgLong = Math.max(img.width, img.height);
+        const srcLong = Math.max(file.width ?? 0, file.height ?? 0, imgLong);
+        const previewLong = Math.max(1, Math.min(PREVIEW_SIZE, limit, srcLong));
+        const pixelScale = imgLong / previewLong;
+        const input: RenderInput = {
+          settings,
+          sourceIsRaw: img.sourceIsRaw,
+          grainSeed: grainSeedFor(file.folder ? `${file.folder}/${file.fileName}` : file.fileName),
+          grainCoordScale: 1 / pixelScale,
+          pixelScale,
+          geometry: geometryFor(settings, img.width, img.height),
+        };
+        const rendered = await renderToBody(STAGES, img, input, {
+          header: {},
+          wantBits: 8,
+          lut,
+          onProgress: () => {},
+          isCancelled: () => false,
+        });
+        const oldLen = new DataView(rendered.body.buffer, rendered.body.byteOffset, 4).getUint32(0, true);
+        const rgb = rendered.body.subarray(4 + oldLen);
+        imagesMeta.push({ fileId: fid, width: rendered.width, height: rendered.height, byteLen: rgb.length });
+        rgbChunks.push(rgb);
+      } catch {
+        // fallback to Rust decode if WebGL render fails for an item
+      }
+    }
+
+    const header = { req, mode, printer, borderless, copies, imagesMeta };
+    const hdrBytes = new TextEncoder().encode(JSON.stringify(header));
+    const totalPixels = rgbChunks.reduce((s, c) => s + c.length, 0);
+    const out = new Uint8Array(4 + hdrBytes.length + totalPixels);
+    new DataView(out.buffer).setUint32(0, hdrBytes.length, true);
+    out.set(hdrBytes, 4);
+    let off = 4 + hdrBytes.length;
+    for (const chunk of rgbChunks) {
+      out.set(chunk, off);
+      off += chunk.length;
+    }
+    return out;
+  }
+
+  private async printDirect(): Promise<void> {
+    const en = getLocale() === "en";
+    const info = await listPrinters().catch(() => ({ printers: [], defaultPrinter: null, schedulerRunning: false, platform: "linux" }));
+
+    const modal = document.createElement("dialog");
+    modal.className = "kr-print-dialog";
+    modal.style.width = "min(440px, 94vw)";
+    const form = document.createElement("form");
+    form.className = "kr-print-form";
+    form.method = "dialog";
+
+    const head = document.createElement("div");
+    head.className = "kr-print-head";
+    const h2 = document.createElement("h2");
+    h2.textContent = en ? "Layout Print Settings" : "Utskriftsinnstillinger for Layout";
+    head.append(h2);
+
+    const body = document.createElement("div");
+    body.style.cssText = "padding:14px 18px;display:flex;flex-direction:column;gap:10px;";
+
+    const mkField = (label: string, ctrl: HTMLElement) => {
+      const f = document.createElement("div");
+      f.className = "kr-print-field";
+      const l = document.createElement("label");
+      l.textContent = label;
+      f.append(l, ctrl);
+      return f;
+    };
+
+    const printerSel = document.createElement("select");
+    if (info.printers.length === 0) {
+      printerSel.append(new Option(en ? "No printer found (use Open PDF)" : "Ingen skriver funnet (bruk Åpne PDF)", ""));
+    } else {
+      for (const p of info.printers) {
+        const tag = p.isSelphy ? " · SELPHY" : p.isDefault ? (en ? " · Default" : " · Standard") : "";
+        printerSel.append(new Option(`${p.name}${tag}`, p.name));
+      }
+      const pref = info.printers.find((p) => p.isSelphy)?.name ?? info.defaultPrinter ?? info.printers[0]?.name ?? "";
+      printerSel.value = pref;
+    }
+
+    const borderlessCb = document.createElement("input");
+    borderlessCb.type = "checkbox";
+    borderlessCb.checked = true;
+    const borderlessLbl = document.createElement("label");
+    borderlessLbl.className = "kr-print-check";
+    borderlessLbl.append(borderlessCb, document.createTextNode(en ? "Borderless print (no white edges / marks)" : "Kantløs utskrift (Borderless, uten marger/merker)"));
+
+    const colorSel = document.createElement("select");
+    colorSel.append(
+      new Option(en ? "RGB (Photo / SELPHY — recommended)" : "RGB (Foto / SELPHY — anbefalt)", "rgb"),
+      new Option("CMYK (Trykk)", "cmyk"),
+    );
+    colorSel.value = "rgb";
+
+    const dpiSel = document.createElement("select");
+    dpiSel.append(new Option("300 DPI (SELPHY / Foto)", "300"), new Option("600 DPI", "600"));
+    dpiSel.value = "300";
+
+    const copiesIn = document.createElement("input");
+    copiesIn.type = "number";
+    copiesIn.min = "1";
+    copiesIn.max = "99";
+    copiesIn.value = "1";
+
+    const errEl = document.createElement("div");
+    errEl.className = "kr-print-error";
+    errEl.hidden = true;
+
+    body.append(
+      mkField(en ? "Printer" : "Skriver", printerSel),
+      borderlessLbl,
+      mkField(en ? "Color mode" : "Fargemodus", colorSel),
+      mkField(en ? "Resolution" : "Oppløsning", dpiSel),
+      mkField(en ? "Copies" : "Antall kopier", copiesIn),
+      errEl,
+    );
+
+    const foot = document.createElement("div");
+    foot.className = "kr-print-foot";
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "small";
+    openBtn.textContent = en ? "Open print PDF" : "Åpne utskrifts-PDF";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "small";
+    closeBtn.textContent = en ? "Close" : "Lukk";
+    const goBtn = document.createElement("button");
+    goBtn.type = "submit";
+    goBtn.className = "primary";
+    goBtn.textContent = en ? "Print" : "Skriv ut";
+    goBtn.disabled = info.printers.length === 0;
+    const right = document.createElement("div");
+    right.className = "kr-print-foot-right";
+    right.append(closeBtn, goBtn);
+    foot.append(openBtn, right);
+
+    form.append(head, body, foot);
+    modal.append(form);
+    this.dialog.append(modal);
+    modal.showModal();
+
+    const runLayoutPrint = async (mode: "print" | "open_pdf") => {
+      goBtn.disabled = true;
+      openBtn.disabled = true;
+      closeBtn.disabled = true;
+      errEl.hidden = true;
+      this.statusEl.textContent = en ? "Rendering edited photos for print…" : "Rendrer redigerte bilder for utskrift…";
+      try {
+        const req = this.buildPrintRequest("");
+        req.colorMode = colorSel.value as "rgb" | "cmyk";
+        req.targetDpi = Number(dpiSel.value) || 300;
+        const borderless = borderlessCb.checked;
+        if (borderless) {
+          req.bleedMm = 0;
+          req.marginMm = 0;
+          req.cropMarks = false;
+          req.colorBar = false;
+          req.foldGuides = false;
+        }
+        const copies = Math.min(99, Math.max(1, Math.round(Number(copiesIn.value) || 1)));
+        const payload = await this.buildRenderedLayoutPayload(req, mode, printerSel.value || null, borderless, copies);
+        const res = await layoutPdfWithPixels(payload);
+        const statusMsg = mode === "print" ? `${printerSel.value}: ${res}` : (en ? "Opened print PDF." : "Åpnet utskrifts-PDF.");
+        this.statusEl.textContent = statusMsg;
+        this.host.status(statusMsg);
+        modal.close();
+      } catch (err) {
+        errEl.hidden = false;
+        errEl.textContent = String(err);
+      } finally {
+        goBtn.disabled = info.printers.length === 0;
+        openBtn.disabled = false;
+        closeBtn.disabled = false;
+      }
+    };
+
+    closeBtn.addEventListener("click", () => modal.close());
+    openBtn.addEventListener("click", () => { void runLayoutPrint("open_pdf"); });
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      void runLayoutPrint("print");
+    });
+    modal.addEventListener("close", () => modal.remove());
+  }
+
+  private async exportPdf(): Promise<void> {
+    const out = await saveDialog({
+      title: t("lay.exportPdf"),
+      defaultPath: `skimre-${this.imposition}-${this.paper.id}-${this.colorMode}-${this.targetDpi}dpi.pdf`,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (!out) return;
+    const req = this.buildPrintRequest(out);
     this.exportBtn.disabled = true;
     this.statusEl.textContent = t("lay.exporting");
     this.dialog.setAttribute("aria-busy", "true");
@@ -3597,17 +4016,8 @@ export class LayoutModule {
     pdfProg.style.marginLeft = "8px";
     this.statusEl.after(pdfProg);
     try {
-      const saved = await exportPrintLayoutPdf({
-        outputPath: out, pageWMm: pageW, pageHMm: pageH, bleedMm: this.bleedMm,
-        cropMarks: this.cropMarks, colorBar: this.colorBar, foldGuides: this.foldGuides,
-        colorMode: this.colorMode, imposition: this.imposition, paperHex: this.paperHex,
-        fontFamily: this.fontFamily, styleKind: this.styleKind, grayscale: this.grayscale,
-        textColorHex: this.textColorHex, accentHex: this.accentHex, targetDpi: this.targetDpi,
-        jpegQuality: this.jpegQuality, marginMm: this.marginMm, gutterMm: this.gutterMm,
-        pageNumbers: this.pageNumbers, pageNumberPos: this.pageNumberPos,
-        skipCoverNumbers: this.skipCoverNumbers, runningHeader: this.runningHeader,
-        runningFooter: this.runningFooter, pages,
-      });
+      const payload = await this.buildRenderedLayoutPayload(req, "export_pdf", null, false, 1);
+      const saved = await layoutPdfWithPixels(payload);
       this.statusEl.textContent = t("lay.exported", { path: saved });
       this.host.status(t("lay.exported", { path: saved }));
     } catch (err) {

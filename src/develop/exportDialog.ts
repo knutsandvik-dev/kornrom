@@ -37,6 +37,7 @@ function sanitize(raw: unknown): ExportOptions {
   if (r.format === "jpeg" || r.format === "tiff" || r.format === "png" || r.format === "webp" || r.format === "avif") o.format = r.format;
   if (typeof r.quality === "number" && Number.isFinite(r.quality)) o.quality = Math.round(Math.min(100, Math.max(50, r.quality)));
   if (typeof r.maxSize === "number" && Number.isFinite(r.maxSize)) o.maxSize = Math.max(0, Math.round(r.maxSize));
+  if (typeof r.stripMetadata === "boolean") o.stripMetadata = r.stripMetadata;
   return o;
 }
 
@@ -63,6 +64,7 @@ export class ExportDialog {
   private readonly fieldset = el<HTMLFieldSetElement>("export-fields");
   private readonly skipRow: HTMLDivElement;
   private readonly skipRejected: HTMLInputElement;
+  private readonly stripMetaCheck = document.createElement("input");
 
   private options: ExportOptions = { ...DEFAULTS };
   private readonly profileSelect = document.createElement("select");
@@ -95,6 +97,17 @@ export class ExportDialog {
     skipLabel.append(this.skipRejected, document.createTextNode(t("export.skipRejected")));
     this.skipRow.append(skipLabel);
       this.fieldset.append(this.skipRow);
+    const stripRow = document.createElement("div");
+    stripRow.className = "export-field";
+    const stripLbl = document.createElement("label");
+    stripLbl.className = "export-check";
+    this.stripMetaCheck.type = "checkbox";
+    stripLbl.append(
+      this.stripMetaCheck,
+      document.createTextNode(getLocale() === "en" ? "Strip EXIF/GPS metadata (privacy)" : "Fjern EXIF/GPS-metadata (personvern)"),
+    );
+    stripRow.append(stripLbl);
+    this.fieldset.append(stripRow);
       const profileRow = document.createElement("div");
       profileRow.className = "export-field kr-export-profile";
       const label = document.createElement("label"); label.textContent = t("export.profile");
@@ -167,6 +180,7 @@ export class ExportDialog {
         const json = await api.getExportOptions();
         if (json) {
           this.options = sanitize(JSON.parse(json));
+          this.stripMetaCheck.checked = Boolean(this.options.stripMetadata);
           hasSaved = true;
         }
       } catch (err) {
@@ -353,6 +367,7 @@ export class ExportDialog {
       format,
       quality: Math.round(Number(this.quality.value) || DEFAULTS.quality),
       maxSize: Math.max(0, Number(this.size.value) || 0),
+      stripMetadata: this.stripMetaCheck.checked,
     };
     api.setExportOptions(JSON.stringify(this.options)).catch((err) => console.warn("Kunne ikke lagre eksportvalg", err));
     return format;

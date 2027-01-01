@@ -67,7 +67,7 @@ impl LibraryState {
         std::fs::create_dir_all(&data_dir)?;
         std::fs::create_dir_all(&cache_dir)?;
 
-        let db_path = data_dir.join("katalog.sqlite");
+        let db_path = crate::dam::active_catalog_path(&data_dir);
         let conn = db::open(&db_path)?;
 
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);

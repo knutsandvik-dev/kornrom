@@ -563,6 +563,10 @@ export class Editor {
     return this.file;
   }
 
+  get currentSettings(): DevelopSettings {
+    return cloneSettings(this.settings);
+  }
+
   open(file: FileEntry): void {
     const devLeft = document.getElementById("develop-left");
     if (devLeft) {
@@ -1298,7 +1302,7 @@ export class Editor {
       geometry: geometryFor(settings, img.width, img.height),
     };
     const rendered = await renderToBody(STAGES, img, input, {
-      header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality },
+      header: { fileId: file.id, dir: options.dir, format: options.format, quality: options.quality, stripMetadata: Boolean(options.stripMetadata) },
       wantBits: (options.format === "jpeg" || options.format === "webp" || options.format === "avif") ? 8 : 16,
       lut,
       onProgress: (done, total) => onProgress(`Rendrer flis ${done} av ${total} …`, 0.1 + (0.7 * done) / total),

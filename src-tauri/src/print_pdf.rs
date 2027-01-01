@@ -129,7 +129,7 @@ pub struct PrintPageInput {
     pub slots: Vec<PrintSlotInput>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrintLayoutRequest {
     pub output_path: String,
@@ -173,6 +173,18 @@ pub struct PrintLayoutRequest {
     #[serde(default)]
     pub running_footer: String,
     #[serde(default)]
+    pub qr_enabled: bool,
+    #[serde(default)]
+    pub qr_url: String,
+    #[serde(default = "default_qr_pos")]
+    pub qr_position: String, // "br" | "bl" | "tr" | "tl"
+    #[serde(default = "default_qr_size_mm")]
+    pub qr_size_mm: f32,
+    #[serde(default = "default_true")]
+    pub qr_white_bg: bool,
+    #[serde(default = "default_true")]
+    pub qr_on_top: bool,
+    #[serde(default)]
     pub pages: Vec<PrintPageInput>,
     // Legacy single-page fallback fields (used only if `pages` is empty)
     #[serde(default)]
@@ -205,6 +217,14 @@ fn default_font_family() -> String {
 
 fn default_text_hex() -> String {
     "#18181C".to_string()
+}
+
+fn default_qr_pos() -> String {
+    "br".to_string()
+}
+
+fn default_qr_size_mm() -> f32 {
+    16.0
 }
 
 fn effective_pages(req: &PrintLayoutRequest) -> Vec<PrintPageInput> {
@@ -431,6 +451,44 @@ fn encode_slot_image(
         .collect();
     let buf = image::RgbImage::from_raw(img.width, img.height, rgb8)
         .ok_or_else(|| "Ugyldig bildedimensjon".to_string())?;
+    encode_rgb_image_buf(
+        buf,
+        target_w_px,
+        target_h_px,
+        fit,
+        zoom,
+        focal_x,
+        focal_y,
+        rotate_deg,
+        cmyk,
+        grayscale,
+        jpeg_quality,
+        max_dim_override,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_rgb_image_buf(
+    mut buf: image::RgbImage,
+    target_w_px: u32,
+    target_h_px: u32,
+    fit: &str,
+    zoom: f32,
+    focal_x: f32,
+    focal_y: f32,
+    rotate_deg: u16,
+    cmyk: bool,
+    grayscale: bool,
+    jpeg_quality: u8,
+    max_dim_override: u32,
+) -> Result<EncodedImage, String> {
+    if grayscale {
+        for px in buf.pixels_mut() {
+            let l = (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) / 255.0;
+            let p = (((l - 0.5) * 1.08 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            *px = image::Rgb([p, p, p]);
+        }
+    }
     let dyn_img = match rotate_deg % 360 {
         90 => DynamicImage::ImageRgb8(buf).rotate90(),
         180 => DynamicImage::ImageRgb8(buf).rotate180(),
@@ -673,6 +731,10 @@ fn draw_logical_page(
     }
     draw_style_background(ops, style_kind, page_w_pt, page_h_pt, cmyk);
 
+    if !req.qr_on_top && req.qr_enabled && !req.qr_url.trim().is_empty() {
+        draw_qr_overlay_pdf(ops, req, page_w_pt, page_h_pt, cmyk);
+    }
+
     for (slot_idx, slot) in page.slots.iter().enumerate() {
         let Some(&(im_id, iw, ih)) = img_map.get(&(page_idx, slot_idx)) else { continue };
         let sx = mm(slot.x_mm);
@@ -859,7 +921,42 @@ fn draw_logical_page(
         }
     }
 
+    if req.qr_on_top && req.qr_enabled && !req.qr_url.trim().is_empty() {
+        draw_qr_overlay_pdf(ops, req, page_w_pt, page_h_pt, cmyk);
+    }
+
     let _ = writeln!(ops, "Q");
+}
+
+fn draw_qr_overlay_pdf(ops: &mut Vec<u8>, req: &PrintLayoutRequest, w_pt: f32, h_pt: f32, cmyk: bool) {
+    let Ok(qr) = crate::qr_code::encode_qr_matrix(req.qr_url.trim()) else {
+        return;
+    };
+    let size_pt = mm(req.qr_size_mm.clamp(6.0, 60.0)).min(w_pt.min(h_pt) * 0.45);
+    let quiet = if req.qr_white_bg { 2usize } else { 0usize };
+    let total_mods = (qr.size + quiet * 2) as f32;
+    let mod_pt = size_pt / total_mods;
+    let pad_pt = mm(4.0);
+    let (x0, y0) = match req.qr_position.as_str() {
+        "bl" => (pad_pt, pad_pt),
+        "tr" => (w_pt - pad_pt - size_pt, h_pt - pad_pt - size_pt),
+        "tl" => (pad_pt, h_pt - pad_pt - size_pt),
+        _ => (w_pt - pad_pt - size_pt, pad_pt),
+    };
+    if req.qr_white_bg {
+        push_color(ops, "#FFFFFF", cmyk, false);
+        let _ = writeln!(ops, "{x0:.2} {y0:.2} {size_pt:.2} {size_pt:.2} re f");
+    }
+    push_color(ops, "#111113", cmyk, false);
+    for r in 0..qr.size {
+        for c in 0..qr.size {
+            if qr.modules[r * qr.size + c] {
+                let mx = x0 + (c + quiet) as f32 * mod_pt;
+                let my = y0 + (qr.size - 1 - r + quiet) as f32 * mod_pt;
+                let _ = writeln!(ops, "{mx:.2} {my:.2} {mod_pt:.2} {mod_pt:.2} re f");
+            }
+        }
+    }
 }
 
 struct SheetPlacement {
@@ -1337,30 +1434,11 @@ fn build_print_pdf(
     pdf
 }
 
-#[tauri::command]
-pub async fn export_print_layout_pdf(
-    state: State<'_, LibraryState>,
+async fn render_layout_pdf_bytes(
+    state: &State<'_, LibraryState>,
     req: PrintLayoutRequest,
-) -> Result<String, String> {
-    let target = PathBuf::from(&req.output_path);
-    if target.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) != Some("pdf".into()) {
-        return Err("Filnavnet må slutte på .pdf".into());
-    }
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    if !parent.is_dir() {
-        return Err("Lagringsmappen finnes ikke.".into());
-    }
-    if let Ok(meta) = std::fs::symlink_metadata(&target) {
-        if meta.file_type().is_symlink() {
-            return Err("Kan ikke overskrive en symbolsk lenke.".into());
-        }
-        if meta.is_dir() {
-            return Err("Målbanen er en mappe.".into());
-        }
-    }
+    pre_rendered: HashMap<i64, image::RgbImage>,
+) -> Result<(Vec<u8>, f32, f32), String> {
     let pages = effective_pages(&req);
     if pages.len() > 64 {
         return Err("Maks 64 sider per PDF.".into());
@@ -1389,7 +1467,6 @@ pub async fn export_print_layout_pdf(
         1400
     };
 
-    // Look up all unique file paths safely via catalog IDs
     let mut unique_ids = Vec::new();
     for p in &pages {
         for s in &p.slots {
@@ -1406,7 +1483,8 @@ pub async fn export_print_layout_pdf(
             .collect()
     };
 
-    let out_path = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+    let (sheet_w_mm, sheet_h_mm) = sheet_dimensions_mm(&req);
+    let pdf = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let mut images = Vec::new();
         let mut slot_to_img = HashMap::new();
         let mut cache: HashMap<(i64, String, u32, u32, u16, u16, u16, u16), usize> = HashMap::new();
@@ -1426,6 +1504,25 @@ pub async fn export_print_layout_pdf(
                 let key = (slot.file_id, slot.fit.clone(), tw / 16, th / 16, zk, fxk, fyk, slot.rotate_deg % 360);
                 let im_id = if let Some(&existing) = cache.get(&key) {
                     existing
+                } else if let Some(rgb_buf) = pre_rendered.get(&slot.file_id) {
+                    let encoded = encode_rgb_image_buf(
+                        rgb_buf.clone(),
+                        tw,
+                        th,
+                        &slot.fit,
+                        slot.zoom,
+                        slot.focal_x,
+                        slot.focal_y,
+                        slot.rotate_deg,
+                        cmyk,
+                        grayscale,
+                        jpeg_quality,
+                        multi_sheet_cap,
+                    )?;
+                    let id = images.len();
+                    images.push(encoded);
+                    cache.insert(key, id);
+                    id
                 } else {
                     if !decoded_cache.contains_key(&slot.file_id) {
                         let dec = decode::decode(
@@ -1465,15 +1562,308 @@ pub async fn export_print_layout_pdf(
             }
         }
 
-        let pdf = build_print_pdf(&req, &pages, images, slot_to_img);
-        crate::fs_atomic::write_atomic(&target, &pdf, None)
-            .map_err(|e| format!("Kunne ikke lagre PDF: {e}"))?;
-        Ok(target.to_string_lossy().into_owned())
+        Ok(build_print_pdf(&req, &pages, images, slot_to_img))
     })
     .await
-    .map_err(|e| format!("PDF-eksport avbrutt: {e}"))??;
+    .map_err(|e| format!("PDF-generering avbrutt: {e}"))??;
 
-    Ok(out_path)
+    Ok((pdf, sheet_w_mm, sheet_h_mm))
+}
+
+#[tauri::command]
+pub async fn export_print_layout_pdf(
+    state: State<'_, LibraryState>,
+    req: PrintLayoutRequest,
+) -> Result<String, String> {
+    let target = PathBuf::from(&req.output_path);
+    if target.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) != Some("pdf".into()) {
+        return Err("Filnavnet må slutte på .pdf".into());
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if !parent.is_dir() {
+        return Err("Lagringsmappen finnes ikke.".into());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err("Kan ikke overskrive en symbolsk lenke.".into());
+        }
+        if meta.is_dir() {
+            return Err("Målbanen er en mappe.".into());
+        }
+    }
+    let (pdf, _, _) = render_layout_pdf_bytes(&state, req, HashMap::new()).await?;
+    crate::fs_atomic::write_atomic(&target, &pdf, None)
+        .map_err(|e| format!("Kunne ikke lagre PDF: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn print_layout_direct(
+    state: State<'_, LibraryState>,
+    req: PrintLayoutRequest,
+    printer: Option<String>,
+    borderless: bool,
+    copies: u32,
+) -> Result<String, String> {
+    let (pdf, sheet_w_mm, sheet_h_mm) = render_layout_pdf_bytes(&state, req, HashMap::new()).await?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let tmp_pdf = std::env::temp_dir().join(format!("skimre-layout-print-{ts}.pdf"));
+        crate::fs_atomic::write_atomic(&tmp_pdf, &pdf, None)
+            .map_err(|e| format!("Kunne ikke klargjøre utskrifts-PDF: {e}"))?;
+
+        let chosen = printer.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(p) = chosen {
+            if p.chars().any(|c| c.is_control()) {
+                return Err("Ugyldig skrivernavn.".into());
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let lpoptions_out = chosen.and_then(|p| {
+                std::process::Command::new("lpoptions")
+                    .args(["-p", p, "-l"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            });
+            let args = crate::print_photo::build_cups_args(
+                chosen,
+                copies,
+                sheet_w_mm,
+                sheet_h_mm,
+                borderless,
+                "Skimre Layout Print",
+                lpoptions_out.as_deref(),
+                &tmp_pdf,
+            );
+            let out = std::process::Command::new("lp")
+                .args(&args)
+                .output()
+                .map_err(|e| format!("Kunne ikke starte utskrift (lp): {e}"))?;
+            if !out.status.success() {
+                let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if err_txt.is_empty() {
+                    "Skriveren tok ikke imot utskriftsjobben.".into()
+                } else {
+                    format!("Utskrift feilet: {err_txt}")
+                });
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            Ok(if stdout.is_empty() { "Sendt til skriver.".into() } else { stdout })
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let pdf_str = tmp_pdf.to_string_lossy().to_string();
+            let ps_cmd = if let Some(p) = chosen {
+                format!(
+                    "Start-Process -FilePath '{}' -Verb PrintTo -ArgumentList '\"{}\"'",
+                    pdf_str.replace('\'', "''"),
+                    p.replace('\'', "''")
+                )
+            } else {
+                format!("Start-Process -FilePath '{}' -Verb Print", pdf_str.replace('\'', "''"))
+            };
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ps_cmd])
+                .output()
+                .map_err(|e| format!("Kunne ikke starte utskrift: {e}"))?;
+            if !out.status.success() {
+                return Err(format!("Utskrift feilet: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            }
+            Ok("Sendt til skriver.".into())
+        }
+    })
+    .await
+    .map_err(|e| format!("Utskriftstråd feilet: {e}"))?
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreRenderedMeta {
+    file_id: i64,
+    width: u32,
+    height: u32,
+    byte_len: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LayoutPixelsRequest {
+    req: PrintLayoutRequest,
+    #[serde(default = "default_export_mode")]
+    mode: String, // "export_pdf" | "open_pdf" | "print"
+    #[serde(default)]
+    printer: Option<String>,
+    #[serde(default)]
+    borderless: bool,
+    #[serde(default = "default_copies_one")]
+    copies: u32,
+    #[serde(default)]
+    images_meta: Vec<PreRenderedMeta>,
+}
+
+fn default_export_mode() -> String { "export_pdf".into() }
+fn default_copies_one() -> u32 { 1 }
+
+#[tauri::command]
+pub async fn layout_pdf_with_pixels(
+    state: State<'_, LibraryState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let raw = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.to_vec(),
+        tauri::ipc::InvokeBody::Json(_) => return Err("Ugyldig binærformat for layout-utskrift.".into()),
+    };
+    if raw.len() < 4 {
+        return Err("Ugyldig layout-utskriftsdata.".into());
+    }
+    let header_len = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
+    if header_len == 0 || header_len > 512 * 1024 || 4 + header_len > raw.len() {
+        return Err("Ugyldig layout-hode.".into());
+    }
+    let parsed: LayoutPixelsRequest = serde_json::from_slice(&raw[4..4 + header_len])
+        .map_err(|e| format!("Kunne ikke lese layout-forespørsel: {e}"))?;
+
+    let mut offset = 4 + header_len;
+    let mut pre_rendered = HashMap::new();
+    for m in parsed.images_meta {
+        let expected = (m.width as usize)
+            .checked_mul(m.height as usize)
+            .and_then(|px| px.checked_mul(3))
+            .ok_or_else(|| "Bildestørrelse for stor.".to_string())?;
+        if m.byte_len != expected || offset + m.byte_len > raw.len() {
+            return Err("Ugyldig pikselblokk i layout-utskrift.".into());
+        }
+        let slice = raw[offset..offset + m.byte_len].to_vec();
+        offset += m.byte_len;
+        if let Some(rgb) = image::RgbImage::from_raw(m.width, m.height, slice) {
+            pre_rendered.insert(m.file_id, rgb);
+        }
+    }
+
+    let mode = parsed.mode;
+    let req = parsed.req;
+
+    if mode == "export_pdf" {
+        let target = PathBuf::from(&req.output_path);
+        if target.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) != Some("pdf".into()) {
+            return Err("Filnavnet må slutte på .pdf".into());
+        }
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        if !parent.is_dir() {
+            return Err("Lagringsmappen finnes ikke.".into());
+        }
+        let (pdf, _, _) = render_layout_pdf_bytes(&state, req, pre_rendered).await?;
+        crate::fs_atomic::write_atomic(&target, &pdf, None)
+            .map_err(|e| format!("Kunne ikke lagre PDF: {e}"))?;
+        return Ok(target.to_string_lossy().into_owned());
+    }
+
+    let (pdf, sheet_w_mm, sheet_h_mm) = render_layout_pdf_bytes(&state, req, pre_rendered).await?;
+    let printer = parsed.printer;
+    let borderless = parsed.borderless;
+    let copies = parsed.copies;
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let tmp_pdf = std::env::temp_dir().join(format!("skimre-layout-print-{ts}.pdf"));
+        crate::fs_atomic::write_atomic(&tmp_pdf, &pdf, None)
+            .map_err(|e| format!("Kunne ikke klargjøre utskrifts-PDF: {e}"))?;
+
+        if mode == "open_pdf" {
+            #[cfg(target_os = "linux")]
+            let res = std::process::Command::new("xdg-open").arg(&tmp_pdf).spawn();
+            #[cfg(target_os = "macos")]
+            let res = std::process::Command::new("open").arg(&tmp_pdf).spawn();
+            #[cfg(target_os = "windows")]
+            let res = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &tmp_pdf.to_string_lossy()])
+                .spawn();
+            res.map_err(|e| format!("Kunne ikke åpne utskrifts-PDF: {e}"))?;
+            return Ok(tmp_pdf.to_string_lossy().into_owned());
+        }
+
+        let chosen = printer.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(p) = chosen {
+            if p.chars().any(|c| c.is_control()) {
+                return Err("Ugyldig skrivernavn.".into());
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let lpoptions_out = chosen.and_then(|p| {
+                std::process::Command::new("lpoptions")
+                    .args(["-p", p, "-l"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            });
+            let args = crate::print_photo::build_cups_args(
+                chosen,
+                copies,
+                sheet_w_mm,
+                sheet_h_mm,
+                borderless,
+                "Skimre Layout Print",
+                lpoptions_out.as_deref(),
+                &tmp_pdf,
+            );
+            let out = std::process::Command::new("lp")
+                .args(&args)
+                .output()
+                .map_err(|e| format!("Kunne ikke starte utskrift (lp): {e}"))?;
+            if !out.status.success() {
+                let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if err_txt.is_empty() {
+                    "Skriveren tok ikke imot utskriftsjobben.".into()
+                } else {
+                    format!("Utskrift feilet: {err_txt}")
+                });
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            Ok(if stdout.is_empty() { "Sendt til skriver.".into() } else { stdout })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let pdf_str = tmp_pdf.to_string_lossy().to_string();
+            let ps_cmd = if let Some(p) = chosen {
+                format!(
+                    "Start-Process -FilePath '{}' -Verb PrintTo -ArgumentList '\"{}\"'",
+                    pdf_str.replace('\'', "''"),
+                    p.replace('\'', "''")
+                )
+            } else {
+                format!("Start-Process -FilePath '{}' -Verb Print", pdf_str.replace('\'', "''"))
+            };
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ps_cmd])
+                .output()
+                .map_err(|e| format!("Kunne ikke starte utskrift: {e}"))?;
+            if !out.status.success() {
+                return Err(format!("Utskrift feilet: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            }
+            Ok("Sendt til skriver.".into())
+        }
+    })
+    .await
+    .map_err(|e| format!("Utskriftstråd feilet: {e}"))?
 }
 
 const MAX_LAYOUT_PROJECT_BYTES: usize = 8 * 1024 * 1024;
@@ -1595,6 +1985,7 @@ mod tests {
             text_y_mm: 0.0,
             text_w_mm: 0.0,
             slots: vec![],
+            ..Default::default()
         };
         let pages = effective_pages(&req);
         let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
@@ -1671,6 +2062,7 @@ mod tests {
             text_y_mm: 0.0,
             text_w_mm: 0.0,
             slots: vec![],
+            ..Default::default()
         };
         let pages = effective_pages(&req);
         let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
@@ -1751,6 +2143,7 @@ mod tests {
             text_y_mm: 0.0,
             text_w_mm: 0.0,
             slots: vec![],
+            ..Default::default()
         };
         let pages = effective_pages(&req);
         let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
@@ -1810,10 +2203,38 @@ mod tests {
             text_y_mm: 0.0,
             text_w_mm: 0.0,
             slots: vec![],
+            ..Default::default()
         };
         let pages = effective_pages(&req);
         let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
         let s = String::from_utf8_lossy(&pdf);
         assert!(s.contains("(Egen tekstboks) Tj"));
+    }
+
+    #[test]
+    fn builds_pdf_with_vector_qr_overlay() {
+        let req = PrintLayoutRequest {
+            output_path: "out.pdf".into(),
+            page_w_mm: 148.0,
+            page_h_mm: 100.0,
+            bleed_mm: 0.0,
+            color_mode: "rgb".into(),
+            imposition: "single".into(),
+            paper_hex: "#FFFFFF".into(),
+            font_family: "sans".into(),
+            text_color_hex: "#111113".into(),
+            qr_enabled: true,
+            qr_url: "https://skimre.photo".into(),
+            qr_position: "br".into(),
+            qr_size_mm: 18.0,
+            qr_white_bg: true,
+            pages: vec![sample_page("SELPHY", "Test")],
+            ..Default::default()
+        };
+        let pages = effective_pages(&req);
+        let pdf = build_print_pdf(&req, &pages, vec![], HashMap::new());
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.starts_with("%PDF-1.4"));
+        assert!(s.contains(" re f\n"));
     }
 }

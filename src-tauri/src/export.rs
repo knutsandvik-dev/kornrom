@@ -51,6 +51,8 @@ pub struct ExportMeta {
     pub width: u32,
     pub height: u32,
     pub bits: u8,
+    #[serde(default)]
+    pub strip_metadata: bool,
 }
 
 fn default_quality() -> u8 {
@@ -1055,7 +1057,7 @@ pub fn write_export(meta: &ExportMeta, pixels: &[u8], source: &Path, kind: FileK
  ExportFormat::Webp => "webp",
  ExportFormat::Avif => "avif",
     };
-    let photo = source_meta(source, kind);
+    let photo = if meta.strip_metadata { PhotoMeta::default() } else { source_meta(source, kind) };
     let target = unique_path(dir, &stem, ext).ok_or("Fant ikke ledig filnavn")?;
     let file_name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1200,7 +1202,7 @@ mod tests {
             datetime: Some("2024:02:29 12:34:56".into()),
             ..Default::default()
         };
-        let meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 90, width: 4, height: 2, bits: 8 };
+        let meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 90, width: 4, height: 2, bits: 8, strip_metadata: false };
         let (jpeg, has_exif) = encode_jpeg(&meta, &[128u8; 4 * 2 * 3], &photo).expect("jpeg");
         assert!(has_exif);
         let data = exif::Reader::new().read_from_container(&mut Cursor::new(&jpeg)).expect("exif");
@@ -1220,7 +1222,7 @@ mod tests {
 
         // Eksporter til samme mappe som originalen – navnet må ikke kollidere.
         fs::write(dir.join("IMG_0001.jpg"), b"finnes fra for").expect("hindring");
-        let jpeg_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 85, width: 4, height: 2, bits: 8 };
+        let jpeg_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 85, width: 4, height: 2, bits: 8, strip_metadata: false };
         let r1 = write_export(&jpeg_meta, &[200u8; 24], &source, FileKind::Raster, &dir).expect("jpeg");
         assert_eq!(r1.file_name, "IMG_0001-2.jpg");
         assert_eq!(fs::read(dir.join("IMG_0001.jpg")).expect("les"), b"finnes fra for");
@@ -1260,7 +1262,7 @@ mod tests {
 
         // PNG
         let png_path = dir.join("out.png");
-        let png_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Png, quality: 90, width: 8, height: 8, bits: 8 };
+        let png_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Png, quality: 90, width: 8, height: 8, bits: 8, strip_metadata: false };
         let png_ok = write_png(&png_path, &png_meta, &pixels, &photo).expect("png");
         assert!(png_ok, "PNG skal få EXIF");
         let png_bytes = fs::read(&png_path).expect("les png");
@@ -1296,7 +1298,7 @@ mod tests {
         let photo = PhotoMeta::default();
         let pixels = vec![128u8; 4 * 4 * 3];
 
-        let jpeg_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 90, width: 4, height: 4, bits: 8 };
+        let jpeg_meta = ExportMeta { file_id: 1, dir: String::new(), format: ExportFormat::Jpeg, quality: 90, width: 4, height: 4, bits: 8, strip_metadata: false };
         let (jpeg, _) = encode_jpeg(&jpeg_meta, &pixels, &photo).expect("jpeg");
         assert!(jpeg.windows(12).any(|w| w == b"ICC_PROFILE\0"), "JPEG skal ha APP2 ICC_PROFILE");
         assert!(jpeg.windows(4).any(|w| w == b"acsp"), "ICC-profil skal inneholde acsp-signatur");
