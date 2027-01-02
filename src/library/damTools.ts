@@ -639,11 +639,16 @@ export function installDamTools(toolbar: Element | null, host: DamHost): void {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "small";
-  btn.dataset.tbGroup = "tools";
+  btn.dataset.tbGroup = "visible";
+  btn.className = "small kr-dam-toolbar-btn";
   btn.textContent = tr("DAM ▾", "DAM ▾");
   btn.title = tr("Metadata, omdøping, duplikater, kataloger, hot folder, video og nettgalleri", "Metadata, rename, duplicates, catalogs, hot folder, video and web gallery");
   btn.addEventListener("click", () => {
     const r = btn.getBoundingClientRect();
+    // Hvis knappen ligger i en skjult meny, åpne under verktøylinjen i stedet for øverst til venstre.
+    const fallback = toolbar?.getBoundingClientRect();
+    const x = r.width > 0 ? r.left : (fallback?.right ?? 320) - 280;
+    const y = r.height > 0 ? r.bottom + 4 : (fallback?.bottom ?? 60) + 4;
     const entries: MenuEntry[] = [
       { label: tr("Metadata (tittel, fotograf, copyright) …", "Metadata (title, creator, copyright) …"), action: () => void openMetadataDialog(host) },
       { label: tr("Skriv XMP-sidecars for valgte", "Write XMP sidecars for selection"), action: () => void writeXmpForSelection(host) },
@@ -659,7 +664,7 @@ export function installDamTools(toolbar: Element | null, host: DamHost): void {
       "separator",
       { label: tr("Lag nettgalleri …", "Create web gallery …"), action: () => void openGalleryDialog(host) },
     ];
-    showContextMenu(r.left, r.bottom + 4, entries);
+    showContextMenu(Math.max(8, x), y, entries);
   });
   toolbar?.append(btn);
 
