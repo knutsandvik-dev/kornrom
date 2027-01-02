@@ -30,6 +30,8 @@ struct LrcatEntry {
     label: Option<String>,
     keywords: Vec<String>,
     collections: Vec<String>,
+    /// Rå Lua-tekst fra `Adobe_imageDevelopSettings.text` (Lightroom-redigeringen).
+    develop_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,6 +44,7 @@ pub struct LrcatScanSummary {
     pub with_labels: usize,
     pub with_keywords: usize,
     pub collections_count: usize,
+    pub with_edits: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +56,10 @@ pub struct LrcatImportResult {
     pub keywords_added: usize,
     pub collections_created: usize,
     pub collection_links_added: usize,
+    pub edits_written: usize,
+    pub edits_skipped_existing: usize,
+    pub skipped_unavailable: usize,
+    pub errors: Vec<String>,
 }
 
 fn map_lr_label(raw: &str) -> Option<String> {
@@ -294,6 +301,7 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
             label,
             keywords: Vec::new(),
             collections: Vec::new(),
+            develop_text: None,
         });
         idx_by_id.insert(id, pos);
     }
@@ -309,6 +317,28 @@ fn read_lrcat_entries(db_path: &Path) -> Result<Vec<LrcatEntry>, String> {
                 for (img_id, kw_raw) in krows.flatten() {
                     if let (Some(&pos), Some(kw)) = (idx_by_id.get(&img_id), normalize_keyword(&kw_raw)) {
                         entries[pos].keywords.push(kw);
+                    }
+                }
+            }
+        }
+    }
+
+    // Develop settings (Lua-tabell per bilde). Leses tolerant – feil i én rad stopper ikke resten.
+    if table_exists(&conn, "Adobe_imageDevelopSettings")
+        && has_column(&conn, "Adobe_imageDevelopSettings", "image")
+        && has_column(&conn, "Adobe_imageDevelopSettings", "text")
+    {
+        if let Ok(mut dstmt) = conn.prepare(
+            "SELECT image, text FROM Adobe_imageDevelopSettings WHERE text IS NOT NULL AND LENGTH(text) > 8",
+        ) {
+            if let Ok(drows) = dstmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))) {
+                for row in drows {
+                    let Ok((img_id, Some(text))) = row else { continue };
+                    if text.len() > 512 * 1024 {
+                        continue;
+                    }
+                    if let Some(&pos) = idx_by_id.get(&img_id) {
+                        entries[pos].develop_text = Some(text);
                     }
                 }
             }
@@ -459,6 +489,7 @@ pub async fn scan_lightroom_lrcat(
         with_labels: 0,
         with_keywords: 0,
         collections_count: 0,
+        with_edits: 0,
     };
     let mut col_names = HashSet::new();
     let mut matched_ids = HashSet::new();
@@ -482,6 +513,9 @@ pub async fn scan_lightroom_lrcat(
         if !e.keywords.is_empty() {
             summary.with_keywords += 1;
         }
+        if e.develop_text.as_deref().is_some_and(|t| crate::lightroom::has_meaningful_edits(&crate::lightroom::parse_lrtemplate(t))) {
+            summary.with_edits += 1;
+        }
         for c in &e.collections {
             col_names.insert(c.to_lowercase());
         }
@@ -490,24 +524,58 @@ pub async fn scan_lightroom_lrcat(
     Ok(summary)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LrcatProgress {
+    phase: &'static str,
+    done: usize,
+    total: usize,
+}
+
+fn emit_progress(app: &tauri::AppHandle, phase: &'static str, done: usize, total: usize) {
+    use tauri::Emitter;
+    let _ = app.emit("lightroom-import-progress", LrcatProgress { phase, done, total });
+}
+
+/// Sjekker om en rotmappe er tilgjengelig uten å henge på frakoblede nettverksdisker.
+fn root_available(path: &Path) -> bool {
+    let p = path.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(p.is_dir());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or(false)
+}
+
+struct PendingWrite {
+    file_id: i64,
+    abs: PathBuf,
+    marks: Option<marks::Marks>,
+    settings: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
 #[tauri::command]
 pub async fn import_lightroom_lrcat(
+    app: tauri::AppHandle,
     library: State<'_, LibraryState>,
     path: String,
     import_flags: bool,
     import_collections: bool,
     import_keywords: bool,
+    import_edits: Option<bool>,
+    skip_existing_edits: Option<bool>,
 ) -> Result<LrcatImportResult, String> {
-    if !import_flags && !import_collections && !import_keywords {
-        return Err("Velg minst flagg/merker, samlinger eller nøkkelord.".into());
+    let import_edits = import_edits.unwrap_or(true);
+    let skip_existing_edits = skip_existing_edits.unwrap_or(true);
+    if !import_flags && !import_collections && !import_keywords && !import_edits {
+        return Err("Velg minst flagg/merker, samlinger, nøkkelord eller redigeringer.".into());
     }
+    emit_progress(&app, "read", 0, 0);
     let entries = tauri::async_runtime::spawn_blocking(move || load_lrcat_safely(Path::new(&path)))
         .await
         .map_err(|e| e.to_string())??;
+    let total = entries.len();
 
-    let conn = library.lock_db();
-    let index = build_lumora_index(&conn)?;
-    let tx = conn.unchecked_transaction().map_err(|e| format!("Kunne ikke starte transaksjon: {e}"))?;
     let mut res = LrcatImportResult {
         matched_images: 0,
         flags_updated: 0,
@@ -515,103 +583,240 @@ pub async fn import_lightroom_lrcat(
         keywords_added: 0,
         collections_created: 0,
         collection_links_added: 0,
+        edits_written: 0,
+        edits_skipped_existing: 0,
+        skipped_unavailable: 0,
+        errors: Vec::new(),
     };
-    let ts = now_unix();
-    let mut col_cache: HashMap<String, i64> = HashMap::new();
+    let mut pending: Vec<PendingWrite> = Vec::new();
+    let roots: Vec<PathBuf>;
 
-    let mut matched_ids = HashSet::new();
-    for e in entries {
-        let Some((file_id, _hint, _leaf, abs_path)) = match_entry(&e, &index) else {
-            continue;
+    // Fase 1: katalogen (kun database) – lagres i porsjoner slik at fremdrift aldri går tapt.
+    {
+        let conn = library.lock_db();
+        let index = build_lumora_index(&conn)?;
+        roots = {
+            let mut stmt = conn.prepare("SELECT path FROM library_roots").map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .map(PathBuf::from)
+                .collect();
+            rows
         };
-        if matched_ids.insert(*file_id) {
-            res.matched_images += 1;
-        }
+        let ts = now_unix();
+        let mut col_cache: HashMap<String, i64> = HashMap::new();
+        let mut matched_ids = HashSet::new();
+        let mut tx = Some(conn.unchecked_transaction().map_err(|e| format!("Kunne ikke starte transaksjon: {e}"))?);
 
-        if import_flags && !e.is_virtual_copy && (e.pick != 0 || e.rating.is_some() || e.label.is_some()) {
-            if let Ok(cur) = marks::get_marks(&conn, *file_id) {
-                let mut next = cur.unwrap_or_default();
-                let mut changed = false;
-                if e.pick != 0 && next.flag == 0 {
-                    next.flag = e.pick;
-                    res.flags_updated += 1;
-                    changed = true;
+        for (i, e) in entries.into_iter().enumerate() {
+            if i > 0 && i % 500 == 0 {
+                if let Some(t) = tx.take() {
+                    t.commit().map_err(|err| format!("Kunne ikke lagre Lightroom-import: {err}"))?;
                 }
-                if let Some(r) = e.rating {
-                    if next.rating == 0 {
-                        next.rating = r;
+                tx = Some(conn.unchecked_transaction().map_err(|err| format!("Kunne ikke starte transaksjon: {err}"))?);
+                emit_progress(&app, "catalog", i, total);
+            }
+            let Some((file_id, _hint, _leaf, abs_path)) = match_entry(&e, &index) else {
+                continue;
+            };
+            let first_time = matched_ids.insert(*file_id);
+            if first_time {
+                res.matched_images += 1;
+            }
+            let mut write_marks: Option<marks::Marks> = None;
+
+            if import_flags && !e.is_virtual_copy && (e.pick != 0 || e.rating.is_some() || e.label.is_some()) {
+                if let Ok(cur) = marks::get_marks(&conn, *file_id) {
+                    let mut next = cur.unwrap_or_default();
+                    let mut changed = false;
+                    if e.pick != 0 && next.flag == 0 {
+                        next.flag = e.pick;
+                        res.flags_updated += 1;
                         changed = true;
                     }
-                }
-                if let Some(ref lbl) = e.label {
-                    if next.label.is_empty() {
-                        next.label = lbl.clone();
-                        changed = true;
+                    if let Some(r) = e.rating {
+                        if next.rating == 0 {
+                            next.rating = r;
+                            changed = true;
+                        }
                     }
-                }
-                if changed {
-                    let next = next.sanitized();
-                    if marks::set_marks(&conn, *file_id, &next).is_ok() {
-                        let _ = marks::write_marks(abs_path, &next);
-                        res.marks_updated += 1;
+                    if let Some(ref lbl) = e.label {
+                        if next.label.is_empty() {
+                            next.label = lbl.clone();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let next = next.sanitized();
+                        if marks::set_marks(&conn, *file_id, &next).is_ok() {
+                            res.marks_updated += 1;
+                            write_marks = Some(next);
+                        }
                     }
                 }
             }
-        }
 
-        if import_keywords {
-            for kw in &e.keywords {
-                if let Ok(n) = conn.execute(
-                    "INSERT OR IGNORE INTO file_keywords (file_id, keyword) VALUES (?1, ?2)",
-                    params![file_id, kw],
-                ) {
-                    if n > 0 {
-                        res.keywords_added += 1;
+            if import_keywords {
+                for kw in &e.keywords {
+                    if let Ok(n) = conn.execute(
+                        "INSERT OR IGNORE INTO file_keywords (file_id, keyword) VALUES (?1, ?2)",
+                        params![file_id, kw],
+                    ) {
+                        res.keywords_added += n;
                     }
                 }
             }
-        }
 
-        if import_collections {
-            for col_name in &e.collections {
-                let key = col_name.to_lowercase();
-                let col_id = if let Some(&id) = col_cache.get(&key) {
-                    id
-                } else {
-                    let existing: Option<i64> = conn
-                        .query_row(
-                            "SELECT id FROM collections WHERE name = ?1 COLLATE NOCASE",
-                            [col_name],
-                            |r| r.get(0),
-                        )
-                        .ok();
-                    let id = if let Some(id) = existing {
+            if import_collections {
+                for col_name in &e.collections {
+                    let key = col_name.to_lowercase();
+                    let col_id = if let Some(&id) = col_cache.get(&key) {
                         id
                     } else {
-                        conn.execute(
-                            "INSERT INTO collections (name, created_at) VALUES (?1, ?2)",
-                            params![col_name, ts],
-                        )
-                        .map_err(|err| format!("Kunne ikke opprette samling «{col_name}»: {err}"))?;
-                        res.collections_created += 1;
-                        conn.last_insert_rowid()
+                        let existing: Option<i64> = conn
+                            .query_row("SELECT id FROM collections WHERE name = ?1 COLLATE NOCASE", [col_name], |r| r.get(0))
+                            .ok();
+                        let id = match existing {
+                            Some(id) => id,
+                            None => match conn.execute(
+                                "INSERT INTO collections (name, created_at) VALUES (?1, ?2)",
+                                params![col_name, ts],
+                            ) {
+                                Ok(_) => {
+                                    res.collections_created += 1;
+                                    conn.last_insert_rowid()
+                                }
+                                Err(err) => {
+                                    if res.errors.len() < 20 {
+                                        res.errors.push(format!("Samling «{col_name}»: {err}"));
+                                    }
+                                    continue;
+                                }
+                            },
+                        };
+                        col_cache.insert(key, id);
+                        id
                     };
-                    col_cache.insert(key, id);
-                    id
+                    if let Ok(n) = conn.execute(
+                        "INSERT OR IGNORE INTO collection_files (collection_id, file_id, added_at) VALUES (?1, ?2, ?3)",
+                        params![col_id, file_id, ts],
+                    ) {
+                        res.collection_links_added += n;
+                    }
+                }
+            }
+
+            // Redigering fra master-bildet (virtuelle kopier får ikke overskrive originalen).
+            let mut settings = None;
+            if import_edits && !e.is_virtual_copy && first_time {
+                if let Some(text) = e.develop_text.as_deref() {
+                    let parsed = crate::lightroom::parse_lrtemplate(text);
+                    if crate::lightroom::has_meaningful_edits(&parsed) {
+                        let mut map = parsed.look;
+                        for (k, v) in parsed.crop {
+                            map.insert(k, v);
+                        }
+                        settings = Some(map);
+                    }
+                }
+            }
+            if write_marks.is_some() || settings.is_some() {
+                let marks_for_sidecar = if settings.is_some() {
+                    marks::get_marks(&conn, *file_id).ok().flatten()
+                } else {
+                    write_marks
                 };
-                if let Ok(n) = conn.execute(
-                    "INSERT OR IGNORE INTO collection_files (collection_id, file_id, added_at) VALUES (?1, ?2, ?3)",
-                    params![col_id, file_id, ts],
-                ) {
-                    if n > 0 {
-                        res.collection_links_added += 1;
+                pending.push(PendingWrite { file_id: *file_id, abs: abs_path.clone(), marks: marks_for_sidecar, settings });
+            }
+        }
+        if let Some(t) = tx.take() {
+            t.commit().map_err(|e| format!("Kunne ikke lagre Lightroom-import: {e}"))?;
+        }
+        emit_progress(&app, "catalog", total, total);
+    }
+
+    // Fase 2: skriv sidecars utenfor databaselåsen. Utilgjengelige filer hoppes over – importen stopper aldri.
+    let app2 = app.clone();
+    let (written_ids, skipped_existing, skipped_unavailable, errors) = tauri::async_runtime::spawn_blocking(move || {
+        let available: Vec<(PathBuf, bool)> = roots.iter().map(|r| (r.clone(), root_available(r))).collect();
+        let n = pending.len();
+        let mut written = Vec::new();
+        let mut skipped_existing = 0usize;
+        let mut skipped_unavailable = 0usize;
+        let mut errors = Vec::new();
+        for (i, item) in pending.into_iter().enumerate() {
+            if i % 50 == 0 {
+                emit_progress(&app2, "files", i, n);
+            }
+            let root_ok = available
+                .iter()
+                .filter(|(r, _)| item.abs.starts_with(r))
+                .max_by_key(|(r, _)| r.components().count())
+                .map(|(_, ok)| *ok)
+                .unwrap_or(false);
+            if !root_ok || !item.abs.is_file() {
+                skipped_unavailable += 1;
+                continue;
+            }
+            match item.settings {
+                Some(settings) => {
+                    match crate::lightroom::merge_settings_into_sidecar(&item.abs, settings, item.marks.as_ref(), skip_existing_edits) {
+                        Ok(true) => written.push(item.file_id),
+                        Ok(false) => {
+                            skipped_existing += 1;
+                            // Behold Skimre-redigeringen, men skriv fortsatt Lightroom-merkingen.
+                            if let Some(m) = item.marks.as_ref() {
+                                let _ = marks::write_marks(&item.abs, m);
+                            }
+                        }
+                        Err(err) => {
+                            if errors.len() < 20 {
+                                errors.push(format!("{}: {err}", item.abs.display()));
+                            }
+                        }
+                    }
+                }
+                None => {
+                    if let Some(m) = item.marks.as_ref() {
+                        if let Err(err) = marks::write_marks(&item.abs, m) {
+                            if errors.len() < 20 {
+                                errors.push(format!("{}: {err}", item.abs.display()));
+                            }
+                        }
                     }
                 }
             }
         }
-    }
+        emit_progress(&app2, "files", n, n);
+        (written, skipped_existing, skipped_unavailable, errors)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
-    tx.commit().map_err(|e| format!("Kunne ikke lagre Lightroom-import: {e}"))?;
+    res.edits_written = written_ids.len();
+    res.edits_skipped_existing = skipped_existing;
+    res.skipped_unavailable = skipped_unavailable;
+    for e in errors {
+        if res.errors.len() < 20 {
+            res.errors.push(e);
+        }
+    }
+    if !written_ids.is_empty() {
+        let conn = library.lock_db();
+        let committed = match conn.unchecked_transaction() {
+            Ok(tx) => {
+                for id in &written_ids {
+                    let _ = tx.execute("UPDATE files SET has_edit = 1 WHERE id = ?1", [id]);
+                }
+                tx.commit().is_ok()
+            }
+            Err(_) => false,
+        };
+        let _ = committed;
+    }
+    emit_progress(&app, "done", total, total);
     Ok(res)
 }
 

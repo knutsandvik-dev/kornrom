@@ -504,6 +504,7 @@ export interface LrcatScanSummary {
   withLabels: number;
   withKeywords: number;
   collectionsCount: number;
+  withEdits?: number;
 }
 
 export interface LrcatImportResult {
@@ -513,6 +514,10 @@ export interface LrcatImportResult {
   keywordsAdded: number;
   collectionsCreated: number;
   collectionLinksAdded: number;
+  editsWritten?: number;
+  editsSkippedExisting?: number;
+  skippedUnavailable?: number;
+  errors?: string[];
 }
 
 export function scanLightroomLrcat(path: string): Promise<LrcatScanSummary> {
@@ -523,6 +528,8 @@ export function importLightroomLrcat(opts: {
   importFlags: boolean;
   importCollections: boolean;
   importKeywords: boolean;
+  importEdits?: boolean;
+  skipExistingEdits?: boolean;
 }): Promise<LrcatImportResult> {
   return invoke<LrcatImportResult>("import_lightroom_lrcat", opts);
 }

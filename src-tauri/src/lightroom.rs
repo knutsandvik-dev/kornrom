@@ -703,6 +703,64 @@ pub fn parse_lrtemplate(text: &str) -> ParsedXmp {
     out
 }
 
+/// Lightroom-redigering som er verdt å importere (ikke bare standardverdier i katalogen).
+pub fn has_meaningful_edits(p: &ParsedXmp) -> bool {
+    if !p.crop.is_empty() {
+        return true;
+    }
+    const PRIMARY: &[&str] = &[
+        "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "vibrance", "saturation",
+        "splitShadowSat", "splitHighlightSat", "vignetteAmount", "grainAmount", "temperature", "tint",
+    ];
+    for (k, v) in &p.look {
+        let num = v.as_f64().unwrap_or(0.0);
+        if PRIMARY.contains(&k.as_str()) && num.abs() > 1e-6 {
+            return true;
+        }
+        if k.starts_with("hsl") && num.abs() > 1e-6 {
+            return true;
+        }
+        if k == "curve" && v.as_array().is_some_and(|a| a.len() > 2) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Fletter develop-innstillinger inn i `.kornrom.json` (bevarer f.eks. `negative` og `marks`).
+/// Returnerer `Ok(false)` når eksisterende Skimre-redigering skal beholdes.
+pub fn merge_settings_into_sidecar(
+    img_path: &Path,
+    settings: Map<String, Value>,
+    marks: Option<&Marks>,
+    skip_existing: bool,
+) -> Result<bool, String> {
+    let sc_path = crate::formats::sidecar_path(img_path);
+    let _guard = marks::sidecar_lock();
+    if skip_existing && marks::sidecar_has_settings(&sc_path) {
+        return Ok(false);
+    }
+    let mut obj = fs::read_to_string(&sc_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default();
+    obj.entry("format".to_string()).or_insert_with(|| json!("kornrom-edit"));
+    obj.entry("version".to_string()).or_insert_with(|| json!(1));
+    obj.insert("settings".into(), Value::Object(settings));
+    if !obj.contains_key("marks") {
+        if let Some(m) = marks.filter(|m| !m.is_empty()) {
+            obj.insert("marks".into(), json!(m));
+        }
+    }
+    let serialized = serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
+    sidecar::save_raw(img_path, &serialized).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 fn read_text_limited(path: &Path) -> Result<String, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
@@ -1309,4 +1367,16 @@ s = {
         assert_eq!(map_label("Purple").as_deref(), Some("purple"));
         assert_eq!(map_label("ukjent"), None);
     }
+
+    #[test]
+    fn lrcat_develop_text_detects_real_edits_only() {
+        let defaults = "s = {\n\tBlacks2012 = 0,\n\tContrast2012 = 0,\n\tExposure2012 = 0,\n\tSharpness = 40,\n\tToneCurvePV2012 = { 0, 0, 255, 255 },\n\tProcessVersion = \"11.0\",\n}";
+        assert!(!has_meaningful_edits(&parse_lrtemplate(defaults)));
+        let edited = "s = {\n\tExposure2012 = 0.65,\n\tShadows2012 = 35,\n\tHasCrop = true,\n\tCropLeft = 0.1,\n\tCropTop = 0.05,\n\tCropRight = 0.9,\n\tCropBottom = 0.95,\n\tCropAngle = 1.5,\n\tLook = {\n\t\tName = \"Adobe Color\",\n\t\tParameters = {\n\t\t\tExposure2012 = 3,\n\t\t},\n\t},\n}";
+        let p = parse_lrtemplate(edited);
+        assert!(has_meaningful_edits(&p));
+        assert_eq!(p.look.get("exposure").and_then(|v| v.as_f64()), Some(0.65));
+        assert_eq!(p.crop.get("cropLeft").and_then(|v| v.as_f64()), Some(0.1));
+    }
+
 }

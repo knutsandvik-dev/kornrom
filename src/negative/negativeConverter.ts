@@ -518,7 +518,24 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
   defaultPosCb.checked = localStorage.getItem('kornrom.negative.defaultOriginalView.v1') !== '1';
   defaultPosLbl.title = t('neg.allPosTip');
   defaultPosLbl.append(defaultPosCb, document.createTextNode(t('neg.allPosLabel')));
+  // Automatisk rett opp + beskjær + konverter når et nytt negativ åpnes (kan overstyres etterpå).
+  const negEn = getLocale() === 'en';
+  const AUTO_OPEN_KEY = 'kornrom.negative.autoOnOpen.v1';
+  const autoOpenLbl = document.createElement('label');
+  autoOpenLbl.className = 'kr-neg-default-pos';
+  const autoOpenCb = document.createElement('input');
+  autoOpenCb.type = 'checkbox';
+  autoOpenCb.checked = localStorage.getItem(AUTO_OPEN_KEY) !== '0';
+  autoOpenLbl.title = negEn
+    ? 'When a new negative is opened: straighten, crop to the frame and show the converted positive automatically. You can override everything afterwards.'
+    : 'Når et nytt negativ åpnes: rett opp, beskjær til filmruten og vis ferdig konvertert positiv automatisk. Alt kan overstyres etterpå.';
+  autoOpenLbl.append(autoOpenCb, document.createTextNode(negEn ? 'Auto straighten, crop & convert' : 'Auto rett opp, beskjær og konverter'));
+  autoOpenCb.addEventListener('change', () => {
+    try { localStorage.setItem(AUTO_OPEN_KEY, autoOpenCb.checked ? '1' : '0'); } catch { /* ignore */ }
+  });
+  let refreshQuickSettings: () => void = () => {};
   const updateReadiness = (): void => {
+    refreshQuickSettings();
     const r = computeNegativeReadiness({
       hasImage: Boolean(source),
       colorMode: colorMode.value as NegativeColorMode,
@@ -560,7 +577,7 @@ export function openNegativeConverter(raw?: { fileId: number; fileName: string }
       dots.append(chip);
     }
     readinessEl.classList.toggle('is-complete', r.done === steps.length);
-    readinessEl.replaceChildren(label, dots, defaultPosLbl);
+    readinessEl.replaceChildren(label, dots, defaultPosLbl, autoOpenLbl);
   };
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,image/webp';
   input.setAttribute('aria-label', t('neg.fileAria'));
@@ -1401,6 +1418,34 @@ const straighten = document.createElement('input'); straighten.type = 'range';
     schedule();
   };
   cropButton(t('neg.cropApply'), confirmVisual, t('neg.tip.cropApply'));
+  // Vurder utsnittet: vis hele negativet med utsnittsrammen oppå (redigerbar).
+  const REVIEW_CROP_KEY = 'kornrom.negative.reviewCrop.v1';
+  const reviewCropLbl = document.createElement('label');
+  reviewCropLbl.className = 'kr-neg-review-crop';
+  reviewCropLbl.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer;';
+  const reviewCropCb = document.createElement('input');
+  reviewCropCb.type = 'checkbox';
+  reviewCropCb.checked = localStorage.getItem(REVIEW_CROP_KEY) === '1';
+  reviewCropLbl.title = getLocale() === 'en'
+    ? 'Show the whole negative with the crop frame on top so you can judge whether the automatic crop is correct. Uncheck (or press Apply) to see the cropped result.'
+    : 'Vis hele negativet med utsnittsrammen oppå, slik at du kan vurdere om den automatiske beskjæringen er riktig. Fjern haken (eller trykk Bruk) for å se det beskårne resultatet.';
+  reviewCropLbl.append(reviewCropCb, document.createTextNode(getLocale() === 'en' ? 'Show whole negative + crop frame' : 'Vis hele negativet + utsnittsramme'));
+  reviewCropCb.addEventListener('change', () => {
+    try { localStorage.setItem(REVIEW_CROP_KEY, reviewCropCb.checked ? '1' : '0'); } catch { /* ignore */ }
+    if (!source) return;
+    if (reviewCropCb.checked && !cropEditing) startVisual();
+    else if (!reviewCropCb.checked && cropEditing) {
+      if (visualRect && visualRect.w >= .02 && visualRect.h >= .02) confirmVisual();
+      else cancelVisual();
+    }
+  });
+  cropBar.append(reviewCropLbl);
+  /** Åpner vurderingsvisningen når auto-beskjæringen har funnet en ramme. */
+  const openCropReviewWhenReady = (attempt = 0): void => {
+    if (!reviewCropCb.checked || !dialog.open || cropEditing) return;
+    if (cropMode === 'visual' && visualRect) { startVisual(); return; }
+    if (attempt < 30) window.setTimeout(() => openCropReviewWhenReady(attempt + 1), 100);
+  };
     // NEGATIVLAB8H-BASE: show the whole negative while measuring the film base, then restore the crop.
     let measuringBase = false;
     let modeBeforeMeasure: 'none' | 'auto' | 'manual' | 'visual' = 'none';
@@ -2540,6 +2585,7 @@ cropMode = 'auto';
     quickRefBar.hidden = !showColorControls || activeConversionMode === 'custom';
     selfCalBox.hidden = !showColorControls;
     physicsBox.hidden = !showColorControls || activeConversionMode !== 'physics';
+    refreshQuickSettings();
     syncColorCheckerForStock();
     renderSelfCalUi();
     renderPhysicsUi();
@@ -3307,7 +3353,93 @@ cropMode = 'auto';
   moreFilmBody.append(edgeBar, presetSelect, presetDesc, presetActions, saveRollCopiesBtn, saveRollHint);
   moreFilmDetails.append(moreFilmSum, moreFilmBody);
   // Steg 3 holder kun filmtype, konverteringsmodus, filmprofiler og rullhandlinger; avansert kalibrering ligger under Steg 5.
-  presetBox.append(convModeBar, legacyBanner, quickRefBar, profileSourceEl, filmRecEl, filmGrid, clipRow, rollOptsRow, rollLibCard, rollSummaryEl, moreFilmDetails);
+  // Viktigste innstillinger rett under filmvalget (speiler kontrollene i Avansert, toveis).
+  const quickBox = document.createElement('div');
+  quickBox.className = 'kr-neg-quick-settings';
+  const quickTitle = document.createElement('strong');
+  quickTitle.style.cssText = 'font-size:11px;color:var(--accent-text,#f0d7ae);';
+  const quickBody = document.createElement('div');
+  quickBody.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+  quickBox.append(quickTitle, quickBody);
+  const quickMirrors: Array<() => void> = [];
+  const mirrorRange = (label: string, src: HTMLInputElement, tip: string, suffix = ' %'): HTMLLabelElement => {
+    const row = document.createElement('label');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11px;';
+    row.title = tip;
+    const name = document.createElement('span');
+    name.textContent = label;
+    name.style.cssText = 'min-width:130px;';
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.min = src.min; range.max = src.max; range.step = src.step || '1';
+    range.value = src.value;
+    range.style.flex = '1';
+    const out = document.createElement('span');
+    out.style.cssText = 'min-width:38px;text-align:right;font-variant-numeric:tabular-nums;';
+    const sync = (): void => { range.value = src.value; out.textContent = `${src.value}${suffix}`; };
+    range.addEventListener('input', () => {
+      src.value = range.value;
+      out.textContent = `${range.value}${suffix}`;
+      src.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    range.addEventListener('change', () => src.dispatchEvent(new Event('change', { bubbles: true })));
+    range.addEventListener('dblclick', () => { src.dispatchEvent(new Event('dblclick', { bubbles: true })); sync(); });
+    src.addEventListener('input', sync);
+    quickMirrors.push(sync);
+    sync();
+    row.append(name, range, out);
+    return row;
+  };
+  const qEn = getLocale() === 'en';
+  const qZone = mirrorRange(
+    qEn ? 'Zone correction (grid)' : 'Sonekorreksjon (rutenett)', physZoneSlider,
+    qEn ? 'Evens out colour and brightness zone by zone (Physics v2). 0 % = off.' : 'Jevner ut farge og lys sone for sone (Fysikk v2). 0 % = av.',
+  );
+  const qZoneBtns = document.createElement('div');
+  qZoneBtns.style.cssText = 'display:flex;gap:6px;justify-content:flex-end;';
+  const qZoneShow = document.createElement('button');
+  qZoneShow.type = 'button';
+  qZoneShow.style.cssText = 'font-size:10px;padding:2px 6px;';
+  qZoneShow.addEventListener('click', (ev) => { ev.preventDefault(); physZoneBtn.click(); syncQuickZoneBtns(); });
+  const qZoneGrid = document.createElement('button');
+  qZoneGrid.type = 'button';
+  qZoneGrid.style.cssText = 'font-size:10px;padding:2px 6px;';
+  qZoneGrid.title = t('neg.phys.zoneGridTip');
+  qZoneGrid.addEventListener('click', (ev) => { ev.preventDefault(); physZoneGridBtn.click(); syncQuickZoneBtns(); });
+  const syncQuickZoneBtns = (): void => {
+    qZoneShow.textContent = physZoneBtn.textContent ?? '';
+    qZoneShow.setAttribute('aria-pressed', String(showZoneOverlay));
+    qZoneGrid.textContent = physZoneGridBtn.textContent ?? '';
+  };
+  qZoneBtns.append(qZoneGrid, qZoneShow);
+  const qSog = mirrorRange(
+    qEn ? 'Auto colour cast (WB)' : 'Auto fargestikk (WB)', physSogSlider,
+    qEn ? 'Neutralises an overall colour cast automatically (Physics v2).' : 'Fjerner et generelt fargestikk automatisk (Fysikk v2).',
+  );
+  const qChan = mirrorRange(
+    qEn ? 'Equalize colour channels' : 'Utjevn fargekanaler', rawChannelBalance,
+    qEn ? 'Balances the red, green and blue channels against each other.' : 'Balanserer rød, grønn og blå kanal mot hverandre.',
+  );
+  const qTone = mirrorRange(
+    qEn ? 'Soft contrast & highlights' : 'Myk kontrast og høylys', rawToneStrength,
+    qEn ? 'Film-like tone curve that protects highlights. 0 % = off.' : 'Filmaktig tonekurve som beskytter høylys. 0 % = av.',
+  );
+  refreshQuickSettings = (): void => {
+    const show = shouldShowStockProfileControls(colorMode.value)
+      && (activeConversionMode === 'physics' || activeConversionMode === 'calibrated' || activeConversionMode === 'profile');
+    quickBox.hidden = !show;
+    if (!show) return;
+    const isPhysics = activeConversionMode === 'physics';
+    quickTitle.textContent = isPhysics
+      ? (qEn ? 'Key settings · Physics v2' : 'Viktigste innstillinger · Fysikk v2')
+      : (qEn ? 'Key settings · Film profile' : 'Viktigste innstillinger · Filmprofil');
+    qZone.hidden = !isPhysics; qZoneBtns.hidden = !isPhysics; qSog.hidden = !isPhysics;
+    for (const f of quickMirrors) f();
+    syncQuickZoneBtns();
+  };
+  quickBody.append(qZone, qZoneBtns, qSog, qChan, qTone);
+  presetBox.append(convModeBar, legacyBanner, quickRefBar, profileSourceEl, filmRecEl, filmGrid, quickBox, clipRow, rollOptsRow, rollLibCard, rollSummaryEl, moreFilmDetails);
+  refreshQuickSettings();
 
   // UX-4.1 / Retusjering v2: Ikke-destruktiv støv-, flekk-, ripefjerning, Klone, Patch og Viskelær
   const renderHealOverlay = (): void => {
@@ -4289,6 +4421,7 @@ renderHealOverlay();
     input.hidden = true;
     status.textContent = t('neg.openingRaw', { name: raw.fileName });
     let quickDone = false;
+    let autoOpenApplied = false;
     const t0 = performance.now();
     if (isRawFile) {
       api.loadQuickPreview(raw.fileId)
@@ -4510,6 +4643,33 @@ renderHealOverlay();
                   status.textContent = t(opts?.initialMode === 'bw' ? 'neg.bwFromRoll' : 'neg.bwFromSettings');
                 }
               }
+              if (autoOpenCb.checked) {
+                // Rett opp etter filmrutens kanter (samme analyse som «Auto rett opp»).
+                const mirrorSign = geometry.mirrorX !== geometry.mirrorY ? -1 : 1;
+                const frame = analyzeFilmFrame(source);
+                const est = frame && frame.confidence >= 0.3
+                  ? { angle: frame.angle, confidence: frame.confidence }
+                  : estimateStraighten(source);
+                if (est.confidence >= 0.24) {
+                  const a = Math.round(est.angle * mirrorSign * 10) / 10;
+                  const clean = Math.abs(a) < 0.05 || Math.abs(a) > 45 ? 0 : a;
+                  geometry.straighten = clean;
+                  straighten.value = String(clean);
+                  straightenOut.textContent = `${clean.toFixed(1)}°`;
+                }
+                // Automatisk utsnitt til filmruten (faller trygt tilbake hvis ingen ramme finnes).
+                visualRect = null; cropBaseRect = null; cropTrimBaseRect = null; autoCrop = null;
+                cropAspectRatio = null; cropAspectSelect.value = 'free';
+                cropMode = 'auto';
+                // Vis ferdig konvertert positiv.
+                showOriginalNegative = false;
+                negativeViewButton.textContent = t('neg.viewOrig');
+                autoOpenApplied = true;
+                const note = getLocale() === 'en'
+                  ? ' · Auto straightened, cropped and converted – override as needed.'
+                  : ' · Automatisk rettet opp, beskåret og konvertert – overstyr ved behov.';
+                status.textContent = `${status.textContent ?? ''}${note}`;
+              }
             }
             sidecarStatus.textContent = sidecar ? t('neg.sidecarLoaded') : t('neg.sidecarReady');
             sidecarLoadError = null;
@@ -4530,6 +4690,7 @@ renderHealOverlay();
           renderScheduler.cancel();
           negHistory.reset(snapshot());
           render(false);
+          if (autoOpenApplied) openCropReviewWhenReady();
           if (quickDone) {
             const totalMs = Math.round(performance.now() - t0);
             status.textContent = `${status.textContent} (${totalMs} ms)`;

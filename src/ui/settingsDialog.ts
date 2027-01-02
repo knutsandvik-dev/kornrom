@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 // Sentral Innstillinger-dialog (Ctrl+,): mapper for import/eksport, sikkerhetskopi og redigeringsvalg.
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { isOnboardingDismissed, setOnboardingDismissed } from "./onboardingTour";
@@ -1002,9 +1003,9 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   };
   const lrcatLabelText = (): string => {
     const loc = getLocale();
-    if (loc === "en") return "Lightroom catalog (.lrcat) — Metadata & collections only (no Develop adjustments)";
-    if (loc === "se") return "Lightroom-kataloga (.lrcat) — dušše metadata ja čoakkáldagat (eai Develop-heivehusat)";
-    return "Lightroom-katalog (.lrcat) — kun metadata og samlinger (ingen Develop-justeringer)";
+    if (loc === "en") return "Lightroom catalog (.lrcat) — metadata, collections and Develop edits";
+    if (loc === "se") return "Lightroom-kataloga (.lrcat) — metadata, čoakkáldagat ja Develop-heivehusat";
+    return "Lightroom-katalog (.lrcat) — metadata, samlinger og redigeringer";
   };
   const lrcatField = document.createElement("div");
   lrcatField.className = "kr-settings-field";
@@ -1013,10 +1014,15 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
   lrcatLabel.textContent = lrcatLabelText();
   const lrcatHint = document.createElement("p");
   lrcatHint.className = "kr-settings-hint";
-  lrcatHint.textContent = `${lrcatScopeText()} ${t("settings.lrcat.hint")}`;
+  const lrEn = getLocale() === "en";
+  lrcatHint.textContent = `${lrEn
+    ? "Reads flags, stars, labels, keywords, collections and Develop edits (tone, colour, HSL, curve, crop, grain, vignette) straight from the catalog – no XMP files needed. Photos on disconnected drives are skipped and the import never stops."
+    : "Leser flagg, stjerner, etiketter, nøkkelord, samlinger og redigeringer (tone, farge, HSL, kurve, utsnitt, korn, vignett) direkte fra katalogen – ingen XMP-filer trengs. Bilder på frakoblede disker hoppes over, og importen stopper aldri."} ${t("settings.lrcat.hint")}`;
   const cbCatFlags = mkCheck(t("settings.lrcat.cbFlags"), true);
   const cbCatCols = mkCheck(t("settings.lrcat.cbCols"), true);
   const cbCatKw = mkCheck(t("settings.lrcat.cbKw"), true);
+  const cbCatEdits = mkCheck(lrEn ? "Develop edits (adjustments and crop)" : "Redigeringer (justeringer og utsnitt)", true);
+  const cbCatKeep = mkCheck(lrEn ? "Keep existing Skimre edits" : "Behold eksisterende Skimre-redigeringer", true);
   const lrcatRow = document.createElement("div");
   lrcatRow.className = "kr-settings-inline";
   const lrcatPickBtn = btn(t("settings.lrcat.pick"));
@@ -1057,6 +1063,9 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         kw: s.withKeywords,
         cols: s.collectionsCount,
       });
+      if (typeof s.withEdits === "number") {
+        lrcatReport.textContent += lrEn ? ` · ${s.withEdits} with Develop edits` : ` · ${s.withEdits} med redigeringer`;
+      }
       lrcatImportBtn.disabled = false;
     } catch (err) {
       lrcatReport.hidden = false;
@@ -1074,12 +1083,24 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
     lrcatReport.hidden = false;
     lrcatReport.className = "kr-settings-health";
     lrcatReport.textContent = t("settings.lrcat.importing");
+    const phaseText = (phase: string): string => {
+      if (phase === "read") return lrEn ? "Reading catalog copy…" : "Leser kopi av katalogen…";
+      if (phase === "catalog") return lrEn ? "Importing flags, keywords and collections" : "Importerer flagg, nøkkelord og samlinger";
+      if (phase === "files") return lrEn ? "Writing edits next to the photos" : "Skriver redigeringer ved siden av bildene";
+      return lrEn ? "Finishing…" : "Fullfører…";
+    };
+    const unlisten = await listen<{ phase: string; done: number; total: number }>("lightroom-import-progress", (ev) => {
+      const { phase, done, total } = ev.payload;
+      lrcatReport.textContent = total > 0 ? `${phaseText(phase)} · ${done.toLocaleString()} / ${total.toLocaleString()}` : phaseText(phase);
+    }).catch(() => null);
     try {
       const r = await importLightroomLrcat({
         path: lrcatPath,
         importFlags: cbCatFlags.cb.checked,
         importCollections: cbCatCols.cb.checked,
         importKeywords: cbCatKw.cb.checked,
+        importEdits: cbCatEdits.cb.checked,
+        skipExistingEdits: cbCatKeep.cb.checked,
       });
       lrcatReport.className = "kr-settings-health is-ok";
       lrcatReport.textContent = t("settings.lrcat.done", {
@@ -1090,18 +1111,27 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
         cols: r.collectionsCreated,
         links: r.collectionLinksAdded,
       });
+      const extra: string[] = [];
+      if (r.editsWritten !== undefined) extra.push(lrEn ? `${r.editsWritten} edits imported` : `${r.editsWritten} redigeringer importert`);
+      if (r.editsSkippedExisting) extra.push(lrEn ? `${r.editsSkippedExisting} kept existing Skimre edits` : `${r.editsSkippedExisting} beholdt eksisterende Skimre-redigering`);
+      if (r.skippedUnavailable) extra.push(lrEn ? `${r.skippedUnavailable} skipped (file/drive unavailable – run again when connected)` : `${r.skippedUnavailable} hoppet over (fil/disk utilgjengelig – kjør igjen når den er tilkoblet)`);
+      if (extra.length) lrcatReport.textContent += ` · ${extra.join(" · ")}`;
+      if (r.errors && r.errors.length) {
+        lrcatReport.textContent += `\n${lrEn ? "Warnings" : "Advarsler"}: ${r.errors.slice(0, 5).join(" | ")}`;
+      }
       window.dispatchEvent(new CustomEvent("kornrom:lightroom-imported"));
     } catch (err) {
       lrcatReport.className = "kr-settings-health is-err";
       lrcatReport.textContent = t("settings.lrcat.importErr", { err: String(err) });
     } finally {
+      unlisten?.();
       lrcatPickBtn.disabled = false;
       lrcatImportBtn.disabled = false;
     }
   });
 
   lrcatRow.append(lrcatPickBtn, lrcatImportBtn);
-  lrcatField.append(lrcatLabel, lrcatHint, cbCatFlags.lbl, cbCatCols.lbl, cbCatKw.lbl, lrcatRow, lrcatReport);
+  lrcatField.append(lrcatLabel, lrcatHint, cbCatFlags.lbl, cbCatCols.lbl, cbCatKw.lbl, cbCatEdits.lbl, cbCatKeep.lbl, lrcatRow, lrcatReport);
   lrPane.append(lrPresetField, lrXmpField, lrcatField);
 
   const tabs: Array<{ id: TabId; label: string; pane: HTMLElement; btnEl: HTMLButtonElement }> = [
