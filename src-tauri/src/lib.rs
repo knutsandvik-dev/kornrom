@@ -550,6 +550,8 @@ pub fn run() {
             dam::write_web_gallery,
             dam::prepare_gallery_dir,
             dam::list_gallery_images,
+            dam::book_export_prepare,
+            dam::book_export_finalize,
             print_photo::list_printers,
             print_photo::print_photo_direct,
             print_pdf::save_layout_project,

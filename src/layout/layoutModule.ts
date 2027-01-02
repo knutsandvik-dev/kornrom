@@ -39,6 +39,17 @@ import { createHelpBadge } from "../ui/helpDialog";
 import { darkConfirm } from "../ui/darkDialogs";
 import { encodeQrMatrix } from "../util/qrCode";
 import { PUBLICATION_PRESETS, type PageTemplateId, type PublicationPreset } from "./layoutPresets";
+import {
+  defaultSettings as defaultBookSettings,
+  openBookPlanner,
+  planToPageList,
+  sanitizePlan,
+  type BookPlan,
+  type BookSettings,
+  type PlannedPage,
+  type PlannerTemplate,
+  type SharpenLevel,
+} from "./bookPlanner";
 import "./layoutModule.css";
 
 type TemplateId = PageTemplateId;
@@ -215,6 +226,8 @@ interface LayoutProjectFile {
   qrSizeMm?: number;
   qrWhiteBg?: boolean;
   qrOnTop?: boolean;
+  outputSharpening?: SharpenLevel;
+  bookPlan?: BookPlan;
   pages: PageState[];
 }
 
@@ -274,6 +287,7 @@ const ICONS = {
   back: ["M4 4h12v12H4z", "M16 8h4v12H8v-4"],
   trash: ["M3 6h18", "M8 6V4h8v2", "M6 6l1 14h10l1-14"],
   pdf: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6", "M9 15h6", "M12 12v6"],
+  book: ["M3 5a2 2 0 0 1 2-2h6v18H5a2 2 0 0 1-2-2z", "M21 5a2 2 0 0 0-2-2h-6v18h6a2 2 0 0 0 2-2z", "M11 3v18"],
 };
 
 function templateSpec(id: TemplateId): { slots: SlotDef[]; text: TextDef | null } {
@@ -605,6 +619,8 @@ export class LayoutModule {
   private zoomFactor = 1.0;
   private fit: "cover" | "contain" = "cover";
   private pageNumbers = true;
+  private outputSharpening: SharpenLevel = "standard";
+  private bookPlan: BookPlan | null = null;
   private pageNumberPos: PrintPageNumPos = "outer_bottom";
   private skipCoverNumbers = true;
   private runningHeader = "";
@@ -737,6 +753,7 @@ export class LayoutModule {
     this.redoBtn.title = `${t("lay.redo")} (Ctrl+Shift+Z)`;
 
     const gInsert = mkGroup(
+      mkRBtn(ICONS.book, getLocale() === "en" ? "Light table" : "Lysbord", () => this.openLightTable(), "is-primary"),
       mkRBtn(ICONS.frame, t("lay.addFrame"), () => this.addPhotoFrame()),
       mkRBtn(ICONS.text, t("lay.addTextBox"), () => this.addFreeTextBox()),
       mkRBtn(ICONS.addPage, t("lay.addPage"), () => this.addInnerPage()),
@@ -2215,6 +2232,8 @@ export class LayoutModule {
       bgPatternHex: this.bgPatternHex,
       qrEnabled: this.qrEnabled, qrUrl: this.qrUrl, qrPosition: this.qrPosition,
       qrSizeMm: this.qrSizeMm, qrWhiteBg: this.qrWhiteBg, qrOnTop: this.qrOnTop,
+      outputSharpening: this.outputSharpening,
+      bookPlan: this.bookPlan ?? undefined,
       pages: this.pages.map((p) => ({
         template: p.template, title: p.title, subtitle: p.subtitle, body: p.body,
         slotFiles: [...p.slotFiles], slotMeta: p.slotMeta.map((m) => ({ ...m })),
@@ -2265,6 +2284,10 @@ export class LayoutModule {
     if (typeof data.qrSizeMm === "number") this.qrSizeMm = clamp(data.qrSizeMm, 8, 40);
     if (typeof data.qrWhiteBg === "boolean") this.qrWhiteBg = data.qrWhiteBg;
     if (typeof data.qrOnTop === "boolean") this.qrOnTop = data.qrOnTop;
+    if (data.outputSharpening === "off" || data.outputSharpening === "low" || data.outputSharpening === "standard" || data.outputSharpening === "high") {
+      this.outputSharpening = data.outputSharpening;
+    }
+    this.bookPlan = data.bookPlan ? sanitizePlan(data.bookPlan) : null;
     this.qrCb.checked = this.qrEnabled;
     this.qrUrlIn.value = this.qrUrl;
     this.qrPosSel.value = this.qrPosition;
@@ -2508,6 +2531,107 @@ export class LayoutModule {
     [p.slotMeta[a], p.slotMeta[b]] = [p.slotMeta[b] ?? {}, p.slotMeta[a] ?? {}];
     this.activeSlot = b; this.renderAll();
   }
+  /** Lysbord: plasser bilder i en bok (omslag, rygg, oppslag) før layout. */
+  private openLightTable(): void {
+    if (!this.pool.length) { this.host.status(t("lay.empty"), true); return; }
+    const en = getLocale() === "en";
+    const tplIds: Array<[TemplateId, string]> = [
+      ["full", t("lay.tpl.full")], ["art", t("lay.tpl.art")], ["polaroid", en ? "Polaroid" : "Polaroid"],
+      ["diptych", t("lay.tpl.diptych")], ["triptych", t("lay.tpl.triptych")], ["grid2x2", t("lay.tpl.grid2x2")],
+      ["gallery_4", en ? "Gallery 1+3" : "Galleri 1+3"], ["filmstrip_3", en ? "Filmstrip" : "Filmstripe"],
+      ["postcard_msg", en ? "Photo + text" : "Bilde + tekst"], ["blog", t("lay.tpl.blog")],
+      ["cover", t("lay.tpl.cover")], ["back", t("lay.tpl.back")], ["text", t("lay.tpl.text")],
+    ];
+    const templates: PlannerTemplate[] = tplIds.map(([id, label]) => {
+      const spec = templateSpec(id);
+      return { id, label, slots: spec.slots.map((r) => ({ ...r })), text: spec.text ? { x: spec.text.x, y: spec.text.y, w: spec.text.w, h: 0.08 } : null };
+    });
+    const settings: BookSettings = {
+      ...defaultBookSettings(this.paper.id),
+      pageNumbers: this.pageNumbers,
+      pageNumberPos: this.pageNumberPos,
+      sharpening: this.outputSharpening,
+    };
+    openBookPlanner({
+      pool: () => this.pool,
+      papers: () => PAPERS.filter((p) => p.id !== "custom").map((p) => ({ id: p.id, label: p.label, wMm: p.wMm, hMm: p.hMm })),
+      landscape: () => this.landscape,
+      templates: () => templates,
+      initialPlan: () => this.bookPlan ?? this.planFromPages(),
+      initialSettings: () => settings,
+      save: (plan) => { this.bookPlan = plan; },
+      apply: (plan, st) => this.applyBookPlan(plan, st),
+      status: (text, isError) => { this.statusEl.textContent = text; this.host.status(text, isError); },
+      parent: this.dialog,
+    });
+  }
+
+  /** Lager en bokplan fra sidene som finnes i layouten nå. */
+  private planFromPages(): BookPlan {
+    const ids = (p: PageState | undefined): number[] => (p ? p.slotFiles.filter((x): x is number => x != null).slice(0, 4) : []);
+    const pages = this.pages;
+    const inner = pages.slice(1, Math.max(1, pages.length - 1));
+    const spreads = [];
+    for (let i = 0; i < inner.length; i += 2) spreads.push({ left: ids(inner[i]), right: ids(inner[i + 1]), span: null });
+    if (!spreads.length) spreads.push({ left: [], right: [], span: null });
+    return sanitizePlan({ version: 1, front: ids(pages[0]), back: pages.length > 1 ? ids(pages[pages.length - 1]) : [], wrap: null, spreads })
+      ?? { version: 1, front: [], back: [], wrap: null, spreads };
+  }
+
+  /** Bygger layoutsidene fra bokplanen (kan angres). */
+  private applyBookPlan(plan: BookPlan, st: BookSettings): void {
+    this.pushUndo();
+    const paper = PAPERS.find((p) => p.id === st.paperId);
+    if (paper) this.paper = paper;
+    this.pageNumbers = st.pageNumbers;
+    this.pageNumberPos = st.pageNumberPos;
+    this.outputSharpening = st.sharpening;
+    this.skipCoverNumbers = true;
+    if (st.fullBleed) this.bleedMm = Math.max(this.bleedMm, 3);
+    const oldFront = this.pages[0];
+    const oldBack = this.pages.length > 1 ? this.pages[this.pages.length - 1] : undefined;
+    const autoTpl = (pg: PlannedPage): TemplateId => {
+      const n = pg.photos.length;
+      if (pg.kind === "front") return n <= 1 ? "cover" : n === 2 ? "diptych" : n === 3 ? "triptych" : "grid2x2";
+      if (pg.kind === "back") return n <= 1 ? "back" : n === 2 ? "diptych" : n === 3 ? "triptych" : "grid2x2";
+      if (n === 0) return "text";
+      if (n === 1) return st.fullBleed ? "full" : "art";
+      return n === 2 ? "diptych" : n === 3 ? "triptych" : "grid2x2";
+    };
+    const build = (pg: PlannedPage): PageState => {
+      const across = pg.spanPhoto ?? pg.wrapPhoto;
+      if (across !== undefined) {
+        const rightHalf = pg.spanPhoto !== undefined ? pg.spanSide === "right" : pg.kind === "front";
+        return {
+          template: "full", title: "", subtitle: "", body: "",
+          slotFiles: [across],
+          slotMeta: [{ fit: "cover", zoom: 1, focalX: rightHalf ? 1 : 0, focalY: 0.5 }],
+        };
+      }
+      const tpl = (pg.tpl && pg.tpl !== "auto" ? pg.tpl : autoTpl(pg)) as TemplateId;
+      const spec = templateSpec(tpl);
+      const src = pg.kind === "front" ? oldFront : pg.kind === "back" ? oldBack : undefined;
+      return {
+        template: tpl,
+        title: src?.title ?? (pg.kind === "front" ? t("lay.defaultCoverTitle") : pg.kind === "back" ? t("lay.defaultBackTitle") : ""),
+        subtitle: src?.subtitle ?? (pg.kind === "front" ? t("lay.defaultCoverSub") : ""),
+        body: src?.body ?? (pg.kind === "back" ? t("lay.defaultBackBody") : ""),
+        slotFiles: spec.slots.map((_, i) => pg.photos[i] ?? null),
+        slotMeta: spec.slots.map(() => ({})),
+      };
+    };
+    this.pages = planToPageList(plan).map(build);
+    this.bookPlan = plan;
+    this.activePage = 0; this.activeSlot = 0;
+    this.renderAll();
+    const en = getLocale() === "en";
+    const msg = en
+      ? `Book built: ${this.pages.length} pages from the light table (undo with Ctrl+Z).`
+      : `Boken er bygget: ${this.pages.length} sider fra lysbordet (angre med Ctrl+Z).`;
+    this.statusEl.textContent = msg;
+    this.host.status(msg);
+  }
+
   private pageLabel(idx: number): string {
     if (idx === 0) return t("lay.cover");
     if (this.pages.length >= 2 && idx === this.pages.length - 1) return t("lay.backCover");
@@ -3775,6 +3899,7 @@ export class LayoutModule {
       runningFooter: this.runningFooter,
       qrEnabled: this.qrEnabled, qrUrl: this.qrUrl, qrPosition: this.qrPosition,
       qrSizeMm: this.qrSizeMm, qrWhiteBg: this.qrWhiteBg, qrOnTop: this.qrOnTop,
+      outputSharpening: this.outputSharpening,
       pages,
     };
   }

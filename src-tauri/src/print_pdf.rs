@@ -184,6 +184,9 @@ pub struct PrintLayoutRequest {
     pub qr_white_bg: bool,
     #[serde(default = "default_true")]
     pub qr_on_top: bool,
+    /// Utskriftsskarphet: "off" | "low" | "standard" | "high".
+    #[serde(default)]
+    pub output_sharpening: String,
     #[serde(default)]
     pub pages: Vec<PrintPageInput>,
     // Legacy single-page fallback fields (used only if `pages` is empty)
@@ -429,6 +432,7 @@ fn encode_slot_image(
     grayscale: bool,
     jpeg_quality: u8,
     max_dim_override: u32,
+    sharpen: &str,
 ) -> Result<EncodedImage, String> {
     use rayon::prelude::*;
     let lut = srgb_lut();
@@ -464,7 +468,18 @@ fn encode_slot_image(
         grayscale,
         jpeg_quality,
         max_dim_override,
+        sharpen,
     )
+}
+
+/// Utskriftsskarphet (uskarp maske) tilpasset papir: (sigma, terskel).
+fn sharpen_params(level: &str) -> Option<(f32, i32)> {
+    match level {
+        "low" => Some((0.6, 3)),
+        "standard" => Some((0.9, 2)),
+        "high" => Some((1.3, 1)),
+        _ => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -481,6 +496,7 @@ fn encode_rgb_image_buf(
     grayscale: bool,
     jpeg_quality: u8,
     max_dim_override: u32,
+    sharpen: &str,
 ) -> Result<EncodedImage, String> {
     if grayscale {
         for px in buf.pixels_mut() {
@@ -506,6 +522,11 @@ fn encode_rgb_image_buf(
         crop_for_cover_zoom(&dyn_img, tw, th, zoom, focal_x, focal_y)
     } else {
         dyn_img.resize(tw, th, FilterType::Lanczos3)
+    };
+    // Skarphet legges på etter skalering til endelig utskriftsoppløsning.
+    let prepared = match sharpen_params(sharpen) {
+        Some((sigma, threshold)) => prepared.unsharpen(sigma, threshold),
+        None => prepared,
     };
     let final_rgb = prepared.to_rgb8();
     let (w, h) = (final_rgb.width(), final_rgb.height());
@@ -1484,6 +1505,7 @@ async fn render_layout_pdf_bytes(
     };
 
     let (sheet_w_mm, sheet_h_mm) = sheet_dimensions_mm(&req);
+    let sharpen_level = req.output_sharpening.clone();
     let pdf = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let mut images = Vec::new();
         let mut slot_to_img = HashMap::new();
@@ -1518,6 +1540,7 @@ async fn render_layout_pdf_bytes(
                         grayscale,
                         jpeg_quality,
                         multi_sheet_cap,
+                        &sharpen_level,
                     )?;
                     let id = images.len();
                     images.push(encoded);
@@ -1552,6 +1575,7 @@ async fn render_layout_pdf_bytes(
                         grayscale,
                         jpeg_quality,
                         multi_sheet_cap,
+                        &sharpen_level,
                     )?;
                     let id = images.len();
                     images.push(encoded);
@@ -2088,7 +2112,7 @@ mod tests {
             height: 60,
             data: vec![0.4f32; 80 * 60 * 3],
         };
-        let enc = encode_slot_image(&img, 40, 40, "cover", 1.8, 0.25, 0.75, 90, true, false, 90, 400).unwrap();
+        let enc = encode_slot_image(&img, 40, 40, "cover", 1.8, 0.25, 0.75, 90, true, false, 90, 400, "standard").unwrap();
         assert!(enc.cmyk);
         assert!(enc.flate);
         assert_eq!((enc.w, enc.h), (40, 40));
@@ -2237,4 +2261,15 @@ mod tests {
         assert!(s.starts_with("%PDF-1.4"));
         assert!(s.contains(" re f\n"));
     }
+
+    #[test]
+    fn output_sharpening_changes_edges_only_when_enabled() {
+        assert!(sharpen_params("off").is_none());
+        assert!(sharpen_params("").is_none());
+        let img = image::RgbImage::from_fn(64, 64, |x, _| if x < 32 { image::Rgb([90, 90, 90]) } else { image::Rgb([170, 170, 170]) });
+        let off = encode_rgb_image_buf(img.clone(), 64, 64, "contain", 1.0, 0.5, 0.5, 0, true, false, 90, 400, "off").unwrap();
+        let high = encode_rgb_image_buf(img, 64, 64, "contain", 1.0, 0.5, 0.5, 0, true, false, 90, 400, "high").unwrap();
+        assert_ne!(off.data, high.data, "uskarp maske skal endre kantene");
+    }
+
 }

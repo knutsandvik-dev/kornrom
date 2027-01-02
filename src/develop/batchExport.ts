@@ -56,6 +56,7 @@ export async function exportFiles(
   options: ExportOptions,
   onProgress: (index: number, text: string, fraction: number) => void,
   isCancelled: () => boolean,
+  onWritten?: (file: FileEntry, fileName: string) => void,
 ): Promise<BatchResult> {
   const result: BatchResult = { exported: 0, failed: [], cancelled: false, downgraded: 0, bytes: 0 };
   const luts = new LutStore(api);
@@ -113,6 +114,7 @@ export async function exportFiles(
       const written = await api.exportWrite(rendered.body);
       result.exported++;
       result.bytes += written.bytes;
+      onWritten?.(file, written.fileName);
       if ((options.format === "tiff" || options.format === "png") && rendered.bits === 8) result.downgraded++;
       onProgress(i, "ferdig", 1);
     } catch (err) {

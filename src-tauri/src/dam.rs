@@ -1050,6 +1050,71 @@ pub async fn write_web_gallery(dir: String, title: String, author: String, items
     Ok(index.to_string_lossy().into_owned())
 }
 
+// ---------------------------------------------------------------------------
+// 9) Bokplan-eksport (lysbord → Scribus / bildemappe i rekkefølge)
+// ---------------------------------------------------------------------------
+
+fn safe_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c.is_control())
+}
+
+/// Oppretter `<dir>/<sub>` og returnerer stien.
+#[tauri::command]
+pub async fn book_export_prepare(dir: String, sub: String) -> Result<String, String> {
+    let base = PathBuf::from(dir.trim());
+    if !base.is_dir() {
+        return Err("Målmappen finnes ikke.".into());
+    }
+    if !safe_file_name(&sub) {
+        return Err("Ugyldig mappenavn.".into());
+    }
+    let p = base.join(sub);
+    fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+/// Gir eksporterte bilder ordnede navn og skriver tekstfiler (SLA/JSON/CSV) i samme mappe.
+#[tauri::command]
+pub async fn book_export_finalize(
+    dir: String,
+    renames: Vec<(String, String)>,
+    texts: Vec<(String, String)>,
+) -> Result<usize, String> {
+    let base = PathBuf::from(dir.trim());
+    if !base.is_dir() {
+        return Err("Mappen finnes ikke.".into());
+    }
+    let mut n = 0;
+    for (from, to) in &renames {
+        if !safe_file_name(from) || !safe_file_name(to) {
+            return Err(format!("Ugyldig filnavn: {from} → {to}"));
+        }
+        if from == to {
+            n += 1;
+            continue;
+        }
+        let target = base.join(to);
+        if target.exists() {
+            return Err(format!("{to} finnes allerede i mappen."));
+        }
+        fs::rename(base.join(from), &target).map_err(|e| format!("{from}: {e}"))?;
+        n += 1;
+    }
+    for (name, content) in &texts {
+        if !safe_file_name(name) || content.len() > 20 * 1024 * 1024 {
+            return Err(format!("Ugyldig fil: {name}"));
+        }
+        write_atomic(&base.join(name), content.as_bytes(), None).map_err(|e| e.to_string())?;
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
