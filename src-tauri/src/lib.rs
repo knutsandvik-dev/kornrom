@@ -548,6 +548,8 @@ pub fn run() {
             dam::read_video_bytes,
             dam::open_video_external,
             dam::write_web_gallery,
+            dam::prepare_gallery_dir,
+            dam::list_gallery_images,
             print_photo::list_printers,
             print_photo::print_photo_direct,
             print_pdf::save_layout_project,

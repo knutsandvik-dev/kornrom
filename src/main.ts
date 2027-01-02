@@ -2359,6 +2359,15 @@ async function init(): Promise<void> {
     if (first) void openPrintForFile(first);
   });
 
+  void import("./library/damTools").then(({ installDamTools }) => {
+    installDamTools(el("library-view").querySelector(".toolbar"), {
+      selectedFiles: () => selectedFiles(),
+      roots: () => state.roots,
+      status: (text, isError) => setStatus(text, isError),
+      refresh: () => refreshAll(false),
+    });
+  });
+
   el("add-root").addEventListener("click", () => void addFolders());
 
 initLazyPhotoImportDialog();

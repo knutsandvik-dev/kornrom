@@ -1006,6 +1006,35 @@ document.addEventListener('keydown',e=>{{if(!lb.classList.contains('on'))return;
     )
 }
 
+/// Oppretter `<dir>/images` for galleribildene.
+#[tauri::command]
+pub async fn prepare_gallery_dir(dir: String) -> Result<String, String> {
+    let base = PathBuf::from(dir.trim());
+    if !base.is_dir() {
+        return Err("Galleri-mappen finnes ikke.".into());
+    }
+    let images = base.join("images");
+    fs::create_dir_all(&images).map_err(|e| e.to_string())?;
+    Ok(images.to_string_lossy().into_owned())
+}
+
+/// Lister JPEG/WebP/PNG-filer i galleriets bildemappe (sortert).
+#[tauri::command]
+pub async fn list_gallery_images(dir: String) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = fs::read_dir(PathBuf::from(dir.trim()))
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            let l = n.to_ascii_lowercase();
+            !l.starts_with('.') && (l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".webp") || l.ends_with(".png"))
+        })
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 #[tauri::command]
 pub async fn write_web_gallery(dir: String, title: String, author: String, items: Vec<GalleryItem>) -> Result<String, String> {
     let dir = PathBuf::from(dir.trim());
