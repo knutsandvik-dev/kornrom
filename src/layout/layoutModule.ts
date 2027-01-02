@@ -1833,15 +1833,15 @@ export class LayoutModule {
   private refreshScopeNotice(): void {
     const loc = getLocale();
     const full = loc === "en"
-      ? "Beta limitation: Layout Print PDF currently prints original source files without Develop or Negative adjustments."
+      ? "Layout Print PDF uses your edited images, including Develop and Negative adjustments."
       : loc === "se"
-        ? "Beta-ráddjehus: Hábmen-PDF čállá dál olggos álgofiillaid almmá Rievdadit- dahje Negatiiva-heivehemiid haga."
-        : "Beta-begrensning: Layout PDF skriver foreløpig ut originale bildefiler uten justeringer fra Rediger eller Negativ.";
+        ? "Hábmen-PDF geavaha rievdaduvvon govaid, maiddai Rievdadit- ja Negatiiva-heivehemiid."
+        : "Layout PDF bruker de redigerte bildene dine, inkludert justeringer fra Rediger og Negativ.";
     const short = loc === "en"
-      ? "PDF prints original files (without Develop/Negative edits)"
+      ? "PDF uses edited images"
       : loc === "se"
-        ? "PDF čállá álgofiillaid (almmá heivehemiid haga)"
-        : "PDF bruker originalfiler (uten Rediger-/Negativ-justeringer)";
+        ? "PDF geavaha rievdaduvvon govaid"
+        : "PDF bruker redigerte bilder";
     this.scopeNotice.textContent = full;
     this.scopeFootNote.textContent = short;
     this.exportBtn.title = `${t("lay.exportPdf")} — ${full}`;

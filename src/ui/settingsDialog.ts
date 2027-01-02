@@ -997,9 +997,9 @@ export function initSettingsDialog(setGlobalStatus: (msg: string, isError?: bool
 
   const lrcatScopeText = (): string => {
     const loc = getLocale();
-    if (loc === "en") return "Metadata & collections only (no Develop adjustments) — flags, ratings, color labels, keywords, and collections.";
-    if (loc === "se") return "Dušše metadata ja čoakkáldagat (eai Develop-heivehusat) — leavggat, násttit, ivdnegilkorat, čoavddasánit ja čoakkáldagat.";
-    return "Kun metadata og samlinger (ingen Develop-justeringer) — flagg, stjerner, fargeetiketter, nøkkelord og samlinger.";
+    if (loc === "en") return "Flags, ratings, color labels, keywords, collections and Develop edits (tone, color, HSL, curve, crop, grain, vignette). Not imported: local masks, healing, camera/lens profiles. Unavailable files are skipped.";
+    if (loc === "se") return "Leavggat, násttit, ivdnegilkorat, čoavddasánit, čoakkáldagat ja Develop-heivehusat. Eai importerejuvvo: lokala maskat, divodeapmi, kamera-/objektiivaprofiillat.";
+    return "Flagg, stjerner, fargeetiketter, nøkkelord, samlinger og redigeringer (tone, farge, HSL, kurve, utsnitt, korn, vignett). Importeres ikke: lokale masker, retusjering, kamera-/objektivprofiler. Utilgjengelige filer hoppes over.";
   };
   const lrcatLabelText = (): string => {
     const loc = getLocale();
